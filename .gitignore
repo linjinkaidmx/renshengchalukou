@@ -1,0 +1,30 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist_*/
+build/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 环境变量与密钥（绝不进仓库！）
+.env
+.env.local
+*.key
+
+# 数据库文件
+*.db
+*.db-shm
+*.db-wal
+
+# 日志与临时文件
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 编辑器配置
+.idea/
+.vscode/
+*.swp
