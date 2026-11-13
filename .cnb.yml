@@ -1,0 +1,61 @@
+# ============================================================
+# szu-heikesong CI/CD（CNB 云原生构建）
+# 语法参考：https://docs.cnb.cool/zh/build/grammar.html
+#
+# 核心语义：
+#   PR（pull_request）  = 构建门禁——合并前先验证代码能构建，坏了拦在 main 之外
+#   合并（push 到 main）= 自动构建 + 部署上线
+#
+# 当前为"守卫模式"：frontend/package.json 不存在时自动跳过、不报错。
+# 今晚技术栈定稿后只需改两处：①「构建」stage 的命令 ②部署目标。改法见注释。
+# ============================================================
+
+main:
+  # ---- PR 构建门禁：成员发 PR 时自动跑，构建失败则无法合并 ----
+  pull_request:
+    - name: pr-build-gate
+      runner:
+        cpus: 4
+      docker:
+        image: node:20
+      stages:
+        - name: 前端构建门禁
+          script: |
+            if [ -f frontend/package.json ]; then
+              cd frontend && npm install && npm run build
+            else
+              echo "跳过：frontend/package.json 不存在（技术栈未定稿，定稿后此处自动生效）"
+            fi
+
+  # ---- 合并进 main：自动构建并部署 ----
+  push:
+    - name: build-and-deploy
+      runner:
+        cpus: 4
+      docker:
+        image: node:20
+      stages:
+        - name: 构建
+          script: |
+            if [ -f frontend/package.json ]; then
+              cd frontend && npm install && npm run build && cd ..
+              echo "构建成功，产物在 frontend/dist"
+            else
+              echo "跳过构建：frontend/package.json 不存在"
+            fi
+        # 部署目标：腾讯云 EdgeOne Pages（免费静态托管，HTTPS 自带）。
+        # 启用前置条件：在 pages.edgeone.ai 创建项目并生成 API Token，
+        # 然后把 token 配到本仓库的环境变量 EDGEONE_API_TOKEN（或在密钥仓库 envs.yml 里维护后用 imports 注入）。
+        # 未配置 token 时此 stage 自动跳过，不阻塞流水线。
+        # 全栈项目（FastAPI/Node 后端）后端不走这里——部署到 CloudBase 云托管，配置待技术栈定稿后补。
+        - name: 部署到 EdgeOne Pages
+          script: |
+            if [ -z "$EDGEONE_API_TOKEN" ]; then
+              echo "跳过部署：未配置 EDGEONE_API_TOKEN，配置后此流水线自动上线"
+              exit 0
+            fi
+            if [ -d frontend/dist ]; then
+              npx edgeone pages deploy ./frontend/dist -n szu-heikesong -t $EDGEONE_API_TOKEN
+            else
+              echo "跳过部署：无 frontend/dist 构建产物"
+            fi
