@@ -7,12 +7,45 @@
 
 ```
 szu-heikesong/
-├── frontend/      # 前端代码
-├── backend/       # 后端代码
-├── docs/          # 申报材料 / 选题报告 / 分工文档 / 会议记录
-├── design/        # 设计稿 / logo / 演示截图素材
-└── README.md      # 本文件
+├── frontend/        # 前端代码
+├── backend/         # 后端代码
+├── rensheng-demo/   # 《人生岔路口》可运行 Demo（自包含，见下方专节）
+├── docs/            # 申报材料 / 选题报告 / 分工文档 / 会议记录
+├── design/          # 设计稿 / logo / 演示截图素材
+└── README.md        # 本文件
 ```
+
+## rensheng-demo · 《人生岔路口》可运行 Demo
+
+一个自包含的最小可运行工程：Node ESM + Fastify 后端状态机 + 沉浸式阅读前端。
+
+**启动**
+
+```bash
+cd rensheng-demo
+npm install
+npm start          # http://localhost:8787
+```
+
+Windows 下也可直接双击 `start.cmd`。
+
+**架构（重点：运行时零生成）**
+
+- 构建期：`pipeline/fetch-sources.js` 检索知乎真实亲历 → `pipeline/weave.js` 固定 17 节点骨架 + DeepSeek 离线编织 → `src/data/events/*.json`
+- 游玩期：只读事件库 + 状态机匹配（`src/engine/matcher.js`），**0 次 LLM 调用、0 次搜索调用**
+- 数据：107 篇真实知乎帖子 / 75 位答主 / 51 个事件，3 主题 × 17 节点，单局 5 次抉择
+- 每段挂真实答主与原帖链接，结算页给出完整证据链
+
+**配置**：复制 `.env.example` 为 `.env` 后填入密钥（找队长要）。`.env` 已在 `.gitignore` 中，**绝不入库**。
+
+**自检**
+
+```bash
+node pipeline/validate.js   # 事件结构与来源校验
+node pipeline/e2e.js        # 三主题各 12 局，共 36 局随机端到端走查
+```
+
+> 前端目前是可玩原型，视觉与交互后续继续打磨。本目录由分支 `feature/rensheng-demo` 提交。
 
 ## 新人五分钟跑起来
 
