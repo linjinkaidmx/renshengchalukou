@@ -31,3 +31,4 @@ for (const f of themes) {
 }
 console.log('\n== ERRORS ==');
 console.log(errs.length ? errs.join('\n') : 'none');
+if (errs.length) process.exitCode = 1;

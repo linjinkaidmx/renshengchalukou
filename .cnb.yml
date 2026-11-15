@@ -3,31 +3,30 @@
 # 语法参考：https://docs.cnb.cool/zh/build/grammar.html
 #
 # 核心语义：
-#   PR（pull_request）  = 构建门禁——合并前先验证代码能构建，坏了拦在 main 之外
-#   合并（push 到 main）= 自动构建 + 部署上线
+#   PR（pull_request）  = 测试门禁——合并前必须跑通 npm test，失败则拦在 main 之外
+#   合并（push 到 main）= 再跑一遍回归测试 + 部署上线（部署仍为守卫模式）
 #
-# 当前为"守卫模式"：frontend/package.json 不存在时自动跳过、不报错。
-# 今晚技术栈定稿后只需改两处：①「构建」stage 的命令 ②部署目标。改法见注释。
+# 测试入口统一为 rensheng-demo / npm test（pipeline/ci-test.mjs）：
+#   ① 自动起本地服务
+#   ② pipeline/validate.js  静态数据体检：51 事件结构 / 真实来源 / 分支线 / 结局
+#   ③ pipeline/e2e.js       36 局端到端走查：会话→抉择→结算→证据链→运行时零生成
+#   任一失败返回非零退出码，门禁即失败。
 # ============================================================
 
 main:
-  # ---- PR 构建门禁：成员发 PR 时自动跑，构建失败则无法合并 ----
+  # ---- PR 测试门禁：成员发 PR 时自动跑，npm test 失败则无法合并 ----
   pull_request:
-    - name: pr-build-gate
+    - name: pr-test-gate
       runner:
         cpus: 4
       docker:
         image: node:20
       stages:
-        - name: 前端构建门禁
+        - name: 门禁测试（依赖安装 + 数据体检 + 36 局端到端走查）
           script: |
-            if [ -f frontend/package.json ]; then
-              cd frontend && npm install && npm run build
-            else
-              echo "跳过：frontend/package.json 不存在（技术栈未定稿，定稿后此处自动生效）"
-            fi
+            cd rensheng-demo && npm install && npm test
 
-  # ---- 合并进 main：自动构建并部署 ----
+  # ---- 合并进 main：回归测试 + 部署 ----
   push:
     - name: build-and-deploy
       runner:
@@ -35,19 +34,15 @@ main:
       docker:
         image: node:20
       stages:
-        - name: 构建
+        - name: 回归测试（依赖安装 + 数据体检 + 36 局端到端走查）
           script: |
-            if [ -f frontend/package.json ]; then
-              cd frontend && npm install && npm run build && cd ..
-              echo "构建成功，产物在 frontend/dist"
-            else
-              echo "跳过构建：frontend/package.json 不存在"
-            fi
+            cd rensheng-demo && npm install && npm test
         # 部署目标：腾讯云 EdgeOne Pages（免费静态托管，HTTPS 自带）。
         # 启用前置条件：在 pages.edgeone.ai 创建项目并生成 API Token，
-        # 然后把 token 配到本仓库的环境变量 EDGEONE_API_TOKEN（或在密钥仓库 envs.yml 里维护后用 imports 注入）。
+        # 然后把 token 配到本仓库的环境变量 EDGEONE_API_TOKEN（或密钥仓库 envs.yml）。
         # 未配置 token 时此 stage 自动跳过，不阻塞流水线。
-        # 全栈项目（FastAPI/Node 后端）后端不走这里——部署到 CloudBase 云托管，配置待技术栈定稿后补。
+        # 注意：本项目是 Node 全栈（Fastify 后端），后端不走静态托管，
+        # 需另配 CloudBase 云托管；此 stage 目前仅对静态产物生效。
         - name: 部署到 EdgeOne Pages
           script: |
             if [ -z "$EDGEONE_API_TOKEN" ]; then
