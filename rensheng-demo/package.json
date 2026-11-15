@@ -6,7 +6,8 @@
   "description": "《人生岔路口》知乎黑客松 S3 Demo：预入库事件库 + 运行时状态匹配引擎",
   "scripts": {
     "start": "node server.js",
-    "collect": "node pipeline/collect.js"
+    "collect": "node pipeline/collect.js",
+    "test": "node pipeline/ci-test.mjs"
   },
   "dependencies": {
     "@fastify/cors": "^9.0.1",
