@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>人生岔路口 · 刘看山命运说书人</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root { --ink:#2b2620; --paper:#f6f1e7; --accent:#c8552e; --muted:#8b8175; --line:#e2d8c8; }
+  body { font-family: "Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif; background: var(--paper); color: var(--ink); min-height:100vh;
+    background-image: radial-gradient(rgba(160,140,110,.06) 1px, transparent 1px); background-size: 22px 22px; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 26px 20px 90px; }
+  header { text-align:center; margin-bottom: 22px; }
+  .mascot { font-size: 44px; }
+  h1 { font-size: 25px; letter-spacing: 4px; margin-top: 4px; font-weight: 700; }
+  .sub { color: var(--muted); font-size: 12.5px; margin-top: 7px; }
+
+  .progress { display:flex; align-items:center; gap:10px; justify-content:center; margin: 18px 0 14px; color:var(--muted); font-size:12px; letter-spacing:1px; }
+  .progress .bar { flex:1; max-width:180px; height:3px; background:var(--line); border-radius:2px; overflow:hidden; }
+  .progress .bar i { display:block; height:100%; background:var(--accent); transition:width .6s ease; }
+  .act-label { color:var(--accent); font-weight:700; }
+
+  .card { background:#fffdf8; border:1px solid var(--line); border-radius:6px; padding: 34px 36px; box-shadow: 0 6px 28px rgba(90,70,40,.07); margin-bottom:16px; }
+  .narrative p { font-size: 17.5px; line-height: 2.15; letter-spacing: .3px; margin-bottom: 1.15em; text-indent: 2em; opacity:0; transform: translateY(8px); animation: rise .85s ease forwards; }
+  .narrative p:last-child { margin-bottom:0; }
+  @keyframes rise { to { opacity:1; transform:none; } }
+
+  .source { display:flex; gap:10px; align-items:flex-start; font-size:12.5px; color:var(--muted); margin-top:22px; padding-top:14px; border-top:1px dashed var(--line); line-height:1.7; }
+  .source .fox { font-size:17px; }
+  .source a { color:var(--accent); text-decoration:none; border-bottom:1px solid rgba(200,85,46,.35); }
+  .source a:hover { border-bottom-color:var(--accent); }
+
+  .choices { opacity:0; animation: rise .6s ease forwards; }
+  .choice { display:block; width:100%; text-align:left; background:#fffdf8; border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:4px;
+    padding:16px 20px; font-size:15.5px; line-height:1.6; margin-bottom:11px; cursor:pointer; transition:all .18s; font-family:inherit; color:var(--ink); }
+  .choice:hover { background:#fff; border-color:var(--accent); border-left-width:6px; transform:translateX(4px); box-shadow:0 4px 14px rgba(200,85,46,.1); }
+  .choice:disabled { opacity:.45; cursor:default; transform:none; }
+  .choice b { color:var(--accent); margin-right:8px; font-family:Arial,sans-serif; }
+  .hint { text-align:center; color:var(--muted); font-size:12px; margin:16px 0 4px; letter-spacing:2px; }
+
+  .theme-btn { background:#fffdf8; border:1px solid var(--line); border-radius:6px; padding:22px 24px; font-size:17px; cursor:pointer; width:100%;
+    margin-bottom:12px; text-align:left; transition:all .18s; font-family:inherit; color:var(--ink); }
+  .theme-btn:hover { border-color:var(--accent); transform:translateX(4px); box-shadow:0 4px 14px rgba(200,85,46,.08); }
+  .theme-btn small { display:block; color:var(--muted); margin-top:6px; font-size:12.5px; font-family:Arial,"PingFang SC",sans-serif; }
+  .intro { text-align:center; color:#6b6156; font-size:14px; line-height:2; padding:26px 20px; }
+
+  .ending-tag { display:inline-block; background:var(--accent); color:#fff; border-radius:2px; padding:5px 16px; font-size:12.5px; margin-bottom:18px; letter-spacing:1px; }
+  .ending-box { border-top:3px solid var(--accent); }
+  .evidence h3 { font-size:13px; color:var(--muted); margin:26px 0 12px; letter-spacing:1px; font-weight:normal; border-top:1px dashed var(--line); padding-top:18px; }
+  .evidence-item { font-size:13.5px; color:#5a5148; background:#faf6ee; border-radius:4px; padding:13px 16px; margin-bottom:9px; line-height:1.8; }
+  .evidence-item b { color:var(--ink); }
+  .evidence-item em { color:var(--muted); font-style:normal; font-size:12px; display:block; margin-top:3px; }
+  .evidence-item a { color:var(--accent); text-decoration:none; font-size:12px; }
+  button.secondary { display:block; margin:22px auto 0; background:var(--accent); color:#fff; border:none; border-radius:3px; padding:11px 26px;
+    font-size:14px; cursor:pointer; font-family:inherit; letter-spacing:1px; }
+  button.secondary:hover { opacity:.88; }
+  .stats { text-align:center; color:var(--muted); font-size:11.5px; margin-top:30px; line-height:1.9; }
+  .loading { text-align:center; color:var(--muted); font-size:13px; padding:40px 0; letter-spacing:1px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="mascot">🦊</div>
+    <h1>人生岔路口</h1>
+    <div class="sub">刘看山 · 你的命运说书人 —— 故事来自知乎真实人生，你来做选择</div>
+  </header>
+  <div id="app"></div>
+  <div class="stats" id="stats"></div>
+</div>
+<script>
+const app = document.getElementById('app');
+let sessionId = null, themeName = '', act = 0;
+
+async function api(path, body) {
+  const res = await fetch(path, body ? { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) } : undefined);
+  return res.json();
+}
+function esc(s){ const d=document.createElement('div'); d.textContent=s??''; return d.innerHTML; }
+function para(text){ return text.split(/\n\n+/).map(p=>`<p>${esc(p.trim())}</p>`).join(''); }
+
+async function showThemes(){
+  sessionId=null; act=0;
+  const themes = await api('/api/themes');
+  app.innerHTML = `<div class="card intro">知乎上有千万个人，在同样的岔路口做了不同的选择。<br>刘看山从真实亲历里捞出几段人生，织成一条你可以亲自走进去的路。<br>你只做选择，故事替你活下去。</div>` +
+    themes.map(t=>`<button class="theme-btn" data-theme="${t.theme}" data-name="${esc(t.name)}">「${esc(t.name)}」<small>${t.total} 个剧情节点 · 5 次抉择 · 每段都来自真实答主</small></button>`).join('');
+  app.querySelectorAll('.theme-btn').forEach(b=>b.onclick=()=>start(b.dataset.theme,b.dataset.name));
+  loadStats();
+}
+
+async function start(theme,name){
+  themeName=name; act=0;
+  app.innerHTML = `<div class="loading">🦊 刘看山正在翻找那段真实人生……</div>`;
+  const data = await api('/api/sessions',{theme});
+  sessionId=data.sessionId;
+  renderEvent(data.event);
+}
+
+function renderEvent(ev){
+  act = ev.stage;
+  if(ev.ending) return renderEnding(ev);
+  const paras = ev.narrative.split(/\n\n+/).filter(x=>x.trim());
+  const a = ev.attribution||{};
+  const link = a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.author||'知乎答主')} ↗</a>` : esc(a.author||'知乎答主');
+  app.innerHTML = `
+    <div class="progress"><span>第 <span class="act-label">${act+1}</span> 幕 / 共 6 幕</span>
+      <span class="bar"><i style="width:${Math.min((act+1)/6*100,100)}%"></i></span><span>${esc(themeName)}</span></div>
+    <div class="card">
+      <div class="narrative">${paras.map((p,i)=>`<p style="animation-delay:${i*0.38}s">${esc(p.trim())}</p>`).join('')}</div>
+      <div class="source"><span class="fox">🦊</span><span>刘看山：这一段改编自 ${link} 在知乎写下的真实经历。<br><span style="opacity:.75">${esc(a.note||'')}</span></span></div>
+    </div>
+    <div class="choices" id="choices" style="animation-delay:${Math.min(paras.length*0.38+0.25,2.2)}s">
+      ${ev.choices.map(c=>`<button class="choice" data-id="${c.id}"><b>${c.id}</b>${esc(c.label)}</button>`).join('')}
+    </div>
+    <div class="hint">— 选择之后，刘看山会接上「选了这条路的人」的真实结局 —</div>`;
+  app.querySelectorAll('.choice').forEach(b=>b.onclick=()=>choose(b.dataset.id,b));
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+
+async function choose(choiceId,btn){
+  document.querySelectorAll('.choice').forEach(b=>b.disabled=true);
+  btn.style.borderLeftWidth='7px';
+  app.insertAdjacentHTML('beforeend', `<div class="loading" id="ld">🦊 刘看山翻过这一页，去找选了这条路的人……</div>`);
+  const data = await api(`/api/sessions/${sessionId}/choice`,{choiceId});
+  document.getElementById('ld')?.remove();
+  renderEvent(data.event);
+}
+
+async function renderEnding(ev){
+  const s = await api(`/api/sessions/${sessionId}/settlement`);
+  const a = ev.attribution||{};
+  app.innerHTML = `
+    <div class="progress"><span class="act-label">终 幕</span><span class="bar"><i style="width:100%"></i></span><span>${esc(themeName)}</span></div>
+    <div class="card ending-box">
+      <span class="ending-tag">你活成了这样的人生 · ${esc(ev.endingKind||'')}</span>
+      <div class="narrative">${para(ev.narrative)}</div>
+      <div class="source"><span class="fox">🦊</span><span>结局改编自 ${a.url?`<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.author)} ↗</a>`:esc(a.author)} 的真实经历。</span></div>
+      <div class="evidence">
+        <h3>◈ 本局走过的路 · 每一段的真实出处</h3>
+        ${s.steps.map((x,i)=>`<div class="evidence-item"><b>${i+1}. ${esc(x.step)}</b>
+          <em>${esc(x.attribution?.note||'')} ${x.attribution?.author||''}
+          ${x.url?` · <a href="${esc(x.url)}" target="_blank" rel="noopener">阅读原帖 ↗</a>`:''}</em></div>`).join('')}
+      </div>
+    </div>
+    <button class="secondary" onclick="showThemes()">↺ 回到起点，走另一条岔路</button>`;
+  window.scrollTo({top:0,behavior:'smooth'});
+  loadStats();
+}
+
+async function loadStats(){
+  try{
+    const s = await api('/api/library/stats');
+    document.getElementById('stats').innerHTML =
+      `素材库：<b>${s.sourceCount}</b> 篇知乎真实帖子 · <b>${s.authorCount}</b> 位答主 → 编织为 <b>${s.totalEvents}</b> 个剧情节点<br>
+       运行时：LLM 调用 ${s.runtimeLLMCalls} 次 · 知乎搜索 ${s.runtimeSearchCalls} 次（故事预先入库，演示不会抖动）`;
+  }catch(e){}
+}
+showThemes();
+</script>
+</body>
+</html>
