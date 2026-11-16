@@ -3,10 +3,17 @@
 const BASE = process.env.BASE_URL || 'http://localhost:8787';
 const themes = ['quit_job', 'startup', 'kaoyan'];
 let fail = 0;
+
+// 登录（mock 模式）：POST /api/sessions 等接口要求登录态，拿到 Cookie 后全程携带
+// redirect:'manual' —— Set-Cookie 挂在 302 响应上，跟随重定向会丢
+const loginRes = await fetch(`${BASE}/api/auth/login?name=e2e-robot`, { redirect: 'manual' });
+const cookie = loginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+if (!cookie) { console.log('LOGIN FAIL: 未拿到登录 Cookie'); process.exitCode = 1; process.exit(1); }
+const authHeaders = { 'Content-Type': 'application/json', Cookie: cookie };
 for (const t of themes) {
   let steps = [], endings = new Set(), lens = [];
   for (let k = 0; k < 12; k++) {
-    let s = await (await fetch(`${BASE}/api/sessions`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({theme:t}) })).json();
+    let s = await (await fetch(`${BASE}/api/sessions`, { method:'POST', headers:authHeaders, body:JSON.stringify({theme:t}) })).json();
     if (!s.sessionId) { console.log('CREATE FAIL', t, s); fail++; continue; }
     const sid = s.sessionId;
     let n = 0;
@@ -15,7 +22,7 @@ for (const t of themes) {
       const cs = s.event.choices;
       if (!cs.length) { console.log('DEAD END', t, s.event.id); fail++; break; }
       const pick = cs[Math.floor(Math.random()*cs.length)];
-      s = await (await fetch(`${BASE}/api/sessions/${sid}/choice`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({choiceId:pick.id}) })).json();
+      s = await (await fetch(`${BASE}/api/sessions/${sid}/choice`, { method:'POST', headers:authHeaders, body:JSON.stringify({choiceId:pick.id}) })).json();
       if (s.error) { console.log('ADVANCE FAIL', t, s.error); fail++; break; }
       lens.push(s.event.narrative.length);
       n++;
@@ -23,7 +30,7 @@ for (const t of themes) {
     steps.push(n);
     if (s.event.ending) {
       endings.add(s.event.endingKind);
-      const settle = await (await fetch(`${BASE}/api/sessions/${sid}/settlement`)).json();
+      const settle = await (await fetch(`${BASE}/api/sessions/${sid}/settlement`, { headers:authHeaders })).json();
       if (!settle.steps?.length || !settle.steps.every(x => x.attribution?.url)) { console.log('EVIDENCE FAIL', t); fail++; }
     } else {
       console.log('NO ENDING', t, s.event.id);

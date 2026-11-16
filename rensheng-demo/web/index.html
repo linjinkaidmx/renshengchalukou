@@ -56,6 +56,24 @@
   button.secondary:hover { opacity:.88; }
   .stats { text-align:center; color:var(--muted); font-size:11.5px; margin-top:30px; line-height:1.9; }
   .loading { text-align:center; color:var(--muted); font-size:13px; padding:40px 0; letter-spacing:1px; }
+
+  /* —— 账号系统 —— */
+  .userbar { display:flex; align-items:center; justify-content:center; gap:12px; font-size:12.5px; color:var(--muted); margin-top:12px; min-height:26px; }
+  .userbar .who { color:var(--ink); }
+  .userbar .who b { color:var(--accent); }
+  .userbar button, .login-btn { background:var(--accent); color:#fff; border:none; border-radius:3px; padding:7px 16px;
+    font-size:12.5px; cursor:pointer; font-family:inherit; letter-spacing:1px; }
+  .userbar button.ghost { background:transparent; color:var(--muted); border:1px solid var(--line); }
+  .userbar button:hover { opacity:.88; }
+  .notice { background:#fff8ef; border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:4px;
+    padding:14px 18px; font-size:13.5px; line-height:1.9; color:#5a5148; margin-bottom:14px; }
+  .archive-item { background:#fffdf8; border:1px solid var(--line); border-radius:4px; padding:14px 18px; margin-bottom:10px;
+    cursor:pointer; transition:all .18s; font-size:14px; line-height:1.8; }
+  .archive-item:hover { border-color:var(--accent); transform:translateX(4px); }
+  .archive-item .meta { color:var(--muted); font-size:12px; margin-top:4px; }
+  .archive-item .tag { display:inline-block; background:var(--accent); color:#fff; border-radius:2px; padding:2px 10px; font-size:11.5px; margin-left:8px; }
+  .archive-item .tag.ing { background:var(--muted); }
+  .empty { text-align:center; color:var(--muted); font-size:13px; padding:30px 0; }
 </style>
 </head>
 <body>
@@ -64,20 +82,125 @@
     <div class="mascot">🦊</div>
     <h1>人生岔路口</h1>
     <div class="sub">刘看山 · 你的命运说书人 —— 故事来自知乎真实人生，你来做选择</div>
+    <div class="userbar" id="userbar"></div>
   </header>
   <div id="app"></div>
   <div class="stats" id="stats"></div>
 </div>
 <script>
 const app = document.getElementById('app');
-let sessionId = null, themeName = '', act = 0;
+const userbar = document.getElementById('userbar');
+let sessionId = null, themeName = '', act = 0, me = null;
 
 async function api(path, body) {
   const res = await fetch(path, body ? { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) } : undefined);
+  if (res.status === 401) return { __unauthorized: true };
   return res.json();
 }
 function esc(s){ const d=document.createElement('div'); d.textContent=s??''; return d.innerHTML; }
 function para(text){ return text.split(/\n\n+/).map(p=>`<p>${esc(p.trim())}</p>`).join(''); }
+
+/* —— 账号 —— */
+async function loadMe(){
+  try {
+    const r = await fetch('/api/me');
+    me = (await r.json()).user;
+  } catch(e){ me = null; }
+  renderUserBar();
+  return me;
+}
+
+function renderUserBar(){
+  if (me) {
+    userbar.innerHTML = `<span class="who">🦊 <b>${esc(me.nickname)}</b> 的人生档案</span>
+      <button id="btnArchives">我的存档</button>
+      <button class="ghost" id="btnLogout">退出</button>`;
+    document.getElementById('btnArchives').onclick = showArchives;
+    document.getElementById('btnLogout').onclick = async () => {
+      await fetch('/api/auth/logout', { method:'POST' });
+      me = null; renderUserBar(); /* 启动：先确认登录态，再渲染主题；带 ?authError=1 时提示授权失败 */
+(async function boot(){
+  await loadMe();
+  if (new URLSearchParams(location.search).has('authError')) {
+    app.innerHTML = `<div class="notice">🦊 知乎授权没有完成，刘看山没能认出你。<br>可以再试一次，或者先不登录随便走走（走过的路不会被保存）。</div>`;
+    setTimeout(showThemes, 2600);
+    history.replaceState(null, '', location.pathname);
+    return;
+  }
+  showThemes();
+})();
+    };
+  } else {
+    userbar.innerHTML = `<span>登录后可保存你走过的人生，换设备也能找回</span>
+      <button id="btnLogin">知乎账号登录</button>`;
+    document.getElementById('btnLogin').onclick = () => { location.href = '/api/auth/login'; };
+  }
+}
+
+function needLogin(){
+  app.innerHTML = `<div class="notice">🦊 刘看山：要把你走过的岔路口记下来，得先认得你是谁。<br>登录之后，换台设备也能翻回自己的故事与结局。</div>
+    <button class="theme-btn" id="goLogin">用知乎账号登录 →<small>登录后立刻回到这里继续</small></button>`;
+  document.getElementById('goLogin').onclick = () => { location.href = '/api/auth/login'; };
+}
+
+/* —— 我的存档 —— */
+async function showArchives(){
+  app.innerHTML = `<div class="loading">🦊 正在翻找你的人生档案……</div>`;
+  const list = await api('/api/me/archives');
+  if (list.__unauthorized) return needLogin();
+
+  if (!Array.isArray(list) || !list.length) {
+    app.innerHTML = `<div class="empty">还没有走过任何岔路口。</div>
+      <button class="secondary" onclick="showThemes()">↺ 去选一条路</button>`;
+    return;
+  }
+
+  app.innerHTML = `<div class="progress"><span class="act-label">我的存档</span>
+      <span class="bar"><i style="width:100%"></i></span><span>${list.length} 段人生</span></div>` +
+    list.map(a => {
+      const names = { quit_job:'裸辞', startup:'20 岁创业', kaoyan:'考研' };
+      const tag = a.ending
+        ? `<span class="tag">${esc(a.ending)}</span>`
+        : `<span class="tag ing">进行中</span>`;
+      return `<div class="archive-item" data-id="${esc(a.sessionId)}">
+        <b>「${esc(names[a.theme] ?? a.theme)}」</b>${tag}
+        <div class="meta">走过 ${a.stepCount} 次抉择 · ${new Date(a.updatedAt).toLocaleString('zh-CN')}</div>
+      </div>`;
+    }).join('') +
+    `<button class="secondary" onclick="showThemes()">↺ 再走一条新的岔路</button>`;
+
+  app.querySelectorAll('.archive-item').forEach(el =>
+    el.onclick = () => showArchiveDetail(el.dataset.id));
+}
+
+async function showArchiveDetail(id){
+  app.innerHTML = `<div class="loading">🦊 正在回放这段人生……</div>`;
+  const s = await api(`/api/me/archives/${id}`);
+  if (s.__unauthorized) return needLogin();
+  if (s.error) {
+    app.innerHTML = `<div class="notice">${esc(s.error)}</div>
+      <button class="secondary" onclick="showArchives()">← 回到存档列表</button>`;
+    return;
+  }
+
+  const names = { quit_job:'裸辞', startup:'20 岁创业', kaoyan:'考研' };
+  const last = s.steps[s.steps.length - 1] || {};
+  app.innerHTML = `
+    <div class="progress"><span class="act-label">回看</span><span class="bar"><i style="width:100%"></i></span>
+      <span>${esc(names[s.theme] ?? s.theme)}</span></div>
+    <div class="card ending-box">
+      ${s.ending ? `<span class="ending-tag">你活成了这样的人生 · ${esc(s.ending)}</span>` : `<span class="ending-tag" style="background:var(--muted)">这局还没走完</span>`}
+      <div class="narrative">${para(last.narrative || '')}</div>
+      <div class="evidence">
+        <h3>◈ 本局走过的路 · 每一段的真实出处</h3>
+        ${s.steps.map((x,i)=>`<div class="evidence-item"><b>${i+1}. ${esc(x.step)}</b>
+          <em>${esc(x.attribution?.note||'')} ${esc(x.attribution?.author||'')}
+          ${x.url?` · <a href="${esc(x.url)}" target="_blank" rel="noopener">阅读原帖 ↗</a>`:''}</em></div>`).join('')}
+      </div>
+    </div>
+    <button class="secondary" onclick="showArchives()">← 回到存档列表</button>`;
+  window.scrollTo({top:0,behavior:'smooth'});
+}
 
 async function showThemes(){
   sessionId=null; act=0;
@@ -92,6 +215,7 @@ async function start(theme,name){
   themeName=name; act=0;
   app.innerHTML = `<div class="loading">🦊 刘看山正在翻找那段真实人生……</div>`;
   const data = await api('/api/sessions',{theme});
+  if (data.__unauthorized) return needLogin();
   sessionId=data.sessionId;
   renderEvent(data.event);
 }
@@ -123,11 +247,17 @@ async function choose(choiceId,btn){
   app.insertAdjacentHTML('beforeend', `<div class="loading" id="ld">🦊 刘看山翻过这一页，去找选了这条路的人……</div>`);
   const data = await api(`/api/sessions/${sessionId}/choice`,{choiceId});
   document.getElementById('ld')?.remove();
+  if (data.__unauthorized) return needLogin();
+  if (data.error) {
+    app.insertAdjacentHTML('beforeend', `<div class="notice">${esc(data.error)}</div>`);
+    return;
+  }
   renderEvent(data.event);
 }
 
 async function renderEnding(ev){
   const s = await api(`/api/sessions/${sessionId}/settlement`);
+  if (s.__unauthorized) return needLogin();
   const a = ev.attribution||{};
   app.innerHTML = `
     <div class="progress"><span class="act-label">终 幕</span><span class="bar"><i style="width:100%"></i></span><span>${esc(themeName)}</span></div>
@@ -155,7 +285,17 @@ async function loadStats(){
        运行时：LLM 调用 ${s.runtimeLLMCalls} 次 · 知乎搜索 ${s.runtimeSearchCalls} 次（故事预先入库，演示不会抖动）`;
   }catch(e){}
 }
-showThemes();
+/* 启动：先确认登录态，再渲染主题；带 ?authError=1 时提示授权失败 */
+(async function boot(){
+  await loadMe();
+  if (new URLSearchParams(location.search).has('authError')) {
+    app.innerHTML = `<div class="notice">🦊 知乎授权没有完成，刘看山没能认出你。<br>可以再试一次，或者先不登录随便走走（走过的路不会被保存）。</div>`;
+    setTimeout(showThemes, 2600);
+    history.replaceState(null, '', location.pathname);
+    return;
+  }
+  showThemes();
+})();
 </script>
 </body>
 </html>

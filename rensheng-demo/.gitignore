@@ -1,6 +1,4 @@
-.env
-.env.local
-*.key
 node_modules/
-_*.txt
-_*.log
+.env
+data/
+*.log

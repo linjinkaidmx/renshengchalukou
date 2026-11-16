@@ -7,9 +7,11 @@
   "scripts": {
     "start": "node server.js",
     "collect": "node pipeline/collect.js",
-    "test": "node pipeline/ci-test.mjs"
+    "test": "node pipeline/ci-test.mjs",
+    "check:oauth": "node scripts/check-oauth.mjs"
   },
   "dependencies": {
+    "@fastify/cookie": "^9.4.0",
     "@fastify/cors": "^9.0.1",
     "@fastify/static": "^7.0.4",
     "fastify": "^4.28.1"
