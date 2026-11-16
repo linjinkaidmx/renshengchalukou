@@ -20,7 +20,7 @@ main:
       runner:
         cpus: 4
       docker:
-        image: node:20
+        image: node:22 # 账号系统使用 node:sqlite（Node 22 内置），CI 必须用 22
       stages:
         - name: 门禁测试（依赖安装 + 数据体检 + 36 局端到端走查）
           script: |
@@ -32,7 +32,7 @@ main:
       runner:
         cpus: 4
       docker:
-        image: node:20
+        image: node:22 # 账号系统使用 node:sqlite（Node 22 内置），CI 必须用 22
       stages:
         - name: 回归测试（依赖安装 + 数据体检 + 36 局端到端走查）
           script: |
