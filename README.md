@@ -7,8 +7,10 @@
 
 ```
 szu-heikesong/
-├── frontend/        # 前端代码（占位，暂空）
-├── backend/         # 后端代码（占位，暂空）
+├── frontend/        # React + Vite + TypeScript 前端与 FastAPI Backend E
+├── skills/
+│   └── story-weaver/ # 完整 Story Weaver Python Skill
+├── backend/         # 检索 D 的现有 Python 工具
 ├── rensheng-demo/   # 《人生岔路口》可运行 Demo（自包含，见下方专节）
 ├── docs/            # 申报材料 / 选题报告 / 分工文档 / 协作约定 / 会议记录
 ├── design/          # 设计稿 / logo / 演示截图素材
@@ -49,11 +51,11 @@ npm test            # 静态数据体检 + 36 局端到端走查（CI 同款入�
 
 ## 新人五分钟跑起来
 
-目前可运行的工程是 `rensheng-demo/`（`frontend/`、`backend/` 还是空目录，先别去装依赖）：
+目前有两个可运行入口：`rensheng-demo/` 是原始离线 Demo；`frontend/` 是新增 React + Vite 前端与 FastAPI Backend E 接入工程：
 
 ```bash
-git clone https://cnb.cool/buchiyali/szu-heikesong.git
-cd szu-heikesong/rensheng-demo
+git clone https://cnb.cool/buchiyali/renshengchalukou.git
+cd renshengchalukou/rensheng-demo
 npm install
 npm start          # http://localhost:8787
 ```
@@ -64,7 +66,7 @@ npm start          # http://localhost:8787
 
 1. **每天开工先 `git pull origin main`，收工前 commit + push 到自己的分支**（没做完也推，丢电脑不丢代码）
 2. **永远不直接改 main**——在自己分支上改，发 PR 合并
-3. **PR 的 CI 必须绿**：自动跑 `npm test`（数据体检 + 36 局端到端走查），红了先修再合；本地可先 `cd rensheng-demo && npm test` 自查
+3. **PR 的 CI 必须绿**：自动跑 rensheng-demo、Story Weaver Skill unittest、FastAPI pytest、frontend 单测/构建/lint；红了先修再合。本地 Playwright 浏览器 E2E 按 frontend/README.md 执行。
 4. **`.env`、密码、大文件（视频/PSD）不进 git**——素材走网盘，仓库只放代码
 
 ## Issue 派活
@@ -106,3 +108,25 @@ git push -u origin feature/你的名字-功能名
 - 协作约定：docs/CNB协作与派活约定.md（issue 模板、标签、分支、CI 门禁）
 - 知一 2.0（存量作品）仓库：https://cnb.cool/buchiyali/heikesong
 - 黑客松官网：知乎搜索「知乎黑客松 S3」
+
+
+## 新版前端与 Story Weaver Skill
+
+新版 React + Vite + TypeScript 工程位于 frontend/，详细架构、接口映射、素材门禁和启动方式见 frontend/README.md。
+
+演示模式启动：
+cd frontend
+设置环境变量 VITE_STORY_MODE=demo
+npm ci
+npm run dev
+
+真实 Skill 模式需先启动 FastAPI。完整 Skill 已随仓库放在 skills/story-weaver，SkillRuntime 默认自动定位，不再依赖开发者电脑的绝对路径。知乎实时检索需要另行安装并登录 zhihu-cli；空 approved_catalog.json 时真实开局会被正确阻止。
+
+PR CI 现在同时检查 rensheng-demo 和 frontend；本地完整验证还包括 Playwright 浏览器 E2E、FastAPI 与 Skill 测试。
+
+
+## Story Weaver Skill（仓库内完整依赖）
+
+本仓库包含完整 SKILL.md、manifest、Python scripts、全部 references、templates、tests 和合成测试夹具。正式 approved_catalog.json 初始为空。
+
+原始 Skill 工作区文件没有被修改；提交的是仓库内独立副本。待授权的 20 篇故事和 26 个事件片段没有复制进仓库，也没有被批准。

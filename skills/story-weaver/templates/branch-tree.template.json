@@ -1,0 +1,13 @@
+{
+  "schema_version": "story-weaver.branch-tree.v1",
+  "run_id": "RUN_ID",
+  "mode": "production",
+  "root_node_id": null,
+  "current_node_id": null,
+  "nodes": {},
+  "consistency_ledger": [],
+  "playthroughs": [],
+  "active_playthrough_id": null,
+  "pre_generation_depth": 2,
+  "identity_policy": "single_first_person_protagonist"
+}

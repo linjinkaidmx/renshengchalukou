@@ -28,3 +28,17 @@ desktop.ini
 .idea/
 .vscode/
 *.swp
+
+
+# Frontend + FastAPI runtime artifacts
+.env.*
+!.env.example
+!.env.*.example
+frontend/backend/.venv/
+frontend/backend/data/
+frontend/backend/logs/
+frontend/test-results/
+frontend/playwright-report/
+frontend/coverage/
+
+skills/story-weaver/data/test-runs/
