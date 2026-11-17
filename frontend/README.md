@@ -109,7 +109,7 @@ Playwright 的 API E2E 会单独启动 FastAPI，并通过 Vite 代理访问仓�
 |---|---:|
 | Story Weaver Skill unittest | 48 passed |
 | Packaged Skill path test | 1 passed |
-| FastAPI pytest | 9 passed（1 条第三方弃用提示） |
+| FastAPI pytest | 10 passed（1 条第三方弃用提示） |
 | Vitest | 10 passed |
 | Demo E2E | 5 passed |
 | Real API E2E | 4 passed |
