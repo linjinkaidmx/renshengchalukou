@@ -7,7 +7,9 @@
 
 ```
 szu-heikesong/
-├── frontend/        # 新版 React + Vite + TypeScript 前端与 FastAPI Backend E
+├── frontend/        # React + Vite + TypeScript 前端与 FastAPI Backend E
+├── skills/
+│   └── story-weaver/ # 完整 Story Weaver Python Skill
 ├── backend/         # 检索 D 的现有 Python 工具
 ├── rensheng-demo/   # 《人生岔路口》可运行 Demo（自包含，见下方专节）
 ├── docs/            # 申报材料 / 选题报告 / 分工文档 / 协作约定 / 会议记录
@@ -64,7 +66,7 @@ npm start          # http://localhost:8787
 
 1. **每天开工先 `git pull origin main`，收工前 commit + push 到自己的分支**（没做完也推，丢电脑不丢代码）
 2. **永远不直接改 main**——在自己分支上改，发 PR 合并
-3. **PR 的 CI 必须绿**：自动跑 `rensheng-demo` 回归测试，以及 `frontend` 的单测、构建和 lint；红了先修再合。本地浏览器 E2E 与 FastAPI/Skill 测试按 `frontend/README.md` 执行。
+3. **PR 的 CI 必须绿**：自动跑 rensheng-demo、Story Weaver Skill unittest、FastAPI pytest、frontend 单测/构建/lint；红了先修再合。本地 Playwright 浏览器 E2E 按 frontend/README.md 执行。
 4. **`.env`、密码、大文件（视频/PSD）不进 git**——素材走网盘，仓库只放代码
 
 ## Issue 派活
@@ -118,6 +120,13 @@ cd frontend
 npm ci
 npm run dev
 
-真实 Skill 模式需先启动 FastAPI，并配置 STORY_WEAVER_SKILL_ROOT 指向运行环境中的原始 Story Weaver Skill；空 approved_catalog.json 时真实开局会被正确阻止。
+真实 Skill 模式需先启动 FastAPI。完整 Skill 已随仓库放在 skills/story-weaver，SkillRuntime 默认自动定位，不再依赖开发者电脑的绝对路径。知乎实时检索需要另行安装并登录 zhihu-cli；空 approved_catalog.json 时真实开局会被正确阻止。
 
 PR CI 现在同时检查 rensheng-demo 和 frontend；本地完整验证还包括 Playwright 浏览器 E2E、FastAPI 与 Skill 测试。
+
+
+## Story Weaver Skill（仓库内完整依赖）
+
+本仓库包含完整 SKILL.md、manifest、Python scripts、全部 references、templates、tests 和合成测试夹具。正式 approved_catalog.json 初始为空。
+
+原始 Skill 工作区文件没有被修改；提交的是仓库内独立副本。待授权的 20 篇故事和 26 个事件片段没有复制进仓库，也没有被批准。

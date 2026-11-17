@@ -1,0 +1,32 @@
+{
+  "schema_version": "story-weaver.story-bible.v1",
+  "run_id": "RUN_ID",
+  "protagonist_anchor": {
+    "narrative_person": "first_person",
+    "name": null,
+    "gender": null,
+    "age": null,
+    "stable_identity_fact_ids": [],
+    "identity_rule": "不预设姓名、性别、年龄或背景；只记录本局路线有证据支持的主角事实。原帖作者身份与游戏主角身份分离。"
+  },
+  "intent": {},
+  "facts": [],
+  "relationships": [],
+  "timeline": [],
+  "education_career": [],
+  "resources": [],
+  "health": [],
+  "personality": [],
+  "locations": [],
+  "player_choices": [],
+  "visited_fragment_ids": [],
+  "source_ids": [],
+  "summary_so_far": "",
+  "fact_origin_types": [
+    "user_selected",
+    "source_explicit",
+    "model_inference",
+    "unknown"
+  ],
+  "model_inference_policy": "model_inference 不得作为确定事实写入主角账本；unknown 保持未知，不推断。"
+}

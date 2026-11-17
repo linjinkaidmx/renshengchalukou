@@ -30,7 +30,7 @@ class SkillRuntime:
         data_dir: str | Path | None = None,
         python_executable: str | None = None,
     ):
-        project_root = Path(__file__).resolve().parents[4]
+        project_root = Path(__file__).resolve().parents[3]
         self.skill_root = Path(
             skill_root or os.environ.get("STORY_WEAVER_SKILL_ROOT") or project_root / "skills" / "story-weaver"
         ).resolve()

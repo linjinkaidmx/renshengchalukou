@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "story-weaver.intent.v1",
+  "title": "Story Weaver Intent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "entry_mode", "topic_tags", "genre_tags", "duration_tier", "target_minutes", "target_decisions", "protagonist_gender_preference", "required_character_tags", "excluded_character_tags", "required_event_tags", "excluded_event_tags"],
+  "properties": {
+    "schema_version": {"const": "story-weaver.intent.v1"},
+    "entry_mode": {"enum": ["guided", "random"]},
+    "topic_tags": {"type": "array", "maxItems": 2, "uniqueItems": true, "items": {"type": "string"}},
+    "genre_tags": {"type": "array", "maxItems": 2, "uniqueItems": true, "items": {"type": "string"}},
+    "duration_tier": {"enum": ["quick", "standard", "deep"]},
+    "target_minutes": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "integer"}], "minItems": 2, "maxItems": 2},
+    "target_decisions": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "integer"}], "minItems": 2, "maxItems": 2},
+    "protagonist_gender_preference": {"enum": ["male", "female", "no_preference"]},
+    "required_character_tags": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "excluded_character_tags": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "required_event_tags": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "excluded_event_tags": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}
+  }
+}

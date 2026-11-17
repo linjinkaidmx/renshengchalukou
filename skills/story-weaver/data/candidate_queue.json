@@ -1,0 +1,12 @@
+{
+  "schema_version": "story-weaver.candidate-queue.v1",
+  "items": [],
+  "external_pending_batch_summary": {
+    "stories": 20,
+    "event_fragments": 26,
+    "author_permission_status": "pending",
+    "human_review_status": "pending",
+    "playable": false,
+    "note": "仅记录批次状态，不复制或使用原始待处理素材。"
+  }
+}

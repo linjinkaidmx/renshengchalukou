@@ -1,14 +1,13 @@
 # 人生岔路口 · Story Weaver 前端与真实 Skill 联调
 
-现有 React + Vite + TypeScript 前端已接入本地 FastAPI Backend E。真实模式由服务端执行原始 Story Weaver Python Skill；DemoAdapter 是独立合成演示模式。API 故障时不会自动切换到 DemoAdapter。
+现有 React + Vite + TypeScript 前端已接入仓库内 FastAPI Backend E 和完整 Story Weaver Python Skill。真实模式由服务端执行 skills/story-weaver/scripts/story_weaver.py；DemoAdapter 是独立合成演示模式。API 故障时不会自动切换到 DemoAdapter。
 
-## 当前运行状态
+## 仓库内依赖与默认运行方式
 
-- FastAPI：`http://127.0.0.1:8000`，当前已启动。
-- Vite：`http://127.0.0.1:5173`，当前开发服务已启动。
-- FastAPI 健康检查：`/health` 返回 200，启动时已真实执行 Skill `cards` 命令。
-- 正式素材：`skills/story-weaver/data/approved_catalog.json` 当前 `sources=0`、`fragments=0`，`playable_opening_available=false`。
-- 首页真实模式显示“当前暂无已授权审核的可玩素材”，并禁用真实开局。
+- FastAPI 默认地址：http://127.0.0.1:8000。
+- Vite 默认地址：http://127.0.0.1:5173。
+- 完整 Skill 位于仓库根目录 skills/story-weaver，SkillRuntime 自动定位。
+- 正式 approved_catalog.json 初始 sources=0、fragments=0，因此真实开局被门禁阻止。
 
 ## 手动启动
 
@@ -17,14 +16,14 @@
 终端 1（FastAPI Backend E）：
 
 ```powershell
-cd D:\competition\知乎黑客松S3\CodeWorkspace\story-weaver-frontend\backend
+cd frontend\backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 终端 2（React 前端）：
 
 ```powershell
-cd D:\competition\知乎黑客松S3\CodeWorkspace\story-weaver-frontend
+cd frontend
 $env:VITE_STORY_MODE = "api"
 $env:VITE_STORY_WEAVER_API_BASE_URL = ""
 npm run dev -- --host 127.0.0.1 --port 5173
@@ -37,7 +36,7 @@ npm run dev -- --host 127.0.0.1 --port 5173
 停止并重启 Vite，在第二个终端执行：
 
 ```powershell
-cd D:\competition\知乎黑客松S3\CodeWorkspace\story-weaver-frontend
+cd frontend
 $env:VITE_STORY_MODE = "demo"
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
@@ -46,9 +45,9 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 ## 真实调用链
 
-`React StoryProvider → StoryWeaverAdapter → ApiAdapter → Vite /api proxy → FastAPI Backend E → SkillRuntime → 原始 skills/story-weaver/scripts/story_weaver.py → 正式 approved_catalog.json`
+`React StoryProvider → StoryWeaverAdapter → ApiAdapter → Vite /api proxy → FastAPI Backend E → SkillRuntime → 仓库内 skills/story-weaver/scripts/story_weaver.py → 正式 approved_catalog.json`
 
-FastAPI 使用当前服务进程的 Python 解释器，通过 subprocess 执行原始 Skill 命令。成功响应包含 `X-Story-Weaver-Engine: story-weaver-python-skill` 和 `skill_execution`（command、call_id、script_path、exit_code、duration_ms）。服务端调用审计写入 `backend/logs/story-weaver-api.jsonl`，只记录命令元数据，不记录 Intent 正文或密钥。
+FastAPI 使用当前服务进程的 Python 解释器，通过 subprocess 执行仓库内 Skill 命令。成功响应包含 `X-Story-Weaver-Engine: story-weaver-python-skill` 和 `skill_execution`（command、call_id、script_path、exit_code、duration_ms）。服务端调用审计写入 `backend/logs/story-weaver-api.jsonl`，只记录命令元数据，不记录 Intent 正文或密钥。
 
 ## StoryWeaverAdapter 已实现路由
 
@@ -92,22 +91,24 @@ FastAPI 使用当前服务进程的 Python 解释器，通过 subprocess 执行�
 
 ## 测试
 
-```powershell
-backend\.venv\Scripts\python.exe -m unittest discover -s D:\competition\知乎黑客松S3\skills\story-weaver\tests -v
-backend\.venv\Scripts\python.exe -m pytest backend\tests -q
-npm test
-npm run build
-npm run lint
-npm run test:e2e:demo
-npm run test:e2e:api
-npm run test:e2e
-```
+从仓库根目录执行：
+
+- python -m unittest discover -s skills\story-weaver\tests -v
+- cd frontend
+- backend\.venv\Scripts\python.exe -m pytest backend\tests -q
+- npm test
+- npm run build
+- npm run lint
+- npm run test:e2e
+
+Playwright 的 API E2E 会单独启动 FastAPI，并通过 Vite 代理访问仓库内 Skill；不会复用 DemoAdapter 或开发者机器上的外部 Skill 目录。
 
 ## 最近一次验收
 
 | 检查 | 结果 |
 |---|---:|
 | Story Weaver Skill unittest | 48 passed |
+| Packaged Skill path test | 1 passed |
 | FastAPI pytest | 9 passed（1 条第三方弃用提示） |
 | Vitest | 10 passed |
 | Demo E2E | 5 passed |
@@ -116,4 +117,16 @@ npm run test:e2e
 | TypeScript + Vite build | passed |
 | oxlint | 0 warnings / 0 errors |
 
-当前真实后端已在本机 `127.0.0.1:8000` 运行，Vite 开发服务 `127.0.0.1:5173` 运行中。
+新成员克隆后按启动命令安装并运行；Skill 路径自动从仓库根目录解析。
+
+
+## 从 CNB 克隆后运行
+
+仓库根目录执行：
+- py -3.12 -m venv frontend\backend\.venv
+- frontend\backend\.venv\Scripts\python.exe -m pip install -r frontend\backend\requirements.txt
+
+终端一：cd frontend\backend，然后运行 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000。
+终端二：cd frontend，设置 VITE_STORY_MODE=api，运行 npm ci 和 npm run dev。
+
+SkillRuntime 默认定位仓库根目录的 skills/story-weaver。知乎实时检索另需安装并登录 zhihu-cli。正式 approved_catalog 初始为空，真实开局被门禁阻止是预期状态。

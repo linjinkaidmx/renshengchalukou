@@ -1,0 +1,1008 @@
+{
+  "intent": {
+    "schema_version": "story-weaver.intent.v1",
+    "entry_mode": "guided",
+    "topic_tags": [
+      "career_change"
+    ],
+    "genre_tags": [
+      "realistic_choice"
+    ],
+    "duration_tier": "quick",
+    "target_minutes": [
+      3,
+      4
+    ],
+    "target_decisions": [
+      2,
+      3
+    ],
+    "protagonist_gender_preference": "no_preference",
+    "required_character_tags": [],
+    "excluded_character_tags": [],
+    "required_event_tags": [],
+    "excluded_event_tags": []
+  },
+  "catalog": {
+    "run_id": "TEST-ROUTE-001",
+    "sources": [
+      {
+        "source_id": "SYN-A",
+        "source_type": "synthetic_test",
+        "test_only": true,
+        "content_id": null,
+        "title": "合成测试素材 A",
+        "author_name": "合成作者甲",
+        "author_gender": "male",
+        "url": null,
+        "full_text_status": "full",
+        "source_verified": true,
+        "author_permission_status": "not_applicable_test",
+        "human_review_status": "test_only",
+        "privacy_review_status": "not_applicable_test",
+        "publish_status": "test_only",
+        "withdrawn": false,
+        "evidence_anchors": [
+          {
+            "kind": "fixture",
+            "ref": "synthetic_route.json#SYN-A"
+          }
+        ]
+      },
+      {
+        "source_id": "SYN-B",
+        "source_type": "synthetic_test",
+        "test_only": true,
+        "content_id": null,
+        "title": "合成测试素材 B",
+        "author_name": "合成作者乙",
+        "author_gender": "female",
+        "url": null,
+        "full_text_status": "full",
+        "source_verified": true,
+        "author_permission_status": "not_applicable_test",
+        "human_review_status": "test_only",
+        "privacy_review_status": "not_applicable_test",
+        "publish_status": "test_only",
+        "withdrawn": false,
+        "evidence_anchors": [
+          {
+            "kind": "fixture",
+            "ref": "synthetic_route.json#SYN-B"
+          }
+        ]
+      },
+      {
+        "source_id": "SYN-C",
+        "source_type": "synthetic_test",
+        "test_only": true,
+        "content_id": null,
+        "title": "合成测试素材 C",
+        "author_name": "合成作者丙",
+        "author_gender": null,
+        "url": null,
+        "full_text_status": "full",
+        "source_verified": true,
+        "author_permission_status": "not_applicable_test",
+        "human_review_status": "test_only",
+        "privacy_review_status": "not_applicable_test",
+        "publish_status": "test_only",
+        "withdrawn": false,
+        "evidence_anchors": [
+          {
+            "kind": "fixture",
+            "ref": "synthetic_route.json#SYN-C"
+          }
+        ]
+      }
+    ],
+    "fragments": [
+      {
+        "fragment_id": "F001",
+        "source_id": "SYN-A",
+        "source_fact_ids": [
+          "SF-F001",
+          "SF-PF-001",
+          "SF-PF-002"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F001",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F001",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          },
+          {
+            "fact_id": "SF-PF-001",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试用的原帖事实锚点，不对应真实人物或真实帖子。"
+          },
+          {
+            "fact_id": "SF-PF-002",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试用的原帖事实锚点，不对应真实人物或真实帖子。"
+          }
+        ],
+        "protagonist_facts": [
+          {
+            "fact_id": "PF-001",
+            "subject_scope": "protagonist",
+            "origin_source_fact_id": "SF-PF-001",
+            "domain": "education",
+            "attribute": "education_status",
+            "value": "new_graduate",
+            "certainty": "explicit",
+            "valid_time": {
+              "from": "2025-01",
+              "to": "2025-01"
+            }
+          },
+          {
+            "fact_id": "PF-002",
+            "subject_scope": "protagonist",
+            "origin_source_fact_id": "SF-PF-002",
+            "domain": "career",
+            "attribute": "employment_status",
+            "value": "offer_received",
+            "certainty": "explicit",
+            "valid_time": {
+              "from": "2025-01",
+              "to": "2025-01"
+            }
+          }
+        ],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [],
+        "event_tags": [
+          "job_offer"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": null,
+        "narrative_text": "我刚毕业，收到一份外地工作邀请。家人希望我留在家乡，但公司只给两天答复。",
+        "decision_prompt": "接下来，你会怎么做？",
+        "choices": [
+          {
+            "id": "c_relocate",
+            "label": "我接受外地工作"
+          },
+          {
+            "id": "c_stay",
+            "label": "我留在家乡"
+          },
+          {
+            "id": "c_negotiate",
+            "label": "我先和公司谈条件"
+          }
+        ],
+        "next_candidates": {
+          "c_relocate": [
+            "F002"
+          ],
+          "c_stay": [
+            "F003"
+          ],
+          "c_negotiate": [
+            "F004"
+          ]
+        },
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": true,
+        "ending": false,
+        "ending_id": null,
+        "test_only": true
+      },
+      {
+        "fragment_id": "F002",
+        "source_id": "SYN-A",
+        "source_fact_ids": [
+          "SF-F002",
+          "SF-PF-003",
+          "SF-PF-004"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F002",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F002",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          },
+          {
+            "fact_id": "SF-PF-003",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试用的原帖事实锚点，不对应真实人物或真实帖子。"
+          },
+          {
+            "fact_id": "SF-PF-004",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试用的原帖事实锚点，不对应真实人物或真实帖子。"
+          }
+        ],
+        "protagonist_facts": [
+          {
+            "fact_id": "PF-003",
+            "subject_scope": "protagonist",
+            "origin_source_fact_id": "SF-PF-003",
+            "domain": "career",
+            "attribute": "employment_status",
+            "value": "full_time_employed",
+            "certainty": "explicit",
+            "valid_time": {
+              "from": "2025-02",
+              "to": "2025-02"
+            },
+            "transition_evidence": "EV-002_ACCEPTED_OFFER"
+          },
+          {
+            "fact_id": "PF-004",
+            "subject_scope": "protagonist",
+            "origin_source_fact_id": "SF-PF-004",
+            "domain": "resources",
+            "attribute": "available_funds",
+            "value": 12000,
+            "certainty": "explicit",
+            "valid_time": {
+              "from": "2025-02",
+              "to": "2025-02"
+            }
+          }
+        ],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [],
+        "event_tags": [
+          "relocation",
+          "job_offer"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": null,
+        "narrative_text": "我到了外地，正式入职。一个月后，房租和通勤成本开始挤压预算。",
+        "decision_prompt": "接下来，你会怎么做？",
+        "choices": [
+          {
+            "id": "c_budget",
+            "label": "我压缩开支，重新安排预算"
+          },
+          {
+            "id": "c_share",
+            "label": "我找室友合租"
+          }
+        ],
+        "next_candidates": {
+          "c_budget": [
+            "F005"
+          ],
+          "c_share": [
+            "F006"
+          ]
+        },
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": false,
+        "ending_id": null,
+        "test_only": true
+      },
+      {
+        "fragment_id": "F003",
+        "source_id": "SYN-B",
+        "source_fact_ids": [
+          "SF-F003",
+          "SF-PF-005",
+          "SF-PF-006"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F003",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F003",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          },
+          {
+            "fact_id": "SF-PF-005",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试用的原帖事实锚点，不对应真实人物或真实帖子。"
+          },
+          {
+            "fact_id": "SF-PF-006",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试用的原帖事实锚点，不对应真实人物或真实帖子。"
+          }
+        ],
+        "protagonist_facts": [
+          {
+            "fact_id": "PF-005",
+            "subject_scope": "protagonist",
+            "origin_source_fact_id": "SF-PF-005",
+            "domain": "family",
+            "attribute": "parents_status",
+            "value": "deceased",
+            "certainty": "explicit",
+            "valid_time": {
+              "from": "2025-01",
+              "to": "2025-01"
+            }
+          },
+          {
+            "fact_id": "PF-006",
+            "subject_scope": "protagonist",
+            "origin_source_fact_id": "SF-PF-006",
+            "domain": "family",
+            "attribute": "grandmother_alive",
+            "value": true,
+            "certainty": "explicit",
+            "valid_time": {
+              "from": "2025-01",
+              "to": "2025-01"
+            }
+          }
+        ],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [
+          "grandparent"
+        ],
+        "event_tags": [
+          "family_care"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": "female",
+        "narrative_text": "我留在家乡，和祖母一起生活。父母早已离世，但祖母一直是我的重要家人。",
+        "decision_prompt": "接下来，你会怎么做？",
+        "choices": [
+          {
+            "id": "c_care",
+            "label": "我先稳定本地工作和照护安排"
+          },
+          {
+            "id": "c_switch",
+            "label": "我争取更灵活的工作岗位"
+          }
+        ],
+        "next_candidates": {
+          "c_care": [
+            "F007"
+          ],
+          "c_switch": [
+            "F008"
+          ]
+        },
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": false,
+        "ending_id": null,
+        "test_only": true
+      },
+      {
+        "fragment_id": "F004",
+        "source_id": "SYN-C",
+        "source_fact_ids": [
+          "SF-F004",
+          "SF-PF-007"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F004",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F004",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          },
+          {
+            "fact_id": "SF-PF-007",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试用的原帖事实锚点，不对应真实人物或真实帖子。"
+          }
+        ],
+        "protagonist_facts": [
+          {
+            "fact_id": "PF-007",
+            "subject_scope": "protagonist",
+            "origin_source_fact_id": "SF-PF-007",
+            "domain": "career",
+            "attribute": "work_arrangement",
+            "value": "remote_trial",
+            "certainty": "explicit",
+            "valid_time": {
+              "from": "2025-02",
+              "to": "2025-02"
+            }
+          }
+        ],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [],
+        "event_tags": [
+          "job_offer"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": null,
+        "narrative_text": "我没有马上搬家，而是和公司沟通，拿到了两周考虑时间和远程试用机会。",
+        "decision_prompt": "接下来，你会怎么做？",
+        "choices": [
+          {
+            "id": "c_remote",
+            "label": "我先接受远程试用"
+          },
+          {
+            "id": "c_relocate_later",
+            "label": "我确认条件后再搬迁"
+          }
+        ],
+        "next_candidates": {
+          "c_remote": [
+            "F009"
+          ],
+          "c_relocate_later": [
+            "F010"
+          ]
+        },
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": false,
+        "ending_id": null,
+        "test_only": true
+      },
+      {
+        "fragment_id": "F005",
+        "source_id": "SYN-B",
+        "source_fact_ids": [
+          "SF-F005",
+          "SF-PF-008"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F005",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F005",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          },
+          {
+            "fact_id": "SF-PF-008",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试用的原帖事实锚点，不对应真实人物或真实帖子。"
+          }
+        ],
+        "protagonist_facts": [
+          {
+            "fact_id": "PF-008",
+            "subject_scope": "protagonist",
+            "origin_source_fact_id": "SF-PF-008",
+            "domain": "resources",
+            "attribute": "available_funds",
+            "value": 9000,
+            "certainty": "explicit",
+            "valid_time": {
+              "from": "2025-05",
+              "to": "2025-05"
+            },
+            "transition_evidence": "EV-005_RECORDED_EXPENSES"
+          }
+        ],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [],
+        "event_tags": [
+          "relocation"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": "female",
+        "narrative_text": "我连续三个月记录支出，削减不必要开销。到五月，可用资金从一万二降到九千，生活节奏逐渐稳定。",
+        "decision_prompt": "接下来，你会怎么做？",
+        "choices": [
+          {
+            "id": "c_continue",
+            "label": "我继续留在外地积累经验"
+          },
+          {
+            "id": "c_return",
+            "label": "我申请回到家乡工作"
+          }
+        ],
+        "next_candidates": {
+          "c_continue": [
+            "F011"
+          ],
+          "c_return": [
+            "F012"
+          ]
+        },
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": false,
+        "ending_id": null,
+        "test_only": true
+      },
+      {
+        "fragment_id": "F006",
+        "source_id": "SYN-C",
+        "source_fact_ids": [
+          "SF-F006"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F006",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F006",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          }
+        ],
+        "protagonist_facts": [],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [],
+        "event_tags": [
+          "relocation"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": null,
+        "narrative_text": "我找到室友分摊房租，通勤和生活成本下降，暂时稳住了预算。",
+        "decision_prompt": null,
+        "choices": [],
+        "next_candidates": {},
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": true,
+        "ending_id": "ENDING-F006",
+        "test_only": true
+      },
+      {
+        "fragment_id": "F007",
+        "source_id": "SYN-B",
+        "source_fact_ids": [
+          "SF-F007"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F007",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F007",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          }
+        ],
+        "protagonist_facts": [],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [
+          "grandparent"
+        ],
+        "event_tags": [
+          "family_care"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": "female",
+        "narrative_text": "我和家人重新安排照护时间，本地工作和家庭生活逐渐稳定。",
+        "decision_prompt": null,
+        "choices": [],
+        "next_candidates": {},
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": true,
+        "ending_id": "ENDING-F007",
+        "test_only": true
+      },
+      {
+        "fragment_id": "F008",
+        "source_id": "SYN-C",
+        "source_fact_ids": [
+          "SF-F008"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F008",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F008",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          }
+        ],
+        "protagonist_facts": [],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [
+          "grandparent"
+        ],
+        "event_tags": [
+          "family_care"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": null,
+        "narrative_text": "我申请到弹性岗位，仍留在家乡，也有更多时间照顾家人。",
+        "decision_prompt": null,
+        "choices": [],
+        "next_candidates": {},
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": true,
+        "ending_id": "ENDING-F008",
+        "test_only": true
+      },
+      {
+        "fragment_id": "F009",
+        "source_id": "SYN-C",
+        "source_fact_ids": [
+          "SF-F009"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F009",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F009",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          }
+        ],
+        "protagonist_facts": [],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [],
+        "event_tags": [
+          "job_offer"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": null,
+        "narrative_text": "我先远程试用，确认工作节奏适合自己后，再决定下一步。",
+        "decision_prompt": null,
+        "choices": [],
+        "next_candidates": {},
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": true,
+        "ending_id": "ENDING-F009",
+        "test_only": true
+      },
+      {
+        "fragment_id": "F010",
+        "source_id": "SYN-A",
+        "source_fact_ids": [
+          "SF-F010"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F010",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F010",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          }
+        ],
+        "protagonist_facts": [],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [],
+        "event_tags": [
+          "relocation"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": null,
+        "narrative_text": "我确认岗位和住宿条件后再搬迁，减少了仓促决定带来的风险。",
+        "decision_prompt": null,
+        "choices": [],
+        "next_candidates": {},
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": true,
+        "ending_id": "ENDING-F010",
+        "test_only": true
+      },
+      {
+        "fragment_id": "F011",
+        "source_id": "SYN-B",
+        "source_fact_ids": [
+          "SF-F011",
+          "SF-PF-009"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F011",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F011",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          },
+          {
+            "fact_id": "SF-PF-009",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试用的原帖事实锚点，不对应真实人物或真实帖子。"
+          }
+        ],
+        "protagonist_facts": [
+          {
+            "fact_id": "PF-009",
+            "subject_scope": "protagonist",
+            "origin_source_fact_id": "SF-PF-009",
+            "domain": "career",
+            "attribute": "career_status",
+            "value": "stable",
+            "certainty": "explicit",
+            "valid_time": {
+              "from": "2025-08",
+              "to": "2025-08"
+            }
+          }
+        ],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [],
+        "event_tags": [
+          "job_offer"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": "female",
+        "narrative_text": "半年后，我的工作逐渐稳定，也积累了新的项目经验。",
+        "decision_prompt": null,
+        "choices": [],
+        "next_candidates": {},
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": true,
+        "ending_id": "ENDING-F011",
+        "test_only": true
+      },
+      {
+        "fragment_id": "F012",
+        "source_id": "SYN-C",
+        "source_fact_ids": [
+          "SF-F012"
+        ],
+        "evidence_anchor": {
+          "kind": "synthetic_fixture",
+          "ref": "synthetic_route.json#F012",
+          "paragraph_index": 1
+        },
+        "source_facts": [
+          {
+            "fact_id": "SF-F012",
+            "subject_scope": "source_author",
+            "certainty": "explicit",
+            "text": "合成测试事实，不对应任何真实人物"
+          }
+        ],
+        "protagonist_facts": [],
+        "topic_tags": [
+          "career_change"
+        ],
+        "genre_tags": [
+          "realistic_choice"
+        ],
+        "character_tags": [],
+        "event_tags": [
+          "relocation"
+        ],
+        "gender_dependency": false,
+        "source_author_gender": null,
+        "narrative_text": "我回到家乡，重新安排职业计划，并保留了外地工作的经验。",
+        "decision_prompt": null,
+        "choices": [],
+        "next_candidates": {},
+        "adaptation": {
+          "adaptation_type": "synthetic_test_only",
+          "what_was_preserved": [
+            "仅用于测试分支和状态结构"
+          ],
+          "what_changed": [],
+          "author_identity_transferred": false,
+          "invented_facts": []
+        },
+        "human_review_status": "test_only",
+        "publish_status": "test_only",
+        "opening_allowed": false,
+        "ending": true,
+        "ending_id": "ENDING-F012",
+        "test_only": true
+      }
+    ]
+  }
+}

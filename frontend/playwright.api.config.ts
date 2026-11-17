@@ -14,9 +14,9 @@ export default defineConfig({
   projects: [{ name: "chromium-api", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
     {
-      command: "backend\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000",
-      url: "http://127.0.0.1:8000/health",
-      reuseExistingServer: !process.env.CI,
+      command: "backend\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8001",
+      url: "http://127.0.0.1:8001/health",
+      reuseExistingServer: false,
       timeout: 120_000,
     },
     {
@@ -25,7 +25,7 @@ export default defineConfig({
       // Never reuse a dev server that may have been started in demo mode by another test run.
       reuseExistingServer: false,
       timeout: 120_000,
-      env: { VITE_STORY_MODE: "api" },
+      env: { VITE_STORY_MODE: "api", VITE_STORY_WEAVER_API_TARGET: "http://127.0.0.1:8001" },
     },
   ],
 });
