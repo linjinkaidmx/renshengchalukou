@@ -3,10 +3,10 @@
 # 语法参考：https://docs.cnb.cool/zh/build/grammar.html
 #
 # 核心语义：
-#   PR（pull_request）  = 测试门禁——合并前必须跑通 npm test，失败则拦在 main 之外
-#   合并（push 到 main）= 再跑一遍回归测试 + 部署上线（部署仍为守卫模式）
+#   PR（pull_request）  = 测试门禁——Demo 回归与新前端测试/构建/lint 全通过才能合并
+#   合并（push 到 main）= 再跑一遍 Demo 与新前端回归测试 + 部署上线（部署仍为守卫模式）
 #
-# 测试入口统一为 rensheng-demo / npm test（pipeline/ci-test.mjs）：
+# PR 与 main 均验证 rensheng-demo 回归测试，以及 frontend 的单测、构建和 lint：
 #   ① 自动起本地服务
 #   ② pipeline/validate.js  静态数据体检：51 事件结构 / 真实来源 / 分支线 / 结局
 #   ③ pipeline/e2e.js       36 局端到端走查：会话→抉择→结算→证据链→运行时零生成
@@ -22,9 +22,9 @@ main:
       docker:
         image: node:22 # 账号系统使用 node:sqlite（Node 22 内置），CI 必须用 22
       stages:
-        - name: 门禁测试（依赖安装 + 数据体检 + 36 局端到端走查）
+        - name: 门禁测试（rensheng-demo 回归 + 新前端单测/构建/lint）
           script: |
-            cd rensheng-demo && npm install && npm test
+            cd rensheng-demo && npm install && npm test && cd ../frontend && npm ci && npm test && npm run build && npm run lint
 
   # ---- 合并进 main：回归测试 + 部署 ----
   push:
@@ -34,9 +34,9 @@ main:
       docker:
         image: node:22 # 账号系统使用 node:sqlite（Node 22 内置），CI 必须用 22
       stages:
-        - name: 回归测试（依赖安装 + 数据体检 + 36 局端到端走查）
+        - name: 回归测试（rensheng-demo 回归 + 新前端单测/构建/lint）
           script: |
-            cd rensheng-demo && npm install && npm test
+            cd rensheng-demo && npm install && npm test && cd ../frontend && npm ci && npm test && npm run build && npm run lint
         # 部署目标：腾讯云 EdgeOne Pages（免费静态托管，HTTPS 自带）。
         # 启用前置条件：在 pages.edgeone.ai 创建项目并生成 API Token，
         # 然后把 token 配到本仓库的环境变量 EDGEONE_API_TOKEN（或密钥仓库 envs.yml）。
