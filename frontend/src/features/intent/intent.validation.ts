@@ -1,14 +1,21 @@
 import { CHARACTER_OPTIONS, DURATION_OPTIONS, EVENT_OPTIONS, GENRE_OPTIONS, TOPIC_OPTIONS } from "./intent.options";
 import type { IntentAnswers, StoryIntent } from "./intent.types";
 
+export interface ValidationCatalog {
+  topics?: { id: string }[];
+  genres?: { id: string }[];
+  characters?: { id: string }[];
+  events?: { id: string }[];
+}
+
 const ids = (options: { id: string }[]) => new Set(options.map((item) => item.id));
 
-export function validateAnswers(answers: IntentAnswers): string[] {
+export function validateAnswers(answers: IntentAnswers, catalog?: ValidationCatalog): string[] {
   const errors: string[] = [];
-  const topicIds = ids(TOPIC_OPTIONS);
-  const genreIds = ids(GENRE_OPTIONS);
-  const characterIds = ids(CHARACTER_OPTIONS);
-  const eventIds = ids(EVENT_OPTIONS);
+  const topicIds = ids(catalog?.topics ?? TOPIC_OPTIONS);
+  const genreIds = ids(catalog?.genres ?? GENRE_OPTIONS);
+  const characterIds = ids(catalog?.characters ?? CHARACTER_OPTIONS);
+  const eventIds = ids(catalog?.events ?? EVENT_OPTIONS);
 
   if (!answers.random && (answers.topicTags.length < 1 || answers.topicTags.length > 2)) errors.push("请选择 1—2 个故事主题，或选择完全随机。");
   if (answers.random && answers.topicTags.length) errors.push("完全随机与具体主题不能同时选择。");
