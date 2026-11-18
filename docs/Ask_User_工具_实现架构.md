@@ -26,6 +26,7 @@ Ask User 工具把这一步改成 **Agent 反向提问**：在关键决策点弹
 | --- | --- | --- |
 | 接入层 | `app/AppProviders.tsx` | 挂载 `AskUserProvider`，使全局可用 |
 | 接入层 | `app/App.tsx` | 挂载 `AskUserHostRoot`，把 `current` 渲染为全局弹层 |
+| 接入层 | `pages/IntentReviewPage.tsx` | 在 `generate()` 里 `await ask()`，生成开场前确认基调与限定 |
 | 接入层 | `pages/StoryPage.tsx` | 在 `selectChoice()` 里 `await ask()`，抉择前反问用户 |
 | 能力接口层 | `features/ask/useAskUser.ts` | 薄封装 Context，暴露 `current / ask / answer / dismiss`，未包 Provider 时抛错 |
 | 状态内核层 | `features/ask/askUser.provider.tsx` | 持有 `current` 与 `pendingRef`，`ask()` 创建并挂起 Promise |
@@ -84,7 +85,7 @@ interface AskUserResponse {
 
 约定：`label` 供快速扫读，`description` 承载真正的权衡说明；UI 永远保留一个 Other 自由文本输入框；`answers` 以问题原文为 key，与官方协议一致。
 
-## 6. 三处接入点
+## 6. 基础设施与业务接入点
 
 ```tsx
 // 1) AppProviders.tsx
@@ -99,7 +100,39 @@ function AskUserHostRoot() {
 }
 // 在 App 根节点渲染 <AskUserHostRoot />
 
-// 3) StoryPage.tsx —— 业务接入
+// 3) IntentReviewPage.tsx —— 生成前主动确认（Agent 反向提问的真正入口）
+const resp = await ask({
+  requestId: `pregen-${runId}`,
+  questions: [
+    {
+      question: toneQuestion,                 // "生成前，想给这个故事定什么基调？"
+      header: "故事基调",
+      options: [
+        { label: "贴合原事件", description: "按已选类型与素材原貌推进" },
+        { label: "强化成长线", description: "优先呈现尝试、调整与蜕变" },
+        { label: "突出逆风翻盘", description: "优先呈现挫折后的转机" },
+      ],
+    },
+    {
+      question: constraintQuestion,           // "人物与事件限定要如何处理？"
+      header: "限定处理",
+      options: [
+        { label: "严格保留限定", description: "按当前人物与事件限定筛选路线" },
+        { label: "返回调整意图", description: "先回去改主题、人物或事件限定" },
+      ],
+    },
+  ],
+});
+if (resp.dismissed) return;
+if (resp.answers[constraintQuestion] === "返回调整意图") { edit(); return; }
+// 基调映射为软偏好 genre：growth / comeback，保留用户原有类型后并入
+const toneGenre = tone === "强化成长线" ? "growth" : tone === "突出逆风翻盘" ? "comeback" : null;
+if (toneGenre && !intent.genre_tags.includes(toneGenre)) {
+  await updateIntent(runId, { ...intent, genre_tags: [...intent.genre_tags, toneGenre] });
+}
+const openings = await adapter.searchOpenings(effectiveIntent);
+
+// 4) StoryPage.tsx —— 抉择前确认
 const resp = await ask({
   requestId: `choice-${runId}-${node.node_id}`,
   questions: [{
@@ -115,14 +148,18 @@ if (resp.dismissed || resp.answers[question] === "再想想") return;
 const updatedRun = await choose(runId, node.node_id, choiceId);
 ```
 
-## 7. 数据流（用户点选一次抉择）
+## 7. 数据流
 
-1. 用户点击 `story-choice` → `selectChoice(choiceId)` 被触发，`busy = true`。
-2. `ask(request)` 创建 Promise，`pendingRef` 存下 `resolve`，`current` 更新。
-3. React 重渲染 → `App.tsx` 的 `AskUserHostRoot` 把 `current` 传给 `AskUserHost` → 弹出 `AskUserDialog`。
-4. `QuestionCard` 渲染选项（单选/多选）与 Other 输入框；未答完时「确认」禁用。
-5. 用户点「确认」→ `answer(answers)` → `resolve(response)` → `ask()` 的 await 返回 → 若非跳过则调用 `choose()` 推进故事；用户点「跳过」→ `dismiss()` → `dismissed: true` → 直接返回。
-6. `finally` 中 `busy = false`，界面恢复。
+两个业务接入点共用同一条运行时链路：
+
+1. 业务代码 `await ask(request)` → Provider 创建 Promise，`pendingRef` 存下 `resolve`，`current` 更新。
+2. React 重渲染 → `App.tsx` 的 `AskUserHostRoot` 把 `current` 传给 `AskUserHost` → 弹出 `AskUserDialog`。
+3. `QuestionCard` 渲染选项（单选/多选）与 Other 输入框；未答完时「确认」禁用。
+4. 用户点「确认」→ `answer(answers)` → `resolve(response)` → `await` 返回；点「跳过」→ `dismiss()` → `dismissed: true` → 调用方直接返回。
+
+**生成前确认（IntentReviewPage）**：点「生成故事开场」→ 问基调与限定 → 跳过则取消；选「返回调整意图」跳回向导；否则把基调并入 `genre_tags`（软偏好）→ `searchOpenings()` → 候选 opening → `/opening/:runId`。
+
+**抉择前确认（StoryPage）**：点岔路选项 → 问是否确认这条路 → 跳过/「再想想」则中止 → 否则 `choose()` 推进故事。
 
 ## 8. 关键设计取舍
 
@@ -130,7 +167,8 @@ const updatedRun = await choose(runId, node.node_id, choiceId);
 - **全局单例弹层**：一次只 answering 一个问题，避免多个弹层叠加；`requestId` 用于日志与答案关联。
 - **显式 dismissed**：用户取消与"确认"是不同语义，调用方必须处理。
 - **设计变量复用**：`ask.css` 使用 `global.css` 的变量体系，与现有 `panel / btn / tag-chip` 视觉一致；样式由 `main.tsx` 中 `import "./styles/ask.css"` 引入。
-- **项目规范**：遵循 README 的 Git 约定，在 `feature/ask-user-tool` 分支开发，通过 PR #20 合并，未直接提交 main。
+- **答案落到既有字段**：生成前的基调回答映射为 `genre_tags` 软偏好（`growth` / `comeback`），不新增协议字段、不改后端；限定处理的回答直接决定继续生成还是返回向导。
+- **项目规范**：遵循 README 的 Git 约定，工具本体在 `feature/ask-user-tool`（PR #20）合并，架构文档在 `docs/ask-user-architecture`（PR #21）合并，未直接提交 main。
 
 ## 9. 扩展指南
 
@@ -141,29 +179,29 @@ import { useAskUser } from "../features/ask/useAskUser";
 
 const { ask } = useAskUser();
 const res = await ask({
-  requestId: "tone-check",
+  requestId: "ending-check",
   questions: [
     {
-      question: "这次故事想要什么基调？",
-      header: "故事基调",
+      question: "结局想要什么收束方式？",
+      header: "结局风格",
       options: [
-        { label: "现实向", description: "贴合原事件，克制抒情" },
-        { label: "寓言向", description: "保留骨架，强化象征" },
+        { label: "留白", description: "停在抉择后的余韵，不交代结果" },
+        { label: "回望", description: "回看整段路，点明这次选择的意义" },
       ],
     },
     {
-      question: "需要保留哪些要素？",
-      header: "保留要素",
+      question: "结尾想带哪些信息？",
+      header: "结尾信息",
       multiSelect: true,
       options: [
-        { label: "人物", description: "保留真实人物与身份" },
-        { label: "时间", description: "保留发生年代" },
+        { label: "人物近况", description: "交代相关人物后来如何" },
+        { label: "抉择代价", description: "点明这次选择放弃了什么" },
       ],
     },
   ],
 });
 if (res.dismissed) return; // 用户跳过
-// res.answers["这次故事想要什么基调？"] === "现实向"
+// res.answers["结局想要什么收束方式？"] === "留白"
 ```
 
 新增问题只需构造 `AskUserRequest`，不需要改 Provider 或 UI。若需要不同外观，扩展 `ask.css` 的 `ask-*` 类名即可。
@@ -173,7 +211,7 @@ if (res.dismissed) return; // 用户跳过
 - `tsc + vite build`：通过
 - `oxlint`：0 警告 0 错误
 - `vitest`：10 个单元测试通过
-- CNB PR #20 CI（`pr-test-gate`）：success
+- CNB PR #20（工具本体）与 PR #21（架构文档）CI（`pr-test-gate`）：success
 
 ## 11. 文件清单
 
@@ -188,6 +226,7 @@ if (res.dismissed) return; // 用户跳过
 | 修改 | `frontend/src/app/AppProviders.tsx` |
 | 修改 | `frontend/src/app/App.tsx` |
 | 修改 | `frontend/src/main.tsx` |
+| 修改 | `frontend/src/pages/IntentReviewPage.tsx` |
 | 修改 | `frontend/src/pages/StoryPage.tsx` |
 | 文档 | `docs/Ask_User_工具_实现架构.md` |
 | 图片 | `docs/diagrams/ask-user-layered.svg` |

@@ -3,11 +3,13 @@ import { useNavigate, useParams } from "react-router-dom";
 import { CHARACTER_OPTIONS, DURATION_OPTIONS, EVENT_OPTIONS, GENRE_OPTIONS, TOPIC_OPTIONS } from "../features/intent/intent.options";
 import { answersFromIntent } from "../features/intent/intent.normalizer";
 import { useStoryStore } from "../features/story/useStoryStore";
+import { useAskUser } from "../features/ask/useAskUser";
 
 export function IntentReviewPage() {
   const { runId = "" } = useParams();
   const navigate = useNavigate();
-  const { state, adapter, setOpeningCandidates, setWizard, setEditingRunId } = useStoryStore();
+  const { state, adapter, setOpeningCandidates, updateIntent, setWizard, setEditingRunId } = useStoryStore();
+  const { ask } = useAskUser();
   const run = state.runs.find((item) => item.run_id === runId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -18,7 +20,48 @@ export function IntentReviewPage() {
   const generate = async () => {
     setBusy(true); setError("");
     try {
-      const openings = await adapter.searchOpenings(intent);
+      // Ask User：生成前由 Agent 反向确认基调与限定，而不是直接按意图开跑
+      const toneQuestion = "生成前，想给这个故事定什么基调？";
+      const constraintQuestion = "人物与事件限定要如何处理？";
+      const resp = await ask({
+        requestId: `pregen-${runId}`,
+        questions: [
+          {
+            question: toneQuestion,
+            header: "故事基调",
+            options: [
+              { label: "贴合原事件", description: "按已选类型与素材原貌推进" },
+              { label: "强化成长线", description: "优先呈现尝试、调整与蜕变" },
+              { label: "突出逆风翻盘", description: "优先呈现挫折后的转机" },
+            ],
+          },
+          {
+            question: constraintQuestion,
+            header: "限定处理",
+            options: [
+              { label: "严格保留限定", description: "按当前人物与事件限定筛选路线" },
+              { label: "返回调整意图", description: "先回去改主题、人物或事件限定" },
+            ],
+          },
+        ],
+      });
+
+      if (resp.dismissed) return;
+      if (resp.answers[constraintQuestion] === "返回调整意图") {
+        edit();
+        return;
+      }
+
+      // 基调作为软偏好并入类型标签：保留用户已选类型，只补一条优先方向
+      const tone = resp.answers[toneQuestion];
+      const toneGenre = tone === "强化成长线" ? "growth" : tone === "突出逆风翻盘" ? "comeback" : null;
+      let effectiveIntent = intent;
+      if (toneGenre && !intent.genre_tags.includes(toneGenre)) {
+        effectiveIntent = { ...intent, genre_tags: [...intent.genre_tags, toneGenre] };
+        await updateIntent(runId, effectiveIntent);
+      }
+
+      const openings = await adapter.searchOpenings(effectiveIntent);
       if (!openings.length) {
         setError("当前演示素材没有满足这些限定的完整路线。可以返回调整主题或人物、事件限定。");
         return;
