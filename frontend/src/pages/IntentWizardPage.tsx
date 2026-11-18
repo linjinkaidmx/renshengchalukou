@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { validateAnswers } from "../features/intent/intent.validation";
 import { useStoryStore } from "../features/story/useStoryStore";
+import { useAskUser } from "../features/ask/useAskUser";
 import { TagChip } from "../components/TagChip";
 import type { IntentAnswers, DurationTier } from "../features/intent/intent.types";
 import type { IntentCardsResponse } from "../features/story/story.types";
@@ -18,6 +19,9 @@ export function IntentWizardPage() {
   const step = Math.min(4, Math.max(1, Number(stepParam) || 1));
   const navigate = useNavigate();
   const { state, setWizard, createRun, updateIntent, adapter } = useStoryStore();
+  const { ask } = useAskUser();
+  const introAskedRef = useRef(false);
+  const [preamble, setPreamble] = useState("");
   const [error, setError] = useState("");
   const [cardsResponse, setCardsResponse] = useState<IntentCardsResponse | null>(null);
   const [cardsError, setCardsError] = useState("");
@@ -30,6 +34,52 @@ export function IntentWizardPage() {
       .catch((reason) => { if (!cancelled) setCardsError(reason instanceof Error ? reason.message : "无法读取 Story Weaver 固定四题。"); });
     return () => { cancelled = true; };
   }, [adapter]);
+
+  // Ask User：进入开场意图收集时，Agent 先反问一次收集方式与主题范围
+  useEffect(() => {
+    if (step !== 1 || introAskedRef.current) return;
+    introAskedRef.current = true;
+    if (sessionStorage.getItem("ask-intro-asked") === "1") return;
+    sessionStorage.setItem("ask-intro-asked", "1");
+    void (async () => {
+      const modeQuestion = "开始收集意图前，你想怎么进行？";
+      const scopeQuestion = "主题范围要怎么定？";
+      const resp = await ask({
+        requestId: "intent-intro",
+        questions: [
+          {
+            question: modeQuestion,
+            header: "收集方式",
+            options: [
+              { label: "按引导题开始", description: "用下面四题快速收集，不需要额外补充" },
+              { label: "我有背景想补充", description: "在下方输入你此刻的想法，AI 会记下来" },
+            ],
+          },
+          {
+            question: scopeQuestion,
+            header: "主题范围",
+            options: [
+              { label: "自己挑主题", description: "由你在第一题选择 1—2 个主题" },
+              { label: "完全随机", description: "把主题交给未知，直接进入随机开局" },
+            ],
+          },
+        ],
+      });
+      if (resp.dismissed) return;
+
+      // Other 自由文本会被写成答案值：非预设 label 的内容即用户补充的背景
+      const modeAnswer = resp.answers[modeQuestion];
+      if (typeof modeAnswer === "string" && modeAnswer !== "按引导题开始" && modeAnswer !== "我有背景想补充") {
+        setPreamble(modeAnswer);
+      }
+
+      const scopeAnswer = resp.answers[scopeQuestion];
+      const patch: Partial<IntentAnswers> = {};
+      if (scopeAnswer === "完全随机" && !answers.random) { patch.random = true; patch.topicTags = []; }
+      if (scopeAnswer === "自己挑主题" && answers.random) patch.random = false;
+      if (Object.keys(patch).length) setWizard({ ...answers, ...patch });
+    })();
+  }, [step, ask, answers, setWizard]);
 
   const card = (id: string) => cardsResponse?.cards.find((item) => item.card_id === id);
   const topicOptions = card("topic")?.options ?? [];
@@ -133,6 +183,7 @@ export function IntentWizardPage() {
         <h1>{config.title}</h1>
         <p>{config.desc}</p>
       </section>
+      {preamble ? <div className="review-note ask-preamble"><span>✎</span><p><strong>你补充的背景：</strong>{preamble}</p></div> : null}
 
       {cardsError ? <div className="form-error" role="alert">{cardsError}</div> : null}
       {adapter.mode === "api" && cardsResponse && !cardsResponse.playable_opening_available ? (

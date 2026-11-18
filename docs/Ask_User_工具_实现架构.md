@@ -26,6 +26,7 @@ Ask User 工具把这一步改成 **Agent 反向提问**：在关键决策点弹
 | --- | --- | --- |
 | 接入层 | `app/AppProviders.tsx` | 挂载 `AskUserProvider`，使全局可用 |
 | 接入层 | `app/App.tsx` | 挂载 `AskUserHostRoot`，把 `current` 渲染为全局弹层 |
+| 接入层 | `pages/IntentWizardPage.tsx` | 首次进入第 1 题时 `await ask()`，AI 收集信息前先问收集方式与主题范围 |
 | 接入层 | `pages/IntentReviewPage.tsx` | 在 `generate()` 里 `await ask()`，生成开场前确认基调与限定 |
 | 接入层 | `pages/StoryPage.tsx` | 在 `selectChoice()` 里 `await ask()`，抉择前反问用户 |
 | 能力接口层 | `features/ask/useAskUser.ts` | 薄封装 Context，暴露 `current / ask / answer / dismiss`，未包 Provider 时抛错 |
@@ -100,7 +101,33 @@ function AskUserHostRoot() {
 }
 // 在 App 根节点渲染 <AskUserHostRoot />
 
-// 3) IntentReviewPage.tsx —— 生成前主动确认（Agent 反向提问的真正入口）
+// 3) IntentWizardPage.tsx —— 收集信息前主动确认（首次进入第 1 题）
+// useEffect 中用 introAskedRef + sessionStorage 防 StrictMode 双触发与重复提问
+const resp = await ask({
+  requestId: "intent-intro",
+  questions: [
+    {
+      question: "开始收集意图前，你想怎么进行？",
+      header: "收集方式",
+      options: [
+        { label: "按引导题开始", description: "用下面四题快速收集，不需要额外补充" },
+        { label: "我有背景想补充", description: "在下方输入你此刻的想法，AI 会记下来" },
+      ],
+    },
+    {
+      question: "主题范围要怎么定？",
+      header: "主题范围",
+      options: [
+        { label: "自己挑主题", description: "由你在第一题选择 1—2 个主题" },
+        { label: "完全随机", description: "把主题交给未知，直接进入随机开局" },
+      ],
+    },
+  ],
+});
+// Other 自由文本会成为 answers 里的值，非预设 label 即用户补充的背景 → 显示在向导顶部
+// "完全随机" / "自己挑主题" → 直接写入 wizard.random，预置第一步
+
+// 4) IntentReviewPage.tsx —— 生成前主动确认
 const resp = await ask({
   requestId: `pregen-${runId}`,
   questions: [
@@ -132,7 +159,7 @@ if (toneGenre && !intent.genre_tags.includes(toneGenre)) {
 }
 const openings = await adapter.searchOpenings(effectiveIntent);
 
-// 4) StoryPage.tsx —— 抉择前确认
+// 5) StoryPage.tsx —— 抉择前确认
 const resp = await ask({
   requestId: `choice-${runId}-${node.node_id}`,
   questions: [{
@@ -156,6 +183,8 @@ const updatedRun = await choose(runId, node.node_id, choiceId);
 2. React 重渲染 → `App.tsx` 的 `AskUserHostRoot` 把 `current` 传给 `AskUserHost` → 弹出 `AskUserDialog`。
 3. `QuestionCard` 渲染选项（单选/多选）与 Other 输入框；未答完时「确认」禁用。
 4. 用户点「确认」→ `answer(answers)` → `resolve(response)` → `await` 返回；点「跳过」→ `dismiss()` → `dismissed: true` → 调用方直接返回。
+
+**信息收集前确认（IntentWizardPage）**：首次进入 `/guide/1` → 问收集方式与主题范围 → 跳过则按默认四题走；自由文本作为背景展示在向导顶部；「完全随机」预置 `random=true`，直接进入随机开局。
 
 **生成前确认（IntentReviewPage）**：点「生成故事开场」→ 问基调与限定 → 跳过则取消；选「返回调整意图」跳回向导；否则把基调并入 `genre_tags`（软偏好）→ `searchOpenings()` → 候选 opening → `/opening/:runId`。
 
@@ -226,6 +255,7 @@ if (res.dismissed) return; // 用户跳过
 | 修改 | `frontend/src/app/AppProviders.tsx` |
 | 修改 | `frontend/src/app/App.tsx` |
 | 修改 | `frontend/src/main.tsx` |
+| 修改 | `frontend/src/pages/IntentWizardPage.tsx` |
 | 修改 | `frontend/src/pages/IntentReviewPage.tsx` |
 | 修改 | `frontend/src/pages/StoryPage.tsx` |
 | 文档 | `docs/Ask_User_工具_实现架构.md` |
