@@ -5,6 +5,7 @@ import { App } from "./app/App";
 import "./styles/global.css";
 import "./styles/app.css";
 import "./styles/ask.css";
+import "./styles/v2.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -1,0 +1,464 @@
+"""《人生岔路口》新内核数据契约（严格对应产品架构蓝图 §1~§3、§7~§8、§11）。
+
+设计原则：
+- 主 Agent 独握全局状态：Intent / 因果账本三表 / 体量规划 / 故事树。
+- 搜索、拼接 Agent 无状态：每次调用由主 Agent 喂一份上下文，回统一格式。
+- 因果账本三张表：人物 / 时间线 / 事件；事实带 path_scope，避免跨分支串味。
+- 叙事人称固定第二人称"你"；知乎原帖里的"我"只是素材真实度信号。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------------------
+# 基础类型
+# ---------------------------------------------------------------------------
+
+WorldView = Literal["realistic", "surreal"]  # 本格(现实) / 变革(超现实)
+RunStatus = Literal[
+    "intent", "opening", "running", "completed", "archived"
+]
+TensionType = Literal["bold", "steady", "twist"]  # 激进 / 求稳 / 转向
+StageKind = Literal["intro", "development", "turn", "climax", "ending"]  # 起承转合
+
+
+# ---------------------------------------------------------------------------
+# Intent（入口对话 Agent 的产物；前半段组员负责，本内核只消费）
+# ---------------------------------------------------------------------------
+
+class Intent(BaseModel):
+    """故事意图：本局一旦确定就不轻易改，是所有 Agent 的共同输入。
+
+    前半段 AI 对话（组员实现）负责产出它；本内核提供 from_legacy_intent 做兼容对接，
+    使组员代码接进来时无需改动后半段。
+    """
+
+    world: WorldView = "realistic"
+    theme: str = ""                       # 主题：想经历什么故事
+    tone: str = ""                        # 情感基调
+    takeaway: str = ""                    # 想带走什么
+    duration_estimate: str = "medium"    # 预计体验时长（short/medium/long 或自由文本）
+    keywords: list[str] = Field(default_factory=list)
+
+    # 前半段可选直接给出的主角提示；不给则由主 Agent 开局定死
+    protagonist_hint: dict[str, str] = Field(default_factory=dict)
+
+    @classmethod
+    def from_legacy_intent(cls, legacy: dict[str, Any]) -> "Intent":
+        """兼容现有 onboarding 的 StoryIntent / situation,tone,takeaway 字段。"""
+        world_raw = str(legacy.get("world") or legacy.get("mode") or "realistic").lower()
+        world: WorldView = "surreal" if world_raw in {
+            "surreal", "horror", "fantasy", "supernatural"
+        } else "realistic"
+        keywords = [str(x) for x in (
+            legacy.get("keywords")
+            or legacy.get("extra_keywords")
+            or legacy.get("topic_tags")
+            or []
+        ) if x]
+        return cls(
+            world=world,
+            theme=str(legacy.get("theme") or legacy.get("situation") or ""),
+            tone=str(legacy.get("tone") or ""),
+            takeaway=str(legacy.get("takeaway") or ""),
+            duration_estimate=str(
+                legacy.get("duration_estimate") or legacy.get("duration_tier") or "medium"
+            ),
+            keywords=keywords[:8],
+            protagonist_hint={
+                k: str(v)
+                for k, v in (legacy.get("protagonist_hint") or {}).items()
+                if v
+            },
+        )
+
+
+# ---------------------------------------------------------------------------
+# 因果账本三张表（主 Agent 持有，渐进写入）
+# ---------------------------------------------------------------------------
+
+class PersonRecord(BaseModel):
+    """人物表一行：某人/某角色的身份、性格、关系与已表现行为。"""
+
+    person_id: str
+    name: str
+    role: str = ""                        # 主角 / 配角 / 关系人
+    gender: str = ""
+    age: str = ""
+    background: str = ""                  # 身世（开局锚定，演化需因果）
+    identity: str = ""                    # 身份职业（可演化，需因果）
+    traits: list[str] = Field(default_factory=list)
+    relationships: dict[str, str] = Field(default_factory=dict)  # 他人 -> 关系
+    observed_behaviors: list[str] = Field(default_factory=list)
+    path_scope: str = "shared"            # shared 或某条 path_id
+    locked: bool = False                  # 身份锚：开局定死不得改
+
+
+class TimelineRecord(BaseModel):
+    """时间线表一行：故事内一件按先后发生的事。"""
+
+    event_id: str
+    seq: int                              # 故事内先后顺序
+    node_id: str = ""                     # 由哪个故事节点坐实
+    description: str
+    when: str = ""                        # 故事内时间标记（如"三个月后"）
+    path_scope: str = "shared"
+
+
+class EventRecord(BaseModel):
+    """事件表一行：已确证发生的事实 + 用过的真实素材。"""
+
+    fact_id: str
+    fact: str                             # 已坐实的事实（供写完复核）
+    node_id: str = ""
+    source_ids: list[str] = Field(default_factory=list)  # 用过的帖子 content_id
+    cause: str = ""                       # 因果账本：因 A 故 X 变成 Y
+    path_scope: str = "shared"
+    added_tags: list[str] = Field(default_factory=list)
+    removed_tags: list[str] = Field(default_factory=list)
+
+
+class IdentityAnchor(BaseModel):
+    """身份锚（开局浇死的承重墙）：写进提示词，不参与选片、不设门禁。"""
+
+    protagonist_name: str = ""
+    gender: str = ""
+    age: str = ""
+    background: str = ""
+    identity: str = ""
+    world: WorldView = "realistic"
+    person: Literal["second"] = "second"  # 固定第二人称"你"
+    factual_source_only: bool = True      # 只用真实素材
+    user_avoid: list[str] = Field(default_factory=list)  # 用户雷区，提及即硬锁
+
+
+class Ledger(BaseModel):
+    """因果账本 = 身份锚 + 三张表 + 因果登记。主 Agent 唯一持有。"""
+
+    anchor: IdentityAnchor = Field(default_factory=IdentityAnchor)
+    persons: list[PersonRecord] = Field(default_factory=list)
+    timeline: list[TimelineRecord] = Field(default_factory=list)
+    events: list[EventRecord] = Field(default_factory=list)
+    causality: list[str] = Field(default_factory=list)  # "因A故X变Y" 明文账
+
+    def person_snapshot(self, path_id: str = "shared", limit: int = 12) -> list[dict[str, Any]]:
+        """取喂料切片：主角 + 当前路径相关人物（含 shared）。"""
+        rows = [
+            p.model_dump() for p in self.persons
+            if p.path_scope in ("shared", path_id)
+        ]
+        return rows[:limit]
+
+    def fact_snapshot(self, path_id: str = "shared", limit: int = 12) -> list[str]:
+        """取喂料切片：已确证事实（含 shared）。"""
+        facts = [
+            e.fact for e in self.events
+            if e.path_scope in ("shared", path_id)
+        ]
+        return facts[-limit:]
+
+    def timeline_snapshot(self, path_id: str = "shared", limit: int = 10) -> list[str]:
+        rows = sorted(
+            (t for t in self.timeline if t.path_scope in ("shared", path_id)),
+            key=lambda t: t.seq,
+        )
+        return [f"{t.seq}. {t.description}" for t in rows[-limit:]]
+
+    def modal_slice(self, path_id: str = "shared") -> dict[str, Any]:
+        """一次喂给拼接 Agent 的账本切片（提醒，不是门禁）。"""
+        return {
+            "anchor": self.anchor.model_dump(),
+            "persons": self.person_snapshot(path_id),
+            "timeline": self.timeline_snapshot(path_id),
+            "facts": self.fact_snapshot(path_id),
+            "causality": self.causality[-6:],
+        }
+
+    def used_source_ids(self, path_id: str = "shared") -> set[str]:
+        out: set[str] = set()
+        for e in self.events:
+            if e.path_scope in ("shared", path_id):
+                out.update(e.source_ids)
+        return out
+
+
+# ---------------------------------------------------------------------------
+# 体量规划（时长 → 体量 → 起承转合 → 结局判定）
+# ---------------------------------------------------------------------------
+
+class BudgetPlan(BaseModel):
+    """体量规划：由体验时长折算出的故事规模、四段配额与结局落点预案。
+
+    注意：target_nodes 指「用户实际走过的决策节点数」，不是整棵预生成树的节点数——
+    滑动窗口会提前铺层，用全树节点数判结局会导致开局就透支体量。
+    """
+
+    target_nodes: int = 9                  # 用户大概走过的决策节点数
+    branch_per_node: int = 3               # 每节点选项数（2~3）
+    stage_quota: dict[StageKind, int] = Field(
+        default_factory=lambda: {
+            "intro": 2, "development": 3, "turn": 2, "climax": 1, "ending": 1
+        }
+    )
+    ending_node_min: int = 9               # 走够多少节点才允许收束（量的信号）
+    paragraph_words: tuple[int, int] = (600, 900)  # 粗粒度，不锁死
+
+    @classmethod
+    def from_duration(cls, duration: str) -> "BudgetPlan":
+        d = (duration or "").lower()
+        if any(x in d for x in ("short", "短", "quick", "3", "5")):
+            return cls(target_nodes=5, branch_per_node=2,
+                       stage_quota={"intro": 1, "development": 2, "turn": 1,
+                                    "climax": 1, "ending": 1},
+                       ending_node_min=5, paragraph_words=(450, 700))
+        if any(x in d for x in ("long", "长", "deep", "20", "30")):
+            return cls(target_nodes=14, branch_per_node=3,
+                       stage_quota={"intro": 3, "development": 5, "turn": 3,
+                                    "climax": 2, "ending": 1},
+                       ending_node_min=14, paragraph_words=(700, 1000))
+        return cls()
+
+
+# ---------------------------------------------------------------------------
+# 搜索 Agent：调用上下文与回传素材（蓝图 §7）
+# ---------------------------------------------------------------------------
+
+class RetrievalDirective(BaseModel):
+    """主 Agent 每步喂给搜索 Agent 的上下文（一次调用 = 一次搜索）。"""
+
+    run_id: str
+    node_id: str = ""
+    step_index: int = 0
+    intent: Intent
+    ledger_slice: dict[str, Any] = Field(default_factory=dict)  # 喂相关性，不卡一致性
+    budget_slice: dict[str, Any] = Field(default_factory=dict)  # 体量当前阶段
+    custom_queries: list[str] = Field(default_factory=list)     # 预判关键词，优先用
+    last_choice_label: str | None = None
+    exclude_content_ids: list[str] = Field(default_factory=list)
+    count: int = 20                       # 宁可多搜，开局 20~30、后续 8~10
+
+
+class HeadSlice(BaseModel):
+    """开头胶囊：用来写故事开头。"""
+
+    slice_id: str
+    source_post_id: str
+    title: str = ""
+    author_name: str = ""
+    url: str = ""
+    opening_scene: str = ""
+    raw_excerpt: str = ""                 # 原帖开头原文，保真实感
+    hook_tension: float = 0.5
+    initial_tags: list[str] = Field(default_factory=list)
+
+
+class BodySlice(BaseModel):
+    """中段胶囊：cause_action 直接当玩家选项，保留原文细节。"""
+
+    slice_id: str
+    source_post_id: str
+    title: str = ""
+    author_name: str = ""
+    url: str = ""
+    phase_score: float = 0.3              # 进程水位（早期/中期/危机/高潮）
+    stage_type: StageKind = "development"
+    preconditions: list[str] = Field(default_factory=list)
+    incompatible_tags: list[str] = Field(default_factory=list)
+    added_tags: list[str] = Field(default_factory=list)
+    removed_tags: list[str] = Field(default_factory=list)
+    cause_action: str = ""                # 触发动作 -> 玩家选项文案
+    turning_point: str = ""               # 转折结果
+    vivid_details: str = ""               # 原文 350~700 字关键细节，禁止洗稿浓缩
+    emotional_polarity: float = 0.0
+    source_kind: Literal["zhihu", "agent_knowledge"] = "zhihu"
+    search_hint: str = ""                 # 走这条路下一段搜什么
+
+
+class MaterialPack(BaseModel):
+    """搜索 Agent 输出：原文全文 + 切片胶囊 + 来源标记（蓝图 §7.6）。"""
+
+    content_id: str
+    title: str = ""
+    author_name: str = ""
+    url: str = ""
+    content_text: str = ""                # 原文全文，留底备查
+    vote_up_count: int = 0
+    comment_count: int = 0
+    rank_score: float = 0.0
+    story_signal: float = 0.0
+    retrieval_source: str = "local_corpus"  # live_cli/live_api/local_corpus/fallback
+    head: HeadSlice | None = None
+    bodies: list[BodySlice] = Field(default_factory=list)
+    path_scope: str = "shared"
+
+
+class SearchResult(BaseModel):
+    """一次搜索的回传：统一格式，供主 Agent 转交拼接 Agent。"""
+
+    materials: list[MaterialPack] = Field(default_factory=list)
+    queries: list[str] = Field(default_factory=list)
+    degraded: bool = False
+    breakdown: dict[str, int] = Field(default_factory=dict)
+
+    @property
+    def all_bodies(self) -> list[BodySlice]:
+        out: list[BodySlice] = []
+        for m in self.materials:
+            out.extend(m.bodies)
+        return out
+
+    @property
+    def all_heads(self) -> list[HeadSlice]:
+        return [m.head for m in self.materials if m.head is not None]
+
+
+# ---------------------------------------------------------------------------
+# 拼接 Agent：调用上下文与故事节点（蓝图 §8）
+# ---------------------------------------------------------------------------
+
+class CompositionDirective(BaseModel):
+    """主 Agent 喂给拼接 Agent 的上下文。"""
+
+    run_id: str
+    node_id: str
+    intent: Intent
+    ledger_slice: dict[str, Any]          # 账本喂料（提醒，不是门禁）
+    budget_slice: dict[str, Any]
+    materials: list[MaterialPack]
+    step_index: int = 0
+    stage_kind: StageKind = "development"
+    phase_score: float = 0.3
+    is_opening: bool = False
+    is_ending: bool = False
+
+
+class Choice(BaseModel):
+    """故事节点的一个选项；search_hint 是下一段预判关键词。"""
+
+    choice_id: str
+    label: str
+    hint: str = ""
+    tension: TensionType = "steady"
+    search_hint: str = ""                 # 下次搜索据此限定范围
+    source_id: str = ""                   # 该选项锚定的真实帖子（知识分叉可空）
+
+
+class StoryNode(BaseModel):
+    """故事树节点：一段第二人称叙事 + 若干选项。"""
+
+    node_id: str
+    run_id: str
+    parent_id: str | None = None
+    depth: int = 0
+    path_id: str = "shared"
+    narrative: str = ""                   # 第二人称"你"正文
+    kan_shan: str = ""                    # 看山旁白
+    choices: list[Choice] = Field(default_factory=list)
+    source_ids: list[str] = Field(default_factory=list)
+    stage_kind: StageKind = "development"
+    phase_score: float = 0.3
+    is_ending: bool = False
+    # 账本增量：写完复核后写回三表
+    new_persons: list[PersonRecord] = Field(default_factory=list)
+    new_events: list[EventRecord] = Field(default_factory=list)
+    new_timeline: list[TimelineRecord] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+# ---------------------------------------------------------------------------
+# 故事树（滑动窗口 + 批量补层 + 兄弟冻结）
+# ---------------------------------------------------------------------------
+
+FrozenState = Literal["active", "frozen", "current"]
+
+
+class StoryTree(BaseModel):
+    """故事树：开局铺 N 层，每走一步把当前子树最深层所有节点各补一层。"""
+
+    run_id: str
+    root_id: str = ""
+    nodes: dict[str, StoryNode] = Field(default_factory=dict)
+    children: dict[str, list[str]] = Field(default_factory=dict)
+    current_node_id: str = ""
+    frozen: dict[str, FrozenState] = Field(default_factory=dict)  # node_id -> 状态
+    depth_limit: int = 3                  # 滑动窗口 N
+
+    def add(self, node: StoryNode) -> None:
+        self.nodes[node.node_id] = node
+        if node.parent_id:
+            self.children.setdefault(node.parent_id, []).append(node.node_id)
+        self.frozen.setdefault(node.node_id, "active")
+
+    def subtree_ids(self, root_id: str) -> set[str]:
+        out: set[str] = set()
+        stack = [root_id]
+        while stack:
+            cur = stack.pop()
+            if cur in out:
+                continue
+            out.add(cur)
+            stack.extend(self.children.get(cur, []))
+        return out
+
+    def deepest_leaves(self, root_id: str) -> list[str]:
+        """当前子树最深层的所有节点（批量补层的扩展点）。"""
+        ids = self.subtree_ids(root_id)
+        if not ids:
+            return []
+        depth_of = {nid: self.nodes[nid].depth for nid in ids if nid in self.nodes}
+        if not depth_of:
+            return []
+        max_depth = max(depth_of.values())
+        return [nid for nid, d in depth_of.items() if d == max_depth]
+
+    def freeze_siblings_of(self, path_id: str) -> None:
+        """兄弟子树冻结：把不在当前路径子树内的节点标 frozen。"""
+        keep = self.subtree_ids(self.current_node_id)
+        for nid in self.nodes:
+            if nid not in keep:
+                self.frozen[nid] = "frozen"
+        if self.current_node_id:
+            self.frozen[self.current_node_id] = "current"
+
+    def path_to(self, node_id: str) -> list[str]:
+        path: list[str] = []
+        cur: str | None = node_id
+        seen: set[str] = set()
+        while cur and cur in self.nodes and cur not in seen:
+            seen.add(cur)
+            path.append(cur)
+            cur = self.nodes[cur].parent_id
+        return list(reversed(path))
+
+
+# ---------------------------------------------------------------------------
+# 存档
+# ---------------------------------------------------------------------------
+
+class StoryRun(BaseModel):
+    """一局故事：主 Agent 持有的全部全局状态都挂在这里。"""
+
+    run_id: str
+    status: RunStatus = "intent"
+    entry_mode: Literal["guided", "random", "direct"] = "guided"
+    title: str = ""
+    user_id: str | None = None
+    anon_token: str | None = None
+    intent: Intent | None = None
+    ledger: Ledger = Field(default_factory=Ledger)
+    budget: BudgetPlan = Field(default_factory=BudgetPlan)
+    tree: StoryTree = Field(default_factory=lambda: StoryTree(run_id=""))
+    opening_id: str | None = None
+    ending_text: str = ""
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)

@@ -1,0 +1,22 @@
+"""《人生岔路口》新内核（严格按产品架构蓝图）。
+
+- models  ：数据契约（Intent / 账本三表 / 体量规划 / 素材包 / 故事树节点）
+- search_agent：搜索 Agent（无状态，三级降级，四道过滤，三维打分）
+- compose_agent：拼接 Agent（四角色接力，账本当地基，第二人称，三道兜底）
+- main_agent：主 Agent 中枢（唯一持有全局状态，调度 + 账本 + 树 + 结局）
+- api      ：/api/v2 路由
+"""
+
+from .models import (
+    BodySlice, Choice, CompositionDirective, EventRecord, HeadSlice, Intent,
+    Ledger, MaterialPack, PersonRecord, RetrievalDirective, SearchResult,
+    StoryNode, StoryRun, StoryTree, TimelineRecord,
+)
+from .main_agent import MainAgent
+
+__all__ = [
+    "Intent", "Ledger", "PersonRecord", "TimelineRecord", "EventRecord",
+    "MaterialPack", "HeadSlice", "BodySlice", "RetrievalDirective",
+    "CompositionDirective", "SearchResult", "StoryNode", "StoryRun",
+    "StoryTree", "Choice", "MainAgent",
+]

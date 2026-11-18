@@ -32,7 +32,7 @@ main:
             python3 -m venv /tmp/story-weaver-venv
             /tmp/story-weaver-venv/bin/python -m pip install -r frontend/backend/requirements.txt -r backend/requirements.txt
             python3 -m unittest discover -s skills/story-weaver/tests -v
-            cd backend && /tmp/story-weaver-venv/bin/python -m pytest tests/test_engine_e2e.py -q && cd ..
+            cd backend && /tmp/story-weaver-venv/bin/python -m pytest tests/ -q && cd ..
             cd frontend
             export STORY_WEAVER_SKILL_ROOT="$(cd ../skills/story-weaver && pwd)"
             export STORY_WEAVER_APPROVED_CATALOG="$STORY_WEAVER_SKILL_ROOT/data/approved_catalog.json"
@@ -61,7 +61,7 @@ main:
             python3 -m venv /tmp/story-weaver-venv
             /tmp/story-weaver-venv/bin/python -m pip install -r frontend/backend/requirements.txt -r backend/requirements.txt
             python3 -m unittest discover -s skills/story-weaver/tests -v
-            cd backend && /tmp/story-weaver-venv/bin/python -m pytest tests/test_engine_e2e.py -q && cd ..
+            cd backend && /tmp/story-weaver-venv/bin/python -m pytest tests/ -q && cd ..
             cd frontend
             export STORY_WEAVER_SKILL_ROOT="$(cd ../skills/story-weaver && pwd)"
             export STORY_WEAVER_APPROVED_CATALOG="$STORY_WEAVER_SKILL_ROOT/data/approved_catalog.json"

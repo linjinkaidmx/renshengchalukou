@@ -104,6 +104,9 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(router)
+    # 新内核（产品架构蓝图 v2）：严格按中枢 + 账本三表 + 滑动窗口树
+    from app.core.api import router as core_router
+    app.include_router(core_router)
     if container.settings.app_env == "dev":
         app.include_router(debug_router)
 
