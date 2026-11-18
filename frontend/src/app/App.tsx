@@ -1,6 +1,8 @@
 import { useLayoutEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
+import { AskUserHost } from "../components/AskUserQuestion";
+import { useAskUser } from "../features/ask/useAskUser";
 import { LandingPage } from "../pages/LandingPage";
 import { IntentWizardPage } from "../pages/IntentWizardPage";
 import { IntentReviewPage } from "../pages/IntentReviewPage";
@@ -18,10 +20,17 @@ function ScrollToTop() {
   return null;
 }
 
+/** 全局挂载 Ask User 弹层：任意组件调用 ask() 后，问题在这里渲染 */
+function AskUserHostRoot() {
+  const { current, answer, dismiss } = useAskUser();
+  return <AskUserHost request={current} onAnswer={answer} onDismiss={dismiss} />;
+}
+
 export function App() {
   return (
     <>
       <ScrollToTop />
+      <AskUserHostRoot />
       <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<LandingPage />} />

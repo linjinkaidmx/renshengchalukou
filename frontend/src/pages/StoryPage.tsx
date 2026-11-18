@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useStoryStore } from "../features/story/useStoryStore";
+import { useAskUser } from "../features/ask/useAskUser";
 import type { StoryNode } from "../features/story/story.types";
 import { SourceCard } from "../components/SourceCard";
 
@@ -8,6 +9,7 @@ export function StoryPage() {
   const { runId = "" } = useParams();
   const navigate = useNavigate();
   const { state, getNode, choose } = useStoryStore();
+  const { ask } = useAskUser();
   const run = state.runs.find((item) => item.run_id === runId);
   const nodeId = run?.current_node_id ?? "";
   const [node, setNode] = useState<StoryNode | null>(null);
@@ -35,8 +37,31 @@ export function StoryPage() {
 
   const selectChoice = async (choiceId: string) => {
     if (!node) return;
+    const picked = node.choices.find((c) => c.id === choiceId);
+    if (!picked) return;
     setBusy(true); setError("");
     try {
+      // Ask User：Agent 反向向用户确认这次关键抉择，而不是直接替你走
+      const resp = await ask({
+        requestId: `choice-${runId}-${node.node_id}`,
+        questions: [
+          {
+            question: `你选择了「${picked.label}」，确认要沿着这条路继续吗？`,
+            header: "确认抉择",
+            options: [
+              { label: "确认走这条路", description: picked.hint || "按所选方向推进故事" },
+              { label: "再想想", description: "回到选项，重新考虑" },
+            ],
+          },
+        ],
+      });
+
+      const confirmed = resp.answers[`你选择了「${picked.label}」，确认要沿着这条路继续吗？`];
+      if (resp.dismissed || confirmed === "再想想") {
+        setBusy(false);
+        return;
+      }
+
       const updatedRun = await choose(runId, node.node_id, choiceId);
       if (updatedRun.status === "completed") {
         navigate("/ending/" + runId);
