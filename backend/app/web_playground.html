@@ -1,0 +1,1328 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>人生岔路口 · Multi-Agent 叙事引擎沙盒</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #111827;
+      --card: #1e293b;
+      --card-soft: #172033;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --zhihu: #1772f6;
+      --zhihu-soft: rgba(23, 114, 246, 0.16);
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.16);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.16);
+      --purple: #a855f7;
+      --purple-soft: rgba(168, 85, 247, 0.16);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top left, #172554 0%, var(--bg) 42%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.65;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-badge {
+      background: var(--zhihu);
+      color: #fff;
+      font-weight: 700;
+      font-size: 13px;
+      padding: 4px 10px;
+      border-radius: 6px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 600;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+    }
+    .pill.live { border-color: var(--green); color: #6ee7b7; background: var(--green-soft); }
+    .pill.heuristic { border-color: var(--amber); color: #fcd34d; background: var(--amber-soft); }
+
+    a.btn-link, button {
+      font-family: inherit;
+      font-size: 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-decoration: none;
+    }
+    a.btn-link {
+      padding: 6px 12px;
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    a.btn-link:hover { border-color: var(--zhihu); color: #93c5fd; }
+
+    button {
+      padding: 8px 14px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-weight: 500;
+    }
+    button:hover:not(:disabled) { border-color: #64748b; background: #273549; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary {
+      background: var(--zhihu);
+      border-color: var(--zhihu);
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) { background: #0f62da; }
+    button.success {
+      background: #059669;
+      border-color: #059669;
+      color: #fff;
+    }
+    button.success:hover:not(:disabled) { background: #047857; }
+
+    main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 24px 40px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(360px, 0.95fr);
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 1024px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: rgba(17, 24, 39, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+    }
+    .panel-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 0 0 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .panel-sub { font-size: 12px; color: var(--muted); font-weight: 400; }
+
+    .mode-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .mode-tab {
+      padding: 6px 12px;
+      font-size: 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card-soft);
+      color: var(--muted);
+    }
+    .mode-tab.active {
+      background: var(--zhihu-soft);
+      border-color: var(--zhihu);
+      color: #93c5fd;
+    }
+
+    textarea, input[type="text"] {
+      width: 100%;
+      background: #0b1220;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: inherit;
+      font-size: 14px;
+      resize: vertical;
+    }
+    textarea:focus, input[type="text"]:focus {
+      outline: none;
+      border-color: var(--zhihu);
+    }
+
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+    .status-bar {
+      position: sticky;
+      top: 72px;
+      z-index: 15;
+      margin: 12px 0;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(23, 114, 246, 0.45);
+      color: #bfdbfe;
+      font-size: 13px;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+    }
+    .status-bar.error {
+      background: rgba(69, 10, 10, 0.94);
+      border-color: rgba(239, 68, 68, 0.55);
+      color: #fecaca;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    @keyframes blink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+    @keyframes pulseBorder {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(23, 114, 246, 0.25); }
+      50% { box-shadow: 0 0 0 4px rgba(23, 114, 246, 0.12); }
+    }
+    .spinner {
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(147, 197, 253, 0.28);
+      border-top-color: #60a5fa;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      flex-shrink: 0;
+    }
+
+    .story-feed {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-top: 14px;
+    }
+    .story-block {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      transition: border-color 0.2s ease;
+    }
+    .story-block.opening { border-left: 4px solid var(--zhihu); }
+    .story-block.stage { border-left: 4px solid var(--green); }
+    .story-block.ending { border-left: 4px solid var(--purple); }
+    .story-block.is-loading {
+      border-color: rgba(23, 114, 246, 0.65);
+      animation: pulseBorder 1.8s ease-in-out infinite;
+    }
+    .block-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .inline-progress {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 12px;
+      margin: 4px 0 8px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px dashed rgba(96, 165, 250, 0.45);
+      color: #bfdbfe;
+      font-size: 13px;
+    }
+    .inline-progress .elapsed {
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .stage-substatus {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+      font-size: 12px;
+      color: #93c5fd;
+    }
+    .narrative-text {
+      white-space: pre-wrap;
+      font-size: 15px;
+      color: #e2e8f0;
+    }
+    .narrative-text.streaming::after {
+      content: "▍";
+      display: inline-block;
+      margin-left: 2px;
+      color: #60a5fa;
+      animation: blink 0.9s steps(1) infinite;
+    }
+    .kashan-note {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px dashed #475569;
+      font-size: 13px;
+      color: #cbd5e1;
+    }
+    .chosen-badge {
+      margin-top: 10px;
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--green-soft);
+      color: #6ee7b7;
+      font-size: 12px;
+    }
+
+    .card-box {
+      margin-top: 14px;
+      background: var(--card);
+      border: 1px solid var(--zhihu);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .option-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 12px 0;
+    }
+    .choice-btn {
+      text-align: left;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-soft);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .choice-btn:hover:not(:disabled) {
+      border-color: var(--zhihu);
+      background: rgba(23, 114, 246, 0.14);
+    }
+    .choice-btn.selected {
+      border-color: var(--zhihu);
+      background: var(--zhihu-soft);
+    }
+    .choice-hint { font-size: 12px; color: var(--muted); }
+
+    .source-card {
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-top: 8px;
+      font-size: 13px;
+    }
+    .source-card a { color: #60a5fa; text-decoration: none; }
+    .source-card a:hover { text-decoration: underline; }
+
+    /* 右侧观测台 */
+    .observer-sticky { position: sticky; top: 76px; }
+    .protagonist-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+      font-size: 13px;
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .stat-tile {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      text-align: center;
+    }
+    .stat-num { font-size: 20px; font-weight: 700; }
+    .stat-label { font-size: 11px; color: var(--muted); }
+    .stat-avail .stat-num { color: #34d399; }
+    .stat-res .stat-num { color: #fbbf24; }
+    .stat-com .stat-num { color: #60a5fa; }
+
+    .gc-box {
+      background: var(--card-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      font-size: 12px;
+    }
+    .gc-tag {
+      display: inline-block;
+      margin: 3px 4px 0 0;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--green-soft);
+      color: #6ee7b7;
+      font-family: monospace;
+    }
+
+    .tree-container {
+      max-height: 52vh;
+      overflow-y: auto;
+      padding-right: 4px;
+      font-size: 12px;
+    }
+    .tree-node {
+      border-left: 2px solid #334155;
+      margin-left: 10px;
+      padding-left: 10px;
+      margin-top: 8px;
+    }
+    .tree-node.root { border-left: none; margin-left: 0; padding-left: 0; margin-top: 0; }
+    .node-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .node-card.depth0 { border-color: var(--zhihu); background: rgba(23, 114, 246, 0.12); }
+    .node-card.depth1 { border-color: #10b981; }
+    .node-card.depth2 { border-color: #64748b; opacity: 0.92; }
+    .node-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 3px;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #0f172a;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .badge.ready { color: #6ee7b7; border-color: #065f46; }
+    .badge.phase { color: #fcd34d; border-color: #78350f; }
+    .muted { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-badge">知乎黑客松 S3</span>
+      <h1>《人生岔路口》Multi-Agent 叙事引擎 &amp; 2 层前瞻选择树沙盒</h1>
+    </div>
+    <div class="header-actions">
+      <span id="mode-pill" class="pill">检测引擎模式中…</span>
+      <a class="btn-link" href="/docs" target="_blank" rel="noopener">Swagger API 文档 (/docs)</a>
+      <a class="btn-link" href="/health" target="_blank" rel="noopener">健康检查 (/health)</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- 左侧：故事体验主舞台 -->
+    <section class="panel">
+      <h2 class="panel-title">
+        <span>故事交互舞台</span>
+        <span id="run-badge" class="panel-sub">未开局</span>
+      </h2>
+
+      <!-- 建局区域 -->
+      <div id="setup-area">
+        <div class="mode-tabs">
+          <button type="button" class="mode-tab active" data-mode="prompt">一句话开局 (prompt)</button>
+          <button type="button" class="mode-tab" data-mode="guided">卡片引导 (guided)</button>
+          <button type="button" class="mode-tab" data-mode="random">随机命运 (random)</button>
+        </div>
+
+        <div id="prompt-input-wrap">
+          <textarea id="prompt-input" rows="2" placeholder="输入你的第一句话，例如：28岁大厂运营想裸辞休息半年，又怕空窗期找不到工作">28岁大厂运营连续加班三个月，想裸辞休息半年又怕空窗期找不到工作</textarea>
+        </div>
+
+        <div class="row">
+          <button id="btn-start" type="button" class="primary">开始推演人生岔路口</button>
+          <button id="btn-reset" type="button" style="display:none;">重新开一局</button>
+        </div>
+      </div>
+
+      <div id="status-bar" class="status-bar"></div>
+
+      <!-- 引导问答卡区 -->
+      <div id="onboarding-area" style="display:none;"></div>
+
+      <!-- 故事流式输出区 -->
+      <div id="story-feed" class="story-feed"></div>
+
+      <!-- 开局确认 / 重摇控制栏 -->
+      <div id="opening-controls" class="row" style="display:none; margin-top: 14px;">
+        <button id="btn-confirm-opening" type="button" class="success">确认开局，进入人生岔路口</button>
+        <button id="btn-regen-opening" type="button">换一换开局（保留主角身份）</button>
+        <span id="regen-count" class="muted" style="font-size:12px;"></span>
+      </div>
+
+      <!-- 当前分支选择区 -->
+      <div id="choice-area" style="display:none;" class="card-box">
+        <div style="font-weight:600; font-size:14px;">接下来，你会怎么选？（已预绑定知乎切片 · 选中后其余两棵树将剪枝回收）</div>
+        <div id="choice-buttons" class="option-list"></div>
+        <div class="row" style="margin-top: 10px;">
+          <input id="custom-choice-input" type="text" placeholder="或输入你自己的行动（自由输入 custom）…" />
+          <button id="btn-custom-choice" type="button">按我的想法走</button>
+        </div>
+      </div>
+
+      <!-- 结局触发区 -->
+      <div id="ending-trigger-area" class="row" style="display:none; margin-top: 14px;">
+        <button id="btn-stream-ending" type="button" class="primary">剧情已达收束点 · 揭晓结局与知乎原帖溯源</button>
+      </div>
+    </section>
+
+    <!-- 右侧：2层前瞻树与三态切片回收观测台 -->
+    <aside class="panel observer-sticky">
+      <h2 class="panel-title">
+        <span>前瞻选择树 &amp; 切片回收 (Slice GC)</span>
+        <button id="btn-refresh-debug" type="button" style="padding:4px 10px; font-size:12px;">刷新观测</button>
+      </h2>
+
+      <div id="protagonist-box" class="protagonist-box">
+        <span class="muted">开局后将在此显示固化的主角档案（跨步不可变）</span>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-tile stat-avail">
+          <div id="stat-available" class="stat-num">0</div>
+          <div class="stat-label">AVAILABLE 空闲可抽</div>
+        </div>
+        <div class="stat-tile stat-res">
+          <div id="stat-reserved" class="stat-num">0</div>
+          <div class="stat-label">RESERVED 前瞻暂占</div>
+        </div>
+        <div class="stat-tile stat-com">
+          <div id="stat-committed" class="stat-num">0</div>
+          <div class="stat-label">COMMITTED 已走消费</div>
+        </div>
+      </div>
+
+      <div id="gc-box" class="gc-box">
+        <div class="muted">剪枝回收记录 (Slice GC)：做出选择后，被淘汰两棵子树占用的切片将自动回到 AVAILABLE 池。</div>
+      </div>
+
+      <div id="retrieval-box" class="gc-box" style="margin-top:8px;">
+        <div class="muted">素材检索来源：开局或局中搜帖后将在此显示「实时搜索 vs 本地库寻找」明细。</div>
+      </div>
+
+      <div id="tree-container" class="tree-container">
+        <div class="muted" style="padding:12px 0;">等待开局建树…</div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const state = {
+      mode: "prompt",
+      runId: null,
+      status: null,
+      currentStage: 0,
+      selectedOnboardingIds: [],
+      currentCard: null,
+      activeNarrativeEl: null,
+      activeBlockEl: null,
+      activeProgress: null,
+      busy: false,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    function setStatus(msg, isError = false, loading = false) {
+      const bar = $("status-bar");
+      if (!msg) {
+        bar.style.display = "none";
+        bar.innerHTML = "";
+        return;
+      }
+      bar.style.display = "flex";
+      bar.className = isError ? "status-bar error" : "status-bar";
+      bar.innerHTML = `${loading && !isError ? `<span class="spinner" aria-hidden="true"></span>` : ""}<span>${escapeHtml(msg)}</span>`;
+      if (!isError && state.activeProgress) {
+        state.activeProgress.setProgressText(msg);
+      }
+    }
+
+    async function apiJson(url, options = {}) {
+      const res = await fetch(url, {
+        credentials: "include",
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+        ...options,
+      });
+      const json = await res.json();
+      if (!res.ok || (json.code !== undefined && json.code !== 0)) {
+        throw new Error(json.message || `请求失败 (${res.status})`);
+      }
+      return json.data !== undefined ? json.data : json;
+    }
+
+    async function consumeSSE(url, body, handlers) {
+      const res = await fetch(url, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+        body: JSON.stringify(body || {}),
+      });
+      if (!res.ok) {
+        let errMsg = `请求失败 (${res.status})`;
+        try {
+          const j = await res.json();
+          errMsg = j.message || errMsg;
+        } catch (_) {}
+        throw new Error(errMsg);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+
+        let sep;
+        while ((sep = buffer.indexOf("\n\n")) !== -1) {
+          const rawBlock = buffer.slice(0, sep).trim();
+          buffer = buffer.slice(sep + 2);
+          if (!rawBlock) continue;
+
+          let eventName = "message";
+          let dataStr = "";
+          for (const line of rawBlock.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+          }
+          if (dataStr) {
+            const parsed = JSON.parse(dataStr);
+            if (handlers[eventName]) handlers[eventName](parsed);
+          }
+        }
+      }
+    }
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        const pill = $("mode-pill");
+        if (data.mode === "live_llm") {
+          pill.textContent = "LLM 模式：在线真实大模型";
+          pill.className = "pill live";
+        } else {
+          pill.textContent = "LLM 模式：本地启发式（未配 Key）";
+          pill.className = "pill heuristic";
+        }
+      } catch (_) {}
+    }
+
+    async function refreshDebugObserver() {
+      if (!state.runId) return;
+      try {
+        const data = await apiJson(`/api/v1/debug/runs/${state.runId}/tree-and-pool`);
+        if (data.protagonist) {
+          const p = data.protagonist;
+          $("protagonist-box").innerHTML = `
+            <div><strong>固定主角锚点：</strong>${escapeHtml(p.name)}（${escapeHtml(p.gender)} · ${escapeHtml(p.age)}）</div>
+            <div class="muted" style="margin-top:4px;">${escapeHtml(p.background)}</div>
+          `;
+        }
+        const st = data.pool_stats || {};
+        $("stat-available").textContent = st.available ?? 0;
+        $("stat-reserved").textContent = st.reserved ?? 0;
+        $("stat-committed").textContent = st.committed ?? 0;
+
+        const recycled = data.last_recycled_slice_ids || [];
+        $("gc-box").innerHTML = recycled.length
+          ? `<div><strong>上次剪枝已回收 ${recycled.length} 个切片回 AVAILABLE 池：</strong></div>` +
+            recycled.map((id) => `<span class="gc-tag">${escapeHtml(id)}</span>`).join("")
+          : `<div class="muted">切片池总计 ${st.total_bodies ?? 0} 个中间切片（来自 ${st.total_heads ?? 0} 篇知乎开局帖）。</div>`;
+
+        const logs = data.retrieval_logs || [];
+        if (logs.length) {
+          const totalLive = logs.reduce((acc, x) => acc + (x.live_count || 0), 0);
+          const totalLocal = logs.reduce((acc, x) => acc + (x.local_corpus_count || 0), 0);
+          const itemsHtml = logs
+            .map(
+              (l) =>
+                `<div style="margin-top:4px;">· 第 ${l.stage_index} 步 (${escapeHtml(l.reason)})：实时搜索 <strong>${l.live_count}</strong> 条（CLI ${l.live_cli_count} / API ${l.live_api_count}），本地库寻找 <strong>${l.local_corpus_count}</strong> 条</div>`
+            )
+            .join("");
+          $("retrieval-box").innerHTML = `
+            <div><strong>本局检索来源统计：</strong>累计实时搜索 <strong>${totalLive}</strong> 条 · 本地库寻找 <strong>${totalLocal}</strong> 条</div>
+            ${itemsHtml}
+          `;
+        } else {
+          $("retrieval-box").innerHTML = `<div class="muted">素材检索来源：暂无检索记录。</div>`;
+        }
+
+        $("tree-container").innerHTML = renderTreeNode(data.lookahead_tree, true);
+      } catch (e) {
+        // 开局前暂无运行时会话时忽略
+      }
+    }
+
+    function renderTreeNode(node, isRoot = false) {
+      if (!node) return "";
+      const cardClass = isRoot ? "depth0" : node.depth === 1 ? "depth1" : "depth2";
+      const sliceBadge = node.bound_slice_id
+        ? `<span class="badge">切片 ${escapeHtml(node.bound_slice_id)}</span>`
+        : `<span class="badge">根节点</span>`;
+      const sourceKindBadge =
+        node.source_kind === "agent_knowledge"
+          ? `<span class="badge" style="color:#c084fc; border-color:#6b21a8;">Agent 推演分叉</span>`
+          : "";
+      const pregenBadge = node.has_pregenerated_narrative
+        ? `<span class="badge ready">已预写正文</span>`
+        : "";
+      const endBadge = node.is_ending_node ? `<span class="badge" style="color:#f472b6;">收束节点</span>` : "";
+
+      const childrenHtml = (node.children || []).map((c) => renderTreeNode(c, false)).join("");
+      return `
+        <div class="tree-node ${isRoot ? "root" : ""}">
+          <div class="node-card ${cardClass}">
+            <div class="node-head">
+              <strong>[D${node.depth}] ${escapeHtml(node.choice_id)} · ${escapeHtml(node.tension_type)}</strong>
+              <span>
+                <span class="badge phase">水位 ${Number(node.phase || 0).toFixed(2)}</span>
+                ${sliceBadge} ${sourceKindBadge} ${pregenBadge} ${endBadge}
+              </span>
+            </div>
+            <div>${escapeHtml(node.choice_label || "起点")}</div>
+          </div>
+          ${childrenHtml}
+        </div>
+      `;
+    }
+
+    function appendStoryBlock(kind, titleLabel, initialStatus = "正在请求推演…") {
+      if (state.activeProgress) {
+        state.activeProgress.finish();
+      }
+
+      const div = document.createElement("div");
+      div.className = `story-block ${kind} is-loading`;
+      div.innerHTML = `
+        <div class="block-meta"><span class="block-title">${escapeHtml(titleLabel)}</span></div>
+        <div class="inline-progress">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="progress-text">${escapeHtml(initialStatus)}</span>
+          <span class="elapsed">0.0s</span>
+        </div>
+        <div class="narrative-text"></div>
+        <div class="stage-substatus">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="substatus-text"></span>
+        </div>
+      `;
+      $("story-feed").appendChild(div);
+
+      const titleEl = div.querySelector(".block-title");
+      const progressEl = div.querySelector(".inline-progress");
+      const progressTextEl = div.querySelector(".progress-text");
+      const elapsedEl = div.querySelector(".elapsed");
+      const narrativeEl = div.querySelector(".narrative-text");
+      const substatusEl = div.querySelector(".stage-substatus");
+      const substatusTextEl = div.querySelector(".substatus-text");
+
+      const startedAt = Date.now();
+      let timerId = setInterval(() => {
+        elapsedEl.textContent = `${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
+      }, 100);
+
+      let streamingStarted = false;
+
+      const ctrl = {
+        block: div,
+        narrativeEl,
+        isStreaming: () => streamingStarted,
+        setTitle(label) {
+          titleEl.textContent = label;
+        },
+        setProgressText(msg) {
+          if (!msg) return;
+          if (!streamingStarted) {
+            progressTextEl.textContent = msg;
+          } else {
+            substatusTextEl.textContent = msg;
+            substatusEl.style.display = "flex";
+          }
+        },
+        startStreaming() {
+          if (streamingStarted) return;
+          streamingStarted = true;
+          progressEl.style.display = "none";
+          narrativeEl.classList.add("streaming");
+        },
+        showSubstatus(msg) {
+          substatusTextEl.textContent = msg;
+          substatusEl.style.display = "flex";
+        },
+        hideSubstatus() {
+          substatusEl.style.display = "none";
+        },
+        stopTimer() {
+          if (timerId !== null) {
+            clearInterval(timerId);
+            timerId = null;
+          }
+        },
+        finish() {
+          ctrl.stopTimer();
+          div.classList.remove("is-loading");
+          narrativeEl.classList.remove("streaming");
+          progressEl.style.display = "none";
+          substatusEl.style.display = "none";
+          if (state.activeProgress === ctrl) state.activeProgress = null;
+        },
+        destroy() {
+          ctrl.stopTimer();
+          div.remove();
+          if (state.activeProgress === ctrl) state.activeProgress = null;
+        },
+      };
+
+      state.activeBlockEl = div;
+      state.activeNarrativeEl = narrativeEl;
+      state.activeProgress = ctrl;
+      div.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return ctrl;
+    }
+
+    function renderOnboardingCard(card) {
+      state.currentCard = card;
+      state.selectedOnboardingIds = [];
+      const area = $("onboarding-area");
+      area.style.display = "block";
+
+      const optsHtml = (card.options || [])
+        .map(
+          (opt) => `
+          <button type="button" class="choice-btn onboarding-opt" data-oid="${escapeHtml(opt.id)}">
+            <strong>${escapeHtml(opt.label)}</strong>
+            ${opt.hint ? `<span class="choice-hint">${escapeHtml(opt.hint)}</span>` : ""}
+          </button>`
+        )
+        .join("");
+
+      area.innerHTML = `
+        <div class="card-box">
+          <div class="muted" style="font-size:12px;">引导第 ${card.round} / ${card.total_rounds} 轮</div>
+          <div style="font-weight:600; font-size:15px; margin-top:4px;">${escapeHtml(card.title)}</div>
+          ${card.description ? `<div class="muted" style="font-size:13px; margin-top:4px;">${escapeHtml(card.description)}</div>` : ""}
+          <div class="option-list">${optsHtml}</div>
+          ${
+            card.allow_custom_input
+              ? `<input id="onboard-custom" type="text" placeholder="${escapeHtml(card.custom_input_placeholder || "补充说明（可选）")}" />`
+              : ""
+          }
+          <div class="row">
+            <button id="btn-onboard-submit" type="button" class="primary">提交这一轮</button>
+            ${card.allow_skip ? `<button id="btn-onboard-skip" type="button">跳过这一题</button>` : ""}
+          </div>
+        </div>
+      `;
+
+      area.querySelectorAll(".onboarding-opt").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const oid = btn.getAttribute("data-oid");
+          if (card.max_select === 1) {
+            state.selectedOnboardingIds = [oid];
+            area.querySelectorAll(".onboarding-opt").forEach((b) => b.classList.remove("selected"));
+            btn.classList.add("selected");
+          } else {
+            if (state.selectedOnboardingIds.includes(oid)) {
+              state.selectedOnboardingIds = state.selectedOnboardingIds.filter((x) => x !== oid);
+              btn.classList.remove("selected");
+            } else if (state.selectedOnboardingIds.length < card.max_select) {
+              state.selectedOnboardingIds.push(oid);
+              btn.classList.add("selected");
+            }
+          }
+        });
+      });
+
+      $("btn-onboard-submit").addEventListener("click", () => submitOnboarding("submit"));
+      const skipBtn = $("btn-onboard-skip");
+      if (skipBtn) skipBtn.addEventListener("click", () => submitOnboarding("skip"));
+    }
+
+    async function submitOnboarding(action) {
+      if (state.busy || !state.currentCard) return;
+      state.busy = true;
+      const submitBtn = $("btn-onboard-submit");
+      const skipBtn = $("btn-onboard-skip");
+      if (submitBtn) submitBtn.disabled = true;
+      if (skipBtn) skipBtn.disabled = true;
+      setStatus("正在记录引导偏好…", false, true);
+      try {
+        const customInput = $("onboard-custom");
+        const customVal = customInput && customInput.value.trim() ? customInput.value.trim() : null;
+        const payload =
+          action === "skip"
+            ? { card_id: state.currentCard.card_id, action: "skip", selected_option_ids: [], custom_text: null }
+            : {
+                card_id: state.currentCard.card_id,
+                action: "submit",
+                selected_option_ids: state.selectedOnboardingIds,
+                custom_text: customVal,
+              };
+        const res = await apiJson(`/api/v1/stories/${state.runId}/onboarding/answer`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (!res.completed && res.next_card) {
+          setStatus("");
+          renderOnboardingCard(res.next_card);
+        } else {
+          $("onboarding-area").style.display = "none";
+          await runOpeningStream(false);
+        }
+      } catch (e) {
+        setStatus(e.message, true);
+        if (submitBtn) submitBtn.disabled = false;
+        if (skipBtn) skipBtn.disabled = false;
+      } finally {
+        state.busy = false;
+      }
+    }
+
+    async function startNewStory() {
+      if (state.busy) return;
+      state.busy = true;
+      $("btn-start").disabled = true;
+      $("story-feed").innerHTML = "";
+      $("onboarding-area").style.display = "none";
+      $("opening-controls").style.display = "none";
+      $("choice-area").style.display = "none";
+      $("ending-trigger-area").style.display = "none";
+      setStatus("正在创建故事局…", false, true);
+
+      try {
+        const body = {
+          entry_mode: state.mode,
+          user_prompt: state.mode === "prompt" ? $("prompt-input").value.trim() : null,
+          total_stages: 8,
+        };
+        const data = await apiJson("/api/v1/stories", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+        state.runId = data.run_id;
+        state.status = data.status;
+        $("run-badge").textContent = `局 ID: ${data.run_id.slice(0, 8)} · ${data.status}`;
+        $("btn-reset").style.display = "inline-block";
+
+        if (data.status === "onboarding" && data.next_card) {
+          setStatus("");
+          renderOnboardingCard(data.next_card);
+        } else {
+          await runOpeningStream(false);
+        }
+      } catch (e) {
+        setStatus(e.message, true);
+      } finally {
+        $("btn-start").disabled = false;
+        state.busy = false;
+      }
+    }
+
+    async function runOpeningStream(regenerate = false) {
+      $("opening-controls").style.display = "none";
+      const initMsg = regenerate ? "正在保留主角档案并重新构思开局…" : "正在检索知乎故事并生成开局…";
+      const ctrl = appendStoryBlock(
+        "opening",
+        regenerate ? "开局（换一换重写 · 锁死主角档案）" : "故事开局",
+        initMsg
+      );
+      setStatus(initMsg, false, true);
+      let fullText = "";
+      let streamErr = null;
+
+      try {
+        await consumeSSE(`/api/v1/stories/${state.runId}/opening/stream`, { regenerate }, {
+          status: (d) => setStatus(d.message, false, true),
+          delta: (d) => {
+            if (!ctrl.isStreaming()) ctrl.startStreaming();
+            fullText += d.text || "";
+            ctrl.narrativeEl.textContent = fullText;
+          },
+          done: (d) => {
+            ctrl.finish();
+            setStatus("");
+            state.status = d.status;
+            $("run-badge").textContent = `局 ID: ${state.runId.slice(0, 8)} · ${d.title}`;
+            ctrl.setTitle(`开局：《${d.title}》`);
+            if (d.kan_shan_greeting) {
+              const note = document.createElement("div");
+              note.className = "kashan-note";
+              note.textContent = `刘看山：${d.kan_shan_greeting}`;
+              ctrl.block.appendChild(note);
+            }
+            $("opening-controls").style.display = "flex";
+            $("regen-count").textContent = `剩余可换一换 ${d.regenerate_remaining} 次`;
+            $("btn-regen-opening").disabled = d.regenerate_remaining <= 0;
+            $("opening-controls").scrollIntoView({ behavior: "smooth", block: "nearest" });
+          },
+          error: (d) => {
+            streamErr = d.message || "开局生成失败";
+          },
+        });
+        if (streamErr) throw new Error(streamErr);
+        await refreshDebugObserver();
+      } catch (e) {
+        if (!fullText) ctrl.destroy();
+        else ctrl.finish();
+        if (regenerate) $("opening-controls").style.display = "flex";
+        setStatus(e.message, true);
+      }
+    }
+
+    async function confirmAndEnterStory() {
+      if (state.busy) return;
+      state.busy = true;
+      $("opening-controls").style.display = "none";
+      const initMsg = "正在锁定开局并推演第 1 步剧情…";
+      setStatus(initMsg, false, true);
+      const pendingCtrl = appendStoryBlock("stage", "第 1 步推进", initMsg);
+      try {
+        const res = await apiJson(`/api/v1/stories/${state.runId}/confirm`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        state.status = res.status;
+        state.currentStage = res.current_stage;
+        await runStageStream(state.currentStage, pendingCtrl);
+      } catch (e) {
+        if (!pendingCtrl.isStreaming()) pendingCtrl.destroy();
+        else pendingCtrl.finish();
+        $("opening-controls").style.display = "flex";
+        setStatus(e.message, true);
+      } finally {
+        state.busy = false;
+      }
+    }
+
+    async function runStageStream(stageIndex, existingCtrl = null) {
+      $("choice-area").style.display = "none";
+      const initMsg = `正在读取前瞻树并展开第 ${stageIndex} 步剧情…`;
+      const ctrl = existingCtrl || appendStoryBlock("stage", `第 ${stageIndex} 步推进`, initMsg);
+      ctrl.setTitle(`第 ${stageIndex} 步推进`);
+      if (!existingCtrl) setStatus(initMsg, false, true);
+      else ctrl.setProgressText(initMsg);
+
+      let fullText = "";
+      let streamErr = null;
+      let choicesReceived = false;
+
+      await consumeSSE(`/api/v1/stories/${state.runId}/stages/${stageIndex}/stream`, {}, {
+        status: (d) => setStatus(d.message, false, true),
+        delta: (d) => {
+          if (!ctrl.isStreaming()) {
+            ctrl.startStreaming();
+            ctrl.showSubstatus("正在推演正文并准备分叉选项…");
+          }
+          fullText += d.text || "";
+          ctrl.narrativeEl.textContent = fullText;
+        },
+        choices: (d) => {
+          choicesReceived = true;
+          ctrl.hideSubstatus();
+          ctrl.narrativeEl.classList.remove("streaming");
+          if (d.kan_shan_comment) {
+            const note = document.createElement("div");
+            note.className = "kashan-note";
+            note.textContent = `刘看山点评：${d.kan_shan_comment}`;
+            ctrl.block.appendChild(note);
+          }
+          renderStageChoices(stageIndex, d.choices || []);
+        },
+        done: () => {
+          ctrl.finish();
+          setStatus("");
+          $("run-badge").textContent = `局 ID: ${state.runId.slice(0, 8)} · 推演中 (第 ${stageIndex} 步)`;
+          if (choicesReceived) {
+            $("choice-area").scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        },
+        error: (d) => {
+          streamErr = d.message || `第 ${stageIndex} 步推演失败`;
+        },
+      });
+      if (streamErr) {
+        if (!fullText) ctrl.destroy();
+        else ctrl.finish();
+        throw new Error(streamErr);
+      }
+      ctrl.finish();
+      await refreshDebugObserver();
+    }
+
+    function renderStageChoices(stageIndex, choices) {
+      const box = $("choice-buttons");
+      box.innerHTML = "";
+      choices.forEach((c) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "choice-btn";
+        btn.innerHTML = `
+          <strong>${escapeHtml(c.id.toUpperCase())} · ${escapeHtml(c.label)}</strong>
+          ${c.hint ? `<span class="choice-hint">${escapeHtml(c.hint)}</span>` : ""}
+        `;
+        btn.addEventListener("click", () => submitStageChoice(stageIndex, c.id, null, c.label));
+        box.appendChild(btn);
+      });
+      $("custom-choice-input").value = "";
+      $("choice-area").style.display = "block";
+    }
+
+    async function submitStageChoice(stageIndex, choiceId, customText, displayLabel) {
+      if (state.busy) return;
+      state.busy = true;
+      $("choice-area").style.display = "none";
+
+      const prevBlock = state.activeBlockEl;
+      const prevNarrative = state.activeNarrativeEl;
+      let chosenBadge = null;
+      if (prevBlock) {
+        chosenBadge = document.createElement("div");
+        chosenBadge.className = "chosen-badge";
+        chosenBadge.textContent = `你的抉择：${displayLabel || customText}`;
+        prevBlock.appendChild(chosenBadge);
+      }
+
+      const waitMsg = "正在剪枝未选子树、回收知乎切片并推演下一幕…";
+      setStatus(waitMsg, false, true);
+      const pendingCtrl = appendStoryBlock("stage", `第 ${stageIndex + 1} 步推进 · 推演中`, waitMsg);
+
+      try {
+        const res = await apiJson(`/api/v1/stories/${state.runId}/stages/${stageIndex}/choose`, {
+          method: "POST",
+          body: JSON.stringify({ choice_id: choiceId, custom_text: customText }),
+        });
+
+        state.status = res.status;
+        if (res.next_action === "ending") {
+          pendingCtrl.destroy();
+          state.activeBlockEl = prevBlock;
+          state.activeNarrativeEl = prevNarrative;
+          setStatus("感知器已触达收束节点，请点击揭晓结局与知乎原帖溯源！");
+          $("ending-trigger-area").style.display = "flex";
+          $("ending-trigger-area").scrollIntoView({ behavior: "smooth", block: "nearest" });
+          await refreshDebugObserver();
+        } else {
+          state.currentStage = res.next_stage;
+          await runStageStream(state.currentStage, pendingCtrl);
+        }
+      } catch (e) {
+        if (!pendingCtrl.isStreaming()) {
+          pendingCtrl.destroy();
+          state.activeBlockEl = prevBlock;
+          state.activeNarrativeEl = prevNarrative;
+        } else {
+          pendingCtrl.finish();
+        }
+        if (chosenBadge) chosenBadge.remove();
+        setStatus(e.message, true);
+        $("choice-area").style.display = "block";
+      } finally {
+        state.busy = false;
+      }
+    }
+
+    async function runEndingStream() {
+      if (state.busy) return;
+      state.busy = true;
+      $("ending-trigger-area").style.display = "none";
+      const initMsg = "正在收束全剧剧情并整理知乎原帖溯源…";
+      setStatus(initMsg, false, true);
+      const ctrl = appendStoryBlock("ending", "大结局收束 & 知乎真实原帖溯源", initMsg);
+      let fullText = "";
+      let streamErr = null;
+
+      try {
+        await consumeSSE(`/api/v1/stories/${state.runId}/ending/stream`, {}, {
+          status: (d) => setStatus(d.message, false, true),
+          delta: (d) => {
+            if (!ctrl.isStreaming()) {
+              ctrl.startStreaming();
+              ctrl.showSubstatus("正在撰写结局并匹配知乎原帖出处…");
+            }
+            fullText += d.text || "";
+            ctrl.narrativeEl.textContent = fullText;
+          },
+          source_summary: (d) => {
+            ctrl.hideSubstatus();
+            ctrl.narrativeEl.classList.remove("streaming");
+            if (d.kan_shan_closing) {
+              const note = document.createElement("div");
+              note.className = "kashan-note";
+              note.textContent = `刘看山结语：${d.kan_shan_closing}`;
+              ctrl.block.appendChild(note);
+            }
+            const srcWrap = document.createElement("div");
+            srcWrap.style.marginTop = "14px";
+            srcWrap.innerHTML = `<div style="font-weight:600; font-size:14px; margin-bottom:6px;">知乎真实经历溯源清单</div>`;
+            (d.stages || []).forEach((g) => {
+              const postsHtml = (g.posts || [])
+                .map(
+                  (p) => `
+                  <div class="source-card">
+                    <div><a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">《${escapeHtml(p.title)}》</a> · 答主 @${escapeHtml(p.author_name)}（赞 ${p.vote_up_count}）</div>
+                    <div class="muted" style="margin-top:4px;">${escapeHtml(p.excerpt)}</div>
+                  </div>`
+                )
+                .join("");
+              const item = document.createElement("div");
+              item.style.marginBottom = "10px";
+              item.innerHTML = `
+                <div style="font-size:12px; color:#93c5fd;">第 ${g.stage_index} 步 · ${escapeHtml(g.chosen_label || "初始推进")}</div>
+                ${postsHtml || `<div class="muted" style="font-size:12px;">（本步采用自由推演过渡）</div>`}
+              `;
+              srcWrap.appendChild(item);
+            });
+            ctrl.block.appendChild(srcWrap);
+          },
+          done: (d) => {
+            ctrl.finish();
+            setStatus("本局已完结！可随时在右侧观测已消费 (COMMITTED) 的全部切片统计。");
+            state.status = d.status;
+            $("run-badge").textContent = `局 ID: ${state.runId.slice(0, 8)} · 已完结`;
+          },
+          error: (d) => {
+            streamErr = d.message || "结局生成失败";
+          },
+        });
+        if (streamErr) throw new Error(streamErr);
+        ctrl.finish();
+        await refreshDebugObserver();
+      } catch (e) {
+        if (!fullText) {
+          ctrl.destroy();
+          $("ending-trigger-area").style.display = "flex";
+        } else {
+          ctrl.finish();
+        }
+        setStatus(e.message, true);
+      } finally {
+        state.busy = false;
+      }
+    }
+
+    // 绑定事件
+    document.querySelectorAll(".mode-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        state.mode = tab.getAttribute("data-mode");
+        document.querySelectorAll(".mode-tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        $("prompt-input-wrap").style.display = state.mode === "prompt" ? "block" : "none";
+      });
+    });
+
+    $("btn-start").addEventListener("click", startNewStory);
+    $("btn-reset").addEventListener("click", () => {
+      if (state.activeProgress) state.activeProgress.stopTimer();
+      state.activeProgress = null;
+      state.activeBlockEl = null;
+      state.activeNarrativeEl = null;
+      state.busy = false;
+      state.runId = null;
+      $("story-feed").innerHTML = "";
+      $("onboarding-area").style.display = "none";
+      $("opening-controls").style.display = "none";
+      $("choice-area").style.display = "none";
+      $("ending-trigger-area").style.display = "none";
+      $("run-badge").textContent = "未开局";
+      $("protagonist-box").innerHTML = `<span class="muted">开局后将在此显示固化的主角档案（跨步不可变）</span>`;
+      $("stat-available").textContent = "0";
+      $("stat-reserved").textContent = "0";
+      $("stat-committed").textContent = "0";
+      $("tree-container").innerHTML = `<div class="muted" style="padding:12px 0;">等待开局建树…</div>`;
+      setStatus("");
+    });
+
+    $("btn-regen-opening").addEventListener("click", async () => {
+      if (state.busy) return;
+      state.busy = true;
+      await runOpeningStream(true);
+      state.busy = false;
+    });
+    $("btn-confirm-opening").addEventListener("click", confirmAndEnterStory);
+    $("btn-custom-choice").addEventListener("click", () => {
+      const txt = $("custom-choice-input").value.trim();
+      if (!txt) {
+        setStatus("请先输入你的自定义行动内容", true);
+        return;
+      }
+      submitStageChoice(state.currentStage, "custom", txt, txt);
+    });
+    $("btn-stream-ending").addEventListener("click", runEndingStream);
+    $("btn-refresh-debug").addEventListener("click", refreshDebugObserver);
+
+    refreshHealth();
+  </script>
+</body>
+</html>

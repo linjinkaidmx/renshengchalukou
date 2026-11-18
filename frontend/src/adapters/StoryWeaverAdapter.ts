@@ -1,3 +1,4 @@
+import type { AskUserRequest, AskUserResponse } from "../features/ask/askUser.types";
 import type { IntentAnswers, StoryIntent } from "../features/intent/intent.types";
 import type {
   BranchTree,
@@ -39,25 +40,28 @@ export class StoryWeaverAdapter extends ApiAdapter implements StoryAdapter {
     return this.post<MaterialSearchResult>(SW + "/materials/search", { intent, count });
   }
 
-  async searchOpenings(intent: StoryIntent): Promise<OpeningCandidate[]> {
-    const runId = this.getActiveRunId();
-    if (!runId) {
+  async searchOpenings(intent: StoryIntent, runId?: string): Promise<OpeningCandidate[]> {
+    const targetRunId = runId ?? this.getActiveRunId();
+    if (!targetRunId) {
       throw new Error("当前没有可检索开场的真实故事局，请先完成四题 Intent。");
     }
-    const response = await this.post<CandidatesResponse>(SW + "/openings/search", { run_id: runId, intent });
+    const response = await this.post<CandidatesResponse>(SW + "/openings/search", { run_id: targetRunId, intent });
     return response.candidates;
   }
 
-  async createRun(intent: StoryIntent): Promise<StoryRun> {
-    const response = await this.post<Wrapped<StoryRun>>(STORIES, { intent });
+  async createRun(intent: StoryIntent, userPreamble?: string): Promise<StoryRun> {
+    const response = await this.post<Wrapped<StoryRun>>(STORIES, {
+      intent,
+      ...(userPreamble ? { user_preamble: userPreamble } : {}),
+    });
     this.setActiveRunId(response.run.run_id);
     return response.run;
   }
 
-  async updateIntent(runId: string, intent: StoryIntent): Promise<StoryRun> {
+  async updateIntent(runId: string, intent: StoryIntent, userPreamble?: string): Promise<StoryRun> {
     const response = await this.patch<Wrapped<StoryRun>>(
       STORIES + "/" + encodeURIComponent(runId) + "/intent",
-      { intent },
+      { intent, ...(userPreamble !== undefined ? { user_preamble: userPreamble } : {}) },
     );
     this.setActiveRunId(runId);
     return response.run;
@@ -95,12 +99,47 @@ export class StoryWeaverAdapter extends ApiAdapter implements StoryAdapter {
     return response.node;
   }
 
-  async choose(runId: string, nodeId: string, choiceId: string): Promise<StoryNode> {
+  async choose(runId: string, nodeId: string, choiceId: string, askResponse?: AskUserResponse): Promise<StoryNode> {
     const response = await this.post<{ node: StoryNode }>(
       STORIES + "/" + encodeURIComponent(runId) + "/nodes/" + encodeURIComponent(nodeId) + "/choose",
-      { choice_id: choiceId, candidate_index: 0 },
+      {
+        choice_id: choiceId,
+        candidate_index: 0,
+        ...(askResponse ? { ask_response: askResponse } : {}),
+      },
     );
     return response.node;
+  }
+
+  async getAskUserQuestions(
+    runId: string,
+    params: { phase: "pre_opening" | "pre_choice"; nodeId?: string; choiceId?: string },
+  ): Promise<AskUserRequest> {
+    const response = await this.post<{ request: AskUserRequest }>(
+      STORIES + "/" + encodeURIComponent(runId) + "/ask-user/questions",
+      {
+        phase: params.phase,
+        ...(params.nodeId ? { node_id: params.nodeId } : {}),
+        ...(params.choiceId ? { choice_id: params.choiceId } : {}),
+      },
+    );
+    return response.request;
+  }
+
+  async submitAskUserAnswer(
+    runId: string,
+    params: { phase: "pre_opening" | "pre_choice"; askResponse: AskUserResponse; nodeId?: string; choiceId?: string },
+  ): Promise<StoryRun | void> {
+    const response = await this.post<{ run?: StoryRun }>(
+      STORIES + "/" + encodeURIComponent(runId) + "/ask-user/answer",
+      {
+        phase: params.phase,
+        ask_response: params.askResponse,
+        ...(params.nodeId ? { node_id: params.nodeId } : {}),
+        ...(params.choiceId ? { choice_id: params.choiceId } : {}),
+      },
+    );
+    return response.run;
   }
 
   async getBranchTree(runId: string): Promise<BranchTree> {

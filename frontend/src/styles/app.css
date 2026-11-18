@@ -156,7 +156,7 @@
 .opening-time { color: #9aa6b7; font-size: 10px; }
 .opening-card h2 { margin: 24px 0 6px; font-size: 24px; letter-spacing: -.04em; }
 .opening-subtitle { margin: 0; color: #8997aa; font-size: 11px; }
-.opening-text { padding: 25px 0 22px; color: #34425a; font-size: 20px; line-height: 2.05; letter-spacing: .01em; }
+.opening-text { white-space: pre-line; padding: 25px 0 22px; color: #34425a; font-size: 20px; line-height: 2.05; letter-spacing: .01em; }
 .opening-source { padding-top: 15px; border-top: 1px solid #edf0f5; }
 .opening-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
 .source-card { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid #e8edf4; border-radius: 14px; background: #fbfcfe; }
@@ -228,7 +228,9 @@
 .ending-card { padding: 34px 38px; margin: 22px 0 34px; background: linear-gradient(145deg,#fff,#fbfcff); }
 .ending-stamp { display: inline-flex; padding: 6px 10px; background: #edf2ff; color: #416bd1; border-radius: 999px; font-size: 9px; font-weight: 800; }
 .ending-title { margin-top: 20px; font-size: 19px; font-weight: 800; }
-.ending-text { margin: 18px 0 26px; color: #2d3b52; font-size: 20px; line-height: 2; }
+.ending-text { white-space: pre-line; margin: 18px 0 26px; color: #2d3b52; font-size: 20px; line-height: 2; }
+.opening-text p,.scene-narrative p,.ending-text p { margin: 0 0 0.95em; }
+.opening-text p:last-child,.scene-narrative p:last-child,.ending-text p:last-child { margin-bottom: 0; }
 .ending-comment { background: #f3f6fb; }
 .ending-section { margin: 34px 0; }
 .section-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 15px; }

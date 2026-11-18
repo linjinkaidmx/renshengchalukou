@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { answersFromIntent } from "../features/intent/intent.normalizer";
 import { useStoryStore } from "../features/story/useStoryStore";
 import { SourceCard } from "../components/SourceCard";
+import { ParagraphText } from "../components/ParagraphText";
 
 export function OpeningPage() {
   const { runId = "" } = useParams();
@@ -15,7 +16,7 @@ export function OpeningPage() {
   useEffect(() => {
     if (!run || run.opening_candidates.length) return;
     let cancelled = false;
-    adapter.searchOpenings(run.intent).then((items) => {
+    adapter.searchOpenings(run.intent, runId).then((items) => {
       if (!cancelled) return setOpeningCandidates(runId, items);
     }).catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "无法生成开场。"); });
     return () => { cancelled = true; };
@@ -54,7 +55,7 @@ export function OpeningPage() {
           <div className="opening-card-top"><span className="tag tag-blue">故事开场</span><span className="opening-time">第一人称 · {adapter.mode === "demo" ? "synthetic_test 合成素材" : "已授权审核素材"}</span></div>
           <h2>{selected.title}</h2>
           <p className="opening-subtitle">{selected.subtitle}</p>
-          <div className="opening-text serif">{selected.opening_text}</div>
+          <ParagraphText className="opening-text serif" text={selected.opening_text} />
           <div className="opening-source"><SourceCard source={selected.source_ref} compact /></div>
         </section>
       ) : <div className="panel empty-state"><p>正在根据你的意图筛选可玩的路线…</p></div>}

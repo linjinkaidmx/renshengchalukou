@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { validateAnswers } from "../features/intent/intent.validation";
+import { validateAnswers, type ValidationCatalog } from "../features/intent/intent.validation";
 import { useStoryStore } from "../features/story/useStoryStore";
 import { useAskUser } from "../features/ask/useAskUser";
 import { TagChip } from "../components/TagChip";
@@ -21,7 +21,7 @@ export function IntentWizardPage() {
   const { state, setWizard, createRun, updateIntent, adapter } = useStoryStore();
   const { ask } = useAskUser();
   const introAskedRef = useRef(false);
-  const [preamble, setPreamble] = useState("");
+  const [preamble, setPreamble] = useState(() => sessionStorage.getItem("ask-user-preamble") ?? "");
   const [error, setError] = useState("");
   const [cardsResponse, setCardsResponse] = useState<IntentCardsResponse | null>(null);
   const [cardsError, setCardsError] = useState("");
@@ -71,6 +71,7 @@ export function IntentWizardPage() {
       const modeAnswer = resp.answers[modeQuestion];
       if (typeof modeAnswer === "string" && modeAnswer !== "按引导题开始" && modeAnswer !== "我有背景想补充") {
         setPreamble(modeAnswer);
+        sessionStorage.setItem("ask-user-preamble", modeAnswer);
       }
 
       const scopeAnswer = resp.answers[scopeQuestion];
@@ -135,10 +136,23 @@ export function IntentWizardPage() {
     update({ genderPreference: "no_preference", requiredCharacterTags: [], excludedCharacterTags: [], requiredEventTags: [], excludedEventTags: [], q4Skipped: true });
   };
 
-  const errors = useMemo(() => validateAnswers(answers), [answers]);
+  const activeCatalog = useMemo<ValidationCatalog | undefined>(() => {
+    if (!cardsResponse) return undefined;
+    const findCard = (id: string) => cardsResponse.cards.find((item) => item.card_id === id);
+    const restrictionList = findCard("restrictions")?.sections ?? [];
+    const findSection = (id: string) => restrictionList.find((item) => item.id === id)?.options ?? [];
+    return {
+      topics: (findCard("topic")?.options ?? []).filter((item) => item.id !== "random"),
+      genres: (findCard("genre")?.options ?? []).filter((item) => item.id !== "unlimited"),
+      characters: findSection("include_character_tags"),
+      events: findSection("include_event_tags"),
+    };
+  }, [cardsResponse]);
+
+  const errors = useMemo(() => validateAnswers(answers, activeCatalog), [answers, activeCatalog]);
   const canContinue = Boolean(cardsResponse) && !cardsError && (
     step === 1
-      ? (answers.random ? randomAvailable : answers.topicTags.length > 0 && answers.topicTags.every((tag) => topicOptions.some((item) => item.id === tag)))
+      ? (answers.random ? randomAvailable : answers.topicTags.length > 0 && answers.topicTags.every((tag) => tag !== "random" && topicOptions.some((item) => item.id === tag)))
       : step === 2
         ? durationOptions.some((item) => item.id === answers.durationTier)
         : step === 3
@@ -153,16 +167,18 @@ export function IntentWizardPage() {
       navigate(`/guide/${step + 1}`);
       return;
     }
-    const validation = validateAnswers(answers);
+    const validation = validateAnswers(answers, activeCatalog);
     if (validation.length) {
       setError(validation[0]);
       return;
     }
     try {
       const intent = await adapter.validateIntent(answers);
+      const userPreamble = preamble.trim() || undefined;
       const run = state.editingRunId
-        ? await updateIntent(state.editingRunId, intent)
-        : await createRun(intent);
+        ? await updateIntent(state.editingRunId, intent, userPreamble)
+        : await createRun(intent, userPreamble);
+      sessionStorage.removeItem("ask-user-preamble");
       navigate(`/intent/${run.run_id}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "意图整理失败，请重试。");
@@ -197,7 +213,7 @@ export function IntentWizardPage() {
         {step === 1 ? (
           <div className="wizard-options">
             <div className="option-grid topic-grid">
-              {topicOptions.map((option) => (
+              {topicOptions.filter((option) => option.id !== "random").map((option) => (
                 <button key={option.id} className={`topic-option ${answers.topicTags.includes(option.id) && !answers.random ? "selected" : ""}`} onClick={() => toggleTopic(option.id)} aria-pressed={answers.topicTags.includes(option.id) && !answers.random}>
                   <span className="option-check">{answers.topicTags.includes(option.id) && !answers.random ? "✓" : "＋"}</span>
                   <strong>{option.label}</strong><small>{option.description}</small>
