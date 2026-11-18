@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg role="img" xmlns="http://www.w3.org/2000/svg" width="680" height="568" viewBox="0 0 680 568" style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+<title>Ask User 工具分层架构</title>
+<desc>四层结构：接入层的 AppProviders、App、StoryPage；能力接口层 useAskUser；状态内核层 AskUserProvider；视图层 AskUserHost、AskUserDialog、QuestionCard；底部为全层共享的协议类型 types.ts。</desc>
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+<path d="M2 1L8 5L2 9" fill="none" stroke="#6B7280" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+</defs>
+
+<rect x="40" y="40" width="600" height="96" rx="14" fill="#F4F5F7" stroke="#C9CCD1" stroke-width="0.5"/>
+<text x="60" y="60" font-size="13" font-weight="500" fill="#2C2C2A" dominant-baseline="central">接入层 · 业务代码</text>
+<rect x="58" y="72" width="180" height="48" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.5"/>
+<text x="148" y="88" font-size="13" font-weight="500" fill="#0C447C" text-anchor="middle" dominant-baseline="central">AppProviders.tsx</text>
+<text x="148" y="106" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">挂载 Provider</text>
+<rect x="250" y="72" width="180" height="48" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.5"/>
+<text x="340" y="88" font-size="13" font-weight="500" fill="#0C447C" text-anchor="middle" dominant-baseline="central">App.tsx</text>
+<text x="340" y="106" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">挂载全局 Host</text>
+<rect x="442" y="72" width="180" height="48" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.5"/>
+<text x="532" y="88" font-size="13" font-weight="500" fill="#0C447C" text-anchor="middle" dominant-baseline="central">StoryPage.tsx</text>
+<text x="532" y="106" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">调用 ask()</text>
+
+<line x1="340" y1="136" x2="340" y2="154" stroke="#888780" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<rect x="40" y="156" width="600" height="84" rx="14" fill="#F4F5F7" stroke="#C9CCD1" stroke-width="0.5"/>
+<text x="60" y="176" font-size="13" font-weight="500" fill="#2C2C2A" dominant-baseline="central">能力接口层</text>
+<rect x="58" y="188" width="564" height="44" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.5"/>
+<text x="340" y="203" font-size="14" font-weight="500" fill="#0C447C" text-anchor="middle" dominant-baseline="central">useAskUser() hook</text>
+<text x="340" y="221" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">useContext(AskUserContext) → { current, ask, answer, dismiss }</text>
+
+<line x1="340" y1="240" x2="340" y2="262" stroke="#888780" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<rect x="40" y="264" width="600" height="84" rx="14" fill="#F4F5F7" stroke="#C9CCD1" stroke-width="0.5"/>
+<text x="60" y="284" font-size="13" font-weight="500" fill="#2C2C2A" dominant-baseline="central">状态内核层</text>
+<rect x="58" y="296" width="564" height="44" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.5"/>
+<text x="340" y="311" font-size="14" font-weight="500" fill="#3C3489" text-anchor="middle" dominant-baseline="central">AskUserProvider</text>
+<text x="340" y="329" font-size="11" fill="#534AB7" text-anchor="middle" dominant-baseline="central">pendingRef 存 Promise · current 存当前问题 · ask() 挂起 / answer() 放行</text>
+
+<line x1="340" y1="348" x2="340" y2="370" stroke="#888780" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<rect x="40" y="372" width="600" height="96" rx="14" fill="#F4F5F7" stroke="#C9CCD1" stroke-width="0.5"/>
+<text x="60" y="392" font-size="13" font-weight="500" fill="#2C2C2A" dominant-baseline="central">视图层 · 全局弹层</text>
+<rect x="58" y="404" width="180" height="48" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.5"/>
+<text x="148" y="420" font-size="13" font-weight="500" fill="#3C3489" text-anchor="middle" dominant-baseline="central">AskUserHost</text>
+<text x="148" y="438" font-size="11" fill="#534AB7" text-anchor="middle" dominant-baseline="central">读取 current</text>
+<rect x="250" y="404" width="180" height="48" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.5"/>
+<text x="340" y="420" font-size="13" font-weight="500" fill="#3C3489" text-anchor="middle" dominant-baseline="central">AskUserDialog</text>
+<text x="340" y="438" font-size="11" fill="#534AB7" text-anchor="middle" dominant-baseline="central">汇总 + 提交</text>
+<rect x="442" y="404" width="180" height="48" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.5"/>
+<text x="532" y="420" font-size="13" font-weight="500" fill="#3C3489" text-anchor="middle" dominant-baseline="central">QuestionCard</text>
+<text x="532" y="438" font-size="11" fill="#534AB7" text-anchor="middle" dominant-baseline="central">单选/多选/Other</text>
+
+<rect x="40" y="492" width="600" height="56" rx="14" fill="#F4F5F7" stroke="#C9CCD1" stroke-width="0.5"/>
+<text x="60" y="520" font-size="12" fill="#2C2C2A" dominant-baseline="central">协议层 types.ts · AskUserRequest / AskQuestion / AskOption / AskUserResponse（全层共享）</text>
+</svg>
