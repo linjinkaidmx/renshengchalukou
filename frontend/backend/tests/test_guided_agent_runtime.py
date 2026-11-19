@@ -295,3 +295,75 @@ def test_search_feedback_can_trigger_a_followup_and_preserves_candidates(tmp_pat
     assert result["search_feedback"]["degraded"] is True
     assert result["candidate_posts"][0]["content_id"] == candidate["content_id"]
     assert result["three_tables"]["user_collection"]["collection_meta"]["question_count"] == 1
+
+
+def test_start_turn_asks_first_question_instead_of_searching(tmp_path):
+    """入口「开始游戏」不是故事愿望：模型把它抄进 story_wish 时，不能因此直接开搜。"""
+    agent, service = build_agent(tmp_path)
+    seed = "开始游戏。请先了解我想体验什么，然后问我第一个问题。"
+    question = "你更想体验哪一类人生岔路口？"
+    tables, _ = agent.tool_router.service.runtime.dynamic_call("empty_three_tables")
+    tables["user_collection"]["story_wish"] = seed
+    tables["user_collection"]["collection_meta"].update({
+        "asked_questions": [question],
+        "question_log": [{"question_text": question, "target_information": ["story_theme"]}],
+        "question_count": 1,
+    })
+    service.search_search_plan = lambda *args, **kwargs: (_ for _ in ()).throw(
+        AssertionError("首轮还没有故事方向，不应该进入检索")
+    )
+    mock_chat(agent, [{
+        "type": "ask_user",
+        "question_text": question,
+        "target_information": ["story_theme"],
+        "options": ["职业与去留选择", "感情与关系抉择", "创业与事业转折", "学业与前途选择"],
+        "three_tables": tables,
+    }])
+
+    try:
+        result = agent.run_guided_turn({
+            "messages": [{"role": "user", "content": seed}],
+            "three_tables": None,
+        })
+    finally:
+        agent.close()
+
+    tool_names = [item["tool"] for item in result["tool_trace"]]
+    assert result["action"] == "ask_user"
+    assert result["question_text"] == question
+    assert len(result["question_options"]) == 4
+    assert "search_zhihu_by_plan" not in tool_names
+    assert result["three_tables"]["user_collection"]["story_wish"] in (None, "")
+
+
+def test_model_echoed_question_log_does_not_block_the_question(tmp_path):
+    """模型把待问的问题先写进台账时，不能判成重复而把问题丢掉。"""
+    agent, _ = build_agent(tmp_path)
+    base_tables = story_tables(agent, include_situation=False, include_decision=False)
+    base_tables["user_collection"]["story_theme"] = []
+    question = "这个选择里最让你纠结的是什么？"
+    model_tables = json.loads(json.dumps(base_tables, ensure_ascii=False))
+    model_tables["user_collection"]["collection_meta"].update({
+        "asked_questions": [question],
+        "question_log": [{"question_text": question, "target_information": ["main_conflicts"]}],
+        "question_count": 1,
+    })
+    mock_chat(agent, [{
+        "type": "ask_user",
+        "question_text": question,
+        "target_information": ["main_conflicts"],
+        "options": ["怕收入断档", "怕家人反对", "怕自己坚持不住", "说不清，就是不敢动"],
+        "three_tables": model_tables,
+    }])
+
+    try:
+        result = agent.run_guided_turn({
+            "messages": [{"role": "user", "content": "我想体验创业，但还没想好具体做什么。"}],
+            "three_tables": base_tables,
+        })
+    finally:
+        agent.close()
+
+    assert result["action"] == "ask_user"
+    assert result["question_text"] == question
+    assert result["three_tables"]["user_collection"]["collection_meta"]["question_count"] == 1

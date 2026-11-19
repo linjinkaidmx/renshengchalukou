@@ -160,3 +160,30 @@ def test_search_plan_uses_conflicts_and_desired_directions():
     assert plan["filters"]["prefer_first_person"] is True
     assert plan["target_material_count"] == 8
     assert plan["max_expanded_queries"] == 8
+
+
+def test_start_command_is_not_a_search_anchor():
+    """入口指令被抄进 story_wish 时，不能当成「已有故事方向」直接开搜。"""
+    tables = empty_three_tables()
+    tables["user_collection"]["story_wish"] = (
+        "开始游戏。请先了解我想体验什么，然后问我第一个问题。"
+    )
+
+    assessment = evaluate_preference_sufficiency(tables)
+    assert assessment["ready_for_search"] is False
+    assert assessment["needs_input"] is True
+
+    plan = build_search_plan(tables)
+    assert plan["ready_for_search"] is False
+    assert plan["search_plan"] is None
+
+
+def test_real_story_wish_still_counts_as_anchor():
+    tables = empty_three_tables()
+    tables["user_collection"]["story_wish"] = "我想体验从稳定工作走向自主创业的过程"
+
+    assessment = evaluate_preference_sufficiency(tables)
+    plan = build_search_plan(tables)
+    assert assessment["ready_for_search"] is True
+    assert plan["ready_for_search"] is True
+    assert plan["search_plan"]["queries"]

@@ -15,6 +15,7 @@ venv/
 
 # 本机启动脚本与运行日志（含本机绝对路径，不进仓库）
 _start_dev.cmd
+_run_*.cmd
 _backend.log
 _frontend.log
 

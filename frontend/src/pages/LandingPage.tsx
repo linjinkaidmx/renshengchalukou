@@ -49,7 +49,7 @@ export function LandingPage() {
           {adapter.mode === "demo" ? <div className="demo-mode-note">演示模式 · 仅使用 synthetic_test 合成素材。</div> : null}
           <div className="landing-actions">
             <button className="btn btn-primary btn-large" onClick={start} data-testid="start-story">
-              描述故事偏好 <span>→</span>
+              开始游戏 <span>→</span>
             </button>
             {unfinished ? <button className="btn btn-secondary" onClick={() => navigate(nextRoute(unfinished))}>继续上次体验</button> : null}
           </div>

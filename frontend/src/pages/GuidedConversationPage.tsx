@@ -5,6 +5,11 @@ import type {
   GuidedConversationTurnResult,
 } from "../features/intent/guidedConversation.types";
 
+/** 用户按下「开始游戏」后发给 Agent 的第一句话；只进模型上下文，不显示成气泡。 */
+export const START_SEED = "开始游戏。请先了解我想体验什么，然后问我第一个问题。";
+
+type ChatMessage = GuidedConversationMessage & { hidden?: boolean };
+
 function objectValue(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -19,18 +24,24 @@ function arrayValue(value: unknown): Array<Record<string, unknown>> {
 
 export function GuidedConversationPage() {
   const { adapter } = useStoryStore();
-  const [messages, setMessages] = useState<GuidedConversationMessage[]>([]);
+  const [history, setHistory] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [threeTables, setThreeTables] = useState<Record<string, unknown> | null>(null);
   const [candidatePosts, setCandidatePosts] = useState<Array<Record<string, unknown>>>([]);
   const [searchFeedback, setSearchFeedback] = useState<Record<string, unknown> | null>(null);
   const [lastAction, setLastAction] = useState<string | null>(null);
+  const [options, setOptions] = useState<string[]>([]);
+  const [quickReplies, setQuickReplies] = useState<string[]>([]);
   const [terminal, setTerminal] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
+  const startedRef = useRef(false);
+  const messages = history.filter((message) => !message.hidden);
   const hasConversation = messages.length > 0;
   const awaitingUser = lastAction === "ask_user";
+  // 正常追问给 AI 生成的选项；检索失败时给两条兜底出路，保证永远有点得动的东西
+  const chips = options.length > 0 ? options : quickReplies;
 
   const applyResult = (result: GuidedConversationTurnResult) => {
     if (result.three_tables) setThreeTables(result.three_tables);
@@ -67,12 +78,25 @@ export function GuidedConversationPage() {
         ? `\n\n候选已完成三表筛选，但 ${unavailableCount} 篇原文无法读取，当前没有可入选片段。可以补充新的故事方向后继续。`
         : "\n\n候选已完成三表筛选，但暂时没有片段达到入选条件。可以补充新的故事方向后继续。";
     } else if (result.action === "search_unavailable") {
-      summary = "\n\n知乎检索暂时没有成功。请检查 CLI 登录状态、额度或网络后重试。";
+      summary = "\n\n可以先点下面的选项继续聊，或者换个方向再试一次。";
     }
 
     const reply = `${result.assistant_message ?? "本轮处理已结束。"}${summary}`;
-    setMessages((current) => [...current, { role: "assistant", content: reply }]);
+    setHistory((current) => [...current, { role: "assistant", content: reply }]);
     setLastAction(result.action);
+    setOptions(
+      result.action === "ask_user" && Array.isArray(result.question_options)
+        ? result.question_options.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        : [],
+    );
+    // 检索失败/无结果时给两条可点的出路，避免只剩一个空输入框
+    setQuickReplies(
+      result.action === "search_unavailable"
+        ? ["先别搜了，继续问我", "换个故事方向"]
+        : result.action === "search_no_results" || result.action === "no_qualified_materials"
+          ? ["换个方向再搜", "先别搜了，继续问我"]
+          : [],
+    );
     setTerminal(
       result.action === "material_library_ready"
       || result.action === "awaiting_fulltext"
@@ -80,26 +104,19 @@ export function GuidedConversationPage() {
     );
   };
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const content = input.trim();
-    if (!content || pending || terminal) return;
+  const runTurn = async (nextHistory: ChatMessage[]) => {
     if (!adapter.runGuidedConversationTurnStream) {
       setError("当前模式没有连接对话接口。");
       return;
     }
-
-    const nextMessages: GuidedConversationMessage[] = [
-      ...messages,
-      { role: "user", content },
-    ];
-    setMessages(nextMessages);
-    setInput("");
+    setHistory(nextHistory);
     setPending(true);
     setError("");
+    setOptions([]);
+    setQuickReplies([]);
     try {
       const result = await adapter.runGuidedConversationTurnStream({
-        messages: nextMessages,
+        messages: nextHistory.map(({ role, content }) => ({ role, content })),
         three_tables: threeTables,
         candidate_posts: candidatePosts,
         search_feedback: searchFeedback,
@@ -113,36 +130,63 @@ export function GuidedConversationPage() {
     }
   };
 
+  // 从入口按下「开始游戏」进来：由 AI 先开口，用户不需要先打字
+  useEffect(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    void runTurn([{ role: "user", content: START_SEED, hidden: true }]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adapter]);
+
+  const pickOption = (option: string) => {
+    if (pending || terminal) return;
+    void runTurn([...history, { role: "user", content: option }]);
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const content = input.trim();
+    if (!content || pending || terminal) return;
+    setInput("");
+    await runTurn([...history, { role: "user", content }]);
+  };
+
   const resetConversation = () => {
-    setMessages([]);
     setInput("");
     setThreeTables(null);
     setCandidatePosts([]);
     setSearchFeedback(null);
     setLastAction(null);
+    setOptions([]);
+    setQuickReplies([]);
     setTerminal(false);
     setError("");
+    void runTurn([{ role: "user", content: START_SEED, hidden: true }]);
   };
 
   const placeholder = terminal
-    ? "本轮已到达当前阶段终点；点击“新对话”开始新的故事方向。"
-    : awaitingUser
-      ? "回答上面的问题，AI 会根据回答继续判断…"
-      : hasConversation
-        ? "继续补充你想体验的处境、选择或限制…"
-        : "用自己的话描述想体验的故事、处境、选择或限制…";
+    ? "本轮已到达当前阶段终点；点击“新对话”重新开始。"
+    : chips.length > 0
+      ? "点上面的选项即可；想补充别的就直接写一句。"
+      : awaitingUser
+        ? "回答上面的问题，AI 会根据回答继续判断…"
+        : hasConversation
+          ? "继续补充你想体验的处境、选择或限制…"
+          : "AI 正在准备第一个问题…";
 
   const footer = terminal
     ? "当前阶段已完成；完整原文补齐或审核通过后才能进入正式素材库。"
-    : awaitingUser
-      ? "回答当前问题即可；不设固定问题顺序或固定追问次数。"
-      : hasConversation
-        ? "可以继续补充；AI 会按信息价值决定是否需要下一步追问。"
-        : "先描述想体验的故事；AI 会动态判断是否需要补充信息。";
+    : chips.length > 0
+      ? "直接点一个最接近的选项，也可以自己补一句。"
+      : awaitingUser
+        ? "回答当前问题即可；不设固定问题顺序或固定追问次数。"
+        : hasConversation
+          ? "可以继续补充；AI 会按信息价值决定是否需要下一步追问。"
+          : "AI 会先问你一个问题，再按需要继续。";
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
-  }, [messages, pending, error]);
+  }, [messages, pending, error, chips]);
 
   return (
     <main className="guided-page">
@@ -163,6 +207,22 @@ export function GuidedConversationPage() {
           <div ref={endRef} />
         </div>
 
+        {chips.length > 0 && !pending && !terminal ? (
+          <div className="guided-options" role="group" aria-label="可选回答">
+            {chips.map((option) => (
+              <button
+                className="guided-option"
+                type="button"
+                key={option}
+                onClick={() => pickOption(option)}
+                data-testid="guided-option"
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
         <form className="guided-composer" onSubmit={handleSubmit}>
           <textarea
             id="guided-input"
@@ -170,17 +230,17 @@ export function GuidedConversationPage() {
             value={input}
             onChange={(event) => setInput(event.target.value)}
             placeholder={placeholder}
-            rows={4}
+            rows={chips.length > 0 ? 2 : 4}
             disabled={pending || terminal}
           />
           <div className="guided-composer-footer">
             <span>{footer}</span>
             <div className="guided-composer-actions">
-              <button className="btn btn-secondary" type="button" onClick={resetConversation} disabled={pending || !hasConversation}>
+              <button className="btn btn-secondary" type="button" onClick={resetConversation} disabled={pending}>
                 新对话
               </button>
               <button className="btn btn-primary" type="submit" disabled={pending || terminal || !input.trim()}>
-                {pending ? "处理中…" : awaitingUser ? "提交回答" : hasConversation ? "继续" : "开始体验"}
+                {pending ? "处理中…" : awaitingUser ? "提交回答" : "继续"}
               </button>
             </div>
           </div>

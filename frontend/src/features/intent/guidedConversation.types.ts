@@ -33,6 +33,8 @@ export interface GuidedConversationTurnResult {
   status?: string;
   assistant_message?: string;
   question_text?: string;
+  /** 可直接点击的候选答案；用户默认靠点选推进，不必打字。 */
+  question_options?: string[];
   target_information?: string[];
   internal_reason?: string;
   missing_fields?: string[];

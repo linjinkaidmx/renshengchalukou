@@ -8,6 +8,15 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
+      // 新内核 v2 与 Story Weaver 后端可以分端口跑：/api/v2 单独指向内核
+      ...(process.env.VITE_STORY_WEAVER_V2_API_TARGET
+        ? {
+            "/api/v2": {
+              target: process.env.VITE_STORY_WEAVER_V2_API_TARGET,
+              changeOrigin: true,
+            },
+          }
+        : {}),
       "/api": {
         target: process.env.VITE_STORY_WEAVER_API_TARGET || "http://127.0.0.1:8000",
         changeOrigin: true,

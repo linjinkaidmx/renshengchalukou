@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { GuidedConversationPage } from "./GuidedConversationPage";
+import { GuidedConversationPage, START_SEED } from "./GuidedConversationPage";
 
 const mocks = vi.hoisted(() => ({
   runTurn: vi.fn(),
@@ -23,20 +23,23 @@ describe("GuidedConversationPage", () => {
     mocks.runTurn.mockReset();
   });
 
-  it("asks one dynamic question and accepts the user's next answer", async () => {
+  it("starts by itself and advances by clicking an option", async () => {
     const tables = {
       user_collection: {
         story_theme: ["创业"],
         collection_meta: { question_count: 1 },
       },
     };
+    const question = "你更想了解辞职创业前的关键选择，还是创业后的经营压力？";
+    const option = "辞职前的关键选择";
     mocks.runTurn
       .mockResolvedValueOnce({
         ok: true,
         action: "ask_user",
         status: "awaiting_user",
-        assistant_message: "你更想了解辞职创业前的关键选择，还是创业后的经营压力？",
-        question_text: "你更想了解辞职创业前的关键选择，还是创业后的经营压力？",
+        assistant_message: question,
+        question_text: question,
+        question_options: [option, "创业后的经营压力", "先攒够两年的钱"],
         target_information: ["decision_point"],
         three_tables: tables,
         question_count: 1,
@@ -57,50 +60,46 @@ describe("GuidedConversationPage", () => {
       });
 
     render(<MemoryRouter><GuidedConversationPage /></MemoryRouter>);
-    fireEvent.change(screen.getByLabelText("描述想体验的故事"), {
-      target: { value: "我想体验创业。" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "开始体验" }));
 
-    expect(await screen.findByText(/你更想了解辞职创业前的关键选择/)).toBeInTheDocument();
-    expect(screen.getByLabelText("描述想体验的故事")).toBeEnabled();
-    fireEvent.change(screen.getByLabelText("描述想体验的故事"), {
-      target: { value: "我更想了解辞职前的犹豫和风险。" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    // 用户什么都没输入，AI 先开口
+    expect(await screen.findByText(new RegExp(question.slice(0, 8)))).toBeInTheDocument();
+    expect(mocks.runTurn).toHaveBeenCalledTimes(1);
+    expect(mocks.runTurn.mock.calls[0][0].messages).toEqual([
+      { role: "user", content: START_SEED },
+    ]);
 
+    // 点一个选项就往前走，不需要打字
+    fireEvent.click(screen.getByRole("button", { name: option }));
     expect(await screen.findByText(/目前有 1 篇候选等待完整正文/)).toBeInTheDocument();
     expect(screen.getByText(/搜索摘要 1 篇，部分正文 0 篇/)).toBeInTheDocument();
-    expect(mocks.runTurn).toHaveBeenCalledTimes(2);
     expect(mocks.runTurn.mock.calls[1][0].messages).toEqual([
-      { role: "user", content: "我想体验创业。" },
-      { role: "assistant", content: "你更想了解辞职创业前的关键选择，还是创业后的经营压力？" },
-      { role: "user", content: "我更想了解辞职前的犹豫和风险。" },
+      { role: "user", content: START_SEED },
+      { role: "assistant", content: question },
+      { role: "user", content: option },
     ]);
     expect(mocks.runTurn.mock.calls[1][0].three_tables).toEqual(tables);
     expect(screen.getByLabelText("描述想体验的故事")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "新对话" })).toBeInTheDocument();
   });
 
-  it("starts a new conversation with clean tables and search context", async () => {
+  it("starts a fresh conversation with only the start seed", async () => {
     mocks.runTurn.mockResolvedValue({
       ok: true,
       action: "ask_user",
       status: "awaiting_user",
       assistant_message: "你想体验哪一种人生选择？",
       question_text: "你想体验哪一种人生选择？",
+      question_options: ["裸辞回老家", "转行不换城市", "先在职准备"],
       target_information: ["decision_point"],
     });
 
     render(<MemoryRouter><GuidedConversationPage /></MemoryRouter>);
-    fireEvent.change(screen.getByLabelText("描述想体验的故事"), {
-      target: { value: "我想体验转行。" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "开始体验" }));
     expect(await screen.findByText("你想体验哪一种人生选择？")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "新对话" }));
-    expect(screen.getByLabelText("描述想体验的故事")).toBeEnabled();
+    await waitFor(() => expect(mocks.runTurn).toHaveBeenCalledTimes(2));
+    expect(mocks.runTurn.mock.calls[1][0].messages).toEqual([
+      { role: "user", content: START_SEED },
+    ]);
     expect(screen.getByLabelText("描述想体验的故事")).toHaveValue("");
   });
 });

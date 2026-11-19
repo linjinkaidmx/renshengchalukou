@@ -119,6 +119,33 @@ def _strings(value: Any, limit: int = 20) -> list[str]:
     return result
 
 
+def _as_record_rows(value: Any) -> list[Any] | None:
+    """把常见的「空数组写成对象」情形收敛成数组；返回 None 表示类型确实不合法。
+
+    模型经常把空列表写成 {}、把单条记录写成对象、或包一层 {items: [...]}。
+    这些都是形态问题，不该让整轮对话直接失败。
+    """
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        for key in ("items", "rows", "records", "data", "list"):
+            nested = value.get(key)
+            if isinstance(nested, list):
+                return nested
+        if not any(_has_value(item) for item in value.values()):
+            return []
+        # 只有一条记录时，模型常直接给对象而不是 [{...}]
+        return [value]
+    return None
+
+
+def _row_is_meaningful(row: dict[str, Any]) -> bool:
+    """占位行（[{}]、只带一个 note/confidence 的空壳）应当丢弃，而不是判整轮失败。"""
+    return sum(1 for value in row.values() if _has_value(value)) >= 2
+
+
 def _is_mutable_state_attribute(value: Any) -> bool:
     key = _norm(value).replace("-", "_").replace(" ", "_")
     return key in MUTABLE_STATE_ATTRIBUTES
@@ -132,6 +159,30 @@ def _has_value(value: Any) -> bool:
     if isinstance(value, dict):
         return any(_has_value(item) for item in value.values())
     return value is not None
+
+
+# 「开始游戏」这类入口指令和寒暄不是故事愿望。
+# 模型会把种子消息整句抄进 story_wish，导致「还没有主题」被误判成「已有主题」而直接开搜。
+_START_COMMAND_MARKERS = (
+    "开始游戏", "开始体验", "开始吧", "帮我开始", "startgame",
+)
+_GREETING_ONLY = {"你好", "您好", "在吗", "嗨", "哈喽", "hi", "hello", "hey"}
+
+
+def is_meaningful_story_wish(value: Any) -> bool:
+    """True 表示 story_wish 真的描述了想体验的故事，而不是入口指令或寒暄。"""
+    text = _clean(value if isinstance(value, str) else "", 500)
+    if not text:
+        return False
+    normalized = _norm(text).strip("。.!！?？~～,，、:：")
+    if normalized in _GREETING_ONLY:
+        return False
+    if any(marker in normalized for marker in _START_COMMAND_MARKERS):
+        return False
+    if "第一个问题" in normalized or "请先了解" in normalized:
+        return False
+    # 去掉标点后至少两个字，避免「嗯」「好」这类无信息回答被当成愿望
+    return len(re.sub(r"[\W_]+", "", normalized)) >= 2
 
 
 def _contains_forbidden_profile_key(value: Any, path: str = "$") -> list[str]:
@@ -319,22 +370,24 @@ def validate_three_tables(tables: dict[str, Any]) -> dict[str, Any]:
     }
 
     for table_name in ("character_facts", "state_timeline", "causality_ledger"):
-        rows = tables.get(table_name) or []
-        if not isinstance(rows, list):
+        raw_rows = _as_record_rows(tables.get(table_name))
+        if raw_rows is None:
             errors.append(f"{table_name} 必须是数组")
-            rows = []
-        normalized[table_name] = [copy.deepcopy(row) for row in rows if isinstance(row, dict)]
-        if len(normalized[table_name]) != len(rows):
+            raw_rows = []
+        dict_rows = [row for row in raw_rows if isinstance(row, dict)]
+        if len(dict_rows) != len(raw_rows):
             errors.append(f"{table_name} 中只能包含对象记录")
+        normalized[table_name] = [copy.deepcopy(row) for row in dict_rows if _row_is_meaningful(row)]
 
     for collection_name in ("event_fragments", "source_registry", "author_registry"):
-        rows = tables.get(collection_name) or []
-        if not isinstance(rows, list):
+        raw_rows = _as_record_rows(tables.get(collection_name))
+        if raw_rows is None:
             errors.append(f"{collection_name} 必须是数组")
-            rows = []
-        normalized[collection_name] = [copy.deepcopy(row) for row in rows if isinstance(row, dict)]
-        if len(normalized[collection_name]) != len(rows):
+            raw_rows = []
+        dict_rows = [row for row in raw_rows if isinstance(row, dict)]
+        if len(dict_rows) != len(raw_rows):
             errors.append(f"{collection_name} 中只能包含对象记录")
+        normalized[collection_name] = [copy.deepcopy(row) for row in dict_rows if _row_is_meaningful(row)]
 
     def normalize_subject(row: dict[str, Any], path: str) -> None:
         if row.get("subject_scope") == "game_protagonist":
@@ -512,8 +565,9 @@ def evaluate_preference_sufficiency(
     )
 
     story_wish = user.get("story_wish")
+    story_wish_present = is_meaningful_story_wish(story_wish)
     components = {
-        "story_theme": bool(themes or story_wish or random_mode),
+        "story_theme": bool(themes or story_wish_present or random_mode),
         "situation": bool(situations),
         "decision_point": bool(decisions),
         "desired_events": bool(desired),
@@ -539,7 +593,7 @@ def evaluate_preference_sufficiency(
         "tone_preferences": 0.02,
     }
     score = round(sum(weights[key] for key, present in components.items() if present), 2)
-    has_anchor = bool(themes or story_wish or situations or decisions or desired or directions or random_mode)
+    has_anchor = bool(themes or story_wish_present or situations or decisions or desired or directions or random_mode)
 
     candidate_specs = [
         ("story_theme", 1.00, 0.20, "故事主题决定最初的检索范围。"),
@@ -846,7 +900,7 @@ def build_search_plan(tables: dict[str, Any]) -> dict[str, Any]:
     lanes: list[dict[str, Any]] = []
     story_wish = user.get("story_wish")
     topic = "、".join(themes[:2]) or "真实人生经历"
-    if story_wish:
+    if is_meaningful_story_wish(story_wish):
         lanes.append({
             "lane_id": "story_wish",
             "purpose": "保留用户原始表达，避免规范化字段遗漏其真实体验愿望",

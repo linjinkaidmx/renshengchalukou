@@ -48,7 +48,7 @@ export function HistoryPage() {
           ))}
         </div>
       ) : (
-        <div className="empty-history panel"><div className="empty-history-icon">↗</div><h2>这里还没有故事</h2><p>用一段话描述想体验的故事，系统会一次性整理偏好；候选帖子由上游提供。</p><button className="btn btn-primary" onClick={()=>navigate("/guide")}>描述故事偏好 →</button></div>
+        <div className="empty-history panel"><div className="empty-history-icon">↗</div><h2>这里还没有故事</h2><p>点一下开始游戏，AI 会先问你一个问题；大部分时候点选项就能走完。</p><button className="btn btn-primary" onClick={()=>navigate("/guide")}>开始游戏 →</button></div>
       )}
     </div>
   );
