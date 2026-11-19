@@ -12,6 +12,7 @@ from typing import Any, AsyncIterator
 from uuid import uuid4
 
 from app.config import EngineSettings, get_settings
+from app.core.pipeline.story_validator_agent import StoryValidatorAgent
 from app.engine.adapters import (
     InMemoryStoryRepository,
     LocalZhihuSourceRetriever,
@@ -197,6 +198,7 @@ class NarrativeOrchestrator:
         self.director_agent = DirectorAgent(self.llm)
         self.critic_agent = CriticAgent(self.llm)
         self.narrator_agent = NarratorAgent(self.llm)
+        self.story_validator = StoryValidatorAgent(self.llm)
 
         self.speculative_runner = SpeculativeRunner(
             perception=self.perception,
@@ -205,6 +207,7 @@ class NarrativeOrchestrator:
             narrator=self.narrator_agent,
             refetch_callback=self._dynamic_refetch_for_blackboard,
             max_dynamic_refetches=self.settings.max_dynamic_refetches,
+            story_validator=self.story_validator,
         )
         self.pruner_gc = BranchPrunerGC(
             perception=self.perception,
@@ -512,6 +515,7 @@ class NarrativeOrchestrator:
             blackboard.title = title
             blackboard.opening_text = opening_text
             blackboard.kan_shan_greeting = greeting
+            snapshot.total_stages = run.total_stages
             blackboard.current_snapshot = snapshot
 
             # 若这是首次开局（或重摇重置树根），重置任何旧预演占坑并初始化 2 层前瞻选择树
@@ -710,6 +714,9 @@ class NarrativeOrchestrator:
                 )
                 kan_shan_comment = root.kan_shan_comment or "这一步走出去，后面的分岔已经悄悄长出来了。"
 
+            await self.speculative_runner.verify_and_repair_lookahead_children(
+                root, sess.blackboard, narrative_text
+            )
             choices = [
                 ChoiceOption(id=child.choice_id, label=child.choice_label, hint=child.choice_hint)
                 for child in root.children

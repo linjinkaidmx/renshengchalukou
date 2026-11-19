@@ -43,7 +43,28 @@ export function OpeningPage() {
   return (
     <div className="page-narrow opening-page">
       <div className="eyebrow">THE OPENING</div>
-      <div className="opening-heading-row"><div><h1 className="page-heading">故事，从这里开始。</h1><p className="page-lead">先读一读这个开场。你可以换一个开场。</p></div><span className="opening-count">{run.opening_candidates.length ? `候选 ${run.opening_candidates.findIndex(x=>x.opening_id===selected?.opening_id)+1} / ${run.opening_candidates.length}` : "正在准备"}</span></div>
+      <div className="opening-heading-row"><div><h1 className="page-heading">故事，从这里开始。</h1><p className="page-lead">先读一读这 {run.opening_candidates.length > 1 ? run.opening_candidates.length : 1} 个开场候选，选定最触动你的那篇作为定基文。</p></div><span className="opening-count">{run.opening_candidates.length ? `候选 ${run.opening_candidates.findIndex(x=>x.opening_id===selected?.opening_id)+1} / ${run.opening_candidates.length}` : "正在准备"}</span></div>
+      {run.opening_candidates.length > 1 && (
+        <div className="opening-candidates-strip" role="tablist" aria-label="三个开场候选">
+          {run.opening_candidates.map((cand, idx) => {
+            const active = cand.opening_id === selected?.opening_id;
+            return (
+              <button
+                key={cand.opening_id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`opening-cand-tab ${active ? "active" : ""}`}
+                onClick={() => setPreviewOpening(runId, cand.opening_id)}
+              >
+                <span className="opening-cand-idx">开头 {idx + 1}</span>
+                <strong className="opening-cand-title">{cand.title}</strong>
+                <span className="opening-cand-excerpt">{cand.opening_text.slice(0, 44)}…</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       {selected ? (
         <section className="opening-card panel">
           <div className="opening-card-top"><span className="tag tag-blue">故事开场</span><span className="opening-time">第一人称 · {adapter.mode === "demo" ? "synthetic_test 合成素材" : "已授权审核素材"}</span></div>

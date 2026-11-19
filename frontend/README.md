@@ -13,10 +13,10 @@
 
 ### 真实 API 模式
 
-终端 1（FastAPI Backend E）：
+终端 1（统一后端 `backend/`）：
 
 ```powershell
-cd frontend\backend
+cd backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -94,8 +94,8 @@ FastAPI 使用当前服务进程的 Python 解释器，通过 subprocess 执行�
 从仓库根目录执行：
 
 - python -m unittest discover -s skills\story-weaver\tests -v
+- cd backend && .\.venv\Scripts\python.exe -m pytest tests -q && cd ..
 - cd frontend
-- backend\.venv\Scripts\python.exe -m pytest backend\tests -q
 - npm test
 - npm run build
 - npm run lint

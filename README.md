@@ -51,13 +51,50 @@ npm test            # 静态数据体检 + 36 局端到端走查（CI 同款入�
 
 ## 新人五分钟跑起来
 
-目前有两个可运行入口：`rensheng-demo/` 是原始离线 Demo；`frontend/` 是新增 React + Vite 前端与 FastAPI Backend E 接入工程：
+目前仓库有两个可运行工程：
+- **`frontend/`**：新版 React + Vite + TypeScript 前端，支持**合成演示模式**（纯前端）与**真实 API 模式**（接入 `frontend/backend` FastAPI + `skills/story-weaver`）
+- **`rensheng-demo/`**：原始自包含离线 Demo（Node ESM + Fastify，51 个事件已离线入库，**不需要 `.env` 和任何 API key**）
 
-```bash
+### 方式 A：新版前端 — 合成演示模式（最快看新版 UI，无需后端）
+
+```powershell
+cd frontend
+npm ci                  # 首次运行安装依赖（也可用 npm install）
+$env:VITE_STORY_MODE = "demo"
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+浏览器打开：`http://127.0.0.1:5173`
+
+### 方式 B：新版前端 + FastAPI 后端 — 真实 API 模式（前后端联调）
+
+需要开启**两个终端**：
+
+**终端 1（启动统一后端，端口 `8000`）：**
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+**终端 2（启动 React 前端，端口 `5173`）：**
+
+```powershell
+cd frontend
+$env:VITE_STORY_MODE = "api"
+$env:VITE_STORY_WEAVER_API_BASE_URL = ""
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+浏览器打开：`http://127.0.0.1:5173`（前端通过 Vite `/api` 代理访问 `127.0.0.1:8000`）。
+
+### 方式 C：离线 Demo（`rensheng-demo`）
+
+```powershell
 git clone https://cnb.cool/buchiyali/renshengchalukou.git
 cd renshengchalukou/rensheng-demo
 npm install
-npm start          # http://localhost:8787
+npm start               # http://localhost:8787
 ```
 
 **不需要 `.env`，不需要任何 API key** —— 51 个故事事件已离线入库，运行时零生成。启动日志里 `LLM: Mock 模式（未配置 key）` 是正常的。详见《人生岔路口_组员运行指南.md》。
@@ -112,17 +149,13 @@ git push -u origin feature/你的名字-功能名
 
 ## 新版前端与 Story Weaver Skill
 
-新版 React + Vite + TypeScript 工程位于 frontend/，详细架构、接口映射、素材门禁和启动方式见 frontend/README.md。
+新版 React + Vite + TypeScript 工程位于 `frontend/`，详细架构、接口映射、素材门禁、测试命令与验收记录见 **[frontend/README.md](frontend/README.md)**。
 
-演示模式启动：
-cd frontend
-设置环境变量 VITE_STORY_MODE=demo
-npm ci
-npm run dev
+- **演示模式（`VITE_STORY_MODE=demo`）**：使用 `src/mocks` 内的合成测试素材，不调用 FastAPI，命令见上方「新人五分钟跑起来 · 方式 A」。
+- **真实 API 模式（`VITE_STORY_MODE=api`）**：需先启动根目录 `backend` FastAPI 服务（见上方「方式 B」）。完整 Skill 已随仓库放在 `skills/story-weaver`，`SkillRuntime` 默认自动定位，不再依赖开发者电脑的绝对路径。
+- **知乎实时检索与素材门禁**：实时检索需要另行安装并登录 `zhihu-cli`；正式 `approved_catalog.json` 初始为空时，真实开局会被正确阻止（HTTP 409 `NO_PLAYABLE_OPENING`）。
 
-真实 Skill 模式需先启动 FastAPI。完整 Skill 已随仓库放在 skills/story-weaver，SkillRuntime 默认自动定位，不再依赖开发者电脑的绝对路径。知乎实时检索需要另行安装并登录 zhihu-cli；空 approved_catalog.json 时真实开局会被正确阻止。
-
-PR CI 现在同时检查 rensheng-demo 和 frontend；本地完整验证还包括 Playwright 浏览器 E2E、FastAPI 与 Skill 测试。
+PR CI 现在同时检查 `rensheng-demo` 和 `frontend`；本地完整验证还包括 Playwright 浏览器 E2E、FastAPI 与 Skill 测试（具体命令见 [frontend/README.md](frontend/README.md)）。
 
 
 ## Story Weaver Skill（仓库内完整依赖）

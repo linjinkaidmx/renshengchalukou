@@ -12,6 +12,13 @@ import asyncio
 from typing import Awaitable, Callable
 from uuid import uuid4
 
+from app.core.pipeline.schemas import (
+    CandidateChoiceSpec,
+    ContinuityContext,
+    TimelineEventRecord,
+    ValidationReport,
+)
+from app.core.pipeline.story_validator_agent import StoryValidatorAgent
 from app.engine.agents.critic_agent import CriticAgent
 from app.engine.agents.director_agent import DirectorAgent, SliceProposal
 from app.engine.agents.narrator_agent import NarratorAgent
@@ -39,6 +46,7 @@ class SpeculativeRunner:
         narrator: NarratorAgent | None = None,
         refetch_callback: RefetchCallback | None = None,
         max_dynamic_refetches: int = 4,
+        story_validator: StoryValidatorAgent | None = None,
     ) -> None:
         self.perception = perception or PerceptionModule()
         self.director = director or DirectorAgent()
@@ -46,6 +54,104 @@ class SpeculativeRunner:
         self.narrator = narrator or NarratorAgent()
         self.refetch_callback = refetch_callback
         self.max_dynamic_refetches = max_dynamic_refetches
+        self.story_validator = story_validator or StoryValidatorAgent(self.critic.llm)
+
+    @staticmethod
+    def build_continuity_context_from_blackboard(
+        blackboard: StoryBlackboard,
+        snapshot: StorySnapshot,
+        current_narrative: str = "",
+    ) -> ContinuityContext:
+        past_events: list[TimelineEventRecord] = [
+            TimelineEventRecord(
+                seq=idx + 1,
+                step_index=step.step_index,
+                chosen_action=step.chosen_label,
+                narrative_excerpt=step.narrative_text[-320:],
+            )
+            for idx, step in enumerate(blackboard.episodic_log)
+        ]
+        # 若前瞻树已推进到比 episodic_log 更深的预演节点，把快照摘要补入时间线末尾
+        if snapshot.step_count > len(blackboard.episodic_log) and snapshot.summary_so_far:
+            past_events.append(
+                TimelineEventRecord(
+                    seq=len(past_events) + 1,
+                    step_index=snapshot.step_count,
+                    chosen_action="",
+                    narrative_excerpt=snapshot.summary_so_far[-320:],
+                )
+            )
+        protag = blackboard.protagonist
+        protag_desc = (
+            f"{protag.name}，{protag.gender}，{protag.age}，{protag.background}"
+            if protag
+            else ""
+        )
+        effective_narrative = (current_narrative or "").strip()
+        if not effective_narrative and blackboard.episodic_log:
+            effective_narrative = blackboard.episodic_log[-1].narrative_text
+        if not effective_narrative:
+            effective_narrative = blackboard.opening_text or snapshot.summary_so_far
+
+        return ContinuityContext(
+            protagonist_summary=protag_desc,
+            ooc_redlines=[],
+            world="realistic",
+            genre=snapshot.genre or "realistic",
+            step_index=snapshot.step_count,
+            total_stages=snapshot.total_stages or 10,
+            phase_score=snapshot.current_phase,
+            active_tags=set(snapshot.active_tags),
+            past_events=past_events,
+            past_choices=[step.chosen_label for step in blackboard.episodic_log if step.chosen_label],
+            current_narrative=effective_narrative,
+            established_facts=[f"第{e.step_index}步：{e.chosen_label}" for e in blackboard.episodic_log],
+        )
+
+    async def verify_and_repair_lookahead_children(
+        self,
+        root: LookaheadNode,
+        blackboard: StoryBlackboard,
+        current_narrative: str = "",
+    ) -> ValidationReport | None:
+        """在将选项返回给前端之前，强制校验其与已发生故事的时间线和上下文逻辑关系。"""
+        if not root.children:
+            return None
+        ctx = self.build_continuity_context_from_blackboard(
+            blackboard, root.snapshot, current_narrative=current_narrative
+        )
+        specs = [
+            CandidateChoiceSpec(
+                choice_id=c.choice_id,
+                label=c.choice_label,
+                hint=c.choice_hint or "",
+                tension=c.tension_type,
+                slice_id=c.bound_slice_id,
+            )
+            for c in root.children
+        ]
+        repaired_specs, report = await self.story_validator.audit_and_repair_choices(ctx, specs)
+        blackboard.continuity_audit_logs.append(
+            {
+                "node_id": root.node_id,
+                "step_index": root.snapshot.step_count,
+                **report.model_dump(mode="json"),
+            }
+        )
+        if report.repaired_choice_ids:
+            repaired_set = set(report.repaired_choice_ids)
+            spec_map = {s.choice_id: s for s in repaired_specs}
+            for child in root.children:
+                if child.choice_id in repaired_set and child.choice_id in spec_map:
+                    sp = spec_map[child.choice_id]
+                    child.choice_label = sp.label
+                    child.choice_hint = sp.hint
+                    child.pregenerated_narrative = None
+                    child.pregenerated_ask_request = None
+                    child.snapshot.summary_so_far = (
+                        root.snapshot.summary_so_far + f"\n选择「{sp.label}」"
+                    ).strip()[-1200:]
+        return report
 
     async def expand_to_depth(
         self,
@@ -166,7 +272,44 @@ class SpeculativeRunner:
 
             verdict = await self.critic.review_proposals(snapshot, proposals)
             if verdict.approved:
-                return proposals
+                ctx = self.build_continuity_context_from_blackboard(blackboard, snapshot)
+                specs = [
+                    CandidateChoiceSpec(
+                        choice_id=p.choice_id,
+                        label=p.choice_label,
+                        hint=p.choice_hint or "",
+                        tension=p.tension_type,
+                        turning_point=p.slice_capsule.turning_point,
+                        slice_id=p.slice_capsule.slice_id,
+                        preconditions=list(p.slice_capsule.preconditions),
+                        incompatible_tags=list(p.slice_capsule.incompatible_tags),
+                    )
+                    for p in proposals
+                ]
+                val_report = await self.story_validator.audit_choices(ctx, specs)
+                if val_report.passed:
+                    return proposals
+                prop_slice_map = {p.choice_id: p.slice_capsule.slice_id for p in proposals}
+                bad_sids = [
+                    i.slice_id or prop_slice_map.get(i.choice_id, "")
+                    for i in val_report.issues
+                    if i.severity == "critical"
+                ]
+                bad_sids = [s for s in bad_sids if s]
+                if not bad_sids:
+                    return proposals
+                rejected_ids.update(bad_sids)
+                feedback = "；".join(
+                    f"{i.evidence_from_story} -> {i.reason}"
+                    for i in val_report.issues
+                    if i.severity == "critical"
+                )
+                approved_proposals = [
+                    p for p in proposals if p.slice_capsule.slice_id not in rejected_ids
+                ]
+                if attempt == 1:
+                    break
+                continue
 
             rejected_ids.update(verdict.rejected_slice_ids)
             feedback = verdict.replacement_suggestions

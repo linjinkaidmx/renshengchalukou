@@ -50,6 +50,7 @@ class StoryBlackboard(BaseModel):
     dynamic_refetch_count: int = 0
     knowledge_branch_count: int = 0
     retrieval_logs: list[dict[str, Any]] = Field(default_factory=list)
+    continuity_audit_logs: list[dict[str, Any]] = Field(default_factory=list)
     user_ask_notes: list[str] = Field(default_factory=list)
 
     def register_posts(self, posts: list[ZhihuPostRef]) -> list[ZhihuPostRef]:

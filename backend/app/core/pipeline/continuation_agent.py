@@ -1,0 +1,491 @@
+"""续写与分支选项生成子 Agent（ContinuationWriterAgent）：
+
+串联以下关键能力：
+1. 根据当前 BranchPoint（之前发生了什么 / 背景是什么 / 什么情况下要做出这个选择）+ 原型 + 题材轴生成 3 个选项；
+2. 每次输出选项前强制通过 StoryValidatorAgent（时间线与上下文逻辑校验闭环），冲突即重写/替换；
+3. 根据读者选择续写 5~6 页正文直至下一个分支点（严格守住主人公原型不 OOC + 适配玩家偏离主干后的新因果）；
+4. 走完全部分支点后生成 5~6 页因果收束大结局。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from uuid import uuid4
+
+from app.core.compose_agent import (
+    _GENRE_ACTION_POOLS,
+    _GENRE_HEURISTIC_SCENES,
+    _de_ai,
+    _parse_model_output,
+    _split_pages,
+)
+from app.core.genre_prompts import GenrePack, build_system_prompt, select_genre, stage_guidance
+from app.core.models import Choice, Intent, TensionType
+from app.core.pipeline._base import DynamicLLMAgent
+from app.core.pipeline.schemas import (
+    BranchPoint,
+    CandidateChoiceSpec,
+    ContinuityContext,
+    ProtagonistPrototype,
+    ValidationReport,
+)
+from app.core.pipeline.story_validator_agent import StoryValidatorAgent
+from app.engine.agents.base_agent import LLMCallError, LLMGateway, normalize_narrative_paragraphs
+
+_DYNAMIC_NEXT_BP_TRIGGERS: dict[str, list[tuple[str, str]]] = {
+    "realistic": [
+        ("核查过现实账单并迈出上一步后，对方突然发来一个附带苛刻期限的新条件", "时间期限和金钱缺口同时摆在面前，必须立刻给出态度"),
+        ("原本指望的那条退路临时生变，一位熟人又意外抛出了另一个截然不同的方案", "两边的机会窗口明天上午就会关闭，你得当场二选一或另寻出路"),
+    ],
+    "romance": [
+        ("那句试探落地之后，对方的态度比预想的更近半步，却又突然提起了一个现实顾虑", "聊天框亮着，对方在等你的明确回应，往前一步或退后一步在此刻分明"),
+        ("一次意外的小插曲让两个人的距离突然拉近，但旧误会也在同时露出了角", "夜色已深，对方站在路灯下停住脚步看着你，现在是开口还是藏好心事的时刻"),
+    ],
+    "healing": [
+        ("那件不起眼的小事过后，压在彼此中间多年的隔阂终于松了一点缝", "饭桌安静下来，对方低头盛汤没看你，这是很难得的开口时机"),
+        ("收拾旧物时翻出了一件当年留下的小物件，电话刚好在这时响了起来", "留下多陪两天还是照原计划启程，取决于你此刻愿不愿意松口"),
+    ],
+    "angst": [
+        ("上一步选择的代价比预想来得更快，眼下两边的诉求同时逼到了你手里", "手机屏幕接连震动，无论怎么选都要亏欠其中一方，时间只剩最后半小时"),
+        ("对方没有催你，反而平静地说「你今天怎么选我都认」", "越是体谅越让你肩上的石头沉得挪不动，必须给出一个无法两全的回答"),
+    ],
+    "uplift": [
+        ("你的上一步反击打乱了对方的阵脚，但对方转头就联系了另一拨人企图反扑", "对面敲着桌面等你妥协签字，你手里还攥着留好的另一份硬证据"),
+        ("关键拍板人约你十分钟后单独碰头，另一边老对手又临时递来了妥协条件", "正面亮牌彻底掀桌，还是借力置换更大利益，就在这一步之间"),
+    ],
+    "suspense": [
+        ("顺着刚才的行动追下去，你又拿到了一条跟此前证词对不上的关键时间线索", "走廊尽头的旧门锁扣动过，而刚提供线索的人突然失联，必须决定先查哪一头"),
+        ("所有时间线差一点就能拼拢，唯独最关键的知情人正在收拾行李准备离开", "直接上去当面对质，还是暗中跟踪备份证据，时间已经不多"),
+    ],
+    "horror": [
+        ("刚才那步之后屋里表面安静下来，但墙角传出的异响比刚才更近了一步", "楼道声控灯灭了，手机震出一声无署名提醒，你得决定下一个保命动作"),
+        ("旧门框和老住户嘴里的只言片语隐约串成了一条规律，可天黑得比平时更快", "留在亮处死守规矩，还是趁夜色彻底沉下来前去查明源头，必须立刻拍板"),
+    ],
+    "fantasy": [
+        ("规则响应了你的上一步选择，但代价清单上的数字比你预估的多跳了一格", "面前出现了用最后一次额度改写眼下困境的机会，代价却落到重要关系上"),
+        ("另一位察觉异常的陌生人拦住了你，递来一张与你手里规律矛盾的记录单", "继续按原规则试探边界，还是绕开能力用普通办法破局，全看此刻判断"),
+    ],
+}
+
+
+class ContinuationWriterAgent(DynamicLLMAgent):
+    """分支选项生成 + 续写至下一分支点 + 逻辑校验集成 Agent。"""
+
+    role_name = "ContinuationWriterAgent"
+
+    def __init__(
+        self,
+        llm: LLMGateway | None = None,
+        validator: StoryValidatorAgent | None = None,
+    ) -> None:
+        super().__init__(llm)
+        self.validator = validator or StoryValidatorAgent(llm)
+
+    @staticmethod
+    def _build_heuristic_choices(
+        *,
+        branch_point: BranchPoint,
+        intent: Intent,
+        pack: GenrePack,
+        step_index: int,
+    ) -> list[CandidateChoiceSpec]:
+        genre_pool = _GENRE_ACTION_POOLS.get(pack.genre_id, _GENRE_ACTION_POOLS["realistic"])
+        tensions: tuple[TensionType, ...] = ("bold", "steady", "twist")
+        specs: list[CandidateChoiceSpec] = []
+        for idx, tension in enumerate(tensions):
+            pool = genre_pool.get(tension) or _GENRE_ACTION_POOLS["realistic"][tension]
+            label = pool[(step_index + idx) % len(pool)]
+            axis = pack.choice_axes[idx] if idx < len(pack.choice_axes) else None
+            hint = axis.desc if axis else "顺着该方向推进剧情"
+            specs.append(
+                CandidateChoiceSpec(
+                    choice_id=f"c{idx + 1}",
+                    label=label,
+                    hint=hint[:28],
+                    tension=tension,
+                )
+            )
+        return specs
+
+    async def _generate_raw_choices_via_llm(
+        self,
+        *,
+        branch_point: BranchPoint,
+        prototype: ProtagonistPrototype,
+        intent: Intent,
+        pack: GenrePack,
+        context: ContinuityContext,
+        conflict_feedback: str = "",
+    ) -> list[CandidateChoiceSpec]:
+        axes_desc = "\n".join(
+            f"- {ax.tension} ({ax.name}): {ax.desc}" for ax in pack.choice_axes
+        )
+        history_summary = "\n".join(
+            f"- 第{ev.step_index}步选了「{ev.chosen_action}」" for ev in context.past_events[-6:]
+        ) or "（刚到达第 1 个分支点）"
+        fb_block = f"\n【严重警告：上轮选项触发了时间线/逻辑冲突，请务必规避】：\n{conflict_feedback}\n" if conflict_feedback else ""
+        user_prompt = (
+            f"主题：{intent.theme}｜题材：{pack.label}\n"
+            f"主角原型：{prototype.name}（{prototype.gender}，{prototype.age}，{prototype.identity}），性格：{'、'.join(prototype.personality_traits)}\n"
+            f"OOC 红线：{prototype.ooc_redlines}\n"
+            f"已经发生的故事轨迹：\n{history_summary}\n"
+            f"刚发生的关键正文末尾：\n{context.current_narrative[-480:]}\n\n"
+            f"=== 当前分支点三要素 ===\n"
+            f"- 之前发生了什么：{branch_point.what_happened_before}\n"
+            f"- 背景是什么：{branch_point.background}\n"
+            f"- 什么情况下做出选择：{branch_point.decision_trigger}\n"
+            f"{fb_block}\n"
+            f"请生成 3 个紧贴此刻处境、互不雷同且完全符合前文时间线逻辑的选择（分别对应以下三种张力轴）：\n{axes_desc}\n"
+            "要求：每条 label 12~28 字，以具体动作动词开头，绝不剧透结局，绝不重复前文已经发生过的动作，绝不违背主角性格。\n"
+            '严格输出 JSON：{"choices":[{"choice_id":"c1","tension":"bold","label":"...","hint":"8~18字后果暗示"},{"choice_id":"c2","tension":"steady","label":"...","hint":"..."},{"choice_id":"c3","tension":"twist","label":"...","hint":"..."}]}'
+        )
+        data = await self.llm.chat_json(
+            "你是《人生岔路口》的分支抉择设计师，生成的选项必须严谨衔接前文时间线且贴合主角人设。",
+            user_prompt,
+            temperature=0.55,
+            max_tokens=700,
+        )
+        if not isinstance(data, dict) or not isinstance(data.get("choices"), list):
+            return []
+        specs: list[CandidateChoiceSpec] = []
+        tensions: tuple[TensionType, ...] = ("bold", "steady", "twist")
+        for idx, item in enumerate(data["choices"][:3]):
+            if not isinstance(item, dict) or not str(item.get("label") or "").strip():
+                continue
+            raw_t = str(item.get("tension") or tensions[idx])
+            t: TensionType = raw_t if raw_t in ("bold", "steady", "twist") else tensions[idx]  # type: ignore[assignment]
+            specs.append(
+                CandidateChoiceSpec(
+                    choice_id=f"c{len(specs) + 1}",
+                    label=str(item["label"]).strip()[:34],
+                    hint=str(item.get("hint") or "").strip()[:24],
+                    tension=t,
+                )
+            )
+        return specs
+
+    async def generate_validated_choices(
+        self,
+        *,
+        branch_point: BranchPoint,
+        prototype: ProtagonistPrototype,
+        intent: Intent,
+        context: ContinuityContext,
+        step_index: int,
+    ) -> tuple[list[Choice], ValidationReport]:
+        """生成 3 个选项并强制经过 StoryValidatorAgent 时间线与上下文逻辑校验闭环。"""
+        pack = select_genre(intent)
+        if self.llm.strict_required:
+            self.llm.ensure_live()
+            specs = await self._generate_raw_choices_via_llm(
+                branch_point=branch_point,
+                prototype=prototype,
+                intent=intent,
+                pack=pack,
+                context=context,
+            )
+            if len(specs) < 3:
+                raise LLMCallError("ContinuationWriterAgent 未能从 LLM 生成足够 3 个分支选项")
+        else:
+            specs = self._build_heuristic_choices(
+                branch_point=branch_point,
+                intent=intent,
+                pack=pack,
+                step_index=step_index,
+            )
+
+        async def _rewrite_on_conflict(
+            report: ValidationReport, current_specs: list[CandidateChoiceSpec]
+        ) -> list[CandidateChoiceSpec]:
+            if not self.llm.strict_required:
+                return current_specs
+            fb = "\n".join(
+                f"- 选项「{i.choice_label}」冲突({i.conflict_type})：证据={i.evidence_from_story} | 原因={i.reason}"
+                for i in report.issues
+                if i.severity == "critical"
+            )
+            regenerated = await self._generate_raw_choices_via_llm(
+                branch_point=branch_point,
+                prototype=prototype,
+                intent=intent,
+                pack=pack,
+                context=context,
+                conflict_feedback=fb,
+            )
+            if len(regenerated) == 3:
+                bad_ids = {i.choice_id for i in report.issues if i.severity == "critical"}
+                merged: list[CandidateChoiceSpec] = []
+                for idx, old in enumerate(current_specs):
+                    merged.append(regenerated[idx] if old.choice_id in bad_ids else old)
+                return merged
+            return current_specs
+
+        clean_specs, val_report = await self.validator.audit_and_repair_choices(
+            context,
+            specs,
+            rewrite_callback=_rewrite_on_conflict if self.llm.strict_required else None,
+            max_rounds=2,
+        )
+        choices = [
+            Choice(
+                choice_id=s.choice_id,
+                label=s.label,
+                hint=s.hint,
+                tension=s.tension,
+                search_hint=f"{s.label} 真实经历",
+                source_id=prototype.source_post_id,
+            )
+            for s in clean_specs
+        ]
+        return choices, val_report
+
+    async def continue_to_next_branch(
+        self,
+        *,
+        chosen_label: str,
+        current_branch_point: BranchPoint | None,
+        next_planned_bp: BranchPoint | None,
+        prototype: ProtagonistPrototype,
+        intent: Intent,
+        context_before: ContinuityContext,
+        step_index: int,
+        total_rounds: int,
+        pages_per_node: tuple[int, int] = (5, 6),
+        page_chars: tuple[int, int] = (150, 220),
+    ) -> tuple[list[str], str, str, BranchPoint, list[Choice], ValidationReport]:
+        """根据玩家选择续写 5~6 页正文直至下一分支点，并产出经过逻辑校验的新 3 个选项。"""
+        pack = select_genre(intent)
+        lo, hi = pages_per_node
+
+        if self.llm.strict_required:
+            self.llm.ensure_live()
+            system = build_system_prompt(
+                pack,
+                "step",
+                pages=pages_per_node,
+                page_chars=page_chars,
+                include_choices=False,
+            )
+            pacing = stage_guidance(pack, self._stage_kind(step_index, total_rounds), step_index, total_rounds)
+            plan_hint = (
+                f"原主干后续参考节点（若与玩家新选择无冲突可顺势融入，若已冲突则以玩家选择为准自然转向）：\n"
+                f"{next_planned_bp.segment_text[:450]}"
+                if next_planned_bp
+                else "当前已进入玩家自主推动的新支线，请严格顺着玩家刚做的选择继续写。"
+            )
+            history_lines = "\n".join(
+                f"- 第{e.step_index}步「{e.chosen_action}」：{e.narrative_excerpt[:100]}"
+                for e in context_before.past_events[-5:]
+            ) or "开局刚做第一个选择"
+            user_prompt = (
+                f"固定主角原型（全程严禁 OOC）：{prototype.name}，{prototype.gender}，{prototype.age}，{prototype.identity}\n"
+                f"性格特征：{'、'.join(prototype.personality_traits)}｜决策风格：{prototype.decision_style}\n"
+                f"OOC 红线：{prototype.ooc_redlines}\n"
+                f"{pacing}\n"
+                f"已发生时间线：\n{history_lines}\n"
+                f"上一段停在：{context_before.current_narrative[-360:]}\n"
+                f"【玩家刚刚真实做出的选择】：{chosen_label}\n"
+                f"{plan_hint}\n\n"
+                f"请严格写满 {lo}~{hi} 页（每页 {page_chars[0]}~{page_chars[1]} 字），"
+                "先写出玩家选择后的直接行动与真实代价，再推向下一个必须拍板的岔路口并悬停，禁止提前替主角做下一步决定。"
+                "以 `---PAGE---` 分页，末尾附 `---KANSHAN---` 旁白。"
+            )
+            raw_text = await self.llm.chat_text(
+                system, user_prompt, temperature=pack.temperature, max_tokens=3800
+            )
+            if not raw_text or len(raw_text.strip()) < 160:
+                raise LLMCallError("ContinuationWriterAgent 未能从 LLM 获取有效续写正文")
+            pages, narrative, kan_shan, _ = _parse_model_output(
+                raw_text,
+                "路还长，慢慢走。",
+                pack=pack,
+                pages_range=pages_per_node,
+                page_chars=page_chars,
+            )
+        else:
+            pages, narrative, kan_shan = self._heuristic_continue_pages(
+                chosen_label=chosen_label,
+                next_planned_bp=next_planned_bp,
+                prototype=prototype,
+                intent=intent,
+                pack=pack,
+                step_index=step_index,
+                pages_per_node=pages_per_node,
+                page_chars=page_chars,
+            )
+
+        # 生成下一分支点的结构化三要素（若无预设或玩家选了偏离主干的路线则动态演化）
+        next_bp = await self._build_next_branch_point(
+            chosen_label=chosen_label,
+            just_written_narrative=narrative,
+            next_planned_bp=next_planned_bp,
+            prototype=prototype,
+            intent=intent,
+            pack=pack,
+            step_index=step_index,
+        )
+
+        # 更新上下文后立即生成并强制校验即将给出的 3 个选项
+        updated_context = context_before.model_copy(
+            update={
+                "step_index": step_index + 1,
+                "past_choices": [*context_before.past_choices, chosen_label],
+                "current_narrative": narrative,
+            }
+        )
+        choices, val_report = await self.generate_validated_choices(
+            branch_point=next_bp,
+            prototype=prototype,
+            intent=intent,
+            context=updated_context,
+            step_index=step_index + 1,
+        )
+        return pages, narrative, kan_shan, next_bp, choices, val_report
+
+    async def write_final_ending(
+        self,
+        *,
+        chosen_label: str,
+        prototype: ProtagonistPrototype,
+        intent: Intent,
+        context_before: ContinuityContext,
+        pages_per_node: tuple[int, int] = (5, 6),
+        page_chars: tuple[int, int] = (150, 220),
+    ) -> tuple[list[str], str, str]:
+        """走完全部分支点后，写出因果收束大结局。"""
+        pack = select_genre(intent)
+        if self.llm.strict_required:
+            self.llm.ensure_live()
+            system = build_system_prompt(
+                pack,
+                "ending",
+                pages=pages_per_node,
+                page_chars=page_chars,
+                include_choices=False,
+            )
+            trail = "\n".join(
+                f"- 第{e.step_index}步 选择「{e.chosen_action}」：{e.narrative_excerpt[:100]}"
+                for e in context_before.past_events
+            )
+            user_prompt = (
+                f"固定主角：{prototype.name}，{prototype.gender}，{prototype.age}，{prototype.identity}\n"
+                f"主题：{intent.theme}｜题材：{pack.label}\n"
+                f"一路走过的全部真实选择：\n{trail}\n"
+                f"- 最终决定：{chosen_label}\n\n"
+                f"请严格写满 {pages_per_node[0]}~{pages_per_node[1]} 页因果大结局，写清当年那些抉择如何把主角带到今天，"
+                "以 `---PAGE---` 分页，末附 `---KANSHAN---` 结语。"
+            )
+            raw_text = await self.llm.chat_text(
+                system, user_prompt, temperature=pack.temperature, max_tokens=4000
+            )
+            if not raw_text or len(raw_text.strip()) < 160:
+                raise LLMCallError("ContinuationWriterAgent 未能从 LLM 获取有效大结局")
+            pages, narrative, kan_shan, _ = _parse_model_output(
+                raw_text,
+                "这一程走完，每一步选择都长进了往后的日子里。",
+                pack=pack,
+                pages_range=pages_per_node,
+                page_chars=page_chars,
+            )
+            return pages, narrative, kan_shan
+
+        cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
+        raw_pages = [p.format(name=prototype.name) for p in cfg["ending_pages"]]
+        chosen_trail = "、".join(f"「{c}」" for c in [*context_before.past_choices[-3:], chosen_label] if c)
+        raw_pages[1] = f"你一路做出{chosen_trail or '自己的取舍'}后，{raw_pages[1]}"
+        pages = _split_pages("\n---PAGE---\n".join(raw_pages), pages_per_node, page_chars)
+        pages = [normalize_narrative_paragraphs(_de_ai(p, pack)) for p in pages if p.strip()]
+        narrative = "\n\n".join(pages)
+        kan = _de_ai(cfg.get("kanshan_ending") or "这一趟亲手走出来的路，每一步都算数。", pack)
+        return pages, narrative, kan
+
+    def _heuristic_continue_pages(
+        self,
+        *,
+        chosen_label: str,
+        next_planned_bp: BranchPoint | None,
+        prototype: ProtagonistPrototype,
+        intent: Intent,
+        pack: GenrePack,
+        step_index: int,
+        pages_per_node: tuple[int, int],
+        page_chars: tuple[int, int],
+    ) -> tuple[list[str], str, str]:
+        cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
+        openers: list[str] = cfg["openers"]
+        hooks: list[str] = cfg["hooks"]
+
+        p1 = f"你做出了选择：「{chosen_label}」。\n\n{openers[step_index % len(openers)]}"
+        if next_planned_bp and next_planned_bp.segment_text.strip():
+            # 取预设主干片段的真实事件细节，同时保持与玩家选择自然衔接
+            seg = next_planned_bp.segment_text.strip()
+            paras = [x.strip() for x in re.split(r"\n\n+", seg) if x.strip()]
+            p2 = f"按照{prototype.name}一贯的脾气，你先把眼前的直接后果一一落到实处。{paras[0]}"
+            p3 = paras[1] if len(paras) > 1 else cfg["middle"]
+        else:
+            p2 = (
+                f"{prototype.name}沿着「{chosen_label}」往下推进时，现实反馈比预想来得更快。"
+                f"围绕「{intent.theme[:24]}」牵扯到的人和账目立刻有了新动静，几句话就把原本模棱两可的局面摊亮了。"
+            )
+            p3 = cfg["middle"]
+
+        trig_pair = _DYNAMIC_NEXT_BP_TRIGGERS.get(
+            pack.genre_id, _DYNAMIC_NEXT_BP_TRIGGERS["realistic"]
+        )[step_index % 2]
+        p4 = f"眼看着局面又起了一层变化：{trig_pair[0]}。你把退路和底线在心里重新过了一遍。"
+        p5 = hooks[step_index % len(hooks)]
+
+        raw_body = "\n---PAGE---\n".join([p1, p2, p3, p4, p5])
+        pages = _split_pages(raw_body, pages_per_node, page_chars)
+        pages = [normalize_narrative_paragraphs(_de_ai(p, pack)) for p in pages if p.strip()]
+        narrative = "\n\n".join(pages)
+        kan = _de_ai(cfg.get("kanshan_step") or "这一步迈出去，下一个岔路口也跟着显形了。", pack)
+        return pages, narrative, kan
+
+    async def _build_next_branch_point(
+        self,
+        *,
+        chosen_label: str,
+        just_written_narrative: str,
+        next_planned_bp: BranchPoint | None,
+        prototype: ProtagonistPrototype,
+        intent: Intent,
+        pack: GenrePack,
+        step_index: int,
+    ) -> BranchPoint:
+        sents = [s.strip() for s in re.split(r"(?<=[。！？!?])", just_written_narrative.strip()) if s.strip()]
+        anchor = sents[-1] if sents else just_written_narrative[-70:]
+        if next_planned_bp is not None:
+            return BranchPoint(
+                branch_id=next_planned_bp.branch_id,
+                order=step_index + 1,
+                segment_text=just_written_narrative,
+                anchor_excerpt=anchor,
+                what_happened_before=f"主角执行了「{chosen_label}」，随后局势演进为：{just_written_narrative[:110].replace(chr(10), ' ')}",
+                background=next_planned_bp.background,
+                decision_trigger=f"画面停在「{anchor[:68]}」，必须立刻决定下一步怎么走",
+                canonical_direction=next_planned_bp.canonical_direction,
+            )
+
+        return BranchPoint(
+            branch_id=f"bp_dyn_{step_index + 1}_{uuid4().hex[:6]}",
+            order=step_index + 1,
+            segment_text=just_written_narrative,
+            anchor_excerpt=anchor,
+            what_happened_before=f"主角选择了「{chosen_label}」，引发后续事件：{just_written_narrative[:110].replace(chr(10), ' ')}",
+            background=f"主角{prototype.name}（{prototype.identity}）当前处于「{intent.theme[:28]}」的新进展阶段",
+            decision_trigger=f"刚发生「{anchor[:68]}」，需要当场做出下一步抉择",
+            canonical_direction="顺着新因果继续探索",
+        )
+
+    @staticmethod
+    def _stage_kind(step_index: int, total_rounds: int) -> str:
+        ratio = step_index / max(1, total_rounds)
+        if ratio < 0.25:
+            return "intro"
+        if ratio < 0.6:
+            return "development"
+        if ratio < 0.85:
+            return "turn"
+        return "climax"

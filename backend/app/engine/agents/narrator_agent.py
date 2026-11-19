@@ -1,46 +1,71 @@
 """
 NarratorAgent（沉浸式执笔作家 & 刘看山）：
 1. 跨步主角身份硬约束：每步叙事强制注入 ProtagonistProfile，只借知乎切片的真实情节与细节，绝不借答主身份。
-2. 彻底解除正文 JSON 束缚，植入「去 AI 味违禁词黑名单 + 70% 原帖细节留存铁律」，以知乎高赞真人故事体写出 600~900 字有对话、有数字、有烟火气的连贯小说章节。
-3. 提供第 1 步实景衔接 (compose_opening_stage_bridge) 与终局因果长篇收束 (generate_ending)。
+2. 复用 app.core.genre_prompts 的 8 套题材写作规范 + 5~6 页连载分页提示词 + 去 AI 味违禁词清洗，
+   写出有场景、有对话、有现实数字与悬停钩子的 5~6 页章节，并在模块缓存中保存精确分页结果。
+3. 提供第 1 步实景衔接 (compose_opening_stage_bridge) 与终局因果长篇收束 (generate_ending)，
+   严格保持所有公开方法签名与 (narrative_text, kan_shan_comment) 二元组返回值不变。
 """
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import re
 from typing import AsyncIterator
 
+from app.core.compose_agent import (
+    _GENRE_HEURISTIC_SCENES,
+    _best_excerpt,
+    _de_ai,
+    _parse_model_output,
+    _split_pages,
+)
+from app.core.genre_prompts import (
+    GenrePack,
+    build_system_prompt,
+    get_pack,
+    resolve_genre_id,
+    select_genre,
+    stage_guidance,
+)
+from app.core.models import BudgetPlan, Intent as CoreIntent
 from app.engine.agents.base_agent import BaseAgent, LLMCallError, normalize_narrative_paragraphs
 from app.engine.blackboard.slice_pool import SlicePoolManager
 from app.engine.protocols import ProtagonistProfile, StoryIntent
 from app.engine.schemas.blackboard_state import EpisodicStep, StorySnapshot
 from app.engine.schemas.slice_capsule import BodySliceCapsule
 
-_NARRATOR_STEP_SYSTEM = """你是《人生岔路口》的主笔作家，文风锁定为「知乎高赞真实经历匿名回答」——克制、白描、烟火气、有血有肉。
+_PAGES_CACHE_LIMIT = 512
+_PAGES_CACHE: OrderedDict[str, list[str]] = OrderedDict()
 
-【去 AI 味违禁词黑名单（出现任何一个即算失败）】：
-严禁出现：“微凉的空气”、“冷白的光”、“命运的齿轮”、“粗粝的横截面”、“五味杂陈”、“深吸一口气”、“嘴角苦笑”、“眼神变得坚定”、“心中暗暗发誓”、“翻开了新的一页”、“这不仅……更是……”、“生活露出了……”。
 
-【写实三铁律】：
-1. 身份绝对固定：全程用第二人称「你」叙事，必须贴合给定的主角档案（姓名/年龄/背景），绝对不准把参考素材里原帖答主的名字、网名或冲突婚姻/学历抄进来。
-2. 原帖血肉保留 70%+：把给定「知乎原帖片段」里真实发生的事件、小物件、具体金额/分数/时间推进（如啃面包、算房租、借住、被压薪等）原汁原味融进去，禁止用空洞的概括句洗稿！
-3. 必须有“具体场景 + 至少 2 句真人说话原话 + 现实数字”：不要写“你感到非常焦虑”，要写具体动作和对话（比如 HR 在对面翻简历怎么问你、房东微信怎么催租、自己怎么在备忘录划掉开销）。
+def register_pages_for_text(narrative: str, pages: list[str]) -> None:
+    """记录正文对应的精确分页结果，供 StoryWeaverBridgeService 读取而不改变二元组接口。"""
+    key = (narrative or "").strip()
+    clean_pages = [p.strip() for p in pages if p and p.strip()]
+    if not key or not clean_pages:
+        return
+    if key in _PAGES_CACHE:
+        _PAGES_CACHE.move_to_end(key)
+    _PAGES_CACHE[key] = list(clean_pages)
+    while len(_PAGES_CACHE) > _PAGES_CACHE_LIMIT:
+        _PAGES_CACHE.popitem(last=False)
 
-【篇幅与输出格式（严禁使用 JSON）】：
-- 必须写够 600~900 字，分成 4~6 个自然段（段间空一行），把这段日子演完，最后自然停在新的现实麻烦浮现、又要做下一个决定的一刻（不要写“接下来你会怎么选”这类旁白，也不要剧透选项）。
-- 正文写完后，另起一行写 `---KANSHAN---`，再换行写 1 句 35~60 字接地气的刘看山旁白（像老朋友聊天，不要说教）。"""
 
-_STAGE1_BRIDGE_SYSTEM = """你是《人生岔路口》的主笔作家，文风锁定为「知乎高赞真实经历回答」，严禁 AI 抒情套话（禁用“微凉的空气、冷白的光、命运齿轮、粗粝、五味杂陈、深吸一口气”）。
-请承接开局的夜晚，写第二天或紧接着发生的第一场真实日常冲突（450~650 字，分成 4~5 个自然段，段间空一行）：
-1. 必须有具体时间地点、1~2 句来自同事/导师/合伙人/家人的真实口语对话，把主角逼到马上要做出第一个选择；
-2. 严格保持主角档案一致，末尾自然停在即将落子的临界点。
-输出格式：先写正文，另起一行写 `---KANSHAN---`，再写一句 35~55 字刘看山旁白（不用 JSON）。"""
-
-_ENDING_SYSTEM = """你是《人生岔路口》的结局主笔，文风为「知乎高赞长文里的多年后平实回望」，严禁鸡汤和 AI 抒情套话。
-要求：
-1. 严格沿用给定主角档案，根据主角这一路做出的全部真实抉择轨迹，写 650~900 字因果结局正文（分成 4~6 个自然段，段间空一行）。
-2. 写出「因为当时在那几个岔路口分别那样选了，后来才一步步过成今天这样的日子」——落到具体的工位、房间、存折余额、饭桌对话或生活习惯上，不要喊口号。
-输出格式：先写正文，另起一行写 `---KANSHAN---`，再写 50~85 字刘看山结语（提示用户下方可查看每段对应的知乎真实答主原帖）。"""
+def resolve_pages_for_text(
+    narrative: str,
+    pages_range: tuple[int, int] = (5, 6),
+    page_chars: tuple[int, int] = (150, 220),
+) -> list[str]:
+    """优先取精确分页缓存，未命中时按段落/句子均衡切分为 5~6 页。"""
+    key = (narrative or "").strip()
+    if not key:
+        return [""]
+    cached = _PAGES_CACHE.get(key)
+    if cached:
+        _PAGES_CACHE.move_to_end(key)
+        return list(cached)
+    return _split_pages(key, pages_range, page_chars)
 
 
 def _adapt_detail_to_second_person(text: str) -> str:
@@ -59,6 +84,80 @@ def _split_story_and_kanshan(raw: str, default_comment: str) -> tuple[str, str]:
     return normalize_narrative_paragraphs(raw), default_comment
 
 
+def _resolve_genre_pack(
+    *,
+    genre: str = "",
+    tone: str = "",
+    theme: str = "",
+    takeaway: str = "",
+    keywords: list[str] | None = None,
+) -> GenrePack:
+    gid = resolve_genre_id(
+        explicit=genre,
+        tone=tone,
+        theme=theme,
+        keywords=list(keywords or []),
+        takeaway=takeaway,
+    )
+    if gid == "realistic" and tone and not genre:
+        # 若显式 tone 包含别名但不在 explicit 里，再次兜底交给 select_genre
+        return select_genre(
+            CoreIntent(
+                theme=theme,
+                tone=tone,
+                takeaway=takeaway,
+                keywords=list(keywords or []),
+            )
+        )
+    return get_pack(gid)
+
+
+def _stage_for_step(step_index: int, total_stages: int) -> str:
+    rounds = max(3, min(30, int(total_stages or 10)))
+    budget = BudgetPlan.from_duration(str(rounds))
+    return budget.stage_for_depth(max(0, step_index))
+
+
+def _finalize_pages(
+    pages: list[str],
+    comment: str,
+    pack: GenrePack,
+) -> tuple[str, str]:
+    cleaned_pages = [
+        normalize_narrative_paragraphs(_de_ai(p, pack))
+        for p in pages
+        if p and p.strip()
+    ]
+    cleaned_pages = [p for p in cleaned_pages if p]
+    if not cleaned_pages:
+        cleaned_pages = ["你站在灯下把手头的选项重新理了一遍，知道这一步没法再往后拖了。"]
+    narrative = "\n\n".join(cleaned_pages)
+    clean_comment = _de_ai(comment, pack).strip() or comment
+    register_pages_for_text(narrative, cleaned_pages)
+    return narrative, clean_comment
+
+
+def _parse_and_register_llm(
+    raw: str,
+    default_comment: str,
+    pack: GenrePack,
+    pages_range: tuple[int, int] = (5, 6),
+    page_chars: tuple[int, int] = (150, 220),
+) -> tuple[str, str]:
+    pages, narrative, kan, _ = _parse_model_output(
+        raw,
+        default_comment,
+        pack=pack,
+        pages_range=pages_range,
+        page_chars=page_chars,
+    )
+    if not narrative.strip():
+        narrative = normalize_narrative_paragraphs(raw)
+        pages = _split_pages(narrative, pages_range, page_chars)
+    register_pages_for_text(narrative, pages)
+    return narrative, kan
+
+
 class NarratorAgent(BaseAgent):
     role_name = "NarratorAgent"
 
@@ -69,47 +168,77 @@ class NarratorAgent(BaseAgent):
         opening_text: str,
         slice_pool: SlicePoolManager,
     ) -> tuple[str, str]:
-        """第 1 步不再用 70 字敷衍过场，而是直接切入真实生活第一场摩擦戏。"""
+        """第 1 步写满 5~6 页题材化实景冲突戏，把主角推到第一道岔路口。"""
         top_head = slice_pool.head_slices[0] if slice_pool.head_slices else None
+        pack = _resolve_genre_pack(
+            tone=intent.tone,
+            theme=intent.situation,
+            takeaway=intent.takeaway,
+            keywords=list(intent.extra_keywords),
+        )
+        pages_range = (5, 6)
+        page_chars = (150, 220)
+        default_comment = "这是第一道正经岔路口，先把面前的摊子看清，再决定往哪脚踩。"
+
         if self.llm.strict_required:
             self.llm.ensure_live()
+            system = build_system_prompt(
+                pack, "opening", pages=pages_range, page_chars=page_chars, include_choices=False
+            )
+            pacing = stage_guidance(pack, "intro", 0, 10)
             ref_hint = (
-                f"参考知乎开局氛围：《{top_head.title}》——{top_head.raw_excerpt[:260]}"
+                f"参考知乎开局氛围：《{top_head.title}》——{top_head.raw_excerpt[:520]}"
                 if top_head
                 else ""
             )
             user = (
                 f"固定主角：{protagonist.name}，{protagonist.gender}，{protagonist.age}，{protagonist.background}\n"
-                f"核心处境：{intent.situation}\n"
-                f"开局前文摘要：{opening_text[-300:]}\n"
+                f"核心处境：{intent.situation}｜题材风格：{pack.label}（{intent.tone or pack.tone_hint}）\n"
+                f"{pacing}\n"
+                f"开局前文摘要：{opening_text[-360:]}\n"
                 f"{ref_hint}\n"
-                f"请写第 1 步（450~650 字），把第一场真实对话与冲突摆到台面上。"
+                f"请严格写满 {pages_range[0]}~{pages_range[1]} 页（每页 {page_chars[0]}~{page_chars[1]} 字），"
+                f"以 `---PAGE---` 分页并在文末附 `---KANSHAN---` 旁白。"
             )
             for _attempt in range(2):
-                raw = await self.llm.chat_text(_STAGE1_BRIDGE_SYSTEM, user, temperature=0.82, max_tokens=1500)
+                raw = await self.llm.chat_text(
+                    system, user, temperature=pack.temperature, max_tokens=3600
+                )
                 if raw and len(raw.strip()) >= 160:
-                    return _split_story_and_kanshan(
-                        raw, "这是第一道正经岔路口，先把面前的摊子看清，再决定往哪脚踩。"
+                    return _parse_and_register_llm(
+                        raw, default_comment, pack, pages_range=pages_range, page_chars=page_chars
                     )
             raise LLMCallError("NarratorAgent 未能从 LLM 获取第 1 步开场正文")
 
-        # 高保真启发式第 1 步冲突场景
+        cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
+        openers: list[str] = cfg["openers"]
+        hooks: list[str] = cfg["hooks"]
         ref_line = (
-            _adapt_detail_to_second_person(top_head.raw_excerpt[:180])
-            if top_head and top_head.raw_excerpt
-            else "桌面上摊着上个月的账单和记满待办的便签纸，手机里还有两条昨晚没回的微信。"
+            _best_excerpt(top_head.raw_excerpt or top_head.opening_scene, 175)
+            if top_head and (top_head.raw_excerpt or top_head.opening_scene)
+            else ""
         )
-        text = (
-            f"第二天早上八点半，{protagonist.name}把包挂在椅背上，刚坐下没两分钟，工位隔板旁边就有人敲了敲桌子。\n\n"
-            f"对方把一叠刚打印出来的资料往桌角一放，语气不急不慢地开口：“昨晚发你的东西看了吗？"
-            f"这周的排期必须再往前赶两天，实在不行周末大家一起在群里把版本过一遍，别拖到下礼拜。”\n\n"
-            f"你嗯了一声把材料接过来，目光却顺着页边落在了昨晚刚算了一半的那笔账上。{ref_line}\n\n"
-            f"中午去楼下买饭的时候，手机震了一下，是家里发来的消息问“最近忙不忙，工作还顺心吧”。"
-            f"你站在电梯口打了一行字又删掉，最后只回了个“挺好的，刚准备吃饭”。"
-            f"回到座位上把电脑唤醒，这事不能再往后拖了——趁着下午茶水间还没人，你得先拿个主意出来。"
+        if not ref_line and top_head and top_head.raw_excerpt:
+            ref_line = _adapt_detail_to_second_person(top_head.raw_excerpt[:170])
+
+        pages = [
+            (
+                f"第二天一早，{protagonist.name}把包放稳没几分钟，面前这摊围绕「{intent.situation}」的实事就真切地落到了手上。"
+                f"桌上摆着昨晚理出来的记账单和两页旧便签，手机屏幕上还亮着昨夜没回复的消息。"
+            ),
+            openers[0],
+            ref_line
+            or (
+                "中午找机会跟相关的人碰了一面，对方直接把时间和成本摆上了桌面：“话我先搁在这儿，这周必须给个准话，"
+                "拖到下礼拜谁也没法替你兜这个底。”你嗯了一声把材料收好，指节无意识按紧了塑料文件夹。"
+            ),
+            cfg["middle"],
+            hooks[0],
+        ]
+        comment = cfg.get("kanshan_step") or (
+            "所有大决定真正落地前，往往都是被这么几句不起眼的日常对话推了一把。选一个你此刻最想试试的动作吧。"
         )
-        comment = "所有大决定真正落地前，往往都是被这么几句不起眼的日常对话推了一把。选一个你此刻最想试试的动作吧。"
-        return text, comment
+        return _finalize_pages(pages, comment, pack)
 
     async def compose_step_narrative(
         self,
@@ -120,14 +249,31 @@ class NarratorAgent(BaseAgent):
         *,
         is_custom: bool = False,
     ) -> tuple[str, str]:
-        """将选中切片编织成 600~900 字承上启下的连贯知乎体小说章节 + 看山点评。"""
+        """将选中切片按 8 套题材提示词织成 5~6 页连载章节 + 看山点评。"""
+        pack = _resolve_genre_pack(
+            genre=snapshot_before.genre,
+            tone=snapshot_before.tone,
+            theme=choice_label,
+            takeaway=snapshot_before.takeaway,
+        )
+        pages_range = snapshot_before.pages_per_node or (5, 6)
+        page_chars = (150, 220)
+        total_rounds = max(3, int(snapshot_before.total_stages or 10))
+        round_idx = snapshot_before.step_count + 1
+        stage = _stage_for_step(round_idx, total_rounds)
+        default_comment = "这一步迈出去，账本上和关系里的代价都开始算数了。"
+
         if self.llm.strict_required:
             self.llm.ensure_live()
+            system = build_system_prompt(
+                pack, "step", pages=pages_range, page_chars=page_chars, include_choices=False
+            )
+            pacing = stage_guidance(pack, stage, round_idx, total_rounds)
             if slice_capsule and slice_capsule.source_kind == "agent_knowledge":
                 slice_info = (
                     f"顺着已发生剧情自主推演的延伸分叉（所属阶段：{slice_capsule.stage_type}，进程水位 {slice_capsule.phase_score}）：\n"
                     f"核心转折：{slice_capsule.turning_point}\n"
-                    f"关键场景、对话与数字线索（请展开为有烟火气的 600~900 字真实生活章节）：\n"
+                    f"关键场景、对话与数字线索（请按「{pack.label}」规范展开成 {pages_range[0]}~{pages_range[1]} 页连载）：\n"
                     f"{slice_capsule.vivid_details}"
                 )
             elif slice_capsule:
@@ -139,24 +285,30 @@ class NarratorAgent(BaseAgent):
                 )
             else:
                 slice_info = "无特定切片，顺着玩家自由输入合理延展真实日常反馈、具体数字与人物对话"
+
             user = (
                 f"固定主角锚点（全程唯一，严禁更改）：{protagonist.name}，{protagonist.gender}，{protagonist.age}，{protagonist.background}\n"
-                f"当前已推进第 {snapshot_before.step_count + 1} 步｜前情因果：{snapshot_before.summary_so_far[-650:]}\n"
+                f"当前题材：{pack.label}（{snapshot_before.tone or pack.tone_hint}）\n"
+                f"{pacing}\n"
+                f"前情因果（衔接用，严禁复述已写场景）：{snapshot_before.summary_so_far[-650:]}\n"
                 f"主角当前客观状态标签：{sorted(snapshot_before.active_tags)}\n"
                 f"玩家刚刚做出的选择{'（自主自由输入）' if is_custom else ''}：{choice_label}\n\n"
                 f"{slice_info}\n\n"
-                f"请严格按 600~900 字、4~6 个自然段写出这一步的完整经过与现实反馈，禁用 AI 套话。"
+                f"请严格按 {pages_range[0]}~{pages_range[1]} 页（每页 {page_chars[0]}~{page_chars[1]} 字）、"
+                f"以 `---PAGE---` 分页输出完整连载章节并在末附 `---KANSHAN---` 旁白，禁用 AI 套话。"
             )
             for _attempt in range(2):
-                raw = await self.llm.chat_text(_NARRATOR_STEP_SYSTEM, user, temperature=0.84, max_tokens=2000)
+                raw = await self.llm.chat_text(
+                    system, user, temperature=pack.temperature, max_tokens=3800
+                )
                 if raw and len(raw.strip()) >= 200:
-                    return _split_story_and_kanshan(
-                        raw, "这一步迈出去，账本上和关系里的代价都开始算数了。"
+                    return _parse_and_register_llm(
+                        raw, default_comment, pack, pages_range=pages_range, page_chars=page_chars
                     )
             raise LLMCallError("NarratorAgent 未能从 LLM 获取有效的阶段正文")
 
         return self._compose_heuristic_step(
-            protagonist, snapshot_before, choice_label, slice_capsule, is_custom
+            protagonist, snapshot_before, choice_label, slice_capsule, is_custom, pack
         )
 
     def _compose_heuristic_step(
@@ -166,50 +318,79 @@ class NarratorAgent(BaseAgent):
         choice_label: str,
         slice_capsule: BodySliceCapsule | None,
         is_custom: bool,
+        pack: GenrePack | None = None,
     ) -> tuple[str, str]:
-        step_num = snapshot_before.step_count + 1
-        lead = (
-            f"你没有走常规选项，而是按照自己的主意直接去做了——「{choice_label}」。消息传出去那天晚上，手机安静了好几个小时，反倒让你把接下来几天要花的每一笔钱都重新摁着计算器算了一遍。"
-            if is_custom
-            else f"拍板决定「{choice_label}」之后的头几天，{protagonist.name}原以为自己会先松一口气，真正过起日子来才发现，所有事先没算进计划里的零碎麻烦是一茬接一茬冒出来的。"
+        pack = pack or _resolve_genre_pack(
+            genre=snapshot_before.genre,
+            tone=snapshot_before.tone,
+            theme=choice_label,
+            takeaway=snapshot_before.takeaway,
         )
+        cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
+        step_num = snapshot_before.step_count + 1
+        openers: list[str] = cfg["openers"]
+        hooks: list[str] = cfg["hooks"]
+
+        p1_opener = openers[step_num % len(openers)]
+        page1 = (
+            f"你没有走寻常路径，而是按照自己的主意去做了——「{choice_label}」。消息传出去那天晚上，你把接下来半个月的账目和退路重新算了一遍。\n\n{p1_opener}"
+            if is_custom
+            else f"拍板决定「{choice_label}」之后的头几天，{protagonist.name}原以为自己总算能顺一口气，真正过起日子来才发现，没算进计划里的零碎麻烦是一茬接一茬冒出来的。\n\n{p1_opener}"
+        )
+
         if slice_capsule:
-            adapted_detail = _adapt_detail_to_second_person(slice_capsule.vivid_details)
             adapted_turn = _adapt_detail_to_second_person(slice_capsule.turning_point)
-            body_p1 = adapted_turn if len(adapted_turn) >= 40 else adapted_detail[:180]
-            body_p2 = adapted_detail if len(adapted_detail) >= 120 else (
-                f"{adapted_detail} 中午在路边摊端着碗吃面的时候，旁边桌两个年轻人正压着嗓子聊跳槽和房租，"
-                f"你听了一耳朵，默默把手机里的几个备忘录往后翻了翻，算了算兜里还能兜住几次试错。"
+            adapted_detail = _adapt_detail_to_second_person(slice_capsule.vivid_details)
+            clean_excerpt = _best_excerpt(slice_capsule.vivid_details, 180)
+            page2 = (
+                adapted_turn
+                if len(adapted_turn) >= 50
+                else (clean_excerpt or cfg["middle"])
+            )
+            page3 = (
+                adapted_detail
+                if len(adapted_detail) >= 110
+                else (
+                    f"{adapted_detail} 中午在路边摊端着碗吃面的时候，旁边桌两个人正压低嗓子聊着眼前的变数，"
+                    f"你听了一耳朵，默默把手机备忘录往后翻了翻，重新掐指算兜里还能兜住几次试错。"
+                )
             )
             if slice_capsule.emotional_polarity >= 0.15:
-                closing = (
-                    "到了这周末的晚上，微信上终于弹出了一条正经的回复——对方把条件和时间列在消息里，"
-                    "不算十全十美，至少比前阵子干耗着强了不少。你把聊天记录截了个图存进相册，知道接下来还得顺着这根线再往前摸一截。"
+                page4 = (
+                    f"{cfg['middle']}\n\n到了这周末晚上，手机上终于弹出了一条实在的回信——对方把条件、期限和要扛的分量列在消息里，"
+                    "不算十全十美，至少比前阵子干耗着强了不少。你截了图存进相册，心里清楚还得顺着这根线再往前摸一截。"
                 )
-                comment = f"第 {step_num} 步终于啃出了一点真动静。现实里的转机往往不体面也不轰动，就藏在某条不起眼的回复里。"
+                comment = (
+                    cfg.get("kanshan_step")
+                    or f"第 {step_num} 步终于啃出了一点真动静。现实里的转机往往不体面也不轰动，就藏在某条不起眼的回复里。"
+                )
             else:
-                closing = (
-                    "月底结账那天夜里，对面的人在电话里把话挑明了：“情况就是这么个情况，你自己看着办，下周一之前给我答复。”"
-                    "挂完电话后屋里一下安静下来，你把桌上的水杯往里推了推，知道这事已经没法再绕过去了。"
+                page4 = (
+                    f"{cfg['middle']}\n\n月底碰头那天夜里，对面的人把话彻底挑明：“情况就是这么个情况，你自己看着办，下周一前给我答复。”"
+                    "挂完电话屋里一下安静下来，你把桌上的水杯往里推了推，知道这事已经没法再绕过去了。"
                 )
-                if slice_capsule.source_kind == "agent_knowledge":
-                    comment = f"走到第 {step_num} 步，顺着你前面铺下的线索，新的两难已经摆上桌面了。"
-                else:
-                    comment = f"走到第 {step_num} 步，真金白银和时间的账单开始摊在桌上了。知乎上好多过来人当年就是在这道坎上咬牙调头的。"
+                comment = (
+                    cfg.get("kanshan_step")
+                    or (
+                        f"走到第 {step_num} 步，顺着你前面铺下的线索，新的两难已经摆上桌面了。"
+                        if slice_capsule.source_kind == "agent_knowledge"
+                        else f"走到第 {step_num} 步，真金白银和时间的账单开始摊在桌上了。知乎上好多过来人当年就是在这道坎上咬牙调头的。"
+                    )
+                )
         else:
-            body_p1 = (
-                "头两个星期你把每天的时间排得很满，早上七点半出门，晚上十点才拎着打折面包回出租屋，"
-                "中间遇到过一次临时改方案的扯皮，对方负责人当面丢下一句“你自己考虑清楚再报上来”。"
+            page2 = (
+                "头两个星期你把每天的时间卡得很紧，早上七点半出门，晚上十点才拎着便当回到住处。"
+                "中间遇到过一次临时改口风的扯皮，对方当面留下一句“你自己考虑清楚再报上来”。"
             )
-            body_p2 = (
-                "月底翻开记账软件，房租水电加上几趟来回奔波的交通餐饮，数字比原先预算高出了一千多。"
-                "室友半夜端着水杯经过客厅，顺口问了一句“下个月还这么干吗”，你一时没接上话。"
+            page3 = (
+                "月底翻开记账本，房租水电加上来回奔波的花销比原先预算多出了一千多块。"
+                "屋里的人半夜端着水杯经过，顺嘴问了一句“下个月还这么干吗”，你一时间没接上话。"
             )
-            closing = "眼看着下周就要交新一轮的答复，你坐在桌前把几条退路在纸上划拉了两遍，得选一个去落实了。"
-            comment = "哪怕脱离了现成的剧本，你依然在用最真实的行动去碰现实的边界。"
+            page4 = cfg["middle"]
+            comment = cfg.get("kanshan_step") or "哪怕脱离了现成的剧本，你依然在用最真实的行动去碰现实的边界。"
 
-        narrative = normalize_narrative_paragraphs(f"{lead}\n\n{body_p1}\n\n{body_p2}\n\n{closing}")
-        return narrative, comment
+        page5 = hooks[step_num % len(hooks)]
+        return _finalize_pages([page1, page2, page3, page4, page5], comment, pack)
 
     async def generate_ending(
         self,
@@ -218,47 +399,65 @@ class NarratorAgent(BaseAgent):
         episodic_log: list[EpisodicStep],
         termination_reason: str | None = None,
     ) -> tuple[str, str]:
-        """生成 650~900 字因果结局正文与刘看山结语。"""
+        """生成 5~6 页题材化因果结局正文与刘看山结语。"""
+        pack = _resolve_genre_pack(
+            tone=intent.tone,
+            theme=intent.situation,
+            takeaway=intent.takeaway,
+            keywords=list(intent.extra_keywords),
+        )
+        pages_range = (5, 6)
+        page_chars = (150, 220)
+        total_rounds = max(3, len(episodic_log) or 10)
+        default_comment = "这一程陪你走到这里。往下翻，看看那些在知乎上替你提前踩过这些坑、走过这些路的人吧。"
+
         trail_text = "\n".join(
             f"- 第{s.step_index}步 选择「{s.chosen_label}」｜片段摘要：{s.narrative_text[:110].replace(chr(10), ' ')}"
             for s in episodic_log
         )
         if self.llm.strict_required:
             self.llm.ensure_live()
+            system = build_system_prompt(
+                pack, "ending", pages=pages_range, page_chars=page_chars, include_choices=False
+            )
+            pacing = stage_guidance(pack, "ending", total_rounds, total_rounds, is_ending=True)
             user = (
                 f"固定主角：{protagonist.name}，{protagonist.gender}，{protagonist.age}，{protagonist.background}\n"
-                f"开局处境：{intent.situation}（基调：{intent.tone}）\n"
+                f"开局处境：{intent.situation}｜题材：{pack.label}（基调：{intent.tone or pack.tone_hint}）\n"
+                f"{pacing}\n"
                 f"收束节点原因：{termination_reason or '多步因果已自然合拢'}\n"
                 f"主角一路走过的全部真实选择：\n{trail_text}\n\n"
-                f"请写出 650~900 字接地气、有具体生活画面、无 AI 套话的因果大结局。"
+                f"请严格按 {pages_range[0]}~{pages_range[1]} 页（每页 {page_chars[0]}~{page_chars[1]} 字）、"
+                f"以 `---PAGE---` 分页写出因果大结局，末附 `---KANSHAN---` 结语。"
             )
             for _attempt in range(2):
-                raw = await self.llm.chat_text(_ENDING_SYSTEM, user, temperature=0.82, max_tokens=2200)
+                raw = await self.llm.chat_text(
+                    system, user, temperature=pack.temperature, max_tokens=4000
+                )
                 if raw and len(raw.strip()) >= 220:
-                    return _split_story_and_kanshan(
-                        raw, "这一程陪你走到这里。往下翻，看看那些在知乎上替你提前踩过这些坑、走过这些路的人吧。"
+                    return _parse_and_register_llm(
+                        raw, default_comment, pack, pages_range=pages_range, page_chars=page_chars
                     )
             raise LLMCallError("NarratorAgent 未能从 LLM 获取有效的因果大结局")
 
+        cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
         choices_summary = "、".join(f"「{s.chosen_label}」" for s in episodic_log[-4:]) or "自己的直觉"
-        ending_text = (
-            f"大概一年之后的某个周五傍晚，{protagonist.name}下班路上顺手在小区门口买了半斤草莓，提着塑料袋往楼道走的时候，"
-            f"手机里刚好弹出一年前今天写下的那条备忘录提醒。\n\n"
-            f"那时候你还在为「{intent.situation}」整宿整宿地算账，后来硬着头皮接连做了{choices_summary}这几个决定。"
-            f"中间有两次差点因为钱不够、面试被压薪或者周围人的冷言冷语打退堂鼓，好在每回卡住的时候还是咬牙扛了过来。\n\n"
-            f"前几天同组一个新来的小伙子偷偷问你：“哥/姐，如果现在让我直接裸着跳出去或者换一条路，你觉得值不值得？”"
-            f"你没有立刻给他讲大道理，只是把当年自己在地铁上改方案、借住朋友家点两个披萨凑合晚饭的事当笑话一样提了两句。\n\n"
-            f"回到屋里换上拖鞋烧水做饭，窗外万家灯火一盏盏亮起来。"
-            f"当年的问题其实未必有一个标准满分的答案，但正是你当初那几脚实打实地踩下去，"
-            f"才换来了今天晚上手里端得稳、心里不用再发虚的这份踏实日子。"
+        base_ending_pages = [p.format(name=protagonist.name) for p in cfg["ending_pages"]]
+        pages = list(base_ending_pages[:5])
+        while len(pages) < 5:
+            pages.append("日子一天天往前翻页，当年那个决定带来的改变早已静静长进了日常里。")
+        pages[1] = (
+            f"回头细数那年因为「{intent.situation}」起意，接连做出{choices_summary}这几个选择的过程，"
+            f"{pages[1]}"
         )
-        kan_shan_closing = (
+        kan_shan_closing = cfg.get("kanshan_ending") or (
             f"{protagonist.name}，这一局走完了。你在这些岔路口体验过的每次动摇、算账和咬牙转弯，"
             f"都来自知乎上几位真实答主当年写下的亲历故事——往下翻，看看现实里的他们最后怎么样了。"
         )
-        return ending_text, kan_shan_closing
+        return _finalize_pages(pages, kan_shan_closing, pack)
 
     @staticmethod
     async def iter_text_chunks(text: str, chunk_size: int = 24) -> AsyncIterator[str]:
         for i in range(0, len(text), chunk_size):
             yield text[i : i + chunk_size]
+

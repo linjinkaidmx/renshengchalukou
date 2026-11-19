@@ -46,9 +46,12 @@ export function IntentReviewPage() {
             question: fallbackToneQuestion,
             header: "故事基调",
             options: [
-              { label: "贴合原事件", description: "按已选类型与素材原貌推进" },
+              { label: "贴合原事件", description: "按已选类型与素材原貌推进，真实克制" },
               { label: "强化成长线", description: "优先呈现尝试、调整与蜕变" },
-              { label: "突出逆风翻盘", description: "优先呈现挫折后的转机" },
+              { label: "突出逆风翻盘", description: "先抑后扬，强化低谷后的关键反击" },
+              { label: "温情治愈", description: "慢镜头细节、细腻心动与人与人之间的温度" },
+              { label: "悬疑反转", description: "强化公平线索、信息差与步步紧逼的疑点" },
+              { label: "惊悚恐怖", description: "日常里渗入异常，放大感官惊悚与留白恐惧" },
             ],
           },
           {
@@ -77,8 +80,16 @@ export function IntentReviewPage() {
 
       const applyToneFallback = async () => {
         const toneKey = askRequest.questions[0]?.question ?? fallbackToneQuestion;
-        const tone = resp.answers[toneKey];
-        const toneGenre = tone === "强化成长线" ? "growth" : tone === "突出逆风翻盘" ? "comeback" : null;
+        const tone = String(resp.answers[toneKey] ?? "");
+        const toneMap: Record<string, string> = {
+          "强化成长线": "growth",
+          "突出逆风翻盘": "comeback",
+          "温情治愈": "healing",
+          "悬疑反转": "mystery",
+          "惊悚恐怖": "horror",
+          "现实克制": "realistic_choice",
+        };
+        const toneGenre = toneMap[tone] ?? null;
         if (toneGenre && !intent.genre_tags.includes(toneGenre) && intent.genre_tags.length < 2) {
           const nextIntent = { ...intent, genre_tags: [...intent.genre_tags, toneGenre] };
           await updateIntent(runId, nextIntent);

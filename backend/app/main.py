@@ -16,10 +16,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from app.api.v1.agent_routes import router as agent_router
 from app.api.v1.narrative_routes import container, debug_router, envelope, router
 from app.api.v1.story_weaver_bridge import BridgeError
 from app.engine.agents.base_agent import LLMCallError
 from app.engine.orchestrator import EngineError
+from app.story_weaver_agent.agent_runtime import AgentRuntimeError
+from app.story_weaver_agent.service import ServiceError
 
 
 def create_app() -> FastAPI:
@@ -103,7 +106,34 @@ def create_app() -> FastAPI:
             headers={"X-Request-ID": req_id},
         )
 
+    @app.exception_handler(AgentRuntimeError)
+    async def agent_runtime_error_handler(request: Request, exc: AgentRuntimeError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "ok": False,
+                "provider": exc.provider,
+                "error_code": exc.error_code,
+                "message": str(exc),
+                "details": exc.details,
+            },
+        )
+
+    @app.exception_handler(ServiceError)
+    async def service_error_handler(request: Request, exc: ServiceError) -> JSONResponse:
+        payload: dict[str, Any] = {"ok": False, "error_code": exc.error_code, "message": str(exc)}
+        if exc.skill_execution:
+            payload["skill_execution"] = exc.skill_execution
+        payload.update(exc.extra)
+        response = JSONResponse(status_code=exc.status_code, content=payload)
+        response.headers["X-Story-Weaver-Engine"] = "story-weaver-python-skill"
+        if exc.skill_execution:
+            response.headers["X-Story-Weaver-Command"] = str(exc.skill_execution.get("command", ""))
+            response.headers["X-Story-Weaver-Call-Id"] = str(exc.skill_execution.get("call_id", ""))
+        return response
+
     app.include_router(router)
+    app.include_router(agent_router)
     # 新内核（产品架构蓝图 v2）：严格按中枢 + 账本三表 + 滑动窗口树
     from app.core.api import router as core_router
     app.include_router(core_router)

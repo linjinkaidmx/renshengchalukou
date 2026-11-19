@@ -19,68 +19,62 @@ SUPPORTED_MODELS = {"zhida-fast-1p5", "zhida-thinking-1p5", "zhida-agent"}
 
 
 def configured_provider() -> str:
-    raw = os.environ.get("AI_PROVIDER", "zhida").strip().lower()
+    raw = os.environ.get("AI_PROVIDER", "").strip().lower()
     if raw in {"zhihu", "zhida"}:
         return "zhida"
     if raw in {"volcengine", "volcengine_ark", "ark"}:
         return "ark"
     if raw in {"openai", "openai-compatible", "openai_compatible", "custom"}:
         return "openai_compatible"
-    return raw or "zhida"
+    if raw:
+        return raw
+    # 默认停用知乎直答：优先使用 OpenAI 兼容模型（DeepSeek / 自定义接口）或火山方舟
+    if os.environ.get("AI_API_KEY", "").strip() or os.environ.get("DEEPSEEK_API_KEY", "").strip():
+        return "openai_compatible"
+    if os.environ.get("ARK_API_KEY", "").strip():
+        return "ark"
+    return "openai_compatible"
 
 
-# 入口「开始游戏」只是一句开场指令，不是用户的真实偏好。
-# 模型曾把它整句抄成 story_wish，于是「还没有任何故事方向」被判成「已有锚点」，
-# 首轮就直接开搜、搜索失败后把技术报错当成第一个问题抛给用户。
-START_MESSAGE_MARKERS = ("开始游戏", "开始体验", "开始吧", "帮我开始")
+def _resolve_openai_compatible_config(provider: str) -> tuple[str, str, str]:
+    """Resolve (base_url, api_key, model) from AI_* / DEEPSEEK_* / ARK_* env vars."""
+    if provider == "ark":
+        base_url = (
+            os.environ.get("AI_BASE_URL", "").strip()
+            or os.environ.get("ARK_BASE_URL", "").strip()
+            or ARK_DEFAULT_BASE_URL
+        ).rstrip("/")
+        api_key = (
+            os.environ.get("AI_API_KEY", "").strip()
+            or os.environ.get("ARK_API_KEY", "").strip()
+        )
+        model = (
+            os.environ.get("AI_MODEL", "").strip()
+            or os.environ.get("ARK_MODEL", "").strip()
+            or os.environ.get("LLM_MODEL", "").strip()
+        )
+        return base_url, api_key, model
 
-
-def _looks_like_start_message(text: str) -> bool:
-    compact = "".join(str(text or "").split())
-    if not compact:
-        return False
-    return any(marker in compact for marker in START_MESSAGE_MARKERS)
-
-
-def _clone(value: Any) -> Any:
-    return json.loads(json.dumps(value, ensure_ascii=False, default=str))
-
-
-def _drop_start_artifacts(candidate_tables: dict[str, Any]) -> dict[str, Any]:
-    """把模型从「开始游戏」抄来的伪偏好清掉，避免其冒充检索锚点。"""
-    user_collection = candidate_tables.get("user_collection")
-    if not isinstance(user_collection, dict):
-        return candidate_tables
-    wish = user_collection.get("story_wish")
-    if isinstance(wish, str) and _looks_like_start_message(wish):
-        user_collection["story_wish"] = None
-        field_meta = user_collection.get("field_meta")
-        if isinstance(field_meta, dict):
-            field_meta.pop("story_wish", None)
-    return candidate_tables
-
-
-def _restore_question_ledger(candidate_tables: dict[str, Any], previous_tables: dict[str, Any]) -> dict[str, Any]:
-    """提问台账只认系统真正问过的问题。
-
-    模型会在同一轮里先编一个问题、再把它写进 collection_meta，随后真正提问时
-    被自己绊住判成「重复」，问题被丢掉、流程直接跳到检索。这里用上一轮的
-    服务端台账覆盖回来，重复判定才只看用户真的见过的提问。
-    """
-    previous_user = previous_tables.get("user_collection") if isinstance(previous_tables, dict) else None
-    previous_meta = previous_user.get("collection_meta") if isinstance(previous_user, dict) else None
-    if not isinstance(previous_meta, dict):
-        return candidate_tables
-    user_collection = candidate_tables.get("user_collection")
-    if not isinstance(user_collection, dict):
-        return candidate_tables
-    meta = user_collection.get("collection_meta")
-    if not isinstance(meta, dict):
-        meta = {}
-    for key in ("asked_questions", "question_log", "question_count"):
-        meta[key] = _clone(previous_meta.get(key, [] if key != "question_count" else 0))
-    user_collection["collection_meta"] = meta
-    return candidate_tables
+    has_deepseek_key = bool(os.environ.get("DEEPSEEK_API_KEY", "").strip())
+    base_url = (
+        os.environ.get("AI_BASE_URL", "").strip()
+        or (os.environ.get("DEEPSEEK_BASE_URL", "").strip() if has_deepseek_key else "")
+        or os.environ.get("DEEPSEEK_BASE_URL", "").strip()
+        or os.environ.get("ARK_BASE_URL", "").strip()
+    ).rstrip("/")
+    api_key = (
+        os.environ.get("AI_API_KEY", "").strip()
+        or os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        or os.environ.get("ARK_API_KEY", "").strip()
+    )
+    model = (
+        os.environ.get("AI_MODEL", "").strip()
+        or os.environ.get("LLM_MODEL", "").strip()
+        or (os.environ.get("DEEPSEEK_MODEL", "").strip() if has_deepseek_key else "")
+        or os.environ.get("DEEPSEEK_MODEL", "").strip()
+        or os.environ.get("ARK_MODEL", "").strip()
+    )
+    return base_url, api_key, model
 
 
 class AgentRuntimeError(RuntimeError):
@@ -164,25 +158,13 @@ class ZhidaAgentRuntime:
                     error_code="AI_PROTOCOL_UNSUPPORTED",
                     provider=self.provider,
                 )
-            self.base_url = (
-                base_url
-                or os.environ.get("AI_BASE_URL", "").strip()
-                or (ARK_DEFAULT_BASE_URL if self.provider == "ark" else "")
-            ).rstrip("/")
+            env_base_url, env_api_key, env_model = _resolve_openai_compatible_config(self.provider)
+            self.base_url = (base_url or env_base_url).rstrip("/")
             self.chat_url = f"{self.base_url}/chat/completions" if self.base_url else ""
-            self.api_key = (
-                api_key
-                or access_secret
-                or os.environ.get("AI_API_KEY", "")
-                or (os.environ.get("ARK_API_KEY", "") if self.provider == "ark" else "")
-            ).strip()
+            self.api_key = (api_key or access_secret or env_api_key).strip()
             # Keep this alias for the existing error-stream redaction path.
             self.access_secret = self.api_key
-            self.model = (
-                model
-                or os.environ.get("AI_MODEL", "")
-                or (os.environ.get("ARK_MODEL", "") if self.provider == "ark" else "")
-            ).strip()
+            self.model = (model or env_model).strip()
         self.timeout_seconds = timeout_seconds or int(
             os.environ.get("AI_TIMEOUT_SECONDS")
             or os.environ.get("ZHIHU_ZHIDA_TIMEOUT_SECONDS", "120")
@@ -194,7 +176,7 @@ class ZhidaAgentRuntime:
         self._owns_client = http_client is None
         self.client = http_client or httpx.Client(timeout=httpx.Timeout(self.timeout_seconds))
         self.trace_path = Path(
-            trace_path or Path(__file__).resolve().parents[1] / "logs" / "ai-agent-runtime.jsonl"
+            trace_path or Path(__file__).resolve().parents[2] / "logs" / "ai-agent-runtime.jsonl"
         )
         self.trace_path.parent.mkdir(parents=True, exist_ok=True)
         self.request_trace: list[dict[str, Any]] = []
@@ -224,18 +206,8 @@ class ZhidaAgentRuntime:
             provider = "ark"
         if provider in {"openai", "openai-compatible", "custom"}:
             provider = "openai_compatible"
-        base_url = (
-            os.environ.get("AI_BASE_URL", "").strip()
-            or (ARK_DEFAULT_BASE_URL if provider == "ark" else "")
-        ).rstrip("/")
-        secret_present = bool(
-            os.environ.get("AI_API_KEY", "").strip()
-            or (os.environ.get("ARK_API_KEY", "").strip() if provider == "ark" else "")
-        )
-        model = (
-            os.environ.get("AI_MODEL", "").strip()
-            or (os.environ.get("ARK_MODEL", "").strip() if provider == "ark" else "")
-        )
+        base_url, resolved_key, model = _resolve_openai_compatible_config(provider)
+        secret_present = bool(resolved_key)
         return {
             "provider": provider,
             "protocol": "openai_compatible",
@@ -801,7 +773,7 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
             tool_router,
             timeout_seconds=timeout_seconds,
             max_turns=max_turns,
-            trace_path=trace_path or Path(__file__).resolve().parents[1] / "logs" / "zhida-guided-agent-runtime.jsonl",
+            trace_path=trace_path or Path(__file__).resolve().parents[2] / "logs" / "zhida-guided-agent-runtime.jsonl",
             event_callback=event_callback,
             http_client=http_client,
         )
@@ -911,12 +883,7 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
             "结合母问题扩展查询，最多 8 条去重查询，再执行知乎搜索并去重。搜索结果必须保留 URL、作者、摘要、matched_queries、母问题和降级状态。"
             "若母问题发现失败但初始查询成功，保留降级结果并标记 degraded；若检索本身失败，明确返回搜索失败，不能伪造候选。"
             "允许输出 JSON 动作：ask_user、intent_ready、needs_review。"
-            "ask_user 格式：{type, question_text, target_information, internal_reason, missing_fields, options, three_tables}；"
-            "question_text 必须是一条自然、简洁的问题。"
-            "options 必须是 3~4 个互斥、可直接点击的具体答案，每条 4~16 个字、不要编号、不要问句，"
-            "覆盖这一步最常见的几种选择（例如「裸辞回老家」「先在职考」「换城市不换行」）；"
-            "用户默认靠点选回答，所以每个选项都要能独立构成一句完整的回答。"
-            "用户可能几乎不输入文字，因此不要问需要长篇描述才能回答的问题。"
+            "ask_user 格式：{type, question_text, target_information, internal_reason, missing_fields, three_tables}；question_text 必须是一条自然、简洁的问题。"
             "intent_ready 格式：{type, message, three_tables, candidate_extractions?}。candidate_extractions 按 content_id 关联候选，只允许针对完整正文候选提取。"
             "needs_review 格式：{type, message, reason}。只输出一个 JSON 对象。"
             "Story Weaver Python 工具：" + json.dumps(tool_descriptions, ensure_ascii=False)
@@ -924,14 +891,7 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
             + str(skill_runtime_info.get("version") or "unknown") + "】\n" + skill_instructions
         )
 
-        # 入口指令只用来触发流程，不能当成历史里的偏好描述喂给模型
-        history_for_model = [
-            item for item in history
-            if not (item["role"] == "user" and _looks_like_start_message(item["content"]))
-        ]
-        if history_for_model and history_for_model[-1]["role"] == "user":
-            history_for_model = history_for_model[:-1]
-        is_start_turn = _looks_like_start_message(user_message)
+        history_for_model = history[:-1] if history and history[-1]["role"] == "user" else history
 
         def model_call(context: dict[str, Any], phase: str) -> dict[str, Any] | None:
             model_messages = [{"role": "system", "content": system_prompt}]
@@ -1074,25 +1034,6 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
                 target_information = [target_information]
             if not question_text or question_text.count("？") + question_text.count("?") > 1:
                 return None
-            raw_options = (
-                question_action.get("options")
-                or question_action.get("option_list")
-                or question_action.get("choices")
-                or question_action.get("suggested_answers")
-                or []
-            )
-            if isinstance(raw_options, str):
-                raw_options = [raw_options]
-            question_options: list[str] = []
-            if isinstance(raw_options, list):
-                for item in raw_options:
-                    if isinstance(item, dict):
-                        item = item.get("label") or item.get("text") or item.get("value") or ""
-                    option = str(item or "").strip().strip("“”\"'、，。；")
-                    option = option.lstrip("0123456789.、）) ").strip()
-                    if 2 <= len(option) <= 24 and option not in question_options:
-                        question_options.append(option)
-            question_options = question_options[:4]
             user_collection = validated_tables.get("user_collection") or {}
             known_field_values = {
                 "story_wish": user_collection.get("story_wish"),
@@ -1133,19 +1074,10 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
                 return None
             updated_tables = record.get("three_tables") or validated_tables
             self._emit("status", phase="awaiting_user", question_count=record.get("question_count", 0))
-            self._emit("tool_start", tool="ask_user")
-            self._emit(
-                "tool_result",
-                tool="ask_user",
-                ok=True,
-                status="awaiting_user",
-                option_count=len(question_options),
-            )
             return finish(
                 "ask_user", "awaiting_user", question_text,
                 three_tables=updated_tables,
                 question_text=question_text,
-                question_options=question_options,
                 target_information=target_information,
                 internal_reason=question_action.get("internal_reason") or question_action.get("reason"),
                 missing_fields=question_action.get("missing_fields") or [],
@@ -1158,12 +1090,8 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
 
         preliminary_assessment = dynamic_call("evaluate_preference_sufficiency", tables, search_feedback or {})
         preliminary_question = dynamic_call("recommend_user_question", tables, search_feedback or {})
-        latest_user_text = (
-            "（用户刚点击「开始游戏」，还没有提供任何故事偏好。请直接问第一个问题。）"
-            if is_start_turn else user_message
-        )
         conversation_context = {
-            "latest_user_message": latest_user_text,
+            "latest_user_message": user_message,
             "preliminary_preference_assessment": preliminary_assessment,
             "highest_value_question_candidate": preliminary_question,
             "current_three_tables": tables,
@@ -1178,9 +1106,7 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
                 "理解完整对话，增量更新三张表，保留已有信息，不得用空值覆盖旧值。"
                 "先判断是否有一个会显著改善检索的缺口；有则输出 ask_user，只问一个问题；没有则输出 intent_ready。"
                 "如果只有主题，允许先启动搜索，不必为了填字段追问。"
-                + ("「开始游戏」只是入口指令，绝不能写进 story_wish 或任何偏好字段；此刻用户还没有任何故事方向，必须先问第一个问题。"
-                   if is_start_turn else "")
-                + "请保留 story_wish 原始自然语言表达，并为所有新提取字段尽可能提供 field_meta：source_type、strength、source_text、confidence、search_impact、confirmed。"
+                "请保留 story_wish 原始自然语言表达，并为所有新提取字段尽可能提供 field_meta：source_type、strength、source_text、confidence、search_impact、confirmed。"
             ),
         }
         action = model_call(conversation_context, "understanding")
@@ -1192,66 +1118,12 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
             )
 
         action_type = str(action.get("type") or "")
-        candidate_tables = _clone(action.get("three_tables") if isinstance(action.get("three_tables"), dict) else tables)
-        candidate_tables = _restore_question_ledger(candidate_tables, previous_tables)
-        candidate_tables = _drop_start_artifacts(candidate_tables)
-
-        def _has_evidence_rows(three_tables: dict[str, Any]) -> bool:
-            for key in (
-                "character_facts", "state_timeline", "causality_ledger",
-                "event_fragments", "source_registry", "author_registry",
-            ):
-                rows = three_tables.get(key)
-                if isinstance(rows, list) and any(isinstance(row, dict) and row for row in rows):
-                    return True
-                if isinstance(rows, dict) and rows:
-                    return True
-            return False
-
-        def _strip_evidence_tables(source: dict[str, Any]) -> dict[str, Any]:
-            return {
-                key: value for key, value in source.items()
-                if key not in {
-                    "character_facts", "state_timeline", "causality_ledger",
-                    "event_fragments", "source_registry", "author_registry",
-                }
-            }
-
-        if not candidate_posts and not _has_evidence_rows(tables):
-            # 还没有任何候选帖子时，表二/表三不可能有合法来源，模型塞进来的都是占位空壳，
-            # 直接丢掉再校验，避免首轮就因证据表崩掉。
-            candidate_tables = _strip_evidence_tables(candidate_tables)
+        candidate_tables = action.get("three_tables") if isinstance(action.get("three_tables"), dict) else tables
         validated_tables, validation_error = validate_and_record(candidate_tables)
-        if validation_error or validated_tables is None:
-            # 结构错一次不该把用户卡死：让模型只修结构再交一次
-            structure_errors = (validation_error or {}).get("error", {}).get("errors")
-            retry_context = dict(conversation_context)
-            retry_context["validation_error"] = structure_errors or validation_error
-            retry_context["instruction"] = (
-                "上一轮输出的 three_tables 未通过结构校验："
-                + str(structure_errors or "结构不合法")
-                + "。请只修正结构后重新输出：user_collection 保持已收集信息，"
-                "character_facts、state_timeline、causality_ledger、event_fragments、"
-                "source_registry、author_registry 一律输出空数组 []。"
-                "仍然只输出一个 JSON 动作对象（ask_user 记得带 options）。"
-            )
-            retry_action = model_call(retry_context, "structure_repair")
-            if isinstance(retry_action, dict):
-                action = retry_action
-                action_type = str(action.get("type") or action_type)
-                candidate_tables = _clone(
-                    action.get("three_tables")
-                    if isinstance(action.get("three_tables"), dict) else tables
-                )
-                candidate_tables = _restore_question_ledger(candidate_tables, previous_tables)
-                candidate_tables = _drop_start_artifacts(candidate_tables)
-                if not candidate_posts and not _has_evidence_rows(tables):
-                    candidate_tables = _strip_evidence_tables(candidate_tables)
-                validated_tables, validation_error = validate_and_record(candidate_tables)
         if validation_error or validated_tables is None:
             return finish(
                 "needs_review", "table_validation_failed",
-                "这一轮我整理的信息格式没对上，先不往下检索。你可以直接再点一次选项，我重新整理。",
+                "三张表未通过结构校验，本轮停止搜索和素材筛选。",
                 validation_error=validation_error,
                 three_tables=candidate_tables,
             )
@@ -1262,30 +1134,30 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
             question_result = return_question(action, validated_tables, feedback=search_feedback, candidates=candidate_posts)
             if question_result is not None:
                 return question_result
-            # 模型给的问题重复或缺失：先让它换一个新问题。
-            # 不能因为「检索已经就绪」就把问题丢掉直接开搜——用户会看到一个技术报错当回答。
-            question_hint = dynamic_call("recommend_user_question", validated_tables, search_feedback or {})
-            if question_hint.get("candidate"):
+            # The model tried to repeat or omitted a question. Ask it once for a new,
+            # highest-value question; if none exists and search is ready, proceed.
+            if sufficiency.get("ready_for_search"):
+                action_type = "intent_ready"
+            else:
+                question_hint = dynamic_call("recommend_user_question", validated_tables, search_feedback or {})
                 retry_context = {
-                    "latest_user_message": latest_user_text,
+                    "latest_user_message": user_message,
                     "three_tables": validated_tables,
                     "question_hint": question_hint,
                     "previous_question": action.get("question_text"),
-                    "instruction": "请根据 question_hint 生成一个此前未问过的、信息增益最高的自然语言问题，返回 ask_user JSON；记得带 3~4 个可点选项。不要列出多个问题。",
+                    "instruction": "请根据 question_hint 生成一个此前未问过的、信息增益最高的自然语言问题，返回 ask_user JSON。不要列出多个问题。",
                 }
                 retry_action = model_call(retry_context, "question_planning")
                 if retry_action and retry_action.get("type") == "ask_user":
                     question_result = return_question(retry_action, validated_tables, feedback=search_feedback, candidates=candidate_posts)
                     if question_result is not None:
                         return question_result
-            if not sufficiency.get("ready_for_search"):
                 return finish(
                     "needs_review", "question_planning_failed",
                     "当前缺少检索入口，但模型没有生成可记录的新问题；请新建会话重新描述故事方向。",
                     three_tables=validated_tables,
                     missing_fields=sufficiency.get("missing_fields", []),
                 )
-            action_type = "intent_ready"
         elif action_type == "needs_review":
             return finish(
                 "needs_review", "agent_needs_review",
@@ -1305,7 +1177,7 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
         if not sufficiency.get("ready_for_search"):
             question_hint = dynamic_call("recommend_user_question", validated_tables, search_feedback or {})
             retry_context = {
-                "latest_user_message": latest_user_text,
+                "latest_user_message": user_message,
                 "three_tables": validated_tables,
                 "question_hint": question_hint,
                 "instruction": "当前尚无有效检索锚点。请只生成一个最有价值的自然语言追问，返回 ask_user JSON。",
@@ -1353,20 +1225,9 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
             )
             if not search_payload.get("ok"):
                 error = search_payload.get("error") or {}
-                error_text = json.dumps(error, ensure_ascii=False).lower()
-                if "quota" in error_text or "30002" in error_text:
-                    message = (
-                        "这轮检索没成功：知乎搜索额度已用完。"
-                        "补充额度后我可以接着往下写，你也可以先换个方向试试。"
-                    )
-                else:
-                    message = (
-                        "这轮没取到真实故事素材，我先不往下写。"
-                        "你可以继续回答我的问题，或者换个方向再试一次。"
-                    )
                 return finish(
                     "search_unavailable", "search_unavailable",
-                    message,
+                    "知乎检索没有成功返回候选，已停止后续素材筛选。请检查知乎 CLI 鉴权、额度或检索服务状态。",
                     three_tables=validated_tables,
                     search_plan=search_plan,
                     error_code=error.get("error_code") or error.get("error_type") or "ZHIHU_SEARCH_FAILED",
@@ -1413,7 +1274,7 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
         }
 
         review_context = {
-            "latest_user_message": latest_user_text,
+            "latest_user_message": user_message,
             "three_tables": validated_tables,
             "search_plan": search_plan,
             "search_feedback": feedback_out,
@@ -1437,44 +1298,6 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
                 return question_result
 
         extractions = review_action.get("candidate_extractions") if isinstance(review_action, dict) else None
-        has_full_candidate = any(
-            item.get("full_text_status") == "full" and str(item.get("full_text") or "").strip()
-            for item in candidate_posts
-        )
-        missing_extraction = any(
-            item.get("full_text_status") == "full"
-            and str(item.get("full_text") or "").strip()
-            and not isinstance(item.get("extraction"), dict)
-            for item in candidate_posts
-        )
-        if has_full_candidate and missing_extraction and (
-            not isinstance(extractions, list) or not extractions
-        ):
-            # 模型在 review 阶段经常只回 search_complete、跳过抽取，导致素材库颗粒无收。
-            # 这里补一次只做抽取的调用，避免整轮检索白跑。
-            retry_context = {
-                "task": "candidate_extraction_only",
-                "instruction": (
-                    "只做素材抽取，不要提问、不要复述表格。"
-                    "为 candidate_posts 中每个 full_text_status=full 的候选输出 JSON："
-                    '{"candidate_extractions":[{"content_id":"<候选 content_id>","extraction":{'
-                    '"character_facts":[],"state_timeline":[],"causality_ledger":[],'
-                    '"story_direction":{},"narrative_relation":{},'
-                    '"event_fragments":[{"title":"<事件标题>",'
-                    '"action":"<人物具体做了什么>","event_role":"beginning|middle|turning|ending",'
-                    '"source_type":"source_explicit",'
-                    '"source_anchor":"<逐字抄自该候选 full_text 的原句，不得改写>",'
-                    '"time":"<原文里的时间说法，没有就空字符串>",'
-                    '"cause":"<触发这件事的原因>","consequence":"<这件事的结果>"}]}}}]}。'
-                    "每个候选至少给 2 个 event_fragments；"
-                    "action 与 source_anchor 是必填项，source_anchor 必须能在对应 full_text 中逐字找到。"
-                ),
-                "three_tables": validated_tables,
-                "candidate_posts": compact_candidates(candidate_posts),
-            }
-            retry_action = model_call(retry_context, "candidate_extraction")
-            if isinstance(retry_action, dict):
-                extractions = retry_action.get("candidate_extractions")
         if isinstance(extractions, list):
             extraction_map = {
                 str(item.get("content_id") or item.get("source_id")): item.get("extraction")

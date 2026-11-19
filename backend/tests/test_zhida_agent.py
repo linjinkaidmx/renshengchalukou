@@ -5,11 +5,11 @@ import json
 import httpx
 import pytest
 
-from app.agent_runtime import AgentRuntimeError, ZhidaAgentRuntime, ZhidaGuidedAgentRuntime
-from app.service import StoryWeaverService
-from app.skill_runtime import SkillRuntime
-from app.store import JsonRunStore
-from app.tool_router import StoryWeaverToolRouter
+from app.story_weaver_agent.agent_runtime import AgentRuntimeError, ZhidaAgentRuntime, ZhidaGuidedAgentRuntime
+from app.story_weaver_agent.service import StoryWeaverService
+from app.story_weaver_agent.skill_runtime import SkillRuntime
+from app.story_weaver_agent.store import JsonRunStore
+from app.story_weaver_agent.tool_router import StoryWeaverToolRouter
 
 
 def make_router(tmp_path):
@@ -24,7 +24,7 @@ def make_router(tmp_path):
 def test_zhida_requires_backend_access_secret(tmp_path):
     _, _, router = make_router(tmp_path)
     client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(500)))
-    runtime = ZhidaAgentRuntime(router, access_secret="", http_client=client)
+    runtime = ZhidaAgentRuntime(router, provider="zhida", access_secret="", http_client=client)
     try:
         with pytest.raises(AgentRuntimeError) as error:
             runtime.quota()
@@ -57,7 +57,7 @@ def test_zhida_chat_uses_official_request_shape_and_backend_headers(tmp_path):
         )
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    runtime = ZhidaAgentRuntime(router, access_secret="test-secret", http_client=client)
+    runtime = ZhidaAgentRuntime(router, provider="zhida", access_secret="test-secret", http_client=client)
     try:
         result = runtime._chat([{"role": "user", "content": "只返回 JSON"}])
     finally:
@@ -93,7 +93,7 @@ def test_zhida_quota_uses_official_quota_endpoint(tmp_path):
         )
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    runtime = ZhidaAgentRuntime(router, access_secret="test-secret", http_client=client)
+    runtime = ZhidaAgentRuntime(router, provider="zhida", access_secret="test-secret", http_client=client)
     try:
         result = runtime.quota()
     finally:
@@ -176,6 +176,7 @@ def test_zhida_agent_returns_skill_gated_result_after_real_python_tools(tmp_path
     client = httpx.Client(transport=httpx.MockTransport(handler))
     runtime = ZhidaAgentRuntime(
         router,
+        provider="zhida",
         access_secret="test-secret",
         http_client=client,
         trace_path=tmp_path / "zhida-agent-runtime.jsonl",
@@ -217,6 +218,7 @@ def test_zhida_agent_returns_skill_gated_result_after_real_python_tools(tmp_path
 
 def test_v42_guided_runtime_uses_direct_zhida_http_and_dynamic_question(tmp_path, monkeypatch):
     _, service, router = make_router(tmp_path)
+    monkeypatch.setenv("AI_PROVIDER", "zhida")
     monkeypatch.setenv("ZHIHU_ACCESS_SECRET", "test-guided-secret")
     monkeypatch.delenv("ZHIHU_ZHIDA_MODEL", raising=False)
     tables, _ = service.runtime.dynamic_call("empty_three_tables")
@@ -281,6 +283,7 @@ def test_v42_guided_runtime_uses_direct_zhida_http_and_dynamic_question(tmp_path
 
 def test_v42_guided_runtime_model_is_configurable_from_backend_environment(tmp_path, monkeypatch):
     _, _, router = make_router(tmp_path)
+    monkeypatch.setenv("AI_PROVIDER", "zhida")
     monkeypatch.setenv("ZHIHU_ACCESS_SECRET", "test-secret")
     monkeypatch.setenv("ZHIHU_ZHIDA_MODEL", "zhida-thinking-1p5")
     http_client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={})))
@@ -300,6 +303,7 @@ def test_v42_guided_runtime_model_is_configurable_from_backend_environment(tmp_p
 
 def test_v42_direct_http_runs_search_plan_and_summary_fulltext_gate(tmp_path, monkeypatch):
     _, service, router = make_router(tmp_path)
+    monkeypatch.setenv("AI_PROVIDER", "zhida")
     monkeypatch.setenv("ZHIHU_ACCESS_SECRET", "test-v42-secret")
     monkeypatch.delenv("ZHIHU_ZHIDA_MODEL", raising=False)
     tables, _ = service.runtime.dynamic_call("empty_three_tables")
@@ -461,6 +465,31 @@ def test_non_zhihu_provider_does_not_use_zhihu_quota_endpoint(tmp_path, monkeypa
             agent.quota()
         assert error.value.error_code == "PROVIDER_QUOTA_UNSUPPORTED"
         assert error.value.status_code == 501
+    finally:
+        agent.close()
+        http_client.close()
+
+
+def test_default_provider_disables_zhida_and_uses_deepseek_env(tmp_path, monkeypatch):
+    _, _, router = make_router(tmp_path)
+    monkeypatch.delenv("AI_PROVIDER", raising=False)
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    monkeypatch.delenv("AI_BASE_URL", raising=False)
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.setenv("ZHIHU_ACCESS_SECRET", "zhihu-search-only-secret")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-deepseek-key")
+    monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-chat")
+    http_client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(500)))
+    agent = ZhidaAgentRuntime(router, http_client=http_client)
+    try:
+        status = ZhidaGuidedAgentRuntime.provider_status()
+        assert agent.provider == "openai_compatible"
+        assert agent.chat_url == "https://api.deepseek.com/v1/chat/completions"
+        assert agent.model == "deepseek-chat"
+        assert status["provider"] == "openai_compatible"
+        assert status["model"] == "deepseek-chat"
     finally:
         agent.close()
         http_client.close()

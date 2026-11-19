@@ -1,9 +1,23 @@
-// 新内核 v2 数据契约（严格对应 backend/app/core/models.py 与产品架构蓝图）
+// 新内核 v2 数据契约（严格对应 backend/app/core/models.py 与 pipeline/schemas.py）
 
 export type WorldView = "realistic" | "surreal";
 export type TensionType = "bold" | "steady" | "twist";
 export type StageKind = "intro" | "development" | "turn" | "climax" | "ending";
-export type RunStatus = "intent" | "opening" | "running" | "completed" | "archived";
+export type RunStatus =
+  | "intent"
+  | "opening"
+  | "selecting_opening"
+  | "running"
+  | "completed"
+  | "archived";
+
+export interface GenreOption {
+  genre_id: string;
+  label: string;
+  tone_hint: string;
+  description?: string;
+  ask_tags?: string[];
+}
 
 export interface Intent {
   world: WorldView;
@@ -11,8 +25,137 @@ export interface Intent {
   tone: string;
   takeaway: string;
   duration_estimate: string;
+  genre?: string;
   keywords: string[];
   protagonist_hint: Record<string, string>;
+}
+
+export interface RawPostItem {
+  content_id: string;
+  title: string;
+  author_name: string;
+  url: string;
+  content_text: string;
+  vote_up_count: number;
+  comment_count: number;
+  rank_score: number;
+  story_signal: number;
+  retrieval_source: string;
+  theme?: string;
+}
+
+export interface OpeningCandidate {
+  opening_id: string;
+  source_post_id: string;
+  title: string;
+  subtitle: string;
+  opening_text: string;
+  hook_tension: number;
+  source_ref: {
+    source_id?: string;
+    content_id?: string;
+    title?: string;
+    author_name?: string;
+    url?: string;
+    excerpt?: string;
+    retrieval_source?: string;
+  };
+}
+
+export interface CompletenessVerdict {
+  is_complete: boolean;
+  branch_count_ok: boolean;
+  chars_ok: boolean;
+  arc_complete: boolean;
+  conflict_evolved: boolean;
+  branchable_enough: boolean;
+  detected_turning_points: number;
+  target_branch_count: number;
+  effective_chars: number;
+  min_required_chars: number;
+  current_stop_point: string;
+  missing_stages: string[];
+  sequel_direction: string;
+  reason: string;
+  checked_by: string;
+}
+
+export interface ProtagonistPrototype {
+  name: string;
+  gender: string;
+  age: string;
+  identity: string;
+  background: string;
+  personality_traits: string[];
+  values_and_motivations: string[];
+  decision_style: string;
+  speech_style: string;
+  resource_constraints: string[];
+  key_relationships: string[];
+  ooc_redlines: string[];
+  anchor_details: string[];
+  source_post_id: string;
+}
+
+export interface BranchPoint {
+  branch_id: string;
+  order: number;
+  segment_text: string;
+  anchor_excerpt: string;
+  what_happened_before: string;
+  background: string;
+  decision_trigger: string;
+  canonical_direction: string;
+}
+
+export interface ValidationIssue {
+  choice_id: string;
+  choice_label: string;
+  slice_id?: string | null;
+  conflict_type: string;
+  severity: "critical" | "warning";
+  evidence_from_story: string;
+  reason: string;
+  suggested_label?: string;
+  suggested_hint?: string;
+}
+
+export interface ValidationReport {
+  passed: boolean;
+  extracted_irreversible_states: string[];
+  issues: ValidationIssue[];
+  repaired_choice_ids: string[];
+  checked_by: "deterministic" | "hybrid_llm";
+  retry_rounds: number;
+}
+
+export interface StoryBlueprint {
+  opening_candidates: OpeningCandidate[];
+  selected_opening_id: string | null;
+  base_post: RawPostItem | null;
+  collected_posts: RawPostItem[];
+  sequel_queries_history: Array<{
+    round: number;
+    queries: string[];
+    found_post_id: string | null;
+    found_title: string | null;
+  }>;
+  completeness_history: CompletenessVerdict[];
+  needs_llm_bridge: boolean;
+  protagonist_prototype: ProtagonistPrototype | null;
+  rewritten_story: string;
+  polished_story: string;
+  polish_notes: string;
+  tone_alignment_score: number;
+  branch_points: BranchPoint[];
+  validation_logs: Array<ValidationReport & { step_index?: number; branch_id?: string }>;
+}
+
+export interface ConfirmProgressEvent {
+  stage: string;
+  progress: number;
+  message: string;
+  detail?: Record<string, unknown>;
 }
 
 export interface PersonRecord {
@@ -62,9 +205,13 @@ export interface Ledger {
 }
 
 export interface BudgetPlan {
+  target_minutes?: number;
   target_nodes: number;
   branch_per_node: number;
+  stage_quota?: Record<StageKind, number>;
   ending_node_min: number;
+  pages_per_node?: [number, number];
+  page_chars?: [number, number];
   paragraph_words: [number, number];
 }
 
@@ -84,12 +231,17 @@ export interface StoryNode {
   depth: number;
   path_id: string;
   narrative: string;
+  pages?: string[];
+  genre?: string;
   kan_shan: string;
   choices: Choice[];
   source_ids: string[];
   stage_kind: StageKind;
   phase_score: number;
   is_ending: boolean;
+  chosen_from_label?: string;
+  branch_point?: BranchPoint | null;
+  validation_report?: ValidationReport | null;
 }
 
 export interface TreeView {
@@ -115,8 +267,22 @@ export interface StoryRun {
   intent: Intent | null;
   ledger: Ledger;
   budget: BudgetPlan;
+  opening_id?: string | null;
+  blueprint?: StoryBlueprint | null;
+  tree?: {
+    root_id: string;
+    current_node_id: string;
+    nodes: Record<string, StoryNode>;
+  };
   ending_text: string;
-  sources: Array<{ source_id: string; node_id: string }>;
+  sources: Array<{
+    source_id: string;
+    node_id: string;
+    title?: string;
+    author_name?: string;
+    url?: string;
+    role?: string;
+  }>;
   created_at: string;
   updated_at: string;
 }
@@ -127,6 +293,9 @@ export interface GuideDraft {
   tone: string;
   takeaway: string;
   duration_tier: "short" | "medium" | "long";
+  target_minutes?: number;
+  duration_estimate?: string;
+  genre?: string;
   extra_keywords: string[];
   world?: WorldView;
 }

@@ -9,19 +9,30 @@ interface QuestionCardProps {
 }
 
 function QuestionCard({ question, value, onChange }: QuestionCardProps) {
+  const presetLabels = new Set(question.options.map((o) => o.label));
   const selected = value ?? (question.multiSelect ? [] : null);
   const selectedList = Array.isArray(selected) ? selected : selected ? [selected] : [];
+  const pickedPresets = selectedList.filter((item) => presetLabels.has(item));
+  const customText = selectedList.find((item) => !presetLabels.has(item)) ?? "";
 
   const isPicked = (label: string) => selectedList.includes(label);
 
   const toggle = (label: string) => {
     if (question.multiSelect) {
-      const next = isPicked(label)
-        ? selectedList.filter((l) => l !== label)
-        : [...selectedList, label];
-      onChange(next);
+      const nextPresets = isPicked(label)
+        ? pickedPresets.filter((l) => l !== label)
+        : [...pickedPresets, label];
+      onChange(customText.trim() ? [...nextPresets, customText] : nextPresets);
     } else {
       onChange(label);
+    }
+  };
+
+  const handleOtherChange = (nextText: string) => {
+    if (question.multiSelect) {
+      onChange(nextText.trim() ? [...pickedPresets, nextText] : pickedPresets);
+    } else {
+      onChange(nextText);
     }
   };
 
@@ -32,7 +43,7 @@ function QuestionCard({ question, value, onChange }: QuestionCardProps) {
         {question.multiSelect && <span className="ask-multi">多选</span>}
       </div>
       <p className="ask-question">{question.question}</p>
-      <div className="ask-options">
+      <div className={`ask-options ${question.options.length >= 5 ? "ask-options-grid" : ""}`}>
         {question.options.map((opt) => (
           <button
             key={opt.label}
@@ -49,14 +60,8 @@ function QuestionCard({ question, value, onChange }: QuestionCardProps) {
           <input
             type="text"
             placeholder="或输入你自己的答案…"
-            value={
-              !Array.isArray(selected) &&
-              selected &&
-              !question.options.some((o) => o.label === selected)
-                ? selected
-                : ""
-            }
-            onChange={(e) => onChange(e.target.value)}
+            value={customText}
+            onChange={(e) => handleOtherChange(e.target.value)}
           />
         </div>
       </div>
@@ -127,5 +132,5 @@ interface AskUserHostProps {
 /** 宿主组件：把 current 渲染成全局弹层 */
 export function AskUserHost({ request, onAnswer, onDismiss }: AskUserHostProps) {
   if (!request) return null;
-  return <AskUserDialog request={request} onAnswer={onAnswer} onDismiss={onDismiss} />;
+  return <AskUserDialog key={request.requestId} request={request} onAnswer={onAnswer} onDismiss={onDismiss} />;
 }

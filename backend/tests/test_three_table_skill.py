@@ -4,10 +4,10 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from app.skill_runtime import SkillRuntime
+from app.story_weaver_agent.skill_runtime import SkillRuntime
 
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL_ROOT = REPO_ROOT / "skills" / "story-weaver"
 CLI_SCRIPT_PATH = SKILL_ROOT / "scripts" / "story_weaver.py"
 

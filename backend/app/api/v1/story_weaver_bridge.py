@@ -21,7 +21,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.config import REPO_ROOT
+from app.core.compose_agent import _split_pages
+from app.core.genre_prompts import get_pack, resolve_genre_id, select_genre
+from app.core.models import BudgetPlan, Intent as CoreIntent
 from app.engine.agents.base_agent import LLMCallError
+from app.engine.agents.narrator_agent import resolve_pages_for_text
 from app.engine.blackboard.slice_pool import SlicePoolManager
 from app.engine.blackboard.story_blackboard import StoryBlackboard
 from app.engine.orchestrator import NarrativeOrchestrator, RunRuntimeSession
@@ -593,8 +597,12 @@ class StoryWeaverBridgeService:
         if clean_preamble:
             persona_hint = f"{persona_hint}；补充背景：{clean_preamble[:60]}"
 
-        target_decisions = v1.get("target_decisions") or [4, 5]
-        total_stages = max(3, min(10, int(target_decisions[1])))
+        target_minutes = v1.get("target_minutes") or DURATION_MAP.get(
+            str(v1.get("duration_tier") or "standard"), DURATION_MAP["standard"]
+        )["target_minutes"]
+        budget = BudgetPlan.from_duration(str(target_minutes[0]))
+        # 口径对齐：10 分钟档 -> 10 回合；快速体验 -> 3 回合；深度体验 -> 20 回合
+        total_stages = max(3, min(20, int(budget.target_nodes)))
 
         eng_intent = StoryIntent(
             entry_mode="random" if v1.get("entry_mode") == "random" else "guided",
@@ -605,6 +613,37 @@ class StoryWeaverBridgeService:
             persona_hint=persona_hint,
         )
         return eng_intent, total_stages
+
+    @staticmethod
+    def _resolve_bridge_genre(
+        v1: dict[str, Any],
+        engine_intent: StoryIntent,
+        user_notes: list[str] | None = None,
+    ) -> str:
+        """从 AskUser 风格笔记、v1 genre_tags 与引擎 tone/situation 精准映射 8 套题材 ID。"""
+        for note in reversed(user_notes or []):
+            txt = str(note).strip()
+            if not txt:
+                continue
+            resolved = resolve_genre_id(explicit=txt, tone=txt)
+            if resolved != "realistic" or txt in ("现实克制", "冷静写实", "现实", "写实"):
+                return resolved
+
+        for gtag in v1.get("genre_tags") or []:
+            resolved = resolve_genre_id(explicit=str(gtag))
+            if resolved != "realistic" or str(gtag) in ("realistic_choice", "growth", "dark_humor"):
+                return resolved
+
+        core_intent = CoreIntent.from_legacy_intent(
+            {
+                **v1,
+                "tone": engine_intent.tone,
+                "situation": engine_intent.situation,
+                "takeaway": engine_intent.takeaway,
+                "extra_keywords": list(engine_intent.extra_keywords),
+            }
+        )
+        return select_genre(core_intent).genre_id
 
     def validate_answers_response(self, answers: dict[str, Any]) -> dict[str, Any]:
         v1 = self._answers_to_v1_intent(answers)
@@ -1025,16 +1064,29 @@ class StoryWeaverBridgeService:
         if not ask_payload.dismissed:
             new_notes: list[str] = []
             genres = list(state.v1_intent.get("genre_tags") or [])
+            _TONE_TO_GENRE_TAG = {
+                "强化成长线": "growth",
+                "突出逆风翻盘": "comeback",
+                "温情治愈": "healing",
+                "言情心动": "healing",
+                "悬疑反转": "mystery",
+                "惊悚恐怖": "horror",
+                "虐心纠结": "tragedy",
+                "现实克制": "realistic_choice",
+            }
             for val in ask_payload.answers.values():
                 items = val if isinstance(val, list) else [val]
                 for item in items:
                     txt = str(item).strip()
                     if not txt or txt in ("严格保留限定", "返回调整意图", "贴合原事件"):
                         continue
-                    if txt == "强化成长线" and "growth" not in genres and len(genres) < 2:
-                        genres.append("growth")
-                    elif txt == "突出逆风翻盘" and "comeback" not in genres and len(genres) < 2:
-                        genres.append("comeback")
+                    mapped_tag = _TONE_TO_GENRE_TAG.get(txt)
+                    if mapped_tag:
+                        if mapped_tag not in genres and len(genres) < 2:
+                            genres.append(mapped_tag)
+                        # 保留细分题材原始措辞（如“言情心动”区分于通用 healing），供 8 题材引擎精准匹配
+                        if txt not in new_notes:
+                            new_notes.append(txt)
                     else:
                         new_notes.append(txt)
             if ask_payload.response and ask_payload.response.strip():
@@ -1105,8 +1157,8 @@ class StoryWeaverBridgeService:
                 retrieval_reason="opening_search",
             )
         )
-        initial_posts = retrieval.posts[:6]
-        remaining_posts = retrieval.posts[6:]
+        initial_posts = retrieval.posts[:5]
+        remaining_posts = retrieval.posts[5:]
         heads, bodies = await self.orch.slicer_agent.slice_posts_batch(initial_posts)
         pool = SlicePoolManager(head_slices=heads, body_slices=bodies)
         blackboard = StoryBlackboard(
@@ -1257,9 +1309,14 @@ class StoryWeaverBridgeService:
         choices: list[dict[str, Any]],
         source_ref: dict[str, Any],
         v1_intent: dict[str, Any],
+        pages: list[str] | None = None,
+        genre: str = "",
         status: str = "ready",
         ending_id: str | None = None,
     ) -> dict[str, Any]:
+        resolved_pages = [p.strip() for p in (pages or []) if p and p.strip()]
+        if not resolved_pages:
+            resolved_pages = resolve_pages_for_text(narrative_text, (5, 6), (150, 220))
         return {
             "node_id": node_id,
             "parent_node_id": parent_node_id,
@@ -1267,6 +1324,8 @@ class StoryWeaverBridgeService:
             "fragment_id": f"frag_{node_id}",
             "event_summary": event_summary,
             "narrative_text": narrative_text,
+            "pages": resolved_pages,
+            "genre": genre,
             "decision_prompt": decision_prompt,
             "kan_shan_comment": kan_shan_comment,
             "choices": choices,
@@ -1310,6 +1369,13 @@ class StoryWeaverBridgeService:
         if blackboard is None:
             raise BridgeError(409, "OPENING_BUILD_REJECTED", "开局上下文尚未初始化。")
 
+        genre_id = self._resolve_bridge_genre(state.v1_intent, state.engine_intent, state.user_notes)
+        prep.snapshot.genre = genre_id
+        prep.snapshot.tone = state.engine_intent.tone
+        prep.snapshot.takeaway = state.engine_intent.takeaway
+        prep.snapshot.total_stages = state.total_stages
+        prep.snapshot.pages_per_node = (5, 6)
+
         blackboard.protagonist = prep.protagonist
         blackboard.title = prep.title
         blackboard.opening_text = prep.opening_text
@@ -1328,7 +1394,7 @@ class StoryWeaverBridgeService:
         tree_manager = LookaheadTreeManager(root=root_node)
 
         # 并发：1) 仅同步锁定 Depth=1 选项骨架，将 Depth=1 正文预生成与 Depth=2 骨架推到后台；
-        #       2) 并行生成第 1 步实景冲突开场正文，确认开局后立刻进入故事页
+        #       2) 并行生成第 1 步实景冲突开场正文（5~6 页），确认开局后立刻进入故事页
         _, (stage1_text, stage1_comment) = await asyncio.gather(
             self.orch.speculative_runner.expand_to_depth(
                 root_node,
@@ -1354,6 +1420,18 @@ class StoryWeaverBridgeService:
             last_recycle_info=[],
         )
 
+        stage1_pages = resolve_pages_for_text(stage1_text, (5, 6), (150, 220))
+        raw_opening_pages = [prep.opening_text.strip(), *stage1_pages]
+        opening_pages = _split_pages(
+            "\n---PAGE---\n".join(p for p in raw_opening_pages if p),
+            (5, 6),
+            (150, 220),
+        )
+        opening_narrative = "\n\n".join(opening_pages)
+        await self.orch.speculative_runner.verify_and_repair_lookahead_children(
+            root_node, blackboard, opening_narrative
+        )
+
         duration_tier = str(state.v1_intent.get("duration_tier") or "standard")
         playthrough_id = f"pt_{uuid4().hex[:8]}"
         sw_choices = self._to_sw_choices(root_node.children, duration_tier)
@@ -1361,12 +1439,14 @@ class StoryWeaverBridgeService:
             node_id=root_node.node_id,
             parent_node_id=None,
             event_summary=prep.title,
-            narrative_text=f"{prep.opening_text}\n\n{stage1_text}",
+            narrative_text=opening_narrative,
             kan_shan_comment=stage1_comment,
             decision_prompt="站在第一道岔路口，你打算怎么迈出这一步？",
             choices=sw_choices,
             source_ref=prep.source_ref,
             v1_intent=state.v1_intent,
+            pages=opening_pages,
+            genre=genre_id,
             status="ready",
         )
         state.node_lookahead_map[root_node.node_id] = root_node
@@ -1387,7 +1467,7 @@ class StoryWeaverBridgeService:
                 }
             ],
             "active_playthrough_id": playthrough_id,
-            "target_decisions": list(state.v1_intent.get("target_decisions") or [4, 5]),
+            "target_decisions": [state.total_stages, state.total_stages],
             "target_minutes": list(state.v1_intent.get("target_minutes") or [10, 15]),
             "duration_tier": duration_tier,
             "mode": "production",
@@ -1495,25 +1575,42 @@ class StoryWeaverBridgeService:
         is_ending = prune_res.should_end or step_index >= state.total_stages
         duration_tier = str(tree.get("duration_tier") or "standard")
         next_node_id = prune_res.selected_node.node_id
+        genre_id = (
+            sess.blackboard.current_snapshot.genre
+            if sess.blackboard.current_snapshot and sess.blackboard.current_snapshot.genre
+            else self._resolve_bridge_genre(state.v1_intent, state.engine_intent, state.user_notes)
+        )
+        step_pages = resolve_pages_for_text(prune_res.narrative_text, (5, 6), (150, 220))
 
         if is_ending:
             assert sess.blackboard.protagonist is not None
+            ending_intent = sess.blackboard.intent.model_copy(
+                update={"tone": f"{get_pack(genre_id).label} {sess.blackboard.intent.tone}".strip()}
+            )
             ending_text, kan_shan_closing = await self.orch.narrator_agent.generate_ending(
                 protagonist=sess.blackboard.protagonist,
-                intent=sess.blackboard.intent,
+                intent=ending_intent,
                 episodic_log=sess.blackboard.episodic_log,
                 termination_reason=prune_res.ending_reason,
+            )
+            ending_pages = resolve_pages_for_text(ending_text, (5, 6), (150, 220))
+            combined_pages = _split_pages(
+                "\n---PAGE---\n".join([*step_pages, *ending_pages]),
+                (5, 8),
+                (150, 220),
             )
             sw_next = self._make_sw_node(
                 node_id=next_node_id,
                 parent_node_id=node_id,
                 event_summary="因果收束 · 这一程的回望",
-                narrative_text=f"{prune_res.narrative_text}\n\n{ending_text}",
+                narrative_text="\n\n".join(combined_pages),
                 kan_shan_comment=kan_shan_closing,
                 decision_prompt=None,
                 choices=[],
                 source_ref=source_ref,
                 v1_intent=state.v1_intent,
+                pages=combined_pages,
+                genre=genre_id,
                 status="ending",
                 ending_id=f"end_{next_node_id}",
             )
@@ -1530,6 +1627,11 @@ class StoryWeaverBridgeService:
                 background_depth2=True,
                 background_narratives=True,
             )
+            await self.orch.speculative_runner.verify_and_repair_lookahead_children(
+                sess.tree_manager.current_root,
+                sess.blackboard,
+                prune_res.narrative_text,
+            )
             next_choices = self._to_sw_choices(sess.tree_manager.current_root.children, duration_tier)
             sw_next = self._make_sw_node(
                 node_id=next_node_id,
@@ -1541,6 +1643,8 @@ class StoryWeaverBridgeService:
                 choices=next_choices,
                 source_ref=source_ref,
                 v1_intent=state.v1_intent,
+                pages=step_pages,
+                genre=genre_id,
                 status="ready",
             )
 

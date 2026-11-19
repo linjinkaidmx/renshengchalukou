@@ -9,12 +9,28 @@ const DRAFT: GuideDraft = {
   tone: "克制、真实",
   takeaway: "看清方向",
   duration_tier: "short",
+  target_minutes: 5,
+  duration_estimate: "5分钟",
+  genre: "realistic",
   extra_keywords: ["裸辞"],
   world: "realistic",
 };
 
 describe("v2 API 接入", () => {
-  it("createRun 把引导草稿以 intent 字段送到 /stories", async () => {
+  it("listGenres 从 /genres 读取可选题材规范", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ genres: [{ genre_id: "horror", label: "恐怖·惊悚", tone_hint: "恐怖" }] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await v2Api.listGenres();
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v2/genres");
+    expect(res.genres[0].genre_id).toBe("horror");
+    vi.unstubAllGlobals();
+  });
+
+  it("createRun 把引导草稿以 intent 字段送到 /stories（含 genre 与 target_minutes）", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -27,6 +43,8 @@ describe("v2 API 接入", () => {
     const body = JSON.parse(String(init.body));
     expect(body.entry_mode).toBe("guided");
     expect(body.intent.situation).toBe("想裸辞又怕空窗期");
+    expect(body.intent.genre).toBe("realistic");
+    expect(body.intent.target_minutes).toBe(5);
     vi.unstubAllGlobals();
   });
 
@@ -52,6 +70,82 @@ describe("v2 API 接入", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     await expect(v2Api.getNode("x", "y")).rejects.toThrow("RUN_NOT_FOUND");
+    vi.unstubAllGlobals();
+  });
+
+  it("prepareOpenings 与 confirmOpeningStream 正确解析 3 个开头与 SSE 进度", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          run: { run_id: "run-1", status: "selecting_opening" },
+          candidates: [
+            { opening_id: "o1", title: "开头1" },
+            { opening_id: "o2", title: "开头2" },
+            { opening_id: "o3", title: "开头3" },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: new ReadableStream({
+          start(controller) {
+            const encoder = new TextEncoder();
+            controller.enqueue(
+              encoder.encode(
+                'event: progress\ndata: {"stage":"base_post_locked","progress":20,"message":"已锁定定基文"}\n\n',
+              ),
+            );
+            controller.enqueue(
+              encoder.encode(
+                'event: done\ndata: {"progress":100,"run":{"run_id":"run-1","status":"running"},"root":{"node_id":"n0"},"blueprint":null}\n\n',
+              ),
+            );
+            controller.close();
+          },
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const prep = await v2Api.prepareOpenings("run-1");
+    expect(prep.candidates).toHaveLength(3);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v2/stories/run-1/openings");
+
+    const seenStages: string[] = [];
+    const done = await v2Api.confirmOpeningStream("run-1", "o2", (ev) => {
+      seenStages.push(ev.stage);
+    });
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v2/stories/run-1/openings/o2/confirm/stream");
+    expect(seenStages).toEqual(["base_post_locked"]);
+    expect(done.root.node_id).toBe("n0");
+    vi.unstubAllGlobals();
+  });
+
+  it("getBlueprint 与 checkContinuity 走正确端点", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ blueprint: { selected_opening_id: "o1" } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ report: { passed: true }, choices: [] }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const bp = await v2Api.getBlueprint("run-1");
+    expect(bp.blueprint?.selected_opening_id).toBe("o1");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v2/stories/run-1/blueprint");
+
+    const chk = await v2Api.checkContinuity({ context: {}, choices: [], repair: true });
+    expect(chk.report.passed).toBe(true);
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v2/continuity/check");
     vi.unstubAllGlobals();
   });
 });

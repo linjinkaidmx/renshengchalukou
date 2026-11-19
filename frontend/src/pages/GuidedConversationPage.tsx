@@ -22,6 +22,12 @@ function arrayValue(value: unknown): Array<Record<string, unknown>> {
     : [];
 }
 
+const EXAMPLE_PROMPTS = [
+  "我想体验大厂 30 岁裸辞去小城市开一家独立咖啡馆，面对现实与理想落差。",
+  "我想体验应届生拿到高薪外包和大厂边缘岗两个 offer 之间的纠结与后果。",
+  "我想体验父母催婚压力下，选择回家考编还是继续在一线城市打拼。",
+];
+
 export function GuidedConversationPage() {
   const { adapter } = useStoryStore();
   const [history, setHistory] = useState<ChatMessage[]>([]);
@@ -196,6 +202,15 @@ export function GuidedConversationPage() {
 
       <section className="guided-chat-card" aria-label="故事偏好输入">
         <div className="guided-chat-scroll" aria-live="polite">
+          {!hasConversation && !pending ? (
+            <div className="guided-welcome">
+              <span className="guided-avatar">AI</span>
+              <div className="guided-bubble">
+                <p><strong>告诉我你想亲自走一遍怎样的人生岔路口。</strong></p>
+                <p>你可以描述想代入的角色处境、面临的抉择冲突，或者在意的现实约束。我会按信息缺口动态追问，再去匹配或检索知乎真实亲历素材。</p>
+              </div>
+            </div>
+          ) : null}
           {messages.map((message, index) => (
             <div className={"guided-message " + message.role} key={index}>
               {message.role === "assistant" ? <span className="guided-avatar">AI</span> : null}
@@ -218,6 +233,21 @@ export function GuidedConversationPage() {
                 data-testid="guided-option"
               >
                 {option}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {!hasConversation && !pending ? (
+          <div className="guided-options" aria-label="快捷示例方向">
+            {EXAMPLE_PROMPTS.map((sample) => (
+              <button
+                key={sample}
+                className="guided-option"
+                type="button"
+                onClick={() => setInput(sample)}
+              >
+                {sample}
               </button>
             ))}
           </div>

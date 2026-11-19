@@ -150,6 +150,14 @@
 .review-note p { margin: 0; }
 .review-actions { display: flex; justify-content: space-between; gap: 14px; margin-top: 10px; }
 .opening-heading-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
+.opening-candidates-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 6px 0 18px; }
+.opening-cand-tab { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid #e4e9f2; background: #fbfcfe; cursor: pointer; transition: all .15s; }
+.opening-cand-tab:hover { border-color: #88a4e6; background: #fff; }
+.opening-cand-tab.active { border-color: #456fd0; background: #f3f7ff; box-shadow: 0 0 0 2px rgba(69, 111, 208, .12); }
+.opening-cand-idx { font-size: 10px; font-weight: 700; color: #456fd0; }
+.opening-cand-title { font-size: 12px; color: #243247; line-height: 1.4; }
+.opening-cand-excerpt { font-size: 10px; color: #8390a3; line-height: 1.5; }
+@media (max-width: 720px) { .opening-candidates-strip { grid-template-columns: 1fr; } }
 .opening-count { color: #8c9ab0; font-size: 10px; white-space: nowrap; padding-bottom: 30px; }
 .opening-card { padding: 34px 38px; margin: 22px 0; }
 .opening-card-top { display: flex; justify-content: space-between; align-items: center; }
@@ -409,4 +417,28 @@
   .guided-composer-footer { align-items: flex-start; flex-direction: column; }
   .guided-composer-actions { width: 100%; }
   .guided-composer-actions .btn { flex: 1; }
+}
+
+/* 章节分页阅读器（主流程 /story & /ending） */
+.scene-meta { flex-wrap: wrap; }
+.scene-genre-pill { margin-left: auto; padding: 3px 9px; border-radius: 999px; background: #edf3ff; color: #3d69d4; font-size: 10px; font-weight: 800; }
+.scene-page-badge { padding: 3px 9px; border-radius: 999px; background: #f2f5fa; color: #61718a; font-size: 10px; font-weight: 700; }
+.scene-genre-pill + .scene-page-badge { margin-left: 0; }
+.scene-meta > span:nth-child(3) + .scene-page-badge { margin-left: auto; }
+.ending-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.scene-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 22px; padding-top: 16px; border-top: 1px dashed #e2e8f2; }
+.scene-pager-btn { border: 1px solid #dce5f2; background: #fff; color: #465772; border-radius: 999px; padding: 8px 16px; font-size: 12px; font-weight: 700; cursor: pointer; transition: .16s; }
+.scene-pager-btn:hover:not(:disabled) { border-color: #7b9ae7; background: #f7f9ff; }
+.scene-pager-btn.primary { background: #3d6fe0; border-color: #3d6fe0; color: #fff; }
+.scene-pager-btn.primary:hover:not(:disabled) { background: #315fbd; border-color: #315fbd; }
+.scene-pager-btn:disabled { opacity: .45; cursor: not-allowed; }
+.scene-page-dots { display: flex; align-items: center; gap: 7px; }
+.scene-page-dot { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 999px; background: #d5dfee; cursor: pointer; transition: .16s; }
+.scene-page-dot.active { width: 20px; background: #3d6fe0; }
+.scene-page-status { color: #7e8da3; font-size: 11px; font-weight: 700; padding: 6px 4px; }
+.scene-continue-hint { margin-top: 10px; text-align: center; color: #8c9aad; font-size: 11px; }
+@media (max-width: 640px) {
+  .scene-pager { flex-wrap: wrap; gap: 10px; }
+  .scene-page-dots { order: -1; width: 100%; justify-content: center; }
+  .scene-pager-btn { flex: 1; text-align: center; }
 }

@@ -42,6 +42,8 @@ export interface StoryNode {
   fragment_id: string;
   event_summary: string;
   narrative_text: string;
+  pages?: string[];
+  genre?: string;
   decision_prompt: string | null;
   kan_shan_comment?: string | null;
   choices: StoryChoice[];

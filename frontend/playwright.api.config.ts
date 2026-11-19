@@ -14,7 +14,7 @@ export default defineConfig({
   projects: [{ name: "chromium-api", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
     {
-      command: "backend\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8001",
+      command: "..\\backend\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --app-dir ..\\backend --host 127.0.0.1 --port 8001",
       url: "http://127.0.0.1:8001/health",
       reuseExistingServer: false,
       timeout: 120_000,

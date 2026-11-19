@@ -33,6 +33,12 @@ class StorySnapshot(BaseModel):
     path_post_ids: list[str] = Field(default_factory=list)
     step_count: int = 0
     stance_history: list[PlayerStance] = Field(default_factory=list)
+    # 题材与长篇分页节奏元数据（由开局 / Bridge 注入并跨分支透传，保留默认值以兼容既有单测）
+    genre: str = ""
+    tone: str = ""
+    takeaway: str = ""
+    total_stages: int = 10
+    pages_per_node: tuple[int, int] = (5, 6)
 
     def clone_with_update(
         self,
@@ -80,6 +86,11 @@ class StorySnapshot(BaseModel):
             path_post_ids=new_posts,
             step_count=self.step_count + 1,
             stance_history=new_stances,
+            genre=self.genre,
+            tone=self.tone,
+            takeaway=self.takeaway,
+            total_stages=self.total_stages,
+            pages_per_node=self.pages_per_node,
         )
 
 
@@ -93,7 +104,7 @@ class PerceptionFrame(BaseModel):
     player_mood: str = "平静观察"
 
     # 2. 叙事节奏与压抑度感知
-    recommended_phase_step: float = Field(0.18, ge=0.08, le=0.35)
+    recommended_phase_step: float = Field(0.12, ge=0.03, le=0.35)
     pacing_directive: PacingDirective = "normal"
     is_monotonous_negative: bool = False
 

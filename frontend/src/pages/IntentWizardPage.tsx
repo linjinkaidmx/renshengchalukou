@@ -44,6 +44,7 @@ export function IntentWizardPage() {
     void (async () => {
       const modeQuestion = "开始收集意图前，你想怎么进行？";
       const scopeQuestion = "主题范围要怎么定？";
+      const feelQuestion = "想要哪种叙事感受（匹配专属写作提示词）？";
       const resp = await ask({
         requestId: "intent-intro",
         questions: [
@@ -63,6 +64,19 @@ export function IntentWizardPage() {
               { label: "完全随机", description: "把主题交给未知，直接进入随机开局" },
             ],
           },
+          {
+            question: feelQuestion,
+            header: "叙事感受",
+            options: [
+              { label: "现实抉择 · 克制真实", description: "白描烟火气、真实数字与职场/生活质感" },
+              { label: "温情治愈 · 细腻心动", description: "言情推拉或慢镜头治愈，重点写情感温度" },
+              { label: "逆风翻盘 · 痛快爽文", description: "先抑后扬、有现实逻辑的底牌反击" },
+              { label: "悬疑推理 · 步步反转", description: "公平线索、时间线漏洞与高密度信息感" },
+              { label: "惊悚恐怖 · 灵异怪谈", description: "日常里渗入异常，靠细节和留白让人脊背发凉" },
+              { label: "悲剧纠结 · 钝痛现实", description: "没有纯坏人的真实两难，每个选择都有重量" },
+              { label: "先不定，后面再选", description: "跳到第 3 题时再慢慢挑故事类型" },
+            ],
+          },
         ],
       });
       if (resp.dismissed) return;
@@ -78,6 +92,21 @@ export function IntentWizardPage() {
       const patch: Partial<IntentAnswers> = {};
       if (scopeAnswer === "完全随机" && !answers.random) { patch.random = true; patch.topicTags = []; }
       if (scopeAnswer === "自己挑主题" && answers.random) patch.random = false;
+
+      const feelAnswer = resp.answers[feelQuestion];
+      const feelToGenre: Record<string, string> = {
+        "现实抉择 · 克制真实": "realistic_choice",
+        "温情治愈 · 细腻心动": "healing",
+        "逆风翻盘 · 痛快爽文": "comeback",
+        "悬疑推理 · 步步反转": "mystery",
+        "惊悚恐怖 · 灵异怪谈": "horror",
+        "悲剧纠结 · 钝痛现实": "tragedy",
+      };
+      if (typeof feelAnswer === "string" && feelToGenre[feelAnswer]) {
+        patch.primaryGenre = feelToGenre[feelAnswer];
+        patch.unlimitedGenre = false;
+      }
+
       if (Object.keys(patch).length) setWizard({ ...answers, ...patch });
     })();
   }, [step, ask, answers, setWizard]);

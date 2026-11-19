@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import BACKEND_DIR, REPO_ROOT, get_settings
+from .genre_prompts import select_genre
 from .models import (
     BodySlice,
     HeadSlice,
@@ -33,6 +34,7 @@ from .models import (
     SearchResult,
     StageKind,
 )
+from .pipeline.schemas import RawPostItem
 
 # ---- 复用的检索常量与纯函数（与 retrieve.py 保持一致）--------------------
 
@@ -52,11 +54,11 @@ def title_is_opinion(title: str) -> bool:
 
 
 def body_is_story(text: str, world: str) -> bool:
-    """现实世界要求第一人称亲历（真实度信号）；超现实放宽。"""
+    """现实世界要求第一人称亲历（真实度信号）；超现实/恐怖放宽。"""
     if len(text) < 120:
         return False
     has_timeline = any(w in text for w in TIMELINE_WORDS)
-    if world == "surreal":
+    if world in ("surreal", "horror"):
         return has_timeline
     return "我" in text[:300] and has_timeline
 
@@ -115,6 +117,8 @@ _TOPIC_SIGNATURES: dict[str, list[str]] = {
     "startup": ["创业", "开店", "合伙", "摆摊", "副业", "小店", "生意", "启动资金"],
     "romance": ["分手", "恋爱", "前任", "异地恋", "相亲", "告白", "暗恋", "复合"],
     "horror": ["灵异", "恐怖", "鬼", "诡异", "凶宅", "惊悚", "民俗", "监控", "跟踪", "尸体", "失踪", "凶手"],
+    "suspense": ["悬疑", "推理", "失踪", "真相", "秘密", "调查", "监控", "跟踪", "阴谋", "凶手"],
+    "fantasy": ["奇幻", "科幻", "未来", "超能力", "穿越", "平行世界", "魔法", "时间循环", "异世界", "机器人"],
 }
 
 # 检索模板里的通用词，不能用来判断「这条帖子跟本次故事有关」
@@ -145,12 +149,25 @@ _TOPIC_ALIASES: dict[str, set[str]] = {
     "startup": {"startup", "深夜职业见闻"},
     "romance": {"romance", "情感故事"},
     "horror": {"horror", "寓言与温情悬疑", "科幻与奇幻"},
+    "suspense": {"suspense", "寓言与温情悬疑"},
+    "fantasy": {"fantasy", "科幻与奇幻"},
 }
 
 
 def infer_preferred_themes(intent: Intent, queries: list[str], last_choice: str | None) -> set[str]:
-    """从意图关键词 + 检索词 + 上一步选择推断主题倾向（相关性加权，不是硬门禁）。"""
-    text = " ".join(intent.keywords) + " " + intent.theme + " " + " ".join(queries) + " " + (last_choice or "")
+    """从意图关键词 + 题材检索词 + 检索词 + 上一步选择推断主题倾向（相关性加权，不是硬门禁）。"""
+    pack_words = " ".join(select_genre(intent).retrieval_words)
+    text = (
+        " ".join(intent.keywords)
+        + " "
+        + intent.theme
+        + " "
+        + pack_words
+        + " "
+        + " ".join(queries)
+        + " "
+        + (last_choice or "")
+    )
     preferred: set[str] = set()
     for theme, words in _THEME_HINTS.items():
         if any(w in text for w in words):
@@ -234,7 +251,7 @@ def load_local_corpus() -> list[dict[str, Any]]:
     return items
 
 
-# ---- 三级降级检索 ----------------------------------------------------------
+# ---- 四级降级检索 ----------------------------------------------------------
 
 def _version_key(path: Path) -> tuple[int, ...]:
     """按版本号排序，避免依赖文件时间（不同文件系统精度不同）。"""
@@ -412,8 +429,13 @@ def _make_capsules(
     head_text = paras[0] if paras else content[:excerpt_chars]
     bodies: list[BodySlice] = []
     # 从第 2 段起切中段，每个切片保留原文细节（禁止洗稿）
-    for idx, para in enumerate(paras[1:6], start=1):
-        phase = round(0.15 + idx * 0.16, 2)
+    slice_paras = paras[1:7]
+    for idx, para in enumerate(slice_paras, start=1):
+        phase = (
+            round(0.18 + (idx - 1) * (0.74 / (len(slice_paras) - 1)), 2)
+            if len(slice_paras) > 1
+            else 0.35
+        )
         vivid = para[:excerpt_chars]
         bodies.append(BodySlice(
             slice_id=f"{cid}-b{idx}",
@@ -506,12 +528,25 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
             tagged.extend((it, "live_web") for it in web_items)
             breakdown["live_web"] = len(web_items)
 
+    pack_words = " ".join(select_genre(intent).retrieval_words)
+    topic_source = f"{intent.theme} {' '.join(intent.keywords)} {pack_words}".strip()
+    reusable_ids: set[str] = set()
+
     # 级别 4：本地预囤池兜底（先按话题相关性排，再按主题偏好，最后按赞同数）
     if len(tagged) < count:
         local = load_local_corpus()
         need = count - len(tagged)
         preferred_local = infer_preferred_themes(intent, queries, directive.last_choice_label)
-        topic_now = infer_topic(intent.theme + " " + " ".join(intent.keywords), intent.theme)
+        topic_now = infer_topic(topic_source, intent.theme)
+
+        def _is_relevant_local(r: dict[str, Any]) -> bool:
+            title = r.get("title", "") or ""
+            raw_topic = infer_topic(title + " " + (r.get("content", "") or "")[:600], title)
+            if topic_now and raw_topic == topic_now:
+                return True
+            if preferred_local and r.get("theme") in preferred_local:
+                return True
+            return not topic_now and not preferred_local
 
         def local_key(r: dict[str, Any]) -> tuple[int, int, int]:
             title = r.get("title", "") or ""
@@ -522,6 +557,25 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
 
         local_sorted = sorted(local, key=local_key, reverse=True)
         picked = [r for r in local_sorted if r["id"] not in excluded][:need]
+
+        # 长故事防枯竭：小众题材帖子较少，全部排除后会退回「裸辞」占位文。
+        # 当未命中实时检索且同话题/同主题可用帖子 < 3 时，按 step_index 轮转复用同题材长帖。
+        relevant_picked = [r for r in picked if _is_relevant_local(r)]
+        if not tagged and len(relevant_picked) < 3:
+            relevant_pool = [r for r in local_sorted if _is_relevant_local(r)]
+            if relevant_pool:
+                offset = (directive.step_index * 3) % len(relevant_pool)
+                rotated = relevant_pool[offset:] + relevant_pool[:offset]
+                picked_ids = {r["id"] for r in picked}
+                for r in rotated:
+                    if len(picked) >= need:
+                        break
+                    if r["id"] in picked_ids:
+                        continue
+                    picked.append(r)
+                    picked_ids.add(r["id"])
+                    reusable_ids.add(r["id"])
+
         tagged.extend((r, "local_corpus") for r in picked)
         breakdown["local_corpus"] = len(picked)
 
@@ -536,15 +590,15 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
     tokens = {
         t for t in re.findall(
             r"[\u4e00-\u9fa5A-Za-z0-9]{2,6}",
-            " ".join(queries) + " " + intent.theme + " " + " ".join(intent.keywords),
+            " ".join(queries) + " " + topic_source,
         )
         if t not in _STOP_TOKENS
     }
     scored_on: list[tuple[float, dict[str, Any], str, float]] = []
     scored_mid: list[tuple[float, dict[str, Any], str, float]] = []
     scored_off: list[tuple[float, dict[str, Any], str, float]] = []
-    intent_topic = infer_topic(intent.theme + " " + " ".join(intent.keywords), intent.theme)
-    seen: set[str] = set(excluded)
+    intent_topic = infer_topic(topic_source, intent.theme)
+    seen: set[str] = set(excluded - reusable_ids)
     for raw, src in tagged:
         cid = raw.get("id", "")
         if not cid or cid in seen:
@@ -607,7 +661,7 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
         pool = scored
     top = pool[: directive.count]
 
-    excerpt_chars = 700 if directive.step_index == 0 else 500
+    excerpt_chars = 750 if directive.step_index == 0 else 650
     materials = [
         _make_capsules(raw, directive.node_id, score, signal, src, excerpt_chars)
         for score, raw, src, signal in top
@@ -618,3 +672,362 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
         degraded=degraded,
         breakdown=breakdown,
     )
+
+
+def _raw_dict_to_item(
+    raw: dict[str, Any], *, rank: float, signal: float, source: str
+) -> RawPostItem:
+    return RawPostItem(
+        content_id=str(raw.get("id") or ""),
+        title=str(raw.get("title") or ""),
+        author_name=str(raw.get("author") or ""),
+        url=str(raw.get("url") or ""),
+        content_text=str(raw.get("content") or ""),
+        vote_up_count=int(raw.get("vote") or 0),
+        comment_count=int(raw.get("comment") or 0),
+        rank_score=rank,
+        story_signal=signal,
+        retrieval_source=source,
+        theme=str(raw.get("theme") or ""),
+    )
+
+
+def _score_raw_candidates(
+    tagged: list[tuple[dict[str, Any], str]],
+    intent: Intent,
+    queries: list[str],
+    *,
+    exclude_ids: set[str] | None = None,
+    min_chars: int = 150,
+    allow_off_topic: bool = True,
+    min_results: int = 0,
+) -> list[tuple[float, dict[str, Any], str, float]]:
+    world = infer_world(intent)
+    pack_words = " ".join(select_genre(intent).retrieval_words)
+    topic_source = f"{intent.theme} {' '.join(intent.keywords)} {pack_words}".strip()
+    intent_topic = infer_topic(topic_source, intent.theme)
+    tokens = {
+        t
+        for t in re.findall(
+            r"[\u4e00-\u9fa5A-Za-z0-9]{2,6}",
+            " ".join(queries) + " " + topic_source,
+        )
+        if t not in _STOP_TOKENS
+    }
+    scored_on: list[tuple[float, dict[str, Any], str, float]] = []
+    scored_mid: list[tuple[float, dict[str, Any], str, float]] = []
+    scored_off: list[tuple[float, dict[str, Any], str, float]] = []
+    seen = set(exclude_ids or set())
+
+    for raw, src in tagged:
+        cid = str(raw.get("id") or "").strip()
+        if not cid or cid in seen:
+            continue
+        seen.add(cid)
+        title = str(raw.get("title") or "")
+        content = str(raw.get("content") or "")
+        if title_is_opinion(title):
+            continue
+        if len(content) < min_chars or not body_is_story(content, world):
+            continue
+        kw_hits = sum(1 for t in tokens if t and (t in content or t in title))
+        topic_words = _TOPIC_SIGNATURES.get(intent_topic or "", [])
+        topic_hits = sum(1 for w in topic_words if w in content or w in title)
+        raw_topic = infer_topic(title + " " + content[:600], title)
+
+        if intent_topic is not None and raw_topic == intent_topic:
+            bucket, bonus = scored_on, 2.5
+        elif intent_topic is not None and raw_topic is not None and raw_topic != intent_topic:
+            bucket, bonus = scored_off, -2.0
+        elif topic_hits >= 2 or (topic_hits >= 1 and kw_hits >= 1) or kw_hits >= 2:
+            bucket, bonus = scored_mid, 0.8
+        else:
+            bucket, bonus = scored_off, -1.5
+
+        sig = story_signal(content, int(raw.get("vote") or 0))
+        score = rank_score(content, int(raw.get("vote") or 0), kw_hits, theme_bonus=bonus)
+        bucket.append((score, raw, src, sig))
+
+    for b in (scored_on, scored_mid, scored_off):
+        b.sort(key=lambda x: x[0], reverse=True)
+
+    merged = scored_on + scored_mid
+    if allow_off_topic and len(merged) < min_results:
+        merged = merged + scored_off
+    if merged:
+        return merged
+    return scored_off if allow_off_topic else []
+
+
+async def search_initial_top3_posts(
+    intent: Intent,
+    *,
+    fetch_count: int = 5,
+    top_k: int = 3,
+) -> tuple[list[RawPostItem], list[RawPostItem], dict[str, Any]]:
+    """首次检索仅拉取最多 fetch_count(5) 篇原帖，不切片，直接筛选最贴合主题的 Top 3。"""
+    world = infer_world(intent)
+    theme_kw = intent.keywords[0] if intent.keywords else intent.theme[:12]
+    theme_kw = theme_kw or "人生选择"
+    queries = build_queries(theme_kw, world)[:3]
+    if intent.theme and intent.theme[:14] not in queries[0]:
+        queries = [f"{intent.theme[:16]} 真实经历", *queries][:3]
+
+    settings = get_settings()
+    breakdown = {"live_cli": 0, "live_api": 0, "live_web": 0, "local_corpus": 0, "fallback": 0}
+    tagged: list[tuple[dict[str, Any], str]] = []
+    seen_raw: set[str] = set()
+
+    if settings.enable_zhihu_cli:
+        cli_items = await asyncio.to_thread(_search_cli, queries[:2], fetch_count)
+        for it in cli_items:
+            cid = str(it.get("id") or "")
+            if cid and cid not in seen_raw:
+                seen_raw.add(cid)
+                tagged.append((it, "live_cli"))
+            if len(tagged) >= fetch_count:
+                break
+        breakdown["live_cli"] = len(tagged)
+
+    if len(tagged) < fetch_count:
+        api_items = await _search_open_api(queries[:2], fetch_count - len(tagged))
+        api_added = 0
+        for it in api_items:
+            cid = str(it.get("id") or "")
+            if cid and cid not in seen_raw:
+                seen_raw.add(cid)
+                tagged.append((it, "live_api"))
+                api_added += 1
+            if len(tagged) >= fetch_count:
+                break
+        breakdown["live_api"] = api_added
+
+    if settings.enable_web_fallback and len(tagged) < fetch_count:
+        try:
+            from .web_fallback import search_web_stories
+
+            web_items = await asyncio.to_thread(
+                search_web_stories, queries[:2], fetch_count - len(tagged)
+            )
+        except Exception:
+            web_items = []
+        web_added = 0
+        for it in web_items:
+            cid = str(it.get("id") or "")
+            if cid and cid not in seen_raw:
+                seen_raw.add(cid)
+                tagged.append((it, "live_web"))
+                web_added += 1
+            if len(tagged) >= fetch_count:
+                break
+        breakdown["live_web"] = web_added
+
+    if len(tagged) < fetch_count:
+        local = load_local_corpus()
+        pack_words = " ".join(select_genre(intent).retrieval_words)
+        topic_source = f"{intent.theme} {' '.join(intent.keywords)} {pack_words}".strip()
+        preferred_local = infer_preferred_themes(intent, queries, None)
+        topic_now = infer_topic(topic_source, intent.theme)
+
+        def local_key(r: dict[str, Any]) -> tuple[int, int, int]:
+            title = r.get("title", "") or ""
+            raw_topic = infer_topic(title + " " + (r.get("content", "") or "")[:600], title)
+            on_topic = 1 if (topic_now and raw_topic == topic_now) else 0
+            on_theme = 1 if (not preferred_local or r.get("theme") in preferred_local) else 0
+            return (on_topic, on_theme, int(r.get("vote") or 0))
+
+        local_sorted = sorted(local, key=local_key, reverse=True)
+        local_added = 0
+        for r in local_sorted:
+            if len(tagged) >= fetch_count:
+                break
+            cid = r["id"]
+            if cid in seen_raw:
+                continue
+            if title_is_opinion(r.get("title", "")) or len(r.get("content", "")) < 150:
+                continue
+            seen_raw.add(cid)
+            tagged.append((r, "local_corpus"))
+            local_added += 1
+        breakdown["local_corpus"] = local_added
+
+    fetched_items = [
+        _raw_dict_to_item(
+            raw,
+            rank=float(raw.get("vote") or 0),
+            signal=story_signal(str(raw.get("content") or ""), int(raw.get("vote") or 0)),
+            source=src,
+        )
+        for raw, src in tagged[:fetch_count]
+    ]
+
+    scored = _score_raw_candidates(
+        tagged[:fetch_count], intent, queries, min_chars=120, allow_off_topic=True, min_results=top_k
+    )
+    if not scored and fetched_items:
+        # 兜底：保证至少返回有效原帖候选而不为空
+        scored = [
+            (0.5, raw, src, story_signal(str(raw.get("content") or ""), int(raw.get("vote") or 0)))
+            for raw, src in tagged[:fetch_count]
+        ]
+
+    if not scored:
+        theme_label = intent.theme[:18] or "眼前这段处境"
+        synth_raw = {
+            "id": "fallback-initial-1",
+            "title": f"关于「{theme_label}」的一段亲历",
+            "author": "匿名知乎用户",
+            "url": "",
+            "content": (
+                f"那段时间我每天都在纠结「{theme_label}」，晚上睡前把账本和待办翻了一遍又一遍，"
+                "身边人的看法各不相同，真正把问题摆到台面上解决却发现每一步都有代价。"
+                "后来一次意料之外的对话彻底改变了原本的计划，直到今天回头再看，才明白当时那个选择带来的连锁反应。"
+            ),
+            "vote": 10,
+            "comment": 2,
+        }
+        scored = [(0.5, synth_raw, "fallback", 0.6)]
+        fetched_items = [_raw_dict_to_item(synth_raw, rank=0.5, signal=0.6, source="fallback")]
+        breakdown["fallback"] = 1
+
+    top_items = [
+        _raw_dict_to_item(raw, rank=score, signal=sig, source=src)
+        for score, raw, src, sig in scored[:top_k]
+    ]
+    return fetched_items[:fetch_count], top_items, {
+        "queries": queries,
+        "breakdown": breakdown,
+        "degraded": (
+            breakdown["live_cli"] == 0
+            and breakdown["live_api"] == 0
+            and breakdown["live_web"] == 0
+        ),
+    }
+
+
+async def search_sequel_top1_post(
+    intent: Intent,
+    queries: list[str],
+    *,
+    exclude_content_ids: set[str],
+    fetch_count: int = 5,
+) -> tuple[RawPostItem | None, dict[str, Any]]:
+    """按续集搜索词检索下一阶段故事候选，严格去重并仅返回最佳 Top 1 原帖。"""
+    clean_queries = [q.strip() for q in queries if q and q.strip()][:3]
+    if not clean_queries:
+        clean_queries = build_queries(intent.theme[:12] or "人生选择", infer_world(intent))[:2]
+
+    settings = get_settings()
+    breakdown = {"live_cli": 0, "live_api": 0, "live_web": 0, "local_corpus": 0}
+    tagged: list[tuple[dict[str, Any], str]] = []
+    seen_raw: set[str] = set(exclude_content_ids)
+
+    if settings.enable_zhihu_cli:
+        cli_items = await asyncio.to_thread(_search_cli, clean_queries, fetch_count)
+        for it in cli_items:
+            cid = str(it.get("id") or "")
+            if cid and cid not in seen_raw:
+                seen_raw.add(cid)
+                tagged.append((it, "live_cli"))
+        breakdown["live_cli"] = len(tagged)
+
+    if len(tagged) < fetch_count:
+        api_items = await _search_open_api(clean_queries, fetch_count - len(tagged))
+        api_added = 0
+        for it in api_items:
+            cid = str(it.get("id") or "")
+            if cid and cid not in seen_raw:
+                seen_raw.add(cid)
+                tagged.append((it, "live_api"))
+                api_added += 1
+        breakdown["live_api"] = api_added
+
+    if settings.enable_web_fallback and len(tagged) < fetch_count:
+        try:
+            from .web_fallback import search_web_stories
+
+            web_items = await asyncio.to_thread(
+                search_web_stories, clean_queries, fetch_count - len(tagged)
+            )
+        except Exception:
+            web_items = []
+        web_added = 0
+        for it in web_items:
+            cid = str(it.get("id") or "")
+            if cid and cid not in seen_raw:
+                seen_raw.add(cid)
+                tagged.append((it, "live_web"))
+                web_added += 1
+        breakdown["live_web"] = web_added
+
+    if len(tagged) < fetch_count:
+        local = load_local_corpus()
+        pack_words = " ".join(select_genre(intent).retrieval_words)
+        topic_source = f"{intent.theme} {' '.join(intent.keywords)} {pack_words} {' '.join(clean_queries)}".strip()
+        preferred_local = infer_preferred_themes(intent, clean_queries, None)
+        topic_now = infer_topic(topic_source, intent.theme)
+        query_tokens = {
+            t
+            for t in re.findall(r"[\u4e00-\u9fa5A-Za-z0-9]{2,6}", " ".join(clean_queries))
+            if t not in _STOP_TOKENS
+        }
+
+        def sequel_local_key(r: dict[str, Any]) -> tuple[int, int, int, int]:
+            title = r.get("title", "") or ""
+            content = r.get("content", "") or ""
+            raw_topic = infer_topic(title + " " + content[:600], title)
+            on_topic = 1 if (topic_now and raw_topic == topic_now) else 0
+            q_hits = sum(1 for tok in query_tokens if tok in title or tok in content[:800])
+            on_theme = 1 if (not preferred_local or r.get("theme") in preferred_local) else 0
+            return (on_topic, q_hits, on_theme, int(r.get("vote") or 0))
+
+        local_sorted = sorted(local, key=sequel_local_key, reverse=True)
+        local_added = 0
+        for r in local_sorted:
+            if len(tagged) >= fetch_count:
+                break
+            cid = r["id"]
+            if cid in seen_raw:
+                continue
+            if title_is_opinion(r.get("title", "")) or len(r.get("content", "")) < 150:
+                continue
+            # 本地库兜底只取真正沾边/同话题的续集，禁止强塞明显跑题的帖子
+            key_tuple = sequel_local_key(r)
+            if key_tuple[0] == 0 and key_tuple[1] == 0 and (topic_now is not None or preferred_local):
+                if key_tuple[2] == 0:
+                    continue
+            seen_raw.add(cid)
+            tagged.append((r, "local_corpus"))
+            local_added += 1
+        breakdown["local_corpus"] = local_added
+
+    scored = _score_raw_candidates(
+        tagged,
+        intent,
+        clean_queries,
+        exclude_ids=exclude_content_ids,
+        min_chars=120,
+        allow_off_topic=False,
+    )
+    if not scored:
+        return None, {
+            "queries": clean_queries,
+            "breakdown": breakdown,
+            "degraded": (
+                breakdown["live_cli"] == 0
+                and breakdown["live_api"] == 0
+                and breakdown["live_web"] == 0
+            ),
+        }
+
+    top_score, top_raw, top_src, top_sig = scored[0]
+    return _raw_dict_to_item(top_raw, rank=top_score, signal=top_sig, source=top_src), {
+        "queries": clean_queries,
+        "breakdown": breakdown,
+        "degraded": (
+            breakdown["live_cli"] == 0
+            and breakdown["live_api"] == 0
+            and breakdown["live_web"] == 0
+        ),
+    }
+

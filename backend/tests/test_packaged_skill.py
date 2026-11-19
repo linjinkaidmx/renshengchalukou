@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from app.skill_runtime import SkillRuntime
+from app.story_weaver_agent.skill_runtime import SkillRuntime
 
 
 def test_default_runtime_resolves_skill_bundled_in_repository(monkeypatch):
@@ -14,7 +14,7 @@ def test_default_runtime_resolves_skill_bundled_in_repository(monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
     runtime = SkillRuntime()
-    repository_root = Path(__file__).resolve().parents[3]
+    repository_root = Path(__file__).resolve().parents[2]
     expected_skill = repository_root / "skills" / "story-weaver"
 
     assert runtime.skill_root == expected_skill.resolve()

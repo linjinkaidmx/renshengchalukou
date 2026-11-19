@@ -44,10 +44,10 @@ class SkillRuntime:
             catalog_path or os.environ.get("STORY_WEAVER_APPROVED_CATALOG") or self.skill_root / "data" / "approved_catalog.json"
         ).resolve()
         self.data_dir = Path(
-            data_dir or os.environ.get("STORY_WEAVER_DATA_DIR") or Path(__file__).resolve().parents[1] / "data"
+            data_dir or os.environ.get("STORY_WEAVER_DATA_DIR") or Path(__file__).resolve().parents[2] / "data"
         ).resolve()
         self.temp_dir = self.data_dir / "tmp"
-        self.audit_path = Path(os.environ.get("STORY_WEAVER_AUDIT_LOG") or Path(__file__).resolve().parents[1] / "logs" / "story-weaver-api.jsonl").resolve()
+        self.audit_path = Path(os.environ.get("STORY_WEAVER_AUDIT_LOG") or Path(__file__).resolve().parents[2] / "logs" / "story-weaver-api.jsonl").resolve()
         self.audit_path.parent.mkdir(parents=True, exist_ok=True)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.temp_dir.mkdir(parents=True, exist_ok=True)

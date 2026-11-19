@@ -1,24 +1,30 @@
-// 故事账本：展示三张表（人物/时间线/事件）+ 身份锚 + 因果账本，让"不跑偏"可见。
+// 故事账本：展示三张表（人物/时间线/事件）+ 定基文主人公原型/防 OOC 红线 + 收集原帖与分支点蓝图。
 
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { v2Api } from "../api";
-import type { Ledger } from "../types";
+import type { Ledger, StoryBlueprint } from "../types";
 
 export function V2LedgerPage() {
   const { runId = "" } = useParams();
   const nav = useNavigate();
   const [ledger, setLedger] = useState<Ledger | null>(null);
+  const [blueprint, setBlueprint] = useState<StoryBlueprint | null>(null);
 
   useEffect(() => {
-    v2Api.getLedger(runId).then((r) => setLedger(r.ledger)).catch(() => {});
+    Promise.all([
+      v2Api.getLedger(runId).then((r) => setLedger(r.ledger)).catch(() => {}),
+      v2Api.getBlueprint(runId).then((r) => setBlueprint(r.blueprint)).catch(() => {}),
+    ]);
   }, [runId]);
+
+  const proto = blueprint?.protagonist_prototype;
 
   return (
     <main className="v2-page">
       <div className="v2-topbar">
         <button className="v2-link" onClick={() => nav(`/v2/story/${runId}`)}>← 回到故事</button>
-        <span className="v2-meta">故事账本 · 三张表</span>
+        <span className="v2-meta">故事账本 · 三张表 & 流水线蓝图</span>
       </div>
       {!ledger ? <p>加载账本…</p> : (
         <>
@@ -28,6 +34,50 @@ export function V2LedgerPage() {
             <p>身世：{ledger.anchor.background || "未定"} · 身份：{ledger.anchor.identity || "未定"}</p>
             <p>世界观：{ledger.anchor.world === "realistic" ? "现实本格" : "超现实变革"} · 人称：第二人称「你」</p>
           </section>
+
+          {proto && (
+            <section className="v2-card">
+              <h2 className="v2-h2">定基文主人公原型与防 OOC 红线</h2>
+              <p>性格特征：{proto.personality_traits.join("、") || "未指定"}</p>
+              <p>决策风格：{proto.decision_style || "未指定"}</p>
+              <p>现实约束：{proto.resource_constraints.join("；") || "无"}</p>
+              <h3 className="v2-h3">防 OOC 红线</h3>
+              <ul className="v2-list">
+                {proto.ooc_redlines.map((line, i) => <li key={i}>{line}</li>)}
+              </ul>
+            </section>
+          )}
+
+          {blueprint && blueprint.collected_posts.length > 0 && (
+            <section className="v2-card">
+              <h2 className="v2-h2">定基文与续集故事集（{blueprint.collected_posts.length} 篇）</h2>
+              <ul className="v2-list">
+                {blueprint.collected_posts.map((p, idx) => (
+                  <li key={p.content_id}>
+                    <span className="v2-badge">{idx === 0 ? "定基文" : `续集 ${idx}`}</span>{" "}
+                    <b>{p.title || p.content_id}</b>（{p.content_text.length} 字）
+                  </li>
+                ))}
+              </ul>
+              {blueprint.polish_notes && (
+                <p className="v2-genre-hint">润色与基调评估（{blueprint.tone_alignment_score}）：{blueprint.polish_notes}</p>
+              )}
+            </section>
+          )}
+
+          {blueprint && blueprint.branch_points.length > 0 && (
+            <section className="v2-card">
+              <h2 className="v2-h2">Catch 转折点子 Agent 分支档案（{blueprint.branch_points.length}）</h2>
+              <ul className="v2-list">
+                {blueprint.branch_points.map((bp) => (
+                  <li key={bp.branch_id}>
+                    <b>分支点 {bp.order}：</b>
+                    之前：{bp.what_happened_before.slice(0, 50)} ｜ 背景：{bp.background.slice(0, 45)} ｜ 触发：{bp.decision_trigger.slice(0, 50)}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <section className="v2-card">
             <h2 className="v2-h2">人物表（{ledger.persons.length}）</h2>

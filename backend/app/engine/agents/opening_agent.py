@@ -90,8 +90,24 @@ class OpeningAgent(BaseAgent):
             summary_so_far=f"主角背景：{protagonist.name}，{protagonist.age}，{protagonist.background}。当前处境：{intent.situation}",
             recent_emotions=[-0.2],
             step_count=0,
+            genre=self._infer_genre_id(intent),
+            tone=intent.tone,
+            takeaway=intent.takeaway,
         )
         return protagonist, snapshot
+
+    @staticmethod
+    def _infer_genre_id(intent: StoryIntent) -> str:
+        from app.core.genre_prompts import select_genre
+        from app.core.models import Intent as CoreIntent
+
+        core_intent = CoreIntent(
+            theme=intent.situation,
+            tone=intent.tone,
+            takeaway=intent.takeaway,
+            keywords=list(intent.extra_keywords),
+        )
+        return select_genre(core_intent).genre_id
 
     def _derive_protagonist(self, intent: StoryIntent) -> ProtagonistProfile:
         hint = (intent.persona_hint or "").strip()

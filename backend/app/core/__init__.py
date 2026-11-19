@@ -7,16 +7,36 @@
 - api      ：/api/v2 路由
 """
 
+from .genre_prompts import list_genres, select_genre
 from .models import (
-    BodySlice, Choice, CompositionDirective, EventRecord, HeadSlice, Intent,
+    BodySlice, BudgetPlan, Choice, CompositionDirective, EventRecord, HeadSlice, Intent,
     Ledger, MaterialPack, PersonRecord, RetrievalDirective, SearchResult,
     StoryNode, StoryRun, StoryTree, TimelineRecord,
 )
 from .main_agent import MainAgent
+from .pipeline import (
+    BranchPoint,
+    CandidateChoiceSpec,
+    CompletenessVerdict,
+    ContinuityContext,
+    OpeningCandidate,
+    ProtagonistPrototype,
+    RawPostItem,
+    StoryBlueprint,
+    StoryValidatorAgent,
+    TimelineEventRecord,
+    TurningPointEstimate,
+    ValidationIssue,
+    ValidationReport,
+)
 
 __all__ = [
     "Intent", "Ledger", "PersonRecord", "TimelineRecord", "EventRecord",
     "MaterialPack", "HeadSlice", "BodySlice", "RetrievalDirective",
     "CompositionDirective", "SearchResult", "StoryNode", "StoryRun",
-    "StoryTree", "Choice", "MainAgent",
+    "StoryTree", "Choice", "BudgetPlan", "MainAgent", "list_genres", "select_genre",
+    "RawPostItem", "OpeningCandidate", "TurningPointEstimate", "CompletenessVerdict",
+    "ProtagonistPrototype", "BranchPoint", "TimelineEventRecord", "CandidateChoiceSpec",
+    "ValidationIssue", "ValidationReport", "ContinuityContext", "StoryBlueprint",
+    "StoryValidatorAgent",
 ]

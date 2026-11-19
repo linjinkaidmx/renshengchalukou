@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useStoryStore } from "../features/story/useStoryStore";
 import type { PlaythroughReport } from "../features/story/story.types";
+import { paginateNarrative } from "../features/story/paginateNarrative";
 import { SourceCard } from "../components/SourceCard";
 import { BranchTreeView } from "../components/BranchTreeView";
 import { ParagraphText } from "../components/ParagraphText";
@@ -15,6 +16,10 @@ export function EndingPage() {
   const [report, setReport] = useState<PlaythroughReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [pageState, setPageState] = useState<{ key: string; index: number }>({
+    key: runId,
+    index: 0,
+  });
 
   useEffect(() => {
     if (!run) return;
@@ -31,6 +36,24 @@ export function EndingPage() {
   if (!run) return <div className="page-narrow empty-state panel"><h2>没有找到这段故事</h2><button className="btn btn-primary" onClick={()=>navigate("/")}>返回首页</button></div>;
   if (run.status !== "completed") return null;
 
+  const endingNode = report?.ending_node;
+  const pageKey = endingNode?.node_id ?? runId;
+  const pages = endingNode ? paginateNarrative(endingNode.narrative_text, endingNode.pages) : [];
+  const pageIndex = pageState.key === pageKey ? pageState.index : 0;
+  const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
+  const currentEndingText = pages[safePageIndex] ?? endingNode?.narrative_text ?? "";
+  const atLastPage = safePageIndex >= Math.max(0, pages.length - 1);
+
+  const goToPage = (updater: number | ((prev: number) => number)) => {
+    setPageState((prev) => {
+      const cur = prev.key === pageKey ? prev.index : 0;
+      const next = typeof updater === "function" ? updater(cur) : updater;
+      const clamped = Math.max(0, Math.min(Math.max(0, pages.length - 1), next));
+      return { key: pageKey, index: clamped };
+    });
+    window.scrollTo?.({ top: 0, behavior: "smooth" });
+  };
+
   const replay = async () => {
     setBusy(true); setError("");
     try { await startReplay(runId); navigate(`/story/${runId}`); }
@@ -43,12 +66,53 @@ export function EndingPage() {
       <div className="ending-overline"><span>✳</span> ONE PATH COMPLETED</div>
       <h1 className="page-heading">这一次，你走到了这里。</h1>
       <p className="page-lead">结局不是标准答案，而是这一路选择留下的结果。</p>
-      {report?.ending_node ? (
+      {endingNode ? (
         <section className="ending-card panel">
-          <div className="ending-stamp">本周目结局</div>
-          <div className="ending-title">{report.ending_node.event_summary}</div>
-          <ParagraphText className="ending-text serif" text={report.ending_node.narrative_text} />
-          <div className="kan-shan-comment ending-comment"><span className="kan-shan-mark">山</span><p>{report.ending_node.kan_shan_comment}</p></div>
+          <div className="ending-card-head">
+            <div className="ending-stamp">本周目结局</div>
+            {pages.length > 1 ? (
+              <span className="scene-page-badge">第 {safePageIndex + 1} / {pages.length} 页</span>
+            ) : null}
+          </div>
+          <div className="ending-title">{endingNode.event_summary}</div>
+          <ParagraphText className="ending-text serif" text={currentEndingText} />
+          {pages.length > 1 ? (
+            <div className="scene-pager" aria-label="结局分页导航">
+              <button
+                type="button"
+                className="scene-pager-btn"
+                disabled={safePageIndex <= 0}
+                onClick={() => goToPage((i) => i - 1)}
+              >
+                ← 上一页
+              </button>
+              <div className="scene-page-dots">
+                {pages.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    aria-label={`第 ${idx + 1} 页`}
+                    className={`scene-page-dot ${idx === safePageIndex ? "active" : ""}`}
+                    onClick={() => goToPage(idx)}
+                  />
+                ))}
+              </div>
+              {!atLastPage ? (
+                <button
+                  type="button"
+                  className="scene-pager-btn primary"
+                  onClick={() => goToPage((i) => i + 1)}
+                >
+                  下一页 →
+                </button>
+              ) : (
+                <span className="scene-page-status">全篇完</span>
+              )}
+            </div>
+          ) : null}
+          {atLastPage && endingNode.kan_shan_comment ? (
+            <div className="kan-shan-comment ending-comment"><span className="kan-shan-mark">山</span><p>{endingNode.kan_shan_comment}</p></div>
+          ) : null}
         </section>
       ) : <div className="panel loading-panel">正在整理这段人生的结局…</div>}
 

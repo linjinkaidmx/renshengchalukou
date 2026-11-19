@@ -93,13 +93,15 @@ class PerceptionModule:
             and recent_emotions[-2] <= -0.28
         )
 
-        # 动态规划细腻渐进水位步长（0.10~0.14），支撑 7~10 步完整长篇叙事弧光
-        if snapshot.step_count >= 4 and snapshot.current_phase < 0.50:
-            phase_step = 0.14
+        # 动态规划随总步数自适应的水位步长（支撑 3~20 步平滑推进，10 分钟 ≈ 10 回合不提前草率完结）
+        base_step = round(0.74 / max(1, max_steps), 3)
+        if snapshot.step_count >= max(2, max_steps // 2) and snapshot.current_phase < 0.45:
+            phase_step = min(0.24, round(base_step + 0.02, 3))
         elif is_monotonous_negative:
-            phase_step = 0.12
+            phase_step = min(0.24, round(base_step + 0.01, 3))
         else:
-            phase_step = 0.11
+            phase_step = base_step
+        phase_step = max(0.04, min(0.24, phase_step))
 
         if is_monotonous_negative:
             pacing_directive: PacingDirective = "offer_turning_point"
@@ -115,10 +117,9 @@ class PerceptionModule:
         forward_available = slice_pool.inspect_forward_inventory(projected_phase, projected_tags)
         need_bridge_or_refetch = forward_available < 3 and projected_phase < 0.82
 
-        # 4. 终局临界点感知（长篇保护：默认 max_steps>=6 时前 5 步绝不提前收束；
-        # 若只是素材池余量见底但未到达高潮水位/最大步数，交由补抓与 Agent 知识分叉续写，不强行提前收尾）
+        # 4. 终局临界点感知（长篇保护：至少走完接近设定总步数，避免 10 分钟 10 回合故事提前在第 5~9 步收束）
         has_decisive_action = bool(_DECISIVE_END_RE.search(action_text))
-        min_protected_steps = 5 if max_steps >= 6 else max(3, max_steps - 1)
+        min_protected_steps = max_steps if max_steps >= 5 else max(2, max_steps - 1)
         should_terminate = False
         reason: str | None = None
 

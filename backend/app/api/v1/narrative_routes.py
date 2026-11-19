@@ -595,6 +595,7 @@ async def debug_tree_and_pool(
             "retrieval_logs": sess.blackboard.retrieval_logs,
             "dynamic_refetch_count": sess.blackboard.dynamic_refetch_count,
             "knowledge_branch_count": sess.blackboard.knowledge_branch_count,
+            "continuity_audit_logs": sess.blackboard.continuity_audit_logs,
             "lookahead_tree": sess.tree_manager.dump_tree_summary(),
         },
         req_id,
