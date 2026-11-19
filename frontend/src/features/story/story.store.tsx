@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useState, type ReactNode }
 import { DemoAdapter } from "../../adapters/DemoAdapter";
 import { StoryWeaverAdapter } from "../../adapters/StoryWeaverAdapter";
 import type { StoryAdapter } from "../../adapters/StoryAdapter";
+import type { AskUserResponse } from "../ask/askUser.types";
 import { StoryContext, type StoryContextValue, type StoreState } from "./story.context";
 import type { StoryIntent, IntentAnswers } from "../intent/intent.types";
 import type { OpeningCandidate, StoryRun } from "./story.types";
@@ -95,13 +96,17 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     if (editingRunId !== state.editingRunId) dispatch({ type: "SET_EDITING", runId: editingRunId });
   }, [state.runs, state.activeRunId, state.wizard, state.editingRunId, upsert]);
 
-  const createRun = useCallback(async (intent: StoryIntent) => {
-    const run = await adapter.createRun(intent);
+  const createRun = useCallback(async (intent: StoryIntent, userPreamble?: string) => {
+    const run = await adapter.createRun(intent, userPreamble);
     persistRun(run, run.run_id, null);
     return run;
   }, [adapter, persistRun]);
-  const updateIntent = useCallback(async (runId: string, intent: StoryIntent) => {
-    const run = await adapter.updateIntent(runId, intent);
+  const persistAgentRun = useCallback((run: StoryRun) => {
+    persistRun(run, run.run_id, null);
+    return run;
+  }, [persistRun]);
+  const updateIntent = useCallback(async (runId: string, intent: StoryIntent, userPreamble?: string) => {
+    const run = await adapter.updateIntent(runId, intent, userPreamble);
     persistRun(run, runId, null);
     return run;
   }, [adapter, persistRun]);
@@ -120,8 +125,8 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     persistRun(run, runId);
     return run;
   }, [adapter, persistRun]);
-  const choose = useCallback(async (runId: string, nodeId: string, choiceId: string) => {
-    await adapter.choose(runId, nodeId, choiceId);
+  const choose = useCallback(async (runId: string, nodeId: string, choiceId: string, askResponse?: AskUserResponse) => {
+    await adapter.choose(runId, nodeId, choiceId, askResponse);
     const run = await adapter.getRun(runId);
     if (!run) throw new Error("故事存档不存在。");
     persistRun(run, runId);
@@ -149,7 +154,7 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     setEditingRunId: (runId) => { setPersistenceEnabled(true); dispatch({ type: "SET_EDITING", runId }); },
     setActiveRunId: (runId) => { setPersistenceEnabled(true); dispatch({ type: "SET_ACTIVE", runId }); },
     resetWizard: () => { setPersistenceEnabled(true); dispatch({ type: "SET_WIZARD", wizard: { ...DEFAULT_INTENT_ANSWERS } }); dispatch({ type: "SET_EDITING", runId: null }); },
-    createRun, updateIntent, setOpeningCandidates, setPreviewOpening, confirmOpening, choose, startReplay, resumeRun, getRun, getNode, getReport,
+    createRun, persistAgentRun, updateIntent, setOpeningCandidates, setPreviewOpening, confirmOpening, choose, startReplay, resumeRun, getRun, getNode, getReport,
   };
   return <StoryContext.Provider value={value}>{children}</StoryContext.Provider>;
 }

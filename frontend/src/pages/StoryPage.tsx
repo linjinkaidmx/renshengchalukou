@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useStoryStore } from "../features/story/useStoryStore";
+import { useAskUser } from "../features/ask/useAskUser";
 import type { StoryNode } from "../features/story/story.types";
 import { SourceCard } from "../components/SourceCard";
+import { ParagraphText } from "../components/ParagraphText";
 
 export function StoryPage() {
   const { runId = "" } = useParams();
   const navigate = useNavigate();
-  const { state, getNode, choose } = useStoryStore();
+  const { state, adapter, getNode, choose } = useStoryStore();
+  const { ask } = useAskUser();
   const run = state.runs.find((item) => item.run_id === runId);
   const nodeId = run?.current_node_id ?? "";
   const [node, setNode] = useState<StoryNode | null>(null);
@@ -35,9 +38,44 @@ export function StoryPage() {
 
   const selectChoice = async (choiceId: string) => {
     if (!node) return;
+    const picked = node.choices.find((c) => c.id === choiceId);
+    if (!picked) return;
     setBusy(true); setError("");
     try {
-      const updatedRun = await choose(runId, node.node_id, choiceId);
+      // Ask User：向后端请求贴合当前切片张力与前情的反问卡片（Demo/异常平滑回退）
+      const fallbackQuestion = `你选择了「${picked.label}」，确认要沿着这条路继续吗？`;
+      const fallbackRequest = {
+        requestId: `choice-${runId}-${node.node_id}`,
+        questions: [
+          {
+            question: fallbackQuestion,
+            header: "确认抉择",
+            options: [
+              { label: "确认走这条路", description: picked.hint || "按所选方向推进故事" },
+              { label: "再想想", description: "回到选项，重新考虑" },
+            ],
+          },
+        ],
+      };
+
+      const askRequest = adapter.getAskUserQuestions
+        ? await adapter.getAskUserQuestions(runId, {
+            phase: "pre_choice",
+            nodeId: node.node_id,
+            choiceId,
+          }).catch(() => fallbackRequest)
+        : fallbackRequest;
+
+      const resp = await ask(askRequest);
+
+      const qText = askRequest.questions[0]?.question ?? fallbackQuestion;
+      const confirmed = resp.answers[qText];
+      if (resp.dismissed || confirmed === "再想想") {
+        setBusy(false);
+        return;
+      }
+
+      const updatedRun = await choose(runId, node.node_id, choiceId, resp);
       if (updatedRun.status === "completed") {
         navigate("/ending/" + runId);
         return;
@@ -63,7 +101,7 @@ export function StoryPage() {
       {node ? (
         <article className="story-scene panel">
           <div className="scene-meta"><span>故事节点 {decisionNumber.toString().padStart(2,"0")}</span><span className="scene-meta-line" /><span>{node.event_summary}</span></div>
-          <div className="scene-narrative serif">{node.narrative_text}</div>
+          <ParagraphText className="scene-narrative serif" text={node.narrative_text} />
           {node.kan_shan_comment ? <div className="kan-shan-comment"><span className="kan-shan-mark">山</span><p>{node.kan_shan_comment}</p></div> : null}
           <div className="scene-source"><SourceCard source={node.source_ref} compact /></div>
           <div className="scene-divider" />

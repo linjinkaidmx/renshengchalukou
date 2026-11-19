@@ -137,6 +137,61 @@ class StoryWeaverService:
             "skill_execution": execution,
         }
 
+    def search_search_plan(self, search_plan: dict[str, Any], count: int = 8) -> dict[str, Any]:
+        if not isinstance(search_plan, dict) or search_plan.get("schema_version") != "life-crossroads.search-plan.v1":
+            raise ServiceError(422, "INVALID_SEARCH_PLAN", "SearchPlan 结构无效。")
+        queries = search_plan.get("queries")
+        if not isinstance(queries, list) or not 1 <= len(queries) <= 3:
+            raise ServiceError(422, "INVALID_SEARCH_PLAN", "SearchPlan 必须包含 1—3 条检索词。")
+        try:
+            result, execution = self.runtime.search_queries(queries, count)
+        except SkillCommandError as exc:
+            raise ServiceError(
+                503,
+                "ZHIHU_SEARCH_UNAVAILABLE",
+                f"知乎候选检索暂不可用：{exc}",
+                exc.execution,
+                {"candidate_gate": "search results remain candidates and cannot be played"},
+            ) from exc
+
+        search_id = "search-" + uuid.uuid4().hex
+        candidate_record = {
+            "search_id": search_id,
+            "created_at": now(),
+            "search_plan": search_plan,
+            "queries": result.get("queries", queries),
+            "initial_queries": result.get("initial_queries", queries),
+            "mother_question_discovery": result.get("mother_question_discovery"),
+            "mother_questions": result.get("mother_questions", []),
+            "query_lanes": result.get("query_lanes", []),
+            "degraded": bool(result.get("degraded", False)),
+            "retrieval_pipeline": result.get("retrieval_pipeline", []),
+            "candidates": result.get("candidates", []),
+            "notice": result.get("notice"),
+        }
+        candidate_dir = self.runtime.data_dir / "material_searches"
+        candidate_dir.mkdir(parents=True, exist_ok=True)
+        candidate_path = candidate_dir / f"{search_id}.json"
+        candidate_path.write_text(
+            json.dumps(candidate_record, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return {
+            "search_id": search_id,
+            "queries": result.get("queries", queries),
+            "initial_queries": result.get("initial_queries", queries),
+            "mother_question_discovery": result.get("mother_question_discovery"),
+            "mother_questions": result.get("mother_questions", []),
+            "query_lanes": result.get("query_lanes", []),
+            "degraded": bool(result.get("degraded", False)),
+            "retrieval_pipeline": result.get("retrieval_pipeline", []),
+            "candidate_count": result.get("candidate_count", len(result.get("candidates", []))),
+            "candidates": result.get("candidates", []),
+            "candidate_queue_path": str(candidate_path),
+            "notice": "这些是知乎检索候选，不是正式可玩素材。必须读取完整原文、核验来源、取得作者授权并完成内容与隐私审核。",
+            "skill_execution": execution,
+        }
+
     def intent_cards_response(self) -> dict[str, Any]:
         cards, execution = self._cards()
         return {**cards, "mode": "api", "skill_execution": execution}

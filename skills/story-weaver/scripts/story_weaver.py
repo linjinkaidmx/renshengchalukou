@@ -16,7 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -957,12 +957,192 @@ def search_cli_path() -> str:
     raise FileNotFoundError("找不到 zhihu-cli；设置 ZHIHU_CLI_PATH 或安装知乎官方 CLI")
 
 
+
+def _question_items(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        items = payload
+    elif isinstance(payload, dict):
+        data = payload.get("Data") or payload.get("data") or payload
+        if isinstance(data, list):
+            items = data
+        elif isinstance(data, dict):
+            items = (
+                data.get("Items") or data.get("items")
+                or data.get("Questions") or data.get("questions")
+                or data.get("list") or []
+            )
+        else:
+            items = []
+    else:
+        items = []
+    result = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        title = str(
+            item.get("Title") or item.get("title")
+            or item.get("QuestionTitle") or item.get("question_title") or ""
+        ).strip()
+        url = str(
+            item.get("Url") or item.get("url")
+            or item.get("QuestionUrl") or item.get("question_url") or ""
+        ).strip()
+        key = re.sub(r"\s+", "", title).casefold()
+        if not title or key in seen:
+            continue
+        seen.add(key)
+        result.append({
+            "question_id": str(item.get("QuestionID") or item.get("question_id") or "") or None,
+            "title": title,
+            "url": url or None,
+        })
+    return result
+
+
+def run_zhihu_question_discovery(query: str, count: int = 5) -> dict[str, Any]:
+    """Discover Zhihu mother questions through the official CLI only."""
+    if not 1 <= count <= 10:
+        raise ValueError("question recommend 的 count 范围为 1—10")
+    cli = search_cli_path()
+    proc = subprocess.run(
+        [cli, "question", "recommend", "--query", query, "--count", str(count), "--pretty"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+    )
+    if proc.returncode != 0:
+        message = (proc.stderr.strip() or proc.stdout.strip())[:1200]
+        upper = message.upper()
+        error_code = "AUTH_REQUIRED" if (
+            "AUTH_REQUIRED" in upper or "ACCESS SECRET" in upper
+            or "NOT LOGGED IN" in upper or "UNAUTHORIZED" in upper
+        ) else "QUESTION_DISCOVERY_FAILED"
+        return {
+            "status": "unavailable",
+            "error_code": error_code,
+            "error": message or f"question recommend exit={proc.returncode}",
+            "questions": [],
+            "query": query,
+        }
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return {
+            "status": "invalid_response",
+            "error_code": "INVALID_JSON",
+            "error": "question recommend 返回内容不是 JSON",
+            "questions": [],
+            "query": query,
+        }
+    questions = _question_items(payload)
+    return {
+        "status": "ok" if questions else "empty",
+        "error_code": None,
+        "error": None,
+        "questions": questions,
+        "query": query,
+        "returned_count": len(questions),
+    }
+
+
+def expand_queries_with_mother_questions(
+    initial_queries: list[str],
+    mother_questions: list[dict[str, Any]],
+    max_queries: int = 8,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Use returned mother-question titles as explicit query anchors."""
+    queries = []
+    lanes = []
+    seen = set()
+    for query in initial_queries:
+        value = re.sub(r"\s+", " ", str(query)).strip()
+        key = re.sub(r"\s+", "", value).casefold()
+        if value and key not in seen:
+            seen.add(key)
+            queries.append(value)
+            lanes.append({"lane_type": "table1_preference", "query": value})
+    for question in mother_questions:
+        title = str(question.get("title") or "").strip()
+        if not title:
+            continue
+        variants = [
+            f"{title} 真实经历 亲身经历 后来怎么样",
+            f"{title} 选择过程 转折 结果",
+        ]
+        for query in variants:
+            key = re.sub(r"\s+", "", query).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            queries.append(query)
+            lanes.append({
+                "lane_type": "mother_question_anchor",
+                "anchor_question_title": title,
+                "anchor_question_url": question.get("url"),
+                "query": query,
+            })
+            if len(queries) >= max_queries:
+                return queries, lanes
+    return queries[:max_queries], lanes[:max_queries]
+
+
+def run_zhihu_search_pipeline(queries: list[str], count: int = 10) -> dict[str, Any]:
+    """Mother-question discovery -> title-anchor query expansion -> official Zhihu search."""
+    if not queries:
+        raise ValueError("至少需要一条由表一生成的初始查询词")
+    discovery_query = " ".join(queries[:2])
+    try:
+        discovery = run_zhihu_question_discovery(discovery_query, count=5)
+    except subprocess.TimeoutExpired:
+        discovery = {
+            "status": "unavailable",
+            "error_code": "QUESTION_DISCOVERY_TIMEOUT",
+            "error": "question recommend 超时；继续使用表一初始 Query。",
+            "questions": [],
+            "query": discovery_query,
+        }
+    except FileNotFoundError as exc:
+        discovery = {
+            "status": "unavailable",
+            "error_code": "CLI_NOT_FOUND",
+            "error": str(exc)[:1200],
+            "questions": [],
+            "query": discovery_query,
+        }
+    except OSError as exc:
+        discovery = {
+            "status": "unavailable",
+            "error_code": "QUESTION_DISCOVERY_UNAVAILABLE",
+            "error": str(exc)[:1200],
+            "questions": [],
+            "query": discovery_query,
+        }
+    expanded_queries, query_lanes = expand_queries_with_mother_questions(
+        queries, discovery.get("questions", []), max_queries=8
+    )
+    result = run_zhihu_search(expanded_queries, count)
+    result["mother_question_discovery"] = discovery
+    result["mother_questions"] = discovery.get("questions", [])
+    result["query_lanes"] = query_lanes
+    result["initial_queries"] = queries
+    result["queries"] = expanded_queries
+    result["degraded"] = discovery.get("status") != "ok"
+    result["retrieval_pipeline"] = [
+        "table1_preference_queries",
+        "official_question_recommend",
+        "mother_question_title_anchors",
+        "multi_query_zhihu_search",
+        "candidate_deduplication",
+    ]
+    return result
+
+
 def run_zhihu_search(queries: list[str], count: int = 10) -> dict[str, Any]:
     if not 1 <= count <= 10:
         raise ValueError("zhihu-cli search zhihu 的 count 范围为 1—10")
     cli = search_cli_path()
     candidates: dict[str, dict[str, Any]] = {}
     raw_runs = []
+    retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for query in queries:
         proc = subprocess.run(
             [cli, "search", "zhihu", "--query", query, "--count", str(count), "--pretty"],
@@ -981,18 +1161,52 @@ def run_zhihu_search(queries: list[str], count: int = 10) -> dict[str, Any]:
             cid = str(item.get("ContentID") or item.get("content_id") or "")
             if not cid:
                 continue
-            candidates[cid] = {
-                "source_id": "zhihu:" + cid, "source_type": "zhihu", "content_id": cid,
+            candidate = {
+                "source_id": "zhihu:" + cid,
+                "source_type": "zhihu",
+                "content_id": cid,
+                "question_id": item.get("QuestionID") or item.get("question_id"),
                 "content_type": item.get("ContentType") or item.get("content_type"),
                 "title": item.get("Title") or item.get("title"),
                 "author_name": item.get("AuthorName") or item.get("author_name"),
+                "author_id": item.get("AuthorID") or item.get("author_id") or item.get("AuthorUID") or item.get("author_uid"),
                 "url": item.get("Url") or item.get("url"),
+                "source_url": item.get("Url") or item.get("url"),
+                "published_at": item.get("PublishedAt") or item.get("published_at"),
+                "updated_at": item.get("UpdatedAt") or item.get("updated_at"),
+                "vote_up_count": item.get("VoteupCount") or item.get("vote_up_count") or item.get("voteup_count") or 0,
+                "comment_count": item.get("CommentCount") or item.get("comment_count") or 0,
+                "collect_count": item.get("CollectCount") or item.get("collect_count") or 0,
+                "content_length": item.get("ContentLength") or item.get("content_length"),
                 "search_summary": item.get("ContentText") or item.get("content_text") or "",
-                "full_text_status": "summary_only", "source_verified": False,
-                "author_permission_status": "pending", "human_review_status": "pending",
-                "privacy_review_status": "pending", "publish_status": "draft",
-                "withdrawn": False, "evidence_anchors": [], "playable": False,
+                "full_text_status": "summary_only",
+                "source_verified": False,
+                "author_permission_status": "pending",
+                "human_review_status": "pending",
+                "privacy_review_status": "pending",
+                "publish_status": "draft",
+                "withdrawn": False,
+                "evidence_anchors": [],
+                "playable": False,
+                "matched_queries": [],
+                "retrieved_at": retrieved_at,
             }
+            existing = candidates.get(cid)
+            matched_queries = list(existing.get("matched_queries", [])) if existing else []
+            if query not in matched_queries:
+                matched_queries.append(query)
+            candidate["matched_queries"] = matched_queries
+            if existing:
+                # Preserve the best available summary and metadata across all query lanes.
+                if len(str(candidate.get("search_summary") or "")) > len(str(existing.get("search_summary") or "")):
+                    existing["search_summary"] = candidate["search_summary"]
+                for key, value in candidate.items():
+                    if existing.get(key) in (None, "", 0, []) and value not in (None, "", 0, []):
+                        existing[key] = value
+                existing["matched_queries"] = matched_queries
+                existing["retrieved_at"] = retrieved_at
+            else:
+                candidates[cid] = candidate
     return {
         "schema_version": "story-weaver.retrieval-candidates.v1", "queries": queries,
         "count_per_query": count, "candidate_count": len(candidates), "candidates": list(candidates.values()),
@@ -1092,12 +1306,24 @@ def cmd_playthrough_report(args: argparse.Namespace) -> None:
 def cmd_search(args: argparse.Namespace) -> None:
     queries = build_queries(validate_intent(read_json(args.intent)), args.route_tag or []) if args.intent else (args.query or [])
     if not queries:
-        raise ValueError("必须提供结构化 Intent 或由 Skill 内部生成的查询词")
+        raise ValueError("必须提供表一生成的故事方向或查询词")
     if args.dry_run:
-        emit({"dry_run": True, "queries": queries, "count_per_query": args.count,
-              "notice": "未调用知乎 API，也未消耗搜索额度"})
+        expanded, lanes = expand_queries_with_mother_questions(
+            queries,
+            [{"title": "<知乎母问题标题>", "url": None}],
+            max_queries=8,
+        )
+        emit({
+            "dry_run": True,
+            "initial_queries": queries,
+            "queries": expanded,
+            "query_lanes": lanes,
+            "mother_question_discovery": {"status": "not_run", "reason": "dry_run"},
+            "count_per_query": args.count,
+            "notice": "未调用知乎 API，也未消耗搜索额度；母问题标题为占位符，仅展示扩展规则。",
+        })
         return
-    result = run_zhihu_search(queries, args.count)
+    result = run_zhihu_search_pipeline(queries, args.count)
     if args.output:
         write_json(args.output, result)
     emit({"output": args.output, **{k: v for k, v in result.items() if k != "raw_search_responses"}})

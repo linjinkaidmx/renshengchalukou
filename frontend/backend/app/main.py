@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+import json
 import os
+import queue
+import threading
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from .service import ServiceError, StoryWeaverService
+from .agent_runtime import AgentRuntimeError, ZhidaGuidedAgentRuntime
+from .tool_router import StoryWeaverToolRouter
 from .skill_runtime import SkillRuntime
 from .store import JsonRunStore
 
@@ -17,6 +23,9 @@ def create_app(runtime: SkillRuntime | None = None, store: JsonRunStore | None =
     skill_runtime = runtime or SkillRuntime()
     run_store = store or JsonRunStore(skill_runtime.data_dir)
     service = StoryWeaverService(skill_runtime, run_store)
+    agent_tool_router = StoryWeaverToolRouter(
+        service, Path(__file__).resolve().parents[1] / "logs" / "agent-tools"
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -24,6 +33,7 @@ def create_app(runtime: SkillRuntime | None = None, store: JsonRunStore | None =
         app.state.startup_cards = cards
         app.state.startup_skill_execution = execution
         app.state.service = service
+        app.state.agent_tool_router = agent_tool_router
         yield
 
     app = FastAPI(
@@ -54,6 +64,19 @@ def create_app(runtime: SkillRuntime | None = None, store: JsonRunStore | None =
         response = await call_next(request)
         response.headers["X-Story-Weaver-Engine"] = "story-weaver-python-skill"
         return response
+
+    @app.exception_handler(AgentRuntimeError)
+    async def agent_runtime_error_handler(request: Request, exc: AgentRuntimeError):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "ok": False,
+                "provider": exc.provider,
+                "error_code": exc.error_code,
+                "message": str(exc),
+                "details": exc.details,
+            },
+        )
 
     @app.exception_handler(ServiceError)
     async def service_error_handler(request: Request, exc: ServiceError):
@@ -185,6 +208,157 @@ def create_app(runtime: SkillRuntime | None = None, store: JsonRunStore | None =
     def demo_route():
         result, execution = service.demo_route()
         return result
+
+    @app.get("/api/v1/agent/status")
+    def agent_status():
+        return ZhidaGuidedAgentRuntime.provider_status()
+
+    @app.get("/api/v1/agent/quota")
+    def agent_quota():
+        client = ZhidaGuidedAgentRuntime(agent_tool_router)
+        try:
+            return client.quota()
+        finally:
+            client.close()
+
+    @app.post("/api/v1/agent/story-test")
+    def agent_story_test(payload: dict[str, Any]):
+        intent = payload.get("intent", payload)
+        client = ZhidaGuidedAgentRuntime(agent_tool_router)
+        try:
+            return client.run_story_test(intent)
+        finally:
+            client.close()
+
+    @app.post("/api/v1/agent/story-test/stream")
+    def agent_story_test_stream(payload: dict[str, Any]):
+        intent = payload.get("intent", payload)
+        event_queue: queue.Queue[Any] = queue.Queue()
+        sentinel = object()
+
+        def publish(event: dict[str, Any]) -> None:
+            event_queue.put(event)
+
+        def run_agent() -> None:
+            client = None
+            try:
+                client = ZhidaGuidedAgentRuntime(agent_tool_router, event_callback=publish)
+                client.run_story_test(intent)
+            except AgentRuntimeError as exc:
+                publish({
+                    "event": "error",
+                    "error_code": exc.error_code,
+                    "message": str(exc),
+                    "details": exc.details,
+                })
+            except Exception as exc:
+                publish({
+                    "event": "error",
+                    "error_code": "AGENT_INTERNAL_ERROR",
+                    "message": str(exc)[:1000],
+                })
+            finally:
+                if client is not None:
+                    client.close()
+                event_queue.put(sentinel)
+
+        def event_stream():
+            yield 'event: status\ndata: {"phase":"starting"}\n\n'
+            worker = threading.Thread(target=run_agent, daemon=True)
+            worker.start()
+            while True:
+                try:
+                    item = event_queue.get(timeout=15)
+                except queue.Empty:
+                    yield ": keep-alive\n\n"
+                    continue
+                if item is sentinel:
+                    break
+                event_name = item.get("event", "progress")
+                event_data = {key: value for key, value in item.items() if key != "event"}
+                yield (
+                    f"event: {event_name}\n"
+                    f"data: {json.dumps(event_data, ensure_ascii=False, default=str)}\n\n"
+                )
+            worker.join(timeout=1)
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/v1/agent/conversation/turn")
+    def guided_conversation_turn(payload: dict[str, Any]):
+        client = ZhidaGuidedAgentRuntime(agent_tool_router, max_turns=6)
+        try:
+            return client.run_guided_turn(payload)
+        finally:
+            client.close()
+
+    @app.post("/api/v1/agent/conversation/turn/stream")
+    def guided_conversation_turn_stream(payload: dict[str, Any]):
+        event_queue: queue.Queue[Any] = queue.Queue()
+        sentinel = object()
+
+        def publish(event: dict[str, Any]) -> None:
+            event_queue.put(event)
+
+        def run_agent() -> None:
+            client = None
+            try:
+                client = ZhidaGuidedAgentRuntime(
+                    agent_tool_router,
+                    max_turns=6,
+                    event_callback=publish,
+                )
+                client.run_guided_turn(payload)
+            except AgentRuntimeError as exc:
+                publish({
+                    "event": "error",
+                    "error_code": exc.error_code,
+                    "message": str(exc),
+                    "details": exc.details,
+                })
+            except Exception as exc:
+                message = str(exc)
+                if client is not None and client.access_secret:
+                    message = message.replace(client.access_secret, "[redacted]")
+                publish({
+                    "event": "error",
+                    "error_code": "GUIDED_AGENT_INTERNAL_ERROR",
+                    "message": message[:1000],
+                })
+            finally:
+                if client is not None:
+                    client.close()
+                event_queue.put(sentinel)
+
+        def event_stream():
+            yield 'event: status\ndata: {"phase":"starting"}\n\n'
+            worker = threading.Thread(target=run_agent, daemon=True)
+            worker.start()
+            while True:
+                try:
+                    item = event_queue.get(timeout=15)
+                except queue.Empty:
+                    yield ": keep-alive\n\n"
+                    continue
+                if item is sentinel:
+                    break
+                event_name = item.get("event", "progress")
+                event_data = {key: value for key, value in item.items() if key != "event"}
+                yield (
+                    f"event: {event_name}\n"
+                    f"data: {json.dumps(event_data, ensure_ascii=False, default=str)}\n\n"
+                )
+            worker.join(timeout=1)
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     return app
 

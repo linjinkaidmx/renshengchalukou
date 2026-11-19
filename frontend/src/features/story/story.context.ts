@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import type { StoryAdapter } from "../../adapters/StoryAdapter";
+import type { AskUserResponse } from "../ask/askUser.types";
 import type { StoryIntent, IntentAnswers } from "../intent/intent.types";
 import type { OpeningCandidate, PlaythroughReport, StoryNode, StoryRun } from "./story.types";
 
@@ -19,12 +20,13 @@ export interface StoryContextValue {
   setEditingRunId: (runId: string | null) => void;
   setActiveRunId: (runId: string | null) => void;
   resetWizard: () => void;
-  createRun: (intent: StoryIntent) => Promise<StoryRun>;
-  updateIntent: (runId: string, intent: StoryIntent) => Promise<StoryRun>;
+  createRun: (intent: StoryIntent, userPreamble?: string) => Promise<StoryRun>;
+  persistAgentRun: (run: StoryRun) => StoryRun;
+  updateIntent: (runId: string, intent: StoryIntent, userPreamble?: string) => Promise<StoryRun>;
   setOpeningCandidates: (runId: string, candidates: OpeningCandidate[]) => Promise<StoryRun>;
   setPreviewOpening: (runId: string, openingId: string) => Promise<StoryRun>;
   confirmOpening: (runId: string, openingId: string) => Promise<StoryRun>;
-  choose: (runId: string, nodeId: string, choiceId: string) => Promise<StoryRun>;
+  choose: (runId: string, nodeId: string, choiceId: string, askResponse?: AskUserResponse) => Promise<StoryRun>;
   startReplay: (runId: string) => Promise<StoryRun>;
   resumeRun: (runId: string) => Promise<StoryRun>;
   getRun: (runId: string) => Promise<StoryRun | null>;

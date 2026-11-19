@@ -13,6 +13,11 @@ venv/
 .env.local
 *.key
 
+# 本机启动脚本与运行日志（含本机绝对路径，不进仓库）
+_start_dev.cmd
+_backend.log
+_frontend.log
+
 # 数据库文件
 *.db
 *.db-shm
@@ -42,3 +47,8 @@ frontend/playwright-report/
 frontend/coverage/
 
 skills/story-weaver/data/test-runs/
+
+# Local agent registries and disposable test caches
+.box-agent/
+.box-agent-scratch/
+.pytest_cache/

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { answersFromIntent } from "../features/intent/intent.normalizer";
 import { useStoryStore } from "../features/story/useStoryStore";
 import { SourceCard } from "../components/SourceCard";
+import { ParagraphText } from "../components/ParagraphText";
 
 export function OpeningPage() {
   const { runId = "" } = useParams();
   const navigate = useNavigate();
-  const { state, adapter, setOpeningCandidates, setPreviewOpening, setWizard, setEditingRunId, confirmOpening } = useStoryStore();
+  const { state, adapter, setOpeningCandidates, setPreviewOpening, confirmOpening } = useStoryStore();
   const run = state.runs.find((item) => item.run_id === runId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -15,7 +15,7 @@ export function OpeningPage() {
   useEffect(() => {
     if (!run || run.opening_candidates.length) return;
     let cancelled = false;
-    adapter.searchOpenings(run.intent).then((items) => {
+    adapter.searchOpenings(run.intent, runId).then((items) => {
       if (!cancelled) return setOpeningCandidates(runId, items);
     }).catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "无法生成开场。"); });
     return () => { cancelled = true; };
@@ -30,11 +30,6 @@ export function OpeningPage() {
     const next = run.opening_candidates[(index + 1) % run.opening_candidates.length];
     await setPreviewOpening(runId, next.opening_id);
   };
-  const microAdjust = () => {
-    setWizard(answersFromIntent(run.intent));
-    setEditingRunId(runId);
-    navigate("/guide/1");
-  };
   const confirm = async () => {
     if (!selected) return;
     setBusy(true); setError("");
@@ -48,20 +43,19 @@ export function OpeningPage() {
   return (
     <div className="page-narrow opening-page">
       <div className="eyebrow">THE OPENING</div>
-      <div className="opening-heading-row"><div><h1 className="page-heading">故事，从这里开始。</h1><p className="page-lead">先读一读这个开场。你可以换一个，也可以微调刚才的意图。</p></div><span className="opening-count">{run.opening_candidates.length ? `候选 ${run.opening_candidates.findIndex(x=>x.opening_id===selected?.opening_id)+1} / ${run.opening_candidates.length}` : "正在准备"}</span></div>
+      <div className="opening-heading-row"><div><h1 className="page-heading">故事，从这里开始。</h1><p className="page-lead">先读一读这个开场。你可以换一个开场。</p></div><span className="opening-count">{run.opening_candidates.length ? `候选 ${run.opening_candidates.findIndex(x=>x.opening_id===selected?.opening_id)+1} / ${run.opening_candidates.length}` : "正在准备"}</span></div>
       {selected ? (
         <section className="opening-card panel">
           <div className="opening-card-top"><span className="tag tag-blue">故事开场</span><span className="opening-time">第一人称 · {adapter.mode === "demo" ? "synthetic_test 合成素材" : "已授权审核素材"}</span></div>
           <h2>{selected.title}</h2>
           <p className="opening-subtitle">{selected.subtitle}</p>
-          <div className="opening-text serif">{selected.opening_text}</div>
+          <ParagraphText className="opening-text serif" text={selected.opening_text} />
           <div className="opening-source"><SourceCard source={selected.source_ref} compact /></div>
         </section>
       ) : <div className="panel empty-state"><p>正在根据你的意图筛选可玩的路线…</p></div>}
       {error ? <div className="form-error" role="alert">{error}</div> : null}
       <div className="opening-actions">
         <button className="btn btn-ghost" onClick={changeOpening} disabled={run.opening_candidates.length < 2}>↻ 换一个</button>
-        <button className="btn btn-secondary" onClick={microAdjust}>微调意图</button>
         <button className="btn btn-primary btn-large" onClick={confirm} disabled={!selected || busy}>{busy ? "正在进入故事…" : "确认开局 →"}</button>
       </div>
     </div>

@@ -4,11 +4,12 @@ import { useStoryStore } from "../features/story/useStoryStore";
 import type { PlaythroughReport } from "../features/story/story.types";
 import { SourceCard } from "../components/SourceCard";
 import { BranchTreeView } from "../components/BranchTreeView";
+import { ParagraphText } from "../components/ParagraphText";
 
 export function EndingPage() {
   const { runId = "" } = useParams();
   const navigate = useNavigate();
-  const { state, getReport, startReplay } = useStoryStore();
+  const { state, adapter, getReport, startReplay } = useStoryStore();
   const run = state.runs.find((item) => item.run_id === runId);
   const playthroughId = run?.active_playthrough_id ?? "";
   const [report, setReport] = useState<PlaythroughReport | null>(null);
@@ -46,7 +47,7 @@ export function EndingPage() {
         <section className="ending-card panel">
           <div className="ending-stamp">本周目结局</div>
           <div className="ending-title">{report.ending_node.event_summary}</div>
-          <div className="ending-text serif">{report.ending_node.narrative_text}</div>
+          <ParagraphText className="ending-text serif" text={report.ending_node.narrative_text} />
           <div className="kan-shan-comment ending-comment"><span className="kan-shan-mark">山</span><p>{report.ending_node.kan_shan_comment}</p></div>
         </section>
       ) : <div className="panel loading-panel">正在整理这段人生的结局…</div>}
@@ -59,8 +60,8 @@ export function EndingPage() {
       </section>
 
       <section className="ending-section">
-        <div className="section-heading"><div><div className="eyebrow">SOURCE TRACE</div><h2>本局素材来源</h2></div><span>{report?.sources.length ?? 0} 条合成素材</span></div>
-        <p className="source-explain">以下是本次演示路线使用的合成测试片段。它们不是知乎真实帖子，不提供虚构作者或原帖链接。</p>
+        <div className="section-heading"><div><div className="eyebrow">SOURCE TRACE</div><h2>本局素材来源</h2></div><span>{report?.sources.length ?? 0} {adapter.mode === "demo" ? "条合成素材" : "条真实溯源"}</span></div>
+        <p className="source-explain">{adapter.mode === "demo" ? "以下是本次演示路线使用的合成测试片段。它们不是知乎真实帖子，不提供虚构作者或原帖链接。" : "以下是本次路线实际经过的知乎真实来源记录，点击右侧链接可回看原帖。"}</p>
         <div className="source-list">{report?.sources.map((source)=><SourceCard key={source.source_id} source={source} />)}</div>
       </section>
 
