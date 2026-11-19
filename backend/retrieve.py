@@ -11,15 +11,43 @@
 
 输出：按走向/类型分类的故事库，写出 JSON。
 """
+import hashlib
 import sys
 import json
 import os
+import shutil
 import time
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Iterable
 
-# zhihu-cli 路径：优先读环境变量 ZHIHU_CLI，否则用 Windows 默认安装位置
-ZHIHU_CLI = os.environ.get("ZHIHU_CLI", r"C:/Users/1/AppData/Local/ZhihuCLI/current/zhihu-cli.exe")
+
+def resolve_zhihu_cli() -> str | None:
+    """按文档约定顺序查找 zhihu-cli：ZHIHU_CLI 环境变量 -> PATH -> %LOCALAPPDATA%\\ZhihuCLI\\current\\zhihu-cli.exe。"""
+    env_path = os.environ.get("ZHIHU_CLI", "").strip()
+    if env_path:
+        if Path(env_path).exists() or shutil.which(env_path):
+            return env_path
+
+    in_path = shutil.which("zhihu-cli")
+    if in_path:
+        return in_path
+
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    candidates = []
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "ZhihuCLI" / "current" / "zhihu-cli.exe")
+    candidates.append(Path.home() / "AppData" / "Local" / "ZhihuCLI" / "current" / "zhihu-cli.exe")
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    return None
+
+
+# 向后兼容旧常量名，供外部调用或单测覆盖
+ZHIHU_CLI = resolve_zhihu_cli() or r"C:/Users/1/AppData/Local/ZhihuCLI/current/zhihu-cli.exe"
 
 MODES = {
     "real": {
@@ -50,14 +78,24 @@ OPINION_TITLE_WORDS = [
 ]
 
 
-def build_queries(theme: str, mode: str) -> list[str]:
-    return [f"{theme}{s}" for s in MODES[mode]["suffixes"]]
+def build_queries(theme: str, mode: str = "real") -> list[str]:
+    eff_mode = mode if mode in MODES else "real"
+    return [f"{theme}{s}" for s in MODES[eff_mode]["suffixes"]]
+
+
+def _active_cli() -> str | None:
+    if ZHIHU_CLI and (Path(ZHIHU_CLI).exists() or shutil.which(ZHIHU_CLI)):
+        return ZHIHU_CLI
+    return resolve_zhihu_cli()
 
 
 def search(query: str, count: int = 6) -> list[dict]:
+    cli = _active_cli()
+    if not cli:
+        return []
     try:
         result = subprocess.run(
-            [ZHIHU_CLI, "search", "zhihu", "--query", query, "--count", str(count)],
+            [cli, "search", "zhihu", "--query", query, "--count", str(count)],
             capture_output=True, text=True, encoding="utf-8", timeout=60,
         )
         data = json.loads(result.stdout)
@@ -86,6 +124,7 @@ def body_is_story(text: str, mode: str) -> bool:
 
 def classify_storyline_llm(text: str, mode: str) -> str:
     """用知乎直答深度思考模型归纳走向/类型（含限流重试）"""
+    cli = _active_cli() or ZHIHU_CLI
     labels = MODES[mode]["labels"]
     desc = MODES[mode]["desc"]
     ending = text[-800:] if len(text) > 800 else text
@@ -97,7 +136,7 @@ def classify_storyline_llm(text: str, mode: str) -> str:
     for attempt in range(3):
         try:
             result = subprocess.run(
-                [ZHIHU_CLI, "answer", "--query", prompt, "--model", "zhida-thinking-1p5"],
+                [cli, "answer", "--query", prompt, "--model", "zhida-thinking-1p5"],
                 capture_output=True, text=True, encoding="utf-8", timeout=180,
             )
             data = json.loads(result.stdout)
@@ -114,7 +153,120 @@ def classify_storyline_llm(text: str, mode: str) -> str:
     return labels[-1]
 
 
+def filter_story_items(
+    items: Iterable[dict],
+    *,
+    mode: str = "real",
+    seen_ids: set[str] | None = None,
+    query: str = "",
+) -> tuple[list[dict], list[dict]]:
+    """
+    复用 retrieve.py 的两道核心过滤逻辑（标题观点词过滤 + 正文叙事性过滤），
+    返回 (通过过滤的原始帖子列表, 被过滤原因列表)，供上游引擎直接调用。
+    """
+    eff_mode = mode if mode in MODES else "real"
+    seen = seen_ids if seen_ids is not None else set()
+    accepted: list[dict] = []
+    opinions: list[dict] = []
+
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        cid = str(it.get("ContentID") or it.get("id") or "").strip()
+        if cid and cid in seen:
+            continue
+        if cid:
+            seen.add(cid)
+
+        title = str(it.get("Title") or it.get("title") or "").strip()
+        text = str(it.get("ContentText") or it.get("content") or "").replace("\r", "")
+
+        if title_is_opinion(title):
+            opinions.append({"title": title, "reason": "标题观点词"})
+            continue
+        if not body_is_story(text, eff_mode):
+            opinions.append({"title": title, "reason": "非叙事"})
+            continue
+
+        enriched = dict(it)
+        if query and not enriched.get("_query"):
+            enriched["_query"] = query
+        accepted.append(enriched)
+
+    return accepted, opinions
+
+
+def retrieve_stories(
+    queries: Iterable[str],
+    *,
+    mode: str = "real",
+    count_per_query: int = 6,
+    exclude_ids: Iterable[str] | None = None,
+    classify: bool = False,
+) -> dict:
+    """
+    面向下游叙事引擎的上游统一抓取接口：
+    按 queries 调 zhihu-cli 搜索 -> 经 title_is_opinion / body_is_story 过滤 ->
+    默认跳过耗时的 zhida-thinking-1p5 分类以保证实时性（classify=True 时补充归纳走向）。
+    """
+    eff_mode = mode if mode in MODES else "real"
+    seen: set[str] = {str(x) for x in (exclude_ids or []) if x}
+    posts: list[dict] = []
+    opinions: list[dict] = []
+
+    clean_queries = [str(q or "").strip() for q in queries if str(q or "").strip()]
+    if len(clean_queries) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(clean_queries))) as pool:
+            raw_batches = list(pool.map(lambda q: search(q, count=count_per_query), clean_queries))
+    else:
+        raw_batches = [search(q, count=count_per_query) for q in clean_queries]
+
+    for q_clean, raw_items in zip(clean_queries, raw_batches):
+        accepted, rejected = filter_story_items(
+            raw_items, mode=eff_mode, seen_ids=seen, query=q_clean
+        )
+        opinions.extend(rejected)
+        for it in accepted:
+            text = str(it.get("ContentText") or it.get("content") or "")
+            title = (it.get("Title") or it.get("title") or "").strip()
+            author = it.get("AuthorName") or it.get("author") or "知乎答主"
+            url = it.get("Url") or it.get("url") or ""
+            raw_id = str(it.get("ContentID") or it.get("id") or "").strip()
+            if not raw_id:
+                key = str(url).strip() or f"{title}|{author}|{text}"
+                raw_id = "rt_" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+            storyline = classify_storyline_llm(text, eff_mode) if classify else ""
+            posts.append({
+                "id": raw_id,
+                "type": it.get("ContentType") or it.get("type") or "answer",
+                "title": title,
+                "author": author,
+                "url": url,
+                "content": text,
+                "vote": int(it.get("VoteUpCount") or it.get("vote") or 0),
+                "comment": int(it.get("CommentCount") or it.get("comment") or 0),
+                "time": str(it.get("EditTime") or it.get("time") or ""),
+                "query": it.get("_query") or q_clean,
+                "storyline": storyline,
+            })
+
+    return {
+        "mode": eff_mode,
+        "posts": posts,
+        "opinions": opinions,
+    }
+
+
 def main():
+    cli = resolve_zhihu_cli()
+    if not cli:
+        print(
+            "未找到 zhihu-cli：请设置环境变量 ZHIHU_CLI，或将其加入 PATH，"
+            "或安装至 %LOCALAPPDATA%\\ZhihuCLI\\current\\zhihu-cli.exe",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
     args = sys.argv[1:]
     mode = "real"
     if "--mode" in args:
@@ -124,33 +276,24 @@ def main():
     theme = args[0] if args else "裸辞"
 
     queries = build_queries(theme, mode)
-    seen = set()
+    res = retrieve_stories(queries, mode=mode, count_per_query=6, classify=True)
     storylines = {}
-    opinions = []
+    opinions = res["opinions"]
 
-    for q in queries:
-        for it in search(q):
-            cid = it.get("ContentID") or ""
-            if cid in seen:
-                continue
-            seen.add(cid)
-            title = (it.get("Title") or "").strip()
-            text = it.get("ContentText") or ""
-
-            if title_is_opinion(title):
-                opinions.append({"title": title, "reason": "标题观点词"})
-                continue
-            if not body_is_story(text, mode):
-                opinions.append({"title": title, "reason": "非叙事"})
-                continue
-
-            line = classify_storyline_llm(text, mode)
-            storylines.setdefault(line, []).append({
-                "title": title,
-                "author": it.get("AuthorName"),
-                "url": it.get("Url"),
-                "content": text,
-            })
+    for p in res["posts"]:
+        line = p.get("storyline") or MODES[mode]["labels"][-1]
+        storylines.setdefault(line, []).append({
+            "id": p["id"],
+            "type": p["type"],
+            "title": p["title"],
+            "author": p["author"],
+            "url": p["url"],
+            "content": p["content"],
+            "vote": p["vote"],
+            "comment": p["comment"],
+            "time": p["time"],
+            "query": p["query"],
+        })
 
     print(f"\n===== 主题「{theme}」({mode}) 检索结果 =====")
     print(f"故事 {sum(len(v) for v in storylines.values())} 条 / 过滤 {len(opinions)} 条\n")

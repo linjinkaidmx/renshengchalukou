@@ -83,8 +83,8 @@ export function LandingPage() {
           <h2>不是看完一个故事。<br />而是亲自走一遍。</h2>
         </div>
         <div className="feature-grid">
-          <article className="feature-card"><span className="feature-number">01</span><h3>一次说清故事偏好</h3><p>直接用一段话描述主题、处境和期待，系统一次性整理，不进行多轮问答。</p></article>
-          <article className="feature-card"><span className="feature-number">02</span><h3>处理上游候选帖子</h3><p>帖子由上游流程提供，Story Weaver 按三张表拆分事件、核验证据并筛选素材。</p></article>
+          <article className="feature-card"><span className="feature-number">01</span><h3>自然语言动态引导</h3><p>先说出想体验的方向，AI 根据关键信息缺口动态追问，每轮只问一个最有价值的问题。</p></article>
+          <article className="feature-card"><span className="feature-number">02</span><h3>动态三表与知乎检索</h3><p>同步整理故事偏好、人物事实和状态时间线；形成检索计划后，再从知乎寻找真实候选素材。</p></article>
           <article className="feature-card"><span className="feature-number">03</span><h3>把没走的路留下</h3><p>每个行动都会形成分支。回到起点开启新周目，探索另一种结局。</p></article>
         </div>
       </section>

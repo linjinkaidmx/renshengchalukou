@@ -1,0 +1,79 @@
+/* Ask User 工具 —— 样式（复用「知一 / Story Weaver」的 CSS 变量：--blue/--surface/--line/--shadow） */
+
+.ask-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(23, 36, 59, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 1000;
+  animation: ask-fade 0.18s ease;
+}
+@keyframes ask-fade { from { opacity: 0; } to { opacity: 1; } }
+
+.ask-dialog {
+  width: min(680px, 100%);
+  max-height: 84vh;
+  overflow: auto;
+  background: var(--surface);
+  border-radius: 24px;
+  box-shadow: var(--shadow);
+  padding: 28px;
+  animation: ask-pop 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes ask-pop { from { transform: translateY(12px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+
+.ask-dialog-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.ask-close { border: 0; background: transparent; font-size: 24px; line-height: 1; color: var(--muted); cursor: pointer; padding: 4px 8px; border-radius: 8px; }
+.ask-close:hover { background: #f0f3f8; }
+
+.ask-list { display: flex; flex-direction: column; gap: 20px; margin: 20px 0; }
+
+.ask-card { border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
+.ask-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.ask-header {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: #edf2ff;
+  color: #3764c4;
+  font-size: 12px;
+  font-weight: 700;
+}
+.ask-multi { border-radius: 999px; padding: 3px 8px; background: #f0f3f8; color: #65748c; font-size: 11px; font-weight: 700; }
+.ask-question { margin: 0 0 14px; font-size: 17px; font-weight: 700; line-height: 1.4; }
+
+.ask-options { display: flex; flex-direction: column; gap: 10px; }
+.ask-option {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  cursor: pointer;
+  transition: border 0.16s, background 0.16s, box-shadow 0.16s;
+}
+.ask-option:hover { border-color: var(--blue); }
+.ask-option.picked { border-color: var(--blue); background: var(--blue-soft); box-shadow: 0 4px 16px rgba(50, 105, 232, 0.12); }
+.ask-option-label { font-weight: 700; font-size: 15px; }
+.ask-option-desc { color: var(--muted); font-size: 13px; line-height: 1.5; }
+
+.ask-other input {
+  width: 100%;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font: inherit;
+  color: var(--ink);
+  background: #fafbfe;
+  outline: none;
+}
+.ask-other input:focus { border-color: var(--blue); background: #fff; }
+
+.ask-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 8px; }
