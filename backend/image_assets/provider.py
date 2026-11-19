@@ -6,6 +6,7 @@ ImageProvider 统一接口 + Mock 实现（无 key 可跑）+ 真实实现骨架
 from dataclasses import dataclass
 import asyncio
 import hashlib
+import os
 
 
 @dataclass
@@ -58,60 +59,60 @@ class MockProvider(ImageProvider):
 
 
 class HTTPProvider(ImageProvider):
-    """通用 HTTP 文生图 Provider（配置化，接硅基流动 / 即梦 / 可灵等 OpenAI 兼容接口）
+    """豆包 / 火山方舟 Ark 文生图 Provider（OpenAI 兼容接口）
 
-    无 API key 时 raise，由上层资产服务降级为占位图。
+    支持透明背景直出（background=transparent → RGBA），无需 rembg 抠图。
+    生成的图 URL 有 24 小时时效，故下载保存到本地 public/assets。
     """
+    ARK_BASE = "https://ark.cn-beijing.volces.com/api/v3"
     ASPECT_SIZE = {"3:4": "1024x1365", "16:9": "1365x768", "1:1": "1024x1024"}
 
-    def __init__(self, base_url: str = "", api_key: str | None = None,
-                 model: str = "stable-diffusion-xl-base-1.0"):
-        self.base_url = base_url
-        self.api_key = api_key
+    def __init__(self, api_key: str | None = None,
+                 model: str = "doubao-seedream-5-5-261028",
+                 base_url: str = ARK_BASE):
+        # key 从参数或环境变量 ARK_API_KEY 读，不硬编码
+        self.api_key = api_key or os.environ.get("ARK_API_KEY")
         self.model = model
+        self.base_url = base_url
 
     async def generate(self, req: GenRequest) -> GenResult:
         if not self.api_key:
             raise RuntimeError("未配置 API key")
 
         import httpx
-        from .transparent import make_transparent
+        import hashlib
+        import os
 
         payload = {
             "model": self.model,
             "prompt": req.prompt,
-            "negative_prompt": req.negative_prompt,
-            "image_size": self.ASPECT_SIZE.get(req.aspect, "1024x1024"),
-            "seed": req.seed,
+            "size": self.ASPECT_SIZE.get(req.aspect, "1024x1024"),
+            # 立绘透明背景直出，场景不透明
+            "background": "transparent" if req.transparent else "opaque",
+            "watermark": False,
         }
+        if req.seed is not None:
+            payload["seed"] = req.seed
         headers = {"Authorization": f"Bearer {self.api_key}"}
 
-        async with httpx.AsyncClient(timeout=120) as client:
-            r = await client.post(f"{self.base_url}/v1/images/generations",
-                                  json=payload, headers=headers)
+        async with httpx.AsyncClient(timeout=180) as client:
+            r = await client.post(
+                f"{self.base_url}/images/generations", json=payload, headers=headers
+            )
             r.raise_for_status()
             data = r.json()
             url = data["data"][0]["url"]
 
-            # 立绘需要透明底：下载 → rembg 抠图 → 上传（上传到对象存储为 TODO）
-            if req.transparent:
-                img_bytes = (await client.get(url)).content
-                tr = await make_transparent(img_bytes)
-                if tr.is_transparent:
-                    url = self._upload(tr.image_bytes)
+            # 下载保存（URL 有时效），文件名 = 内容哈希，天然去重
+            img_bytes = (await client.get(url)).content
+            h = hashlib.md5(img_bytes).hexdigest()[:16]
+            fmt = data["data"][0].get("output_format", "png")
+            path = f"public/assets/{h}.{fmt}"
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(img_bytes)
 
             return GenResult(
-                image_url=url, seed=req.seed or 0,
-                provider="http", cost_ms=0,  # 真实场景由网关耗时填充
+                image_url=f"/{path}", seed=req.seed or 0,
+                provider="ark", cost_ms=0,
             )
-
-    def _upload(self, image_bytes: bytes) -> str:
-        """上传到对象存储 / 本地 public/assets，返回可访问 URL（TODO 接实际存储）"""
-        # 简单落地到本地，真实场景换对象存储 + CDN
-        import hashlib, os
-        h = hashlib.md5(image_bytes).hexdigest()[:16]
-        path = f"public/assets/{h}.webp"
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.write(image_bytes)
-        return f"/{path}"
