@@ -21,6 +21,7 @@ export interface StoryContextValue {
   setActiveRunId: (runId: string | null) => void;
   resetWizard: () => void;
   createRun: (intent: StoryIntent, userPreamble?: string) => Promise<StoryRun>;
+  persistAgentRun: (run: StoryRun) => StoryRun;
   updateIntent: (runId: string, intent: StoryIntent, userPreamble?: string) => Promise<StoryRun>;
   setOpeningCandidates: (runId: string, candidates: OpeningCandidate[]) => Promise<StoryRun>;
   setPreviewOpening: (runId: string, openingId: string) => Promise<StoryRun>;

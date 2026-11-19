@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import importlib.util
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,10 @@ class SkillRuntime:
             skill_root or os.environ.get("STORY_WEAVER_SKILL_ROOT") or project_root / "skills" / "story-weaver"
         ).resolve()
         self.script_path = self.skill_root / "scripts" / "story_weaver.py"
+        self.dynamic_script_path = self.skill_root / "scripts" / "dynamic_story_weaver.py"
+        self.skill_instruction_path = self.skill_root / "SKILL.md"
+        self.manifest_path = self.skill_root / "manifest.json"
+        self.skill_manifest: dict[str, Any] = {}
         self.catalog_path = Path(
             catalog_path or os.environ.get("STORY_WEAVER_APPROVED_CATALOG") or self.skill_root / "data" / "approved_catalog.json"
         ).resolve()
@@ -50,9 +55,23 @@ class SkillRuntime:
         self.python_executable = python_executable or os.environ.get("STORY_WEAVER_PYTHON") or sys.executable
         self.startup_cards: dict[str, Any] | None = None
         self.startup_execution: dict[str, Any] | None = None
+        self._dynamic_skill_module: Any | None = None
 
         if not self.script_path.is_file():
             raise FileNotFoundError(f"找不到 Story Weaver Skill 脚本：{self.script_path}")
+        if not self.dynamic_script_path.is_file():
+            raise FileNotFoundError(f"找不到 Story Weaver 动态 Skill 脚本：{self.dynamic_script_path}")
+        if not self.skill_instruction_path.is_file():
+            raise FileNotFoundError(f"找不到 Story Weaver Skill 指令文件：{self.skill_instruction_path}")
+        if not self.manifest_path.is_file():
+            raise FileNotFoundError(f"找不到 Story Weaver Skill manifest：{self.manifest_path}")
+        with self.manifest_path.open("r", encoding="utf-8") as stream:
+            manifest = json.load(stream)
+        if not isinstance(manifest, dict) or manifest.get("name") != "story-weaver":
+            raise ValueError("Story Weaver Skill manifest 无效。")
+        if manifest.get("entrypoint") != "SKILL.md":
+            raise ValueError("Story Weaver Skill manifest entrypoint 必须为 SKILL.md。")
+        self.skill_manifest = manifest
         if not self.catalog_path.is_file():
             raise FileNotFoundError(f"找不到正式 approved_catalog.json：{self.catalog_path}")
 
@@ -235,6 +254,92 @@ class SkillRuntime:
     def playthrough_report(self, tree: dict[str, Any], playthrough_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         with self.temp_json(tree) as tree_path:
             return self.invoke("playthrough-report", ["--tree", str(tree_path), "--playthrough-id", playthrough_id])
+
+    def _load_dynamic_skill(self):
+        if self._dynamic_skill_module is not None:
+            return self._dynamic_skill_module
+        path = self.dynamic_script_path
+        if not path.is_file():
+            raise FileNotFoundError(f"找不到 Story Weaver 动态 Skill 函数：{path}")
+        spec = importlib.util.spec_from_file_location("story_weaver_dynamic_skill", path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"无法加载 Story Weaver 动态 Skill：{path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self._dynamic_skill_module = module
+        return module
+
+    def load_skill_instructions(self) -> tuple[str, dict[str, Any]]:
+        """Load the active SKILL.md and its manifest for the game Agent prompt."""
+        text = self.skill_instruction_path.read_text(encoding="utf-8")
+        if not text.strip():
+            raise ValueError("Story Weaver SKILL.md 为空，拒绝启动动态引导。")
+        return text, {
+            "name": self.skill_manifest.get("name"),
+            "version": self.skill_manifest.get("version"),
+            "entrypoint": self.skill_manifest.get("entrypoint"),
+            "skill_root": str(self.skill_root),
+            "instruction_path": str(self.skill_instruction_path),
+            "dynamic_script_path": str(self.dynamic_script_path),
+        }
+
+    def dynamic_call(self, function_name: str, *args: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        started = time.perf_counter()
+        call_id = "sw-dynamic-" + uuid.uuid4().hex
+        module = self._load_dynamic_skill()
+        function = getattr(module, function_name, None)
+        if not callable(function):
+            raise AttributeError(f"Story Weaver 动态 Skill 不存在函数：{function_name}")
+        result = function(*args)
+        execution = {
+            "engine": "story-weaver-python-skill",
+            "call_id": call_id,
+            "command": "dynamic:" + function_name,
+            "script_path": str(self.skill_root / "scripts" / "dynamic_story_weaver.py"),
+            "exit_code": 0,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+            "timed_out": False,
+        }
+        self._audit("skill_dynamic_call_completed", execution)
+        return result, execution
+
+    def validate_three_tables(self, tables: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        return self.dynamic_call("validate_three_tables", tables)
+
+    def build_search_plan(self, tables: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        return self.dynamic_call("build_search_plan", tables)
+
+    def check_candidate_consistency(
+        self, tables: dict[str, Any], candidate: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        return self.dynamic_call("check_candidate_consistency", tables, candidate)
+
+    def search_queries(
+        self, queries: list[str], count: int = 10
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        if not isinstance(queries, list) or not 1 <= len(queries) <= 3:
+            raise ValueError("SearchPlan 必须提供 1—3 条查询词。")
+        if not 1 <= count <= 10:
+            raise ValueError("知乎候选检索数量必须为 1—10。")
+        cleaned = [str(item).strip() for item in queries if str(item).strip()]
+        if not cleaned:
+            raise ValueError("SearchPlan 没有有效查询词。")
+        fd, filename = tempfile.mkstemp(prefix="sw-search-plan-", suffix=".json", dir=self.temp_dir)
+        os.close(fd)
+        output_path = Path(filename)
+        try:
+            args: list[str] = []
+            for query in cleaned:
+                args.extend(["--query", query])
+            args.extend(["--count", str(count), "--output", str(output_path)])
+            _, execution = self.invoke("search", args, timeout_seconds=300)
+            with output_path.open("r", encoding="utf-8") as stream:
+                result = json.load(stream)
+            if not isinstance(result, dict) or not isinstance(result.get("candidates"), list):
+                raise SkillCommandError("知乎检索 Skill 未返回有效候选列表。", execution)
+            return result, execution
+        finally:
+            output_path.unlink(missing_ok=True)
 
     def search_materials(self, intent: dict[str, Any], count: int = 10) -> tuple[dict[str, Any], dict[str, Any]]:
         if not 1 <= count <= 10:

@@ -101,6 +101,10 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     persistRun(run, run.run_id, null);
     return run;
   }, [adapter, persistRun]);
+  const persistAgentRun = useCallback((run: StoryRun) => {
+    persistRun(run, run.run_id, null);
+    return run;
+  }, [persistRun]);
   const updateIntent = useCallback(async (runId: string, intent: StoryIntent, userPreamble?: string) => {
     const run = await adapter.updateIntent(runId, intent, userPreamble);
     persistRun(run, runId, null);
@@ -150,7 +154,7 @@ export function StoryProvider({ children }: { children: ReactNode }) {
     setEditingRunId: (runId) => { setPersistenceEnabled(true); dispatch({ type: "SET_EDITING", runId }); },
     setActiveRunId: (runId) => { setPersistenceEnabled(true); dispatch({ type: "SET_ACTIVE", runId }); },
     resetWizard: () => { setPersistenceEnabled(true); dispatch({ type: "SET_WIZARD", wizard: { ...DEFAULT_INTENT_ANSWERS } }); dispatch({ type: "SET_EDITING", runId: null }); },
-    createRun, updateIntent, setOpeningCandidates, setPreviewOpening, confirmOpening, choose, startReplay, resumeRun, getRun, getNode, getReport,
+    createRun, persistAgentRun, updateIntent, setOpeningCandidates, setPreviewOpening, confirmOpening, choose, startReplay, resumeRun, getRun, getNode, getReport,
   };
   return <StoryContext.Provider value={value}>{children}</StoryContext.Provider>;
 }

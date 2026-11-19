@@ -1617,10 +1617,3 @@ def test_narrative_paragraph_normalization() -> None:
     step_story, step_ks = _split_story_and_kanshan(f"{wall}\n---KANSHAN---\n每一步都在算数。", "默认旁白")
     assert "\n\n" in step_story
     assert step_ks == "每一步都在算数。"
-
-
-
-
-
-
-

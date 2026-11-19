@@ -31,7 +31,7 @@ main:
             apt-get install -y --no-install-recommends python3 python3-venv
             python3 -m venv /tmp/story-weaver-venv
             /tmp/story-weaver-venv/bin/python -m pip install -r frontend/backend/requirements.txt -r backend/requirements.txt
-            python3 -m unittest discover -s skills/story-weaver/tests -v
+            PYTHONPATH=skills/story-weaver python3 -m unittest discover -s skills/story-weaver/tests -v
             cd backend && /tmp/story-weaver-venv/bin/python -m pytest tests/ -q && cd ..
             cd frontend
             export STORY_WEAVER_SKILL_ROOT="$(cd ../skills/story-weaver && pwd)"
@@ -60,7 +60,7 @@ main:
             apt-get install -y --no-install-recommends python3 python3-venv
             python3 -m venv /tmp/story-weaver-venv
             /tmp/story-weaver-venv/bin/python -m pip install -r frontend/backend/requirements.txt -r backend/requirements.txt
-            python3 -m unittest discover -s skills/story-weaver/tests -v
+            PYTHONPATH=skills/story-weaver python3 -m unittest discover -s skills/story-weaver/tests -v
             cd backend && /tmp/story-weaver-venv/bin/python -m pytest tests/ -q && cd ..
             cd frontend
             export STORY_WEAVER_SKILL_ROOT="$(cd ../skills/story-weaver && pwd)"

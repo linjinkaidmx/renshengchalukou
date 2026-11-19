@@ -4,6 +4,7 @@ import { AppShell } from "../components/AppShell";
 import { AskUserHost } from "../components/AskUserQuestion";
 import { useAskUser } from "../features/ask/useAskUser";
 import { LandingPage } from "../pages/LandingPage";
+import { GuidedConversationPage } from "../pages/GuidedConversationPage";
 import { IntentWizardPage } from "../pages/IntentWizardPage";
 import { IntentReviewPage } from "../pages/IntentReviewPage";
 import { OpeningPage } from "../pages/OpeningPage";
@@ -45,7 +46,9 @@ export function App() {
       <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
       <Route element={<AppShell />}>
         <Route path="/" element={<LandingPage />} />
+        <Route path="/guide" element={<GuidedConversationPage />} />
         <Route path="/guide/:step" element={<IntentWizardPage />} />
+        <Route path="/legacy-guide/:step" element={<Navigate to="/guide" replace />} />
         <Route path="/intent/:runId" element={<IntentReviewPage />} />
         <Route path="/opening/:runId" element={<OpeningPage />} />
         <Route path="/story/:runId" element={<StoryPage />} />

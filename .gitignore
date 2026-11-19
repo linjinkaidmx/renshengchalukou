@@ -47,3 +47,8 @@ frontend/playwright-report/
 frontend/coverage/
 
 skills/story-weaver/data/test-runs/
+
+# Local agent registries and disposable test caches
+.box-agent/
+.box-agent-scratch/
+.pytest_cache/

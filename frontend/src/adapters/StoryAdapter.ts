@@ -1,8 +1,18 @@
 import type { AskUserRequest, AskUserResponse } from "../features/ask/askUser.types";
 import type { IntentAnswers, StoryIntent } from "../features/intent/intent.types";
+import type { GuidedConversationStreamEvent, GuidedConversationTurnPayload, GuidedConversationTurnResult } from "../features/intent/guidedConversation.types";
 import type {
-  BranchTree, IntentCardsResponse, MaterialSearchResult, OpeningCandidate,
-  PlayableCatalog, Playthrough, PlaythroughReport, StoryNode, StoryRun,
+  AgentStoryStreamEvent,
+  AgentStoryTestResult,
+  BranchTree,
+  IntentCardsResponse,
+  MaterialSearchResult,
+  OpeningCandidate,
+  PlayableCatalog,
+  Playthrough,
+  PlaythroughReport,
+  StoryNode,
+  StoryRun,
 } from "../features/story/story.types";
 
 export interface StoryAdapter {
@@ -12,6 +22,9 @@ export interface StoryAdapter {
   getIntentCards(): Promise<IntentCardsResponse>;
   validateIntent(answers: IntentAnswers): Promise<StoryIntent>;
   searchMaterials?(intent: StoryIntent, count?: number): Promise<MaterialSearchResult>;
+  runAgentStoryTest?(intent: StoryIntent): Promise<AgentStoryTestResult>;
+  runAgentStoryTestStream?(intent: StoryIntent, onEvent: (event: AgentStoryStreamEvent) => void): Promise<AgentStoryTestResult>;
+  runGuidedConversationTurnStream?(payload: GuidedConversationTurnPayload, onEvent: (event: GuidedConversationStreamEvent) => void): Promise<GuidedConversationTurnResult>;
   searchOpenings(intent: StoryIntent, runId?: string): Promise<OpeningCandidate[]>;
   confirmOpening(runId: string, openingId: string): Promise<StoryRun>;
   getNode(runId: string, nodeId: string): Promise<StoryNode>;

@@ -243,3 +243,30 @@ def test_story_weaver_rejects_custom_choice_payload_before_story_mutation(tmp_pa
         )
         assert response.status_code == 422
         assert response.json()["detail"]["error_code"] == "CUSTOM_CHOICE_FORBIDDEN"
+
+def test_v42_conversation_sse_uses_real_event_delimiters(tmp_path, monkeypatch):
+    class FakeZhidaGuidedRuntime:
+        def __init__(self, tool_router, *, max_turns=None, event_callback=None):
+            self.event_callback = event_callback
+
+        def run_guided_turn(self, payload):
+            self.event_callback({"event": "status", "phase": "thinking"})
+            self.event_callback({"event": "done", "result": {"action": "needs_input"}})
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr("app.main.ZhidaGuidedAgentRuntime", FakeZhidaGuidedRuntime)
+    client, _ = make_client(tmp_path)
+    with client:
+        response = client.post(
+            "/api/v1/agent/conversation/turn/stream",
+            json={"messages": [{"role": "user", "content": "我想体验创业。"}]},
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert 'event: status\ndata: {"phase":"starting"}\n\n' in response.text
+    assert 'event: status\ndata: {"phase": "thinking"}\n\n' in response.text
+    assert 'event: done\ndata: {"result": {"action": "needs_input"}}\n\n' in response.text
+    assert r"event: status\ndata" not in response.text
