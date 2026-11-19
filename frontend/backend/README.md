@@ -29,6 +29,8 @@ PowerShell（在启动 FastAPI 的同一窗口执行）：
     $env:AI_API_KEY = "<火山方舟 API Key>"
     $env:AI_MODEL = "<语言模型 Model ID>"
 
+也可以在仓库根目录运行 `frontend/backend/scripts/configure-ark-provider.ps1`。脚本会隐藏输入 API Key，先发送一次真实 Chat Completions 请求；验证成功后才保存到当前 Windows 用户环境变量。默认测试模型为已实测可用的 `deepseek-v4-1-flash-economy-261017`，也可以输入其他已开通的 Model ID。
+
 ### 其他 OpenAI 兼容供应商
 
 把 `AI_PROVIDER` 设为 `openai_compatible`，再填写供应商自己的 Base URL、API Key 和 Model ID。可用于 DeepSeek、SiliconFlow、ModelScope、阿里云百炼等提供 OpenAI Chat Completions 兼容接口的服务。
