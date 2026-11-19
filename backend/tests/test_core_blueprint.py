@@ -155,6 +155,9 @@ async def test_search_returns_materials_with_capsules(monkeypatch):
     from app import config
     monkeypatch.setenv("ENABLE_ZHIHU_CLI", "false")
     monkeypatch.setenv("STRICT_LLM", "false")
+    # 单测必须确定：屏蔽真实密钥，强制走本地降级链路（不能因为本机 .env 有 key 就真调模型）
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    monkeypatch.setenv("ARK_API_KEY", "")
     directive = RetrievalDirective(
         run_id="r", node_id="n0", intent=Intent(theme="裸辞", keywords=["裸辞"]),
         count=5,
@@ -193,6 +196,8 @@ def test_knowledge_fallback_provides_bodies():
 @pytest.mark.asyncio
 async def test_compose_yields_second_person_and_choices(monkeypatch):
     monkeypatch.setenv("STRICT_LLM", "false")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    monkeypatch.setenv("ARK_API_KEY", "")
     anchor = IdentityAnchor(protagonist_name="林舟", person="second", world="realistic")
     material = MaterialPack(
         content_id="p1", title="裸辞经历", content_text="我后来找到了工作",
@@ -216,6 +221,8 @@ async def test_compose_yields_second_person_and_choices(monkeypatch):
 async def test_full_run_via_main_agent(monkeypatch):
     monkeypatch.setenv("STRICT_LLM", "false")
     monkeypatch.setenv("ENABLE_ZHIHU_CLI", "false")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    monkeypatch.setenv("ARK_API_KEY", "")
     agent = MainAgent()
     intent = Intent(theme="想裸辞又怕空窗期", tone="克制", keywords=["裸辞"],
                     duration_estimate="short")

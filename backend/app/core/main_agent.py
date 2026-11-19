@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import uuid
 from typing import Any
 
@@ -30,6 +32,18 @@ from .models import (
 )
 from .search_agent import search_materials
 
+logger = logging.getLogger("app.core.main")
+
+# 真正接上大模型后，铺层是「一次生成一段正文」，串行会把开局拖到十分钟。
+# 同层节点彼此独立（只共享只读的账本切片），并发生成；限流避免打爆上游。
+_GROW_CONCURRENCY = 6
+_GROW_LIMIT = asyncio.Semaphore(_GROW_CONCURRENCY)
+
+# 滑动窗口：用户停在节点 A 时，A 的三个子节点必须已经写好——
+# 否则点选项就要现场等 8~10 秒，体验上等于「每次选择都在加载」。
+# 做法：A 一被返回就丢后台生成它的子节点；用户读 30 秒，生成早跑完了。
+_TREE_WINDOW = 1
+
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:10]}"
@@ -37,6 +51,10 @@ def _new_id(prefix: str) -> str:
 
 class MainAgent:
     """主 Agent：无 Web 框架依赖，可被路由层或测试直接调用。"""
+
+    def __init__(self) -> None:
+        # 预生成任务表：node_id -> Task，防止同一个节点被重复补层
+        self._pending: dict[str, asyncio.Task[None]] = {}
 
     # ---------------- 建局 / Intent ----------------
 
@@ -60,7 +78,7 @@ class MainAgent:
             budget=budget,
             status="opening",
         )
-        run.tree = StoryTree(run_id=run_id, depth_limit=3)
+        run.tree = StoryTree(run_id=run_id, depth_limit=_TREE_WINDOW)
         return run
 
     def set_intent(self, run: StoryRun, intent: Intent) -> None:
@@ -170,11 +188,15 @@ class MainAgent:
         is_ending: bool = False,
         search_hints: list[str] | None = None,
         last_choice_label: str | None = None,
+        extra_exclude: set[str] | None = None,
+        previous_node: StoryNode | None = None,
     ) -> StoryNode:
         assert run.intent is not None
         phase = self._phase_score(run)
         stage = self._current_stage_kind(run)
         used = run.ledger.used_source_ids(path_id)
+        # 同层兄弟节点已分到的帖子也排除，避免多个分支选项指向同一件事
+        excluded = set(used) | set(extra_exclude or set())
 
         # 每走一步搜一次，宁可多搜
         search_directive = RetrievalDirective(
@@ -186,8 +208,8 @@ class MainAgent:
             budget_slice={"stage": stage, "phase": phase, "target_nodes": run.budget.target_nodes},
             custom_queries=search_hints or [],
             last_choice_label=last_choice_label,
-            exclude_content_ids=list(used),
-            count=20 if is_opening else 10,
+            exclude_content_ids=list(excluded),
+            count=24 if is_opening else 16,
         )
         result: SearchResult = await search_materials(search_directive)
 
@@ -203,6 +225,10 @@ class MainAgent:
             phase_score=phase,
             is_opening=is_opening,
             is_ending=is_ending,
+            previous_tail=(
+                previous_node.narrative[-240:] if previous_node and previous_node.narrative else ""
+            ),
+            previous_choice=last_choice_label or "",
         )
         node, _ = await compose_step(compose_directive)
         node.parent_id = parent_id
@@ -210,10 +236,19 @@ class MainAgent:
         node.path_id = path_id
         return node
 
+    async def _grow_guarded(self, *args: Any, **kwargs: Any) -> StoryNode:
+        """带并发行限的单节点生成（同层节点并发，避免串行等待）。"""
+        async with _GROW_LIMIT:
+            return await self._grow_one_node(*args, **kwargs)
+
     # ---------------- 开局铺 N 层 ----------------
 
     async def open_story(self, run: StoryRun) -> StoryNode:
-        """开局：浇死身份锚 -> 铺根 + N 层（先根，再逐层）。"""
+        """开局：浇死身份锚 -> 生成根节点 -> 后台铺下一层。
+
+        根节点一写完就返回，用户在读开局的这段时间里，三个子节点在后台生成；
+        等他/她点下第一个选项时，下一段已经在树里了（秒开）。
+        """
         assert run.intent is not None
         self._anchor_opening(run)
 
@@ -226,27 +261,8 @@ class MainAgent:
         run.tree.add(root)
         self._write_back_ledger(run, root)
 
-        # 铺 N 层：逐层把上一层每个节点的选项各生成一层
-        n = run.tree.depth_limit
-        frontier = [root_id]
-        for depth in range(1, n + 1):
-            next_frontier: list[str] = []
-            for pid in frontier:
-                parent = run.tree.nodes[pid]
-                for choice in parent.choices:
-                    child_id = _new_id("node")
-                    child_path = f"{parent.path_id}/{choice.choice_id}"
-                    hints = self.build_search_hint(run, choice, parent)
-                    child = await self._grow_one_node(
-                        run, child_id, pid, depth, child_path,
-                        search_hints=hints, last_choice_label=choice.label,
-                    )
-                    run.tree.add(child)
-                    self._write_back_ledger(run, child)
-                    next_frontier.append(child_id)
-            frontier = next_frontier
-
         run.status = "running"
+        self._schedule_extend(run, root_id)
         return root
 
     # ---------------- 用户选择 -> 子树批量补一层 ----------------
@@ -261,12 +277,23 @@ class MainAgent:
         if choice is None:
             raise KeyError(f"选项不存在: {choice_id}")
 
-        # 若该分支已存在（开局铺过），直接走；否则即时补一个
-        child_id = next(
-            (cid for cid in run.tree.children.get(node_id, [])
-             if run.tree.nodes[cid].choices and run.tree.nodes[cid].path_id.endswith(choice_id)),
-            None,
-        )
+        # 若下一段已在树里（后台预生成好了），直接走；没写完就先等后台那一批
+        def _find_child() -> str | None:
+            return next(
+                (cid for cid in run.tree.children.get(node_id, [])
+                 if run.tree.nodes[cid].path_id.endswith(choice_id)),
+                None,
+            )
+
+        child_id = _find_child()
+        if child_id is None:
+            pending = self._pending.get(node_id)
+            if pending is not None and not pending.done():
+                try:
+                    await pending
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[choose] 预生成失败 node=%s: %s", node_id, exc)
+            child_id = _find_child()
         if child_id is None:
             child_id = _new_id("node")
             child_path = f"{node.path_id}/{choice_id}"
@@ -274,15 +301,32 @@ class MainAgent:
                 run, child_id, node_id, node.depth + 1, child_path,
                 search_hints=self.build_search_hint(run, choice, node),
                 last_choice_label=choice.label,
+                previous_node=node,
             )
             run.tree.add(child)
-            self._write_back_ledger(run, child)
+        else:
+            # 预生成节点用的是「铺层那一刻」的素材，可能与已走过的路径撞车，
+            # 撞了就重生成这一段，避免连续两段在讲同一件事。
+            existing = run.tree.nodes[child_id]
+            used_now = run.ledger.used_source_ids(node.path_id)
+            if not existing.is_ending and set(existing.source_ids) & used_now:
+                rebuilt = await self._grow_one_node(
+                    run, child_id, node_id, node.depth + 1, existing.path_id,
+                    search_hints=self.build_search_hint(run, choice, node),
+                    last_choice_label=choice.label,
+                    previous_node=node,
+                )
+                rebuilt.parent_id = node_id
+                run.tree.nodes[child_id] = rebuilt
 
         run.tree.current_node_id = child_id
+        # 只有用户真正走过的节点才进账本（投机铺层的节点不记账）
+        self._write_back_ledger(run, run.tree.nodes[child_id])
         run.tree.freeze_siblings_of(child_id)
 
-        # 子树批量补一层：当前子树最深层所有节点各往下补一层
-        await self._extend_frontier(run)
+        # 关键：这里不 await。当前节点一返回，后台就开始写它的三个子节点，
+        # 用户读完这段再点选项时，下一段已经躺在树里了。
+        self._schedule_extend(run, child_id)
 
         # 结局判定（每轮检查）
         if self.should_end(run):
@@ -290,39 +334,93 @@ class MainAgent:
 
         return run.tree.nodes[child_id]
 
-    async def _extend_frontier(self, run: StoryRun) -> None:
-        """以当前节点为根，找子树当前最深层所有节点，各补一层。"""
-        leaves = run.tree.deepest_leaves(run.tree.current_node_id)
-        for leaf_id in leaves:
-            leaf = run.tree.nodes[leaf_id]
-            for choice in leaf.choices[: run.budget.branch_per_node]:
-                child_id = _new_id("node")
-                child_path = f"{leaf.path_id}/{choice.choice_id}"
-                child = await self._grow_one_node(
-                    run, child_id, leaf_id, leaf.depth + 1, child_path,
-                    search_hints=self.build_search_hint(run, choice, leaf),
-                    last_choice_label=choice.label,
+    def _schedule_extend(self, run: StoryRun, node_id: str) -> asyncio.Task[None] | None:
+        """把「给这个节点补下一层」丢到后台（不阻塞响应）。返回复用中的任务。"""
+        node = run.tree.nodes.get(node_id)
+        if node is None or node.is_ending or not node.choices:
+            return None
+        if run.tree.children.get(node_id):      # 已有下一层，不重复生成
+            return None
+        task = self._pending.get(node_id)
+        if task is not None and not task.done():
+            return task
+
+        task = asyncio.create_task(self._extend_from(run, node_id))
+        self._pending[node_id] = task
+
+        def _on_done(t: asyncio.Task[None]) -> None:
+            self._pending.pop(node_id, None)
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc is not None:
+                logger.warning("[extend] 预生成失败 node=%s: %s", node_id, exc)
+
+        task.add_done_callback(_on_done)
+        return task
+
+    async def _extend_from(self, run: StoryRun, node_id: str) -> None:
+        """只给这一个节点的三个选项各生成下一段（并发），不做更深层的预铺。"""
+        node = run.tree.nodes.get(node_id)
+        if node is None or node.is_ending or not node.choices:
+            return
+        if run.tree.children.get(node_id):
+            return
+        exclude = set(node.source_ids)          # 三个子节点之间不撞父节点素材
+        jobs: list[tuple[Choice, str, str, list[str]]] = []
+        for choice in node.choices[: run.budget.branch_per_node]:
+            child_id = _new_id("node")
+            jobs.append((
+                choice,
+                child_id,
+                f"{node.path_id}/{choice.choice_id}",
+                self.build_search_hint(run, choice, node),
+            ))
+        if not jobs:
+            return
+        results = await asyncio.gather(
+            *(
+                self._grow_guarded(
+                    run, cid, node_id, node.depth + 1, cpath,
+                    search_hints=hints, last_choice_label=choice.label,
+                    extra_exclude=exclude, previous_node=node,
                 )
-                run.tree.add(child)
-                self._write_back_ledger(run, child)
+                for choice, cid, cpath, hints in jobs
+            ),
+            return_exceptions=True,
+        )
+        for (choice, cid, cpath, _hints), item in zip(jobs, results):
+            if isinstance(item, BaseException):
+                logger.warning("[extend] 节点生成失败 app_path=%s: %s", cpath, item)
+                continue
+            run.tree.add(item)
 
     # ---------------- 账本写回：写完复核，写三表 ----------------
 
     def _write_back_ledger(self, run: StoryRun, node: StoryNode) -> None:
-        """写完复核：把新坐实的事实登记进三表 + 因果账本（不做选片门禁）。"""
+        """写完复核：把新坐实的事实登记进三表 + 因果账本（不做选片门禁）。
+
+        只在用户真正走过的节点上调用；同一节点重复调用幂等跳过。
+        """
+        if any(t.node_id == node.node_id for t in run.ledger.timeline):
+            return
         path = node.path_id
-        seq = len(run.ledger.timeline) + 1
+        seq = len([
+            t for t in run.ledger.timeline
+            if run.ledger.scope_matches(t.path_scope, path)
+        ]) + 1
         if node.narrative:
             run.ledger.timeline.append(TimelineRecord(
                 event_id=_new_id("t"),
                 seq=seq,
                 node_id=node.node_id,
-                description=node.narrative[:60],
+                description=node.narrative[-60:],
                 path_scope=path,
             ))
             run.ledger.events.append(EventRecord(
                 fact_id=_new_id("f"),
-                fact=f"节点 {node.node_id}：{node.narrative[:50]}",
+                # 只记「这段停在哪」，不记开头场景——开头场景喂回去会被模型当新素材再抄一遍
+                fact=f"走到第{seq}段时：{node.narrative[-60:]}",
                 node_id=node.node_id,
                 source_ids=node.source_ids,
                 path_scope=path,
@@ -345,12 +443,18 @@ class MainAgent:
     async def finish(self, run: StoryRun) -> str:
         """生成因果结局 + 汇总本局真实原帖清单。"""
         assert run.intent is not None
+        cur_id = run.tree.current_node_id
+        # 收束后不再需要「下一步的三个分支」，把还在后台跑的那批掐掉
+        pending = self._pending.pop(cur_id, None)
+        if pending is not None and not pending.done():
+            pending.cancel()
         ending_id = _new_id("node")
         ending = await self._grow_one_node(
             run, ending_id, run.tree.current_node_id,
             run.tree.nodes[run.tree.current_node_id].depth + 1,
             f"{run.tree.nodes[run.tree.current_node_id].path_id}/ending",
             is_ending=True,
+            previous_node=run.tree.nodes[run.tree.current_node_id],
         )
         run.tree.add(ending)
         run.tree.current_node_id = ending_id

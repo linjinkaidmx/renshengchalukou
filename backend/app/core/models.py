@@ -150,11 +150,24 @@ class Ledger(BaseModel):
     events: list[EventRecord] = Field(default_factory=list)
     causality: list[str] = Field(default_factory=list)  # "因A故X变Y" 明文账
 
+    @staticmethod
+    def scope_matches(scope: str, path_id: str) -> bool:
+        """路径作用域匹配：shared 全局可见；其余按「祖先链」前缀匹配。
+
+        走岔路后当前路径是祖先路径的延伸（如 a/c1 -> a/c1/c2），
+        祖先上已坐实的事实必须能被继承，否则每走一步都会「失忆」。
+        """
+        if scope == "shared":
+            return True
+        if not path_id or path_id == "shared":
+            return True
+        return path_id == scope or path_id.startswith(scope + "/")
+
     def person_snapshot(self, path_id: str = "shared", limit: int = 12) -> list[dict[str, Any]]:
         """取喂料切片：主角 + 当前路径相关人物（含 shared）。"""
         rows = [
             p.model_dump() for p in self.persons
-            if p.path_scope in ("shared", path_id)
+            if self.scope_matches(p.path_scope, path_id)
         ]
         return rows[:limit]
 
@@ -162,13 +175,13 @@ class Ledger(BaseModel):
         """取喂料切片：已确证事实（含 shared）。"""
         facts = [
             e.fact for e in self.events
-            if e.path_scope in ("shared", path_id)
+            if self.scope_matches(e.path_scope, path_id)
         ]
         return facts[-limit:]
 
     def timeline_snapshot(self, path_id: str = "shared", limit: int = 10) -> list[str]:
         rows = sorted(
-            (t for t in self.timeline if t.path_scope in ("shared", path_id)),
+            (t for t in self.timeline if self.scope_matches(t.path_scope, path_id)),
             key=lambda t: t.seq,
         )
         return [f"{t.seq}. {t.description}" for t in rows[-limit:]]
@@ -186,7 +199,7 @@ class Ledger(BaseModel):
     def used_source_ids(self, path_id: str = "shared") -> set[str]:
         out: set[str] = set()
         for e in self.events:
-            if e.path_scope in ("shared", path_id):
+            if self.scope_matches(e.path_scope, path_id):
                 out.update(e.source_ids)
         return out
 
@@ -339,6 +352,10 @@ class CompositionDirective(BaseModel):
     phase_score: float = 0.3
     is_opening: bool = False
     is_ending: bool = False
+    # 上一段正文的结尾（衔接用）：只给"停在哪"，不放开头的场景，
+    # 否则模型会把已写过的场面（天气/道具/动作）当新素材再抄一遍。
+    previous_tail: str = ""
+    previous_choice: str = ""             # 用户在上一段做的选择
 
 
 class Choice(BaseModel):

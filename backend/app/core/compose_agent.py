@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -28,6 +29,8 @@ from .models import (
     TensionType,
 )
 
+logger = logging.getLogger("app.core.compose")
+
 # ---- 复用的执笔提示词（与 narrator_agent.py 对齐，人称已固定第二人称）----
 
 _NARRATOR_STEP_SYSTEM = """你是《人生岔路口》的主笔作家，文风锁定为「知乎高赞真实经历匿名回答」——克制、白描、烟火气、有血有肉。
@@ -39,16 +42,22 @@ _NARRATOR_STEP_SYSTEM = """你是《人生岔路口》的主笔作家，文风�
 1. 身份绝对固定：全程用第二人称「你」叙事，必须贴合给定的主角档案（姓名/年龄/背景），绝对不准把参考素材里原帖答主的名字、网名或冲突婚姻/学历抄进来。
 2. 原帖血肉保留 70%+：把给定「知乎原帖片段」里真实发生的事件、小物件、具体金额/分数/时间推进原汁原味融进去，禁止用空洞的概括句洗稿！
 3. 必须有"具体场景 + 至少 2 句真人说话原话 + 现实数字"：不要写"你感到非常焦虑"，要写具体动作和对话。
+4. 只往前写，不回头：这一段只演「接下来发生了什么」。严禁重述前文已经写过的场景、天气、家具摆放和重复动作，严禁用"你想起……"把镜头倒回去重讲一遍往事（回忆最多一句带过，然后立刻回到当下）。
 
 【篇幅与输出格式（严禁使用 JSON）】：
 - 必须写够 600~900 字，分成 4~6 个自然段（段间空一行），把这段日子演完，最后自然停在新的现实麻烦浮现、又要做下一个决定的一刻。
-- 正文写完后，另起一行写 `---KANSHAN---`，再换行写 1 句 35~60 字接地气的看山旁白（像老朋友聊天，不要说教）。"""
+- 正文写完后，另起一行写 `---KANSHAN---`，再换行写 1 句 35~60 字接地气的看山旁白（像老朋友聊天，不要说教）。
+- 再另起一行写 `---CHOICES---`，然后往下写 3 行「此刻你能做的选择」：
+  每行一句 10~22 字，以动作开头（去/把/先/干脆/直接/换/找/谈/辞/留/接/拒），不带编号、不带解释、不写"你"开头。
+  第 1 行 = 激进（豁出去、摊牌、先斩后奏）；第 2 行 = 求稳（保住现状、边做边看）；第 3 行 = 转向（换条路、换城市、换个活法）。
+  三行必须通向三种不同后果，绝不能是同一件事的三种说法。"""
 
 _OPENING_SYSTEM = """你是《人生岔路口》的开局悬念师。文风为「知乎高赞真实经历回答」，严禁 AI 抒情套话。
 用给定知乎素材，写一段 500~750 字、4~5 自然段的第二人称「你」开局，把主角放到一个具体、真实、马上要做决定的处境里：
 1. 有具体时间地点、生活细节、真实口语；严格贴合主角档案；
 2. 结尾停在一个岔路口（不是剧透选项，只是让"要选了"的感觉立起来）；
-输出：正文 + 另起一行 `---KANSHAN---` + 一句 35~55 字看山旁白（不用 JSON）。"""
+输出：正文 + 另起一行 `---KANSHAN---` + 一句 35~55 字看山旁白 + 另起一行 `---CHOICES---` + 下面 3 行选择
+（每行 10~22 字、动作开头、不编号；依次为「激进 / 求稳 / 转向」，通向三种不同后果）。"""
 
 _ENDING_SYSTEM = """你是《人生岔路口》的结局主笔，文风为「知乎高赞长文里的多年后平实回望」，严禁鸡汤和 AI 抒情套话。
 严格沿用主角档案，根据这一路的抉择轨迹，写 650~900 字、4~6 自然段的第二人称「你」因果结局：
@@ -61,12 +70,71 @@ _AI_CLICHE = [
 ]
 
 
+_SEP_KANSHAN = re.compile(r"[-—]{2,}\s*KANSHAN\s*[-—]{2,}", re.I)
+_SEP_CHOICES = re.compile(r"[-—]{2,}\s*CHOICES\s*[-—]{2,}", re.I)
+
+
 def _split_story_and_kanshan(raw: str, default: str) -> tuple[str, str]:
-    if "---KANSHAN---" in raw:
-        left, right = raw.split("---KANSHAN---", 1)
-        comment = right.strip().splitlines()[0] if right.strip() else default
-        return left.strip(), comment
+    # 模型偶尔把分隔符写成 "--- KANSHAN ---" 或全角破折号，必须模糊匹配
+    parts = _SEP_KANSHAN.split(raw, maxsplit=1)
+    if len(parts) == 2:
+        lines = [ln.strip(" -—") for ln in parts[1].strip().splitlines() if ln.strip(" -—")]
+        return parts[0].strip(), (lines[0] if lines else default)
     return raw.strip(), default
+
+
+def _fallback_kanshan(body: str) -> str:
+    """模型没给旁白时，用正文最后一句兜底（不能每段都回同一句话术）。"""
+    sents = [s.strip() for s in re.split(r"(?<=[。！？!?])", body or "") if s.strip()]
+    if sents:
+        last = sents[-1].strip("。！？")
+        if 10 <= len(last) <= 60:
+            return last
+        if len(last) > 60:
+            return last[-56:]
+    return "路还长，慢慢走。"
+
+
+def _sanitize_choice(line: str) -> str:
+    """清洗 LLM 给出的单行选项：去编号/引号/句末标点，过滤残句与分隔符残留。"""
+    t = (line or "").strip()
+    t = re.sub(r"^[-*\s]*[0-9一二三四五六七八九十]+[.、．)）]\s*", "", t)
+    t = t.strip(" \t　\"“”'‘’·•-—*#_")
+    if not t:
+        return ""
+    # 分隔符行被粗体/井号包住时会残留成纯英文单词，必须丢掉
+    if re.fullmatch(r"[A-Za-z]{3,}", t) or t.upper() in {"CHOICES", "KANSHAN"}:
+        return ""
+    t = re.split(r"[。！？!?；;\n]", t)[0].strip()
+    if len(t) < 5 or len(t) > 26:
+        return ""
+    if _BAD_LABEL_HEAD.match(t):
+        return ""
+    if any(ch in t for ch in ("…", "（", "）")):
+        return ""
+    return t
+
+
+def _parse_model_output(
+    raw: str, default_kanshan: str
+) -> tuple[str, str, list[str]]:
+    """把执笔输出拆成 (正文, 看山旁白, 选项文案)。缺段时安全降级。"""
+    text = (raw or "").replace("**", "")   # 模型常给分隔符加粗体，先脱掉再切
+    choice_block = ""
+    parts = _SEP_CHOICES.split(text, maxsplit=1)
+    if len(parts) == 2:
+        text, choice_block = parts[0], parts[1]
+    body, kan = _split_story_and_kanshan(text, default_kanshan)
+    if not kan or kan == default_kanshan:
+        kan = _fallback_kanshan(body)
+    labels: list[str] = []
+    for line in choice_block.splitlines():
+        label = _sanitize_choice(line)
+        if label and label not in labels:
+            labels.append(label)
+        if len(labels) >= 3:
+            break
+    return body, kan, labels
 
 
 def _de_ai(text: str) -> str:
@@ -76,9 +144,12 @@ def _de_ai(text: str) -> str:
 
 
 def _normalize_paragraphs(text: str) -> str:
-    """单换行升空行，保证段落之间空一行。"""
+    """单换行升空行，保证段落之间空一行；顺手清掉模型留下的分隔线残渣。"""
     text = text.replace("\r", "")
-    lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
+    lines = [
+        ln.strip() for ln in text.split("\n")
+        if ln.strip() and not re.fullmatch(r"[-—*_=\s]{2,}", ln.strip())
+    ]
     return "\n\n".join(lines)
 
 
@@ -134,9 +205,24 @@ def _diversify(
         return []
     tones: list[TensionType] = ["bold", "steady", "twist"]
     picked: list[tuple[TensionType, BodySlice]] = []
-    for i in range(min(k, len(pool))):
-        tone = tones[i % len(tones)]
-        picked.append((tone, pool[i]))
+    # 先按「不同帖子」各取一条，让三个选项真的指向三种可能
+    seen_src: set[str] = set()
+    for c in pool:
+        if len(picked) >= k:
+            break
+        if c.source_post_id in seen_src:
+            continue
+        seen_src.add(c.source_post_id)
+        picked.append((tones[len(picked) % len(tones)], c))
+    # 帖子数不够才允许同帖再取
+    if len(picked) < k:
+        used_ids = {s.slice_id for _, s in picked}
+        for c in pool:
+            if len(picked) >= k:
+                break
+            if c.slice_id in used_ids:
+                continue
+            picked.append((tones[len(picked) % len(tones)], c))
     return picked
 
 
@@ -160,6 +246,61 @@ def _critic_review(
     return (len(rejected) == 0, rejected)
 
 
+# 张力话术池：素材里的原句是「别人的经历叙述」，多数不能直接当选项。
+# 一律回退到「你能做的动作」，按 seed/idx 轮换避免相邻节点雷同。
+_ACTION_POOL: dict[str, list[str]] = {
+    "bold": [
+        "不再等了，明天就去把这事定下来",
+        "硬扛下去，把这件事做到底",
+        "把话说开，当场做个了断",
+        "赌一把，先斩后奏",
+        "辞了再说，后面的事后面想",
+        "直接摊牌，不留退路",
+    ],
+    "steady": [
+        "先保住手里的收入，边做边看",
+        "把节奏放慢，稳住再说",
+        "维持现状，等一个更稳的时机",
+        "先不动，把风险摸清楚再决定",
+        "按兵不动，把手里的事做完",
+        "先找好下家，再谈离开",
+    ],
+    "twist": [
+        "换条路试试，不在这件事上耗了",
+        "找个信得过的人聊一次，重新盘算",
+        "把注意力挪到另一件更紧要的事上",
+        "干脆停下来，把节奏交还给自己",
+        "换个城市，从头开始",
+        "试试别的活法，不跟自己较劲了",
+    ],
+}
+
+# 只有以这些动词/意图开头的句子，才像「你能做的动作」，可以直接当选项
+_ACTION_HEADS = (
+    "去", "把", "接受", "拒绝", "辞", "留下", "找", "告诉", "放弃", "坚持",
+    "试", "先", "干脆", "不再", "直接", "换", "回", "搬", "签", "谈", "跟",
+    "向", "给", "接", "拒", "离", "留", "开始", "停下", "等", "硬", "赌",
+)
+
+# 明显是原文残句的开头，不能当选项
+_BAD_LABEL_HEAD = re.compile(
+    r"^(但|这|那|我|你|他|她|就|第|如|所|因|而且|所以|如果|虽然|因为|于是)"
+)
+
+
+def _looks_like_action(text: str) -> bool:
+    """判断一段文本能不能当「你要做的动作」。"""
+    t = (text or "").strip()
+    if len(t) < 5 or len(t) > 24:
+        return False
+    if _BAD_LABEL_HEAD.match(t):
+        return False
+    # 不能带符号残片
+    if any(ch in t for ch in ("…", "・", "·", "\"", "“", "”", "（", "）", "(")):
+        return False
+    return t.startswith(_ACTION_HEADS)
+
+
 def _clean_choice_label(text: str, fallback: str = "继续把眼前这件事做完") -> str:
     """选项文案清理：取第一句、去句首语气词/编号，截到一句完整的话。"""
     t = (text or "").strip()
@@ -177,14 +318,42 @@ def _to_second_person(text: str) -> str:
     return cleaned.replace("我们", "你们").replace("我", "你")
 
 
-def _make_choice(idx: int, tension: TensionType, slice_: BodySlice) -> Choice:
-    label = _clean_choice_label(slice_.cause_action)
+def _best_excerpt(text: str, limit: int = 160) -> str:
+    """从原帖细节里取「完整的句子」，避免出现「至少裸辞期间，你大概率不需要…」这种半句。"""
+    raw = _to_second_person(text or "").replace("\n", "")
+    if not raw:
+        return ""
+    sents = [s.strip() for s in re.split(r"(?<=[。！？!?])", raw) if s.strip()]
+    picked: list[str] = []
+    total = 0
+    for s in sents:
+        if len(s) < 12 or len(s) > limit:
+            continue
+        if total + len(s) > limit:
+            break
+        picked.append(s)
+        total += len(s)
+    return "".join(picked)
+
+
+def _make_choice(idx: int, tension: TensionType, slice_: BodySlice, seed: int = 0) -> Choice:
+    """造一个选项：优先用素材里的动作描述，残句则回退到张力话术。"""
+    raw = _clean_choice_label(slice_.cause_action or "")
+    if _looks_like_action(raw):
+        label = raw
+    else:
+        pool = _ACTION_POOL.get(tension) or _ACTION_POOL["steady"]
+        label = pool[(seed + idx) % len(pool)]
+
+    hint = _clean_choice_label(slice_.turning_point or "")
+    if not _looks_like_action(hint):
+        hint = ""
     return Choice(
         choice_id=f"c{idx + 1}",
         label=label,
-        hint=slice_.turning_point[:30],
+        hint=hint[:30],
         tension=tension,
-        search_hint=slice_.search_hint or f"{label}后来怎么样了",
+        search_hint=slice_.search_hint or f"{label} 真实经历",
         source_id=slice_.source_post_id,
     )
 
@@ -231,18 +400,36 @@ async def _write_narrative(
     material_text = ""
     if slice_:
         material_text = f"事件：{slice_.cause_action}\n转折：{slice_.turning_point}\n原文细节：{slice_.vivid_details}"
+    # 衔接：只给上一段「停在哪」，明确禁止重述写过的场面
+    continuity = ""
+    if directive.previous_tail:
+        continuity = (
+            "\n\n【上一段停在这里（衔接用，严禁复述）】\n"
+            f"……{directive.previous_tail}\n"
+        )
+        if directive.previous_choice:
+            continuity += f"（读者刚才选的是：{directive.previous_choice}）\n"
+        continuity += (
+            "要求：从上一段停下的那一刻往前推进——换新的时间点、新的事、新的对话。"
+            "不许再把上一段写过的场景、天气、道具、动作重新描一遍，也不许用"
+            "「你想起」把镜头倒回去重讲一遍往事。"
+        )
     user = (
         f"{_anchor_prompt(anchor)}\n\n{_ledger_prompt(directive.ledger_slice)}\n\n"
-        f"【知乎真实素材（贴着写，保留细节）】\n{material_text or '（无素材，按主角处境写一段合理的推进）'}\n\n"
+        f"【知乎真实素材（贴着写，保留细节）】\n{material_text or '（无素材，按主角处境写一段合理的推进）'}"
+        f"{continuity}\n\n"
         f"基调：{directive.intent.tone or '克制、真实'}。请开始写。"
     )
     if gateway.is_live:
         try:
-            out = await gateway.chat_text(system, user, temperature=0.85, max_tokens=2000)
+            out = await gateway.chat_text(
+                system, user, temperature=0.85, max_tokens=3400 if is_ending else 2600
+            )
             if out:
                 return _normalize_paragraphs(_de_ai(out))
-        except Exception:
-            pass
+            logger.warning("[compose] LLM 返回空文本，降级启发式")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[compose] LLM 执笔失败，降级启发式：%s", exc)
     # 降级：启发式正文（第二人称、贴素材、去 AI 味）
     return _heuristic_narrative(directive, slice_, is_ending)
 
@@ -260,15 +447,35 @@ def _heuristic_narrative(
             "你没有变成谁口中的成功者，只是终于过上了一种自己能认下的生活。桌上那杯水凉了，窗外有人喊着收快递，日子还在继续。",
         ]
     else:
-        action = _clean_choice_label(slice_.cause_action) if slice_ else "先把眼前的事做起来"
-        turn = _clean_choice_label(slice_.turning_point) if slice_ else "方向似乎清楚了一点"
-        detail = _to_second_person(slice_.vivid_details[:150]) if slice_ and slice_.vivid_details else "你在手机备忘录里划掉一笔开销，房租的数字还是那么扎眼。"
-        paras = [
-            f"第二天早上，你比闹钟早醒了十分钟。窗外天刚亮，楼下早餐铺的蒸汽往上冒，你站在路口把昨晚的决定又过了一遍。",
-            f"{detail}",
-            f"你最终还是决定{action}。当时说不清对不对，只是觉得再拖下去，连站着的这点底气都要磨没了。",
-            f"结果{turn}。你没有声张，回到工位上把该做的事一件件做完，像什么都没发生。",
+        action = _clean_choice_label(slice_.cause_action) if slice_ else ""
+        turn = _clean_choice_label(slice_.turning_point) if slice_ else ""
+        detail = (_best_excerpt(slice_.vivid_details, 160)
+                  if slice_ and slice_.vivid_details else "")
+
+        # 开头池：按步数轮换，避免每一段都用同一句开场
+        openers = [
+            "那天傍晚你回到家，门一关，屋里静得能听见冰箱的嗡嗡声。",
+            "手机在桌上震了两下，你没接，屏幕亮起来又暗下去。",
+            "你在楼下便利店买了瓶水，站在门口喝完，才慢慢往楼上走。",
+            "这几天的天一直阴着，晾在阳台上的衣服两天没干。",
+            "地铁到站时你被人流推着下了车，在站台上愣了几秒才想起来要往哪走。",
         ]
+        opener = openers[directive.step_index % len(openers)]
+
+        if _looks_like_action(action):
+            line3 = f"你最后还是决定{action}。当时说不清对不对，只是觉得再拖下去，连站着的这点底气都要磨没了。"
+        else:
+            line3 = "你其实心里已经有数了，只是还差一个把自己说服的理由。那几天你把同一件事翻来覆去想了很多遍，想不出更好的答案。"
+
+        if _looks_like_action(turn):
+            line4 = f"结果{turn}。你没有声张，把该做的事一件件做完，像什么都没发生。"
+        else:
+            line4 = "事情没有立刻变好，也没有更糟。你照常上班、照常吃饭，只是夜里躺下时，脑子里那根弦一直没松。"
+
+        paras = [opener]
+        if detail:
+            paras.append(detail)
+        paras.extend([line3, line4])
     return _normalize_paragraphs("\n\n".join(paras))
 
 
@@ -289,6 +496,15 @@ async def compose_step(
         b for b in bodies
         if _phase_window(b, directive.phase_score) and b.source_kind == "zhihu"
     ]
+    # 水位窗口太紧会导致「一个都选不出」直接掉到兜底模板。
+    # 放宽一档：宁可用稍稍靠后的真实片段，也不要用模板凑数（真实感优先）。
+    if len(eligible) < 3:
+        eligible = [
+            b for b in bodies
+            if b.source_kind == "zhihu" and b.phase_score <= directive.phase_score + 0.55
+        ]
+    # 注意：不再无脑放宽到「全部切片」——同话题素材耗尽时，
+    # 用中性模板兜底，也好过把悬疑帖/考研帖的段落塞进裸辞故事里串味。
     picked = _diversify(eligible, set(), k=3)
     ok, rejected = _critic_review(picked, active_tags, directive.phase_score)
     if not ok:
@@ -313,9 +529,16 @@ async def compose_step(
     else:
         system = _NARRATOR_STEP_SYSTEM
     narrative = await _write_narrative(directive, primary_slice, system, directive.is_ending)
-    ntext, kan_shan = _split_story_and_kanshan(narrative, "路还长，慢慢走。")
+    ntext, kan_shan, llm_labels = _parse_model_output(narrative, "路还长，慢慢走。")
 
-    choices = [_make_choice(i, tone, s) for i, (tone, s) in enumerate(picked[:3])]
+    # 选项：优先用执笔同时给出的三行动作（贴着本段剧情），不够再用素材/动作池补
+    choices = [
+        _make_choice(i, tone, s, seed=directive.step_index * 3)
+        for i, (tone, s) in enumerate(picked[:3])
+    ]
+    for i, label in enumerate(llm_labels[: len(choices)]):
+        choices[i].label = label
+        choices[i].search_hint = choices[i].search_hint or f"{label} 真实经历"
     node = StoryNode(
         node_id=directive.node_id,
         run_id=directive.run_id,

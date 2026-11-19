@@ -96,11 +96,52 @@ def infer_world(intent: Intent) -> str:
 
 
 _THEME_HINTS = {
-    "quit_job": ["辞", "裸辞", "离职", "工作", "上班", "大厂", "空窗", "面试", "老板", "运营", "裁员", "offer", "求职"],
-    "startup": ["创业", "开店", "校园", "外卖", "合伙", "摆摊", "副业", "小店", "生意"],
-    "kaoyan": ["考研", "二战", "上岸", "保研", "秋招", "复试", "大三", "大四", "研究生"],
-    "relationship": ["分手", "恋爱", "结婚", "离婚", "对象", "感情", "相恋"],
-    "horror": ["恐怖", "灵异", "悬疑", "诡异", "鬼", "惊悚", "凶", "都市传说"],
+    "深夜职业见闻": ["辞", "裸辞", "离职", "工作", "上班", "大厂", "空窗", "面试", "老板", "运营", "裁员", "offer", "求职", "职场", "加班", "跳槽"],
+    "人生抉择亲历": ["选择", "抉择", "后悔", "要不要", "该不该", "回老家", "大城市", "转行", "放弃", "坚持", "读研", "考研", "上岸"],
+    "情感故事": ["分手", "恋爱", "结婚", "离婚", "对象", "感情", "相恋", "暗恋", "异地", "相亲"],
+    "寓言与温情悬疑": ["恐怖", "灵异", "悬疑", "诡异", "鬼", "惊悚", "凶", "都市传说"],
+    "科幻与奇幻": ["科幻", "未来", "机器人", "魔法", "奇幻", "异世界"],
+}
+
+# 话题特征词：用来判断「这条素材讲的是哪件事」，比 category 更细
+# （考研帖和裸辞帖同属"深夜职业见闻"，但讲的根本不是一件事）
+_TOPIC_SIGNATURES: dict[str, list[str]] = {
+    "career_quit": ["裸辞", "离职", "辞职", "空窗期", "跳槽", "裁员", "被优化", "gap",
+                    "工作", "上班", "职场", "面试", "简历", "offer", "同事", "老板", "工资"],
+    "kaoyan": ["考研", "上岸", "复试", "保研", "研友", "专业课", "数二", "英语一", "调剂", "初试", "王道", "考不上"],
+    "startup": ["创业", "开店", "合伙", "摆摊", "副业", "小店", "生意", "启动资金"],
+    "romance": ["分手", "恋爱", "前任", "异地恋", "相亲", "告白", "暗恋", "复合"],
+    "horror": ["灵异", "恐怖", "鬼", "诡异", "凶宅", "惊悚", "民俗", "监控", "跟踪", "尸体", "失踪", "凶手"],
+}
+
+# 检索模板里的通用词，不能用来判断「这条帖子跟本次故事有关」
+_STOP_TOKENS = {
+    "真实经历", "亲身经历", "后来怎么样了", "现在过得怎么样", "后悔吗",
+    "求建议", "怎么办", "是什么样的体验", "如何评价",
+}
+
+
+def infer_topic(text: str, title: str = "") -> str | None:
+    """判断一段文本属于哪个话题（标题命中双倍计分，命中≥2 才算数）。"""
+    if not text:
+        return None
+    best, best_hits = None, 0
+    for topic, words in _TOPIC_SIGNATURES.items():
+        hits = sum(1 for w in words if w in text)
+        if title:
+            hits += 2 * sum(1 for w in words if w in title)
+        if hits > best_hits:
+            best, best_hits = topic, hits
+    return best if best_hits >= 2 else None
+
+
+# 话题键 -> 语料里的 theme 标签（两套语料命名不统一：英文主题名 / 中文栏目名）
+_TOPIC_ALIASES: dict[str, set[str]] = {
+    "career_quit": {"quit_job", "深夜职业见闻", "人生抉择亲历"},
+    "kaoyan": {"kaoyan", "深夜职业见闻", "人生抉择亲历"},
+    "startup": {"startup", "深夜职业见闻"},
+    "romance": {"romance", "情感故事"},
+    "horror": {"horror", "寓言与温情悬疑", "科幻与奇幻"},
 }
 
 
@@ -111,6 +152,10 @@ def infer_preferred_themes(intent: Intent, queries: list[str], last_choice: str 
     for theme, words in _THEME_HINTS.items():
         if any(w in text for w in words):
             preferred.add(theme)
+    topic = infer_topic(text)
+    if topic:
+        preferred.add(topic)
+        preferred.update(_TOPIC_ALIASES.get(topic, set()))
     return preferred
 
 
@@ -284,8 +329,21 @@ _FALLBACK_TEXT = (
 
 
 def _split_paragraphs(text: str) -> list[str]:
-    parts = re.split(r"\n+", text.strip())
-    return [p.strip() for p in parts if len(p.strip()) >= 20]
+    """切段：知乎帖常常整篇不换行，只有一段时按句子重组，否则切不出中段切片。"""
+    parts = [p.strip() for p in re.split(r"\n+", text.strip()) if len(p.strip()) >= 20]
+    if len(parts) >= 2:
+        return parts
+    # 没有换行：按句号/问号/叹号切句，再每 2~3 句合成一段
+    sents = [s.strip() for s in re.split(r"(?<=[。！？!?])", text.strip()) if len(s.strip()) >= 8]
+    if len(sents) < 2:
+        return parts or ([text.strip()] if len(text.strip()) >= 20 else [])
+    grouped: list[str] = []
+    step = max(1, len(sents) // 4)
+    for i in range(0, len(sents), step):
+        chunk = "".join(sents[i:i + step]).strip()
+        if len(chunk) >= 20:
+            grouped.append(chunk)
+    return grouped or [text.strip()]
 
 
 def _stage_type_from_phase(phase: float) -> StageKind:
@@ -389,14 +447,20 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
             tagged.extend((it, "live_api") for it in api_items)
             breakdown["live_api"] = len(api_items)
 
-    # 级别 3：本地预囤池兜底（先按主题相关性排，再按赞同数）
+    # 级别 3：本地预囤池兜底（先按话题相关性排，再按主题偏好，最后按赞同数）
     if len(tagged) < count:
         local = load_local_corpus()
         need = count - len(tagged)
         preferred_local = infer_preferred_themes(intent, queries, directive.last_choice_label)
-        def local_key(r: dict[str, Any]) -> tuple[int, int]:
+        topic_now = infer_topic(intent.theme + " " + " ".join(intent.keywords), intent.theme)
+
+        def local_key(r: dict[str, Any]) -> tuple[int, int, int]:
+            title = r.get("title", "") or ""
+            raw_topic = infer_topic(title + " " + (r.get("content", "") or "")[:600], title)
+            on_topic = 1 if (topic_now and raw_topic == topic_now) else 0
             on_theme = 1 if (not preferred_local or r.get("theme") in preferred_local) else 0
-            return (on_theme, r.get("vote", 0))
+            return (on_topic, on_theme, r.get("vote", 0))
+
         local_sorted = sorted(local, key=local_key, reverse=True)
         picked = [r for r in local_sorted if r["id"] not in excluded][:need]
         tagged.extend((r, "local_corpus") for r in picked)
@@ -406,8 +470,17 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
 
     # 四道过滤 + 去重 + 三维打分（来源随条目一路带下来，不再靠切片位置猜）
     preferred = infer_preferred_themes(intent, queries, directive.last_choice_label)
-    tokens = set(re.findall(r"[\u4e00-\u9fa5A-Za-z0-9]{2,}", " ".join(queries) + " " + intent.theme))
-    scored: list[tuple[float, dict[str, Any], str, float]] = []
+    tokens = {
+        t for t in re.findall(
+            r"[\u4e00-\u9fa5A-Za-z0-9]{2,6}",
+            " ".join(queries) + " " + intent.theme + " " + " ".join(intent.keywords),
+        )
+        if t not in _STOP_TOKENS
+    }
+    scored_on: list[tuple[float, dict[str, Any], str, float]] = []
+    scored_mid: list[tuple[float, dict[str, Any], str, float]] = []
+    scored_off: list[tuple[float, dict[str, Any], str, float]] = []
+    intent_topic = infer_topic(intent.theme + " " + " ".join(intent.keywords), intent.theme)
     seen: set[str] = set(excluded)
     for raw, src in tagged:
         cid = raw.get("id", "")
@@ -421,11 +494,30 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
         if len(content) < 200 or not body_is_story(content, world):
             continue
         kw_hits = sum(1 for t in tokens if t and t in content)
-        # 主题相关性加权：命中的主题加分，明显跑题的重罚（相关性，不是一致性门禁）
-        theme = raw.get("theme", "")
-        theme_bonus = 2.5 if (not preferred or theme in preferred) else -1.5
-        score = rank_score(content, raw.get("vote", 0), kw_hits, theme_bonus=theme_bonus)
-        scored.append((score, raw, src, story_signal(content, raw.get("vote", 0))))
+        topic_words = _TOPIC_SIGNATURES.get(intent_topic or "", [])
+        topic_hits = sum(1 for w in topic_words if w in content)
+        # 话题相关性分三档：同一件事 > 沾边的 > 明显讲的别的事
+        # （裸辞故事里混进考研帖/悬疑帖，就是这一步之前没做对）
+        raw_topic = infer_topic(title + " " + content[:600], title)
+        if intent_topic is not None and raw_topic == intent_topic:
+            bucket, bonus = scored_on, 2.5
+        elif intent_topic is not None and raw_topic is not None and raw_topic != intent_topic:
+            # 能明确认出「这条讲的是另一件事」（考研/恋爱/悬疑…），一律排后
+            # 哪怕它顺带提到工作、简历，也不能拿来写裸辞故事
+            bucket, bonus = scored_off, -2.0
+        elif topic_hits >= 2 or (topic_hits >= 1 and kw_hits >= 1):
+            # 判不出确切话题，但确实沾了同族词（辞职/职场/面试…）-> 中性可用
+            bucket, bonus = scored_mid, 0.5
+        else:
+            # 既不是同一件事，也没沾同族词 -> 明显跑题，丢弃
+            bucket, bonus = scored_off, -2.0
+        score = rank_score(content, raw.get("vote", 0), kw_hits, theme_bonus=bonus)
+        bucket.append((score, raw, src, story_signal(content, raw.get("vote", 0))))
+
+    for bucket in (scored_on, scored_mid, scored_off):
+        bucket.sort(key=lambda x: x[0], reverse=True)
+    # 同话题先顶上，其次中性，最后才用跑题的（相关性问题，不是一致性门禁）
+    scored = scored_on + scored_mid + scored_off
 
     if not scored:
         # 最后兜底：合成一条占位素材，保证故事不断流
@@ -441,8 +533,16 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
         scored.append((0.5, raw, "fallback", story_signal(_FALLBACK_TEXT, 0)))
         breakdown["fallback"] = 1
 
-    scored.sort(key=lambda x: x[0], reverse=True)
-    top = scored[: directive.count]
+    # 注意：这里不再全局按分数重排，否则会把「跑题但分高」的素材顶到前面。
+    # 同话题素材够用就只用同话题的；不够才补中性的，绝不用明确跑题的。
+    if len(scored_on) >= 3:
+        pool = scored_on
+    else:
+        pool = scored_on + scored_mid
+    # 兜底素材（合成占位）在 scored 末尾，pool 里没有它就会返回空素材、故事断流
+    if not pool:
+        pool = scored
+    top = pool[: directive.count]
 
     excerpt_chars = 700 if directive.step_index == 0 else 500
     materials = [
