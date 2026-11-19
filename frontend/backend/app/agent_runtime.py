@@ -1353,9 +1353,20 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
             )
             if not search_payload.get("ok"):
                 error = search_payload.get("error") or {}
+                error_text = json.dumps(error, ensure_ascii=False).lower()
+                if "quota" in error_text or "30002" in error_text:
+                    message = (
+                        "这轮检索没成功：知乎搜索额度已用完。"
+                        "补充额度后我可以接着往下写，你也可以先换个方向试试。"
+                    )
+                else:
+                    message = (
+                        "这轮没取到真实故事素材，我先不往下写。"
+                        "你可以继续回答我的问题，或者换个方向再试一次。"
+                    )
                 return finish(
                     "search_unavailable", "search_unavailable",
-                    "这轮没取到真实故事素材，我先不往下写。你可以继续回答我的问题，或者换个方向再试一次。",
+                    message,
                     three_tables=validated_tables,
                     search_plan=search_plan,
                     error_code=error.get("error_code") or error.get("error_type") or "ZHIHU_SEARCH_FAILED",
@@ -1426,6 +1437,44 @@ class ZhidaGuidedAgentRuntime(ZhidaAgentRuntime):
                 return question_result
 
         extractions = review_action.get("candidate_extractions") if isinstance(review_action, dict) else None
+        has_full_candidate = any(
+            item.get("full_text_status") == "full" and str(item.get("full_text") or "").strip()
+            for item in candidate_posts
+        )
+        missing_extraction = any(
+            item.get("full_text_status") == "full"
+            and str(item.get("full_text") or "").strip()
+            and not isinstance(item.get("extraction"), dict)
+            for item in candidate_posts
+        )
+        if has_full_candidate and missing_extraction and (
+            not isinstance(extractions, list) or not extractions
+        ):
+            # 模型在 review 阶段经常只回 search_complete、跳过抽取，导致素材库颗粒无收。
+            # 这里补一次只做抽取的调用，避免整轮检索白跑。
+            retry_context = {
+                "task": "candidate_extraction_only",
+                "instruction": (
+                    "只做素材抽取，不要提问、不要复述表格。"
+                    "为 candidate_posts 中每个 full_text_status=full 的候选输出 JSON："
+                    '{"candidate_extractions":[{"content_id":"<候选 content_id>","extraction":{'
+                    '"character_facts":[],"state_timeline":[],"causality_ledger":[],'
+                    '"story_direction":{},"narrative_relation":{},'
+                    '"event_fragments":[{"title":"<事件标题>",'
+                    '"action":"<人物具体做了什么>","event_role":"beginning|middle|turning|ending",'
+                    '"source_type":"source_explicit",'
+                    '"source_anchor":"<逐字抄自该候选 full_text 的原句，不得改写>",'
+                    '"time":"<原文里的时间说法，没有就空字符串>",'
+                    '"cause":"<触发这件事的原因>","consequence":"<这件事的结果>"}]}}}]}。'
+                    "每个候选至少给 2 个 event_fragments；"
+                    "action 与 source_anchor 是必填项，source_anchor 必须能在对应 full_text 中逐字找到。"
+                ),
+                "three_tables": validated_tables,
+                "candidate_posts": compact_candidates(candidate_posts),
+            }
+            retry_action = model_call(retry_context, "candidate_extraction")
+            if isinstance(retry_action, dict):
+                extractions = retry_action.get("candidate_extractions")
         if isinstance(extractions, list):
             extraction_map = {
                 str(item.get("content_id") or item.get("source_id")): item.get("extraction")

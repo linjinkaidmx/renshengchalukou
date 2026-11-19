@@ -67,7 +67,9 @@ API Key 不得写入前端、Git、README、日志或错误详情。不要把 AP
 - 保留 initial_queries、最终 queries、mother_questions、query_lanes、retrieval_pipeline 和 degraded。
 - 母问题发现失败但初始搜索可用时，保留降级结果并标记 degraded=true；检索本身失败时明确返回失败，不伪造候选。
 
-CLI 路径按以下顺序解析：环境变量 ZHIHU_CLI_PATH → D:\Tools\ZhihuCLI\current\zhihu-cli.exe → PATH 中的 zhihu-cli。
+CLI 路径按以下顺序解析：环境变量 ZHIHU_CLI（兼容旧名 ZHIHU_CLI_PATH）→ PATH 中的 zhihu-cli → D:\Tools\ZhihuCLI\current\zhihu-cli.exe → %LOCALAPPDATA%\ZhihuCLI\current\zhihu-cli.exe → 看山工作台自带的 ~/.box-agent-kanshan/cli/zhihu/current/zhihu-cli.exe（仅有 versions/ 时取最新版本）。
+
+额度用尽时 CLI 返回 Code 30002 quota exceeded，此时应到知乎开放平台查看 zhihu_search 剩余额度。
 
 ## 4. 完整正文与素材资格
 

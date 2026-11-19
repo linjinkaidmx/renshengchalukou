@@ -177,3 +177,24 @@ def test_search_pipeline_falls_back_to_initial_queries_when_recommend_times_out(
     assert result["degraded"] is True
     assert result["mother_question_discovery"]["error_code"] == "QUESTION_DISCOVERY_TIMEOUT"
     assert result["mother_questions"] == []
+
+def test_cli_path_prefers_explicit_env(monkeypatch, tmp_path):
+    exe = tmp_path / "zhihu-cli.exe"
+    exe.write_text("", encoding="utf-8")
+    monkeypatch.setenv("ZHIHU_CLI", str(exe))
+    monkeypatch.setenv("ZHIHU_CLI_PATH", "")
+    assert MODULE.search_cli_path() == str(exe)
+
+
+def test_cli_path_falls_back_to_kanshan_workbench(monkeypatch, tmp_path):
+    monkeypatch.delenv("ZHIHU_CLI", raising=False)
+    monkeypatch.delenv("ZHIHU_CLI_PATH", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.setattr(MODULE.shutil, "which", lambda *args, **kwargs: None)
+    monkeypatch.setattr(MODULE.Path, "home", classmethod(lambda cls: tmp_path))
+
+    exe = tmp_path / ".box-agent-kanshan" / "cli" / "zhihu" / "current" / "zhihu-cli.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("", encoding="utf-8")
+
+    assert MODULE.search_cli_path() == str(exe)

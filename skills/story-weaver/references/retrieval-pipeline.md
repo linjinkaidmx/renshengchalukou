@@ -2,11 +2,14 @@
 
 ## 1. 检索入口
 
-优先使用工作区既有知乎官方 CLI：
-- 实际路径：D:\Tools\ZhihuCLI\current\zhihu-cli.exe
-- 版本：0.6.3
-- 可通过环境变量 ZHIHU_CLI_PATH 覆盖。
-- 命令：zhihu-cli search zhihu --query "<故事导向检索词>" --count 10 --pretty
+优先使用工作区既有知乎官方 CLI，按以下顺序定位：
+- 环境变量 `ZHIHU_CLI`（兼容旧名 `ZHIHU_CLI_PATH`）指向的完整路径
+- `PATH` 中的 `zhihu-cli` / `zhihu-cli.exe`
+- `D:\Tools\ZhihuCLI\current\zhihu-cli.exe`
+- `%LOCALAPPDATA%\ZhihuCLI\current\zhihu-cli.exe`
+- 看山工作台自带的 `~/.box-agent-kanshan/cli/zhihu/current/zhihu-cli.exe`（仅有 `versions/` 时取最新版本）
+
+本机实测版本 0.6.3，命令：zhihu-cli search zhihu --query "<故事导向检索词>" --count 10 --pretty
 - 单次查询 count 范围 1—10；脚本默认每条 query 取 10 条。
 
 CLI 的 ContentText 字段是内容摘要，不是完整原文。Skill 已在 story_weaver.py search 中把新命中全部标为 full_text_status=summary_only、授权待确认、审核待确认、不可玩。

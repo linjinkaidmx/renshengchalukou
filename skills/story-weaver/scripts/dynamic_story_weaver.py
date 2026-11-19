@@ -11,10 +11,20 @@ import copy
 import hashlib
 import json
 import math
+import os
 import random
 import re
 import unicodedata
 from typing import Any
+
+
+# 开发/演示开关：审核链路（授权、人工、隐私、发布）尚未跑完时，是否允许继续产出故事。
+# 默认关闭；打开后 source_verification 仍然是硬门槛。
+RELAX_REVIEW_ENV = "STORY_WEAVER_DEV_RELAX_REVIEW"
+
+
+def review_relaxed() -> bool:
+    return os.environ.get(RELAX_REVIEW_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 SCHEMA_VERSION = "life-crossroads.three-tables.v2"
@@ -2084,12 +2094,17 @@ def build_material_library(
             )
 
             fragment_blockers = _production_blockers(source)
+            hard_blockers = fragment_blockers
+            if review_relaxed():
+                # 只保留"来源核验"这一条硬门槛，其余审核项继续记录但不阻断
+                hard_blockers = [b for b in fragment_blockers if b == "source_verification"]
             selection_eligible = status == "ELIGIBLE" and bool(fragment.get("usable_for_story"))
-            production_eligible = selection_eligible and not fragment_blockers
+            production_eligible = selection_eligible and not hard_blockers
             fragment.update({
                 "selection_eligible": selection_eligible,
                 "production_eligible": production_eligible,
                 "production_blockers": fragment_blockers,
+                "review_relaxed": review_relaxed(),
                 "story_direction": direction,
                 "title_screen": title_screen,
                 "continuity_type": continuity_type,

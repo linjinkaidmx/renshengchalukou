@@ -16,7 +16,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -233,16 +236,58 @@ def load_local_corpus() -> list[dict[str, Any]]:
 
 # ---- 三级降级检索 ----------------------------------------------------------
 
+def _version_key(path: Path) -> tuple[int, ...]:
+    """按版本号排序，避免依赖文件时间（不同文件系统精度不同）。"""
+    parts = re.findall(r"\d+", path.name)
+    return tuple(int(part) for part in parts) if parts else (0,)
+
+
+def _candidate_cli_paths() -> list[Path]:
+    """本机可能的安装位置，按优先级排列（与 backend/retrieve.py 保持一致）。"""
+    candidates: list[Path] = []
+
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "ZhihuCLI" / "current" / "zhihu-cli.exe")
+    candidates.append(Path.home() / "AppData" / "Local" / "ZhihuCLI" / "current" / "zhihu-cli.exe")
+
+    # 看山工作台（WorkBuddy 客户端）自带的 CLI：~/.box-agent-kanshan/cli/zhihu
+    box_cli_dir = Path.home() / ".box-agent-kanshan" / "cli" / "zhihu"
+    candidates.append(box_cli_dir / "current" / "zhihu-cli.exe")
+    versions_dir = box_cli_dir / "versions"
+    if versions_dir.is_dir():
+        try:
+            newest_first = sorted(versions_dir.iterdir(), key=_version_key, reverse=True)
+        except OSError:
+            newest_first = []
+        for version_dir in newest_first:
+            exe = version_dir / "zhihu-cli.exe"
+            if exe.exists():
+                candidates.append(exe)
+                break
+
+    return candidates
+
+
+def resolve_zhihu_cli() -> str | None:
+    """ZHIHU_CLI 环境变量 -> PATH -> 本机安装目录（含看山工作台自带 CLI）。"""
+    env_path = os.environ.get("ZHIHU_CLI", "").strip()
+    if env_path and (Path(env_path).exists() or shutil.which(env_path)):
+        return env_path
+
+    in_path = shutil.which("zhihu-cli")
+    if in_path:
+        return in_path
+
+    for cand in _candidate_cli_paths():
+        if cand.exists():
+            return str(cand)
+    return None
+
+
 def _search_cli(queries: list[str], count: int) -> list[dict[str, Any]]:
     """级别 1：知乎官方命令行工具（若本机可用）。"""
-    import shutil
-    import subprocess
-
-    cli = None
-    env_path = __import__("os").environ.get("ZHIHU_CLI", "").strip()
-    if env_path and (Path(env_path).exists() or shutil.which(env_path)):
-        cli = env_path
-    cli = cli or shutil.which("zhihu-cli")
+    cli = resolve_zhihu_cli()
     if not cli:
         return []
     out: list[dict[str, Any]] = []
@@ -429,7 +474,7 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
 
     count = directive.count
     excluded = set(directive.exclude_content_ids)
-    breakdown = {"live_cli": 0, "live_api": 0, "local_corpus": 0, "fallback": 0}
+    breakdown = {"live_cli": 0, "live_api": 0, "live_web": 0, "local_corpus": 0, "fallback": 0}
 
     settings = get_settings()
     tagged: list[tuple[dict[str, Any], str]] = []  # (raw, source)
@@ -447,7 +492,21 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
             tagged.extend((it, "live_api") for it in api_items)
             breakdown["live_api"] = len(api_items)
 
-    # 级别 3：本地预囤池兜底（先按话题相关性排，再按主题偏好，最后按赞同数）
+    # 级别 3：站外搜索兜底（知乎 CLI 不可用或额度用尽时，抓公开网页里的真实经历长文）
+    if settings.enable_web_fallback and len(tagged) < count:
+        try:
+            from .web_fallback import search_web_stories
+
+            web_items = await asyncio.to_thread(
+                search_web_stories, queries, count - len(tagged)
+            )
+        except Exception:
+            web_items = []
+        if web_items:
+            tagged.extend((it, "live_web") for it in web_items)
+            breakdown["live_web"] = len(web_items)
+
+    # 级别 4：本地预囤池兜底（先按话题相关性排，再按主题偏好，最后按赞同数）
     if len(tagged) < count:
         local = load_local_corpus()
         need = count - len(tagged)
@@ -466,7 +525,11 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
         tagged.extend((r, "local_corpus") for r in picked)
         breakdown["local_corpus"] = len(picked)
 
-    degraded = breakdown["live_cli"] == 0 and breakdown["live_api"] == 0
+    degraded = (
+        breakdown["live_cli"] == 0
+        and breakdown["live_api"] == 0
+        and breakdown["live_web"] == 0
+    )
 
     # 四道过滤 + 去重 + 三维打分（来源随条目一路带下来，不再靠切片位置猜）
     preferred = infer_preferred_themes(intent, queries, directive.last_choice_label)

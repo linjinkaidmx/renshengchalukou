@@ -37,6 +37,8 @@ class EngineSettings(BaseModel):
 
     # 知乎数据开放平台配置（优先走 retrieve.py -> zhihu-cli，其次开放平台 HTTP API，最终兜底本地知乎亲历库）
     enable_zhihu_cli: bool = True
+    # 知乎不可用时是否允许站外搜索兜底（单测应关闭，避免依赖外网）
+    enable_web_fallback: bool = True
     zhihu_access_secret: str = ""
     zhihu_search_url: str = "https://developer.zhihu.com/api/v1/content/zhihu_search"
 
@@ -103,6 +105,7 @@ def get_settings() -> EngineSettings:
         auth_mode=os.getenv("AUTH_MODE", "mock"),
         frontend_base_url=os.getenv("FRONTEND_BASE_URL", "http://127.0.0.1:5173"),
         enable_zhihu_cli=os.getenv("ENABLE_ZHIHU_CLI", "true").strip().lower() not in ("0", "false", "no"),
+        enable_web_fallback=os.getenv("ENABLE_WEB_FALLBACK", "true").strip().lower() not in ("0", "false", "no"),
         zhihu_access_secret=os.getenv("ZHIHU_ACCESS_SECRET", ""),
         zhihu_search_url=os.getenv(
             "ZHIHU_SEARCH_URL", "https://developer.zhihu.com/api/v1/content/zhihu_search"

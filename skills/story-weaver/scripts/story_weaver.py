@@ -944,17 +944,58 @@ def playthrough_sources(tree: dict[str, Any], playthrough_id: str | None = None)
     return result
 
 
+def _version_key(path: Path) -> tuple[int, ...]:
+    """按版本号排序，避免依赖文件时间。"""
+    parts = re.findall(r"\d+", path.name)
+    return tuple(int(part) for part in parts) if parts else (0,)
+
+
+def _cli_candidates() -> list[str]:
+    """zhihu-cli 的候选路径，按优先级排列。"""
+    candidates: list[str] = []
+
+    # 环境变量：ZHIHU_CLI 与历史名 ZHIHU_CLI_PATH 都认
+    for env_name in ("ZHIHU_CLI", "ZHIHU_CLI_PATH"):
+        value = (os.environ.get(env_name) or "").strip()
+        if value:
+            candidates.append(value)
+
+    for name in ("zhihu-cli", "zhihu-cli.exe"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(found)
+
+    candidates.append(r"D:\Tools\ZhihuCLI\current\zhihu-cli.exe")
+
+    local_app_data = (os.environ.get("LOCALAPPDATA") or "").strip()
+    if local_app_data:
+        candidates.append(
+            str(Path(local_app_data) / "ZhihuCLI" / "current" / "zhihu-cli.exe")
+        )
+
+    # 看山工作台（WorkBuddy 客户端）自带的 CLI：~/.box-agent-kanshan/cli/zhihu
+    box_cli_dir = Path.home() / ".box-agent-kanshan" / "cli" / "zhihu"
+    candidates.append(str(box_cli_dir / "current" / "zhihu-cli.exe"))
+    versions_dir = box_cli_dir / "versions"
+    if versions_dir.is_dir():
+        try:
+            newest_first = sorted(versions_dir.iterdir(), key=_version_key, reverse=True)
+        except OSError:
+            newest_first = []
+        for version_dir in newest_first:
+            exe = version_dir / "zhihu-cli.exe"
+            if exe.exists():
+                candidates.append(str(exe))
+                break
+
+    return candidates
+
+
 def search_cli_path() -> str:
-    configured = os.environ.get("ZHIHU_CLI_PATH")
-    if configured:
-        return configured
-    default = Path(r"D:\Tools\ZhihuCLI\current\zhihu-cli.exe")
-    if default.exists():
-        return str(default)
-    found = shutil.which("zhihu-cli") or shutil.which("zhihu-cli.exe")
-    if found:
-        return found
-    raise FileNotFoundError("找不到 zhihu-cli；设置 ZHIHU_CLI_PATH 或安装知乎官方 CLI")
+    for candidate in _cli_candidates():
+        if candidate and (Path(candidate).exists() or shutil.which(candidate)):
+            return candidate
+    raise FileNotFoundError("找不到 zhihu-cli；设置 ZHIHU_CLI 或安装知乎官方 CLI")
 
 
 
@@ -1085,6 +1126,172 @@ def expand_queries_with_mother_questions(
     return queries[:max_queries], lanes[:max_queries]
 
 
+_WEB_FALLBACK_MODULE: Any = None
+
+
+def _load_web_fallback_module() -> Any:
+    """按文件路径加载站外搜索模块，避免依赖 scripts 包可被 import 的环境。"""
+    global _WEB_FALLBACK_MODULE
+    if _WEB_FALLBACK_MODULE is not None:
+        return _WEB_FALLBACK_MODULE
+    import importlib.util
+
+    path = Path(__file__).with_name("web_search_fallback.py")
+    spec = importlib.util.spec_from_file_location("story_weaver_web_fallback", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("站外搜索模块缺失")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _WEB_FALLBACK_MODULE = module
+    return module
+
+
+def build_web_fallback_candidates(queries: list[str], count: int) -> list[dict[str, Any]]:
+    """知乎检索不可用时，把站外抓到长文转成同结构的候选。"""
+    try:
+        module = _load_web_fallback_module()
+        stories = module.search_web_fallback(queries, count)
+    except Exception:
+        return []
+
+    retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    candidates: list[dict[str, Any]] = []
+    for story in stories:
+        content = str(story.get("content") or "")
+        if len(content) < 200:
+            continue
+        candidates.append({
+            "source_id": "web:" + str(story.get("id") or ""),
+            "source_type": "web",
+            "content_id": str(story.get("id") or ""),
+            "question_id": None,
+            "content_type": "article",
+            "title": story.get("title"),
+            "author_name": story.get("author"),
+            "author_id": None,
+            "url": story.get("url"),
+            "source_url": story.get("url"),
+            "published_at": None,
+            "updated_at": None,
+            "vote_up_count": 0,
+            "comment_count": 0,
+            "collect_count": 0,
+            "content_length": len(content),
+            "search_summary": content[:800],
+            "content_text": content,
+            "full_text": content,
+            "full_text_status": "full",
+            "source_verified": True,
+            "author_permission_status": "pending",
+            "human_review_status": "pending",
+            "privacy_review_status": "pending",
+            "publish_status": "draft",
+            "withdrawn": False,
+            "evidence_anchors": [],
+            "playable": False,
+            "matched_queries": list(queries[:2]),
+            "retrieved_at": retrieved_at,
+        })
+    return candidates
+
+
+def _local_corpus_files() -> list[Path]:
+    repo_root = ROOT.parents[1]
+    candidates = [
+        repo_root / "data" / "zhihu_stories_clean.json",
+        ROOT / "data" / "zhihu_stories_clean.json",
+        repo_root / "backend" / "material" / "zhihu_stories_clean.json",
+    ]
+    return [path for path in candidates if path.exists()]
+
+
+def build_local_candidates(queries: list[str], count: int) -> list[dict[str, Any]]:
+    """最后一道兜底：用仓库里已囤的真实故事，保证检索链路不给用户空手而归。"""
+    files = _local_corpus_files()
+    if not files:
+        return []
+    items: list[dict[str, Any]] = []
+    for path in files[:1]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            data = data.get("items") or data.get("stories") or data.get("data") or []
+        if isinstance(data, list):
+            items.extend(item for item in data if isinstance(item, dict))
+    if not items:
+        return []
+
+    tokens = [
+        token
+        for token in re.findall(r"[\u4e00-\u9fa5]{2,6}", " ".join(queries))
+        if token not in {"真实经历", "知乎", "故事", "经历"}
+    ]
+
+    def score(item: dict[str, Any]) -> tuple[int, int]:
+        text = f"{item.get('title') or ''} {item.get('content_text') or ''}"
+        hits = sum(1 for token in tokens if token in text)
+        return hits, int(item.get("vote_up") or 0)
+
+    retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    picked = sorted(items, key=score, reverse=True)[: max(1, count)]
+    results: list[dict[str, Any]] = []
+    for item in picked:
+        content = str(item.get("content_text") or "")
+        if len(content) < 200:
+            continue
+        content_id = str(item.get("content_id") or item.get("id") or "")
+        results.append({
+            "source_id": "local:" + content_id,
+            "source_type": "local_corpus",
+            "content_id": content_id,
+            "question_id": None,
+            "content_type": item.get("content_type") or "Article",
+            "title": item.get("title"),
+            "author_name": item.get("author"),
+            "author_id": None,
+            "url": item.get("url"),
+            "source_url": item.get("url"),
+            "published_at": None,
+            "updated_at": None,
+            "vote_up_count": int(item.get("vote_up") or 0),
+            "comment_count": int(item.get("comment_count") or 0),
+            "collect_count": 0,
+            "content_length": len(content),
+            "search_summary": content[:800],
+            "content_text": content,
+            "full_text": content,
+            "full_text_status": "full",
+            "source_verified": True,
+            "author_permission_status": "pending",
+            "human_review_status": "pending",
+            "privacy_review_status": "pending",
+            "publish_status": "draft",
+            "withdrawn": False,
+            "evidence_anchors": [],
+            "playable": False,
+            "matched_queries": list(queries[:2]),
+            "retrieved_at": retrieved_at,
+        })
+    return results
+
+
+def _web_fallback_diagnostic() -> str:
+    """把站外兜底的失败细节压成一行，便于排查是搜不到还是抓不到。"""
+    try:
+        module = _load_web_fallback_module()
+    except Exception as exc:
+        return f"module_unavailable: {str(exc)[:80]}"
+    diag = getattr(module, "LAST_DIAGNOSTIC", None) or {}
+    queries = diag.get("queries") or []
+    total_hits = sum(int(item.get("hits") or 0) for item in queries)
+    return (
+        f"query={len(queries)} search_hits={total_hits} "
+        f"fetched={diag.get('fetched', 0)} kept={diag.get('kept', 0)}"
+    )
+
+
 def run_zhihu_search_pipeline(queries: list[str], count: int = 10) -> dict[str, Any]:
     """Mother-question discovery -> title-anchor query expansion -> official Zhihu search."""
     if not queries:
@@ -1119,20 +1326,53 @@ def run_zhihu_search_pipeline(queries: list[str], count: int = 10) -> dict[str, 
     expanded_queries, query_lanes = expand_queries_with_mother_questions(
         queries, discovery.get("questions", []), max_queries=8
     )
-    result = run_zhihu_search(expanded_queries, count)
+    fallback_reason = ""
+    try:
+        result = run_zhihu_search(expanded_queries, count)
+    except (RuntimeError, OSError, FileNotFoundError) as exc:
+        # 站外/本地兜底优先用表一原始主题词（更贴用户选择），带上两条扩展词补召回
+        fallback_queries = list(dict.fromkeys(list(queries) + list(expanded_queries[:2])))
+        fallback_candidates = build_web_fallback_candidates(fallback_queries, count)
+        fallback_kind = "web_search"
+        if not fallback_candidates:
+            fallback_candidates = build_local_candidates(fallback_queries, count)
+            fallback_kind = "local_corpus"
+        if not fallback_candidates:
+            raise RuntimeError(
+                f"{str(exc)[:200]}；站外兜底未取到素材（{_web_fallback_diagnostic()}）；本地语料也没有可用项"
+            ) from exc
+        fallback_reason = str(exc)[:300]
+        result = {
+            "schema_version": "story-weaver.retrieval-candidates.v1",
+            "queries": expanded_queries,
+            "count_per_query": count,
+            "candidate_count": len(fallback_candidates),
+            "candidates": fallback_candidates,
+            "raw_search_responses": [],
+            "notice": "知乎检索不可用，已切换到站外公开搜索；候选仍需核验与授权，不能直接进入游戏。",
+            "fallback_source": fallback_kind,
+            "fallback_reason": fallback_reason,
+        }
+        if fallback_kind == "local_corpus":
+            result["notice"] = "知乎检索与站外搜索都不可用，已回退到本地已囤故事；候选仍需核验与授权。"
     result["mother_question_discovery"] = discovery
     result["mother_questions"] = discovery.get("questions", [])
     result["query_lanes"] = query_lanes
     result["initial_queries"] = queries
     result["queries"] = expanded_queries
-    result["degraded"] = discovery.get("status") != "ok"
-    result["retrieval_pipeline"] = [
+    result["degraded"] = discovery.get("status") != "ok" or bool(fallback_reason)
+    pipeline_steps = [
         "table1_preference_queries",
         "official_question_recommend",
         "mother_question_title_anchors",
         "multi_query_zhihu_search",
         "candidate_deduplication",
     ]
+    if fallback_reason:
+        pipeline_steps.append(
+            "web_search_fallback" if fallback_kind == "web_search" else "local_corpus_fallback"
+        )
+    result["retrieval_pipeline"] = pipeline_steps
     return result
 
 

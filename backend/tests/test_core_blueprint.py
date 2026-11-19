@@ -154,6 +154,7 @@ async def test_search_returns_materials_with_capsules(monkeypatch):
     # 强制无密钥无 CLI，走本地预囤池
     from app import config
     monkeypatch.setenv("ENABLE_ZHIHU_CLI", "false")
+    monkeypatch.setenv("ENABLE_WEB_FALLBACK", "false")
     monkeypatch.setenv("STRICT_LLM", "false")
     # 单测必须确定：屏蔽真实密钥，强制走本地降级链路（不能因为本机 .env 有 key 就真调模型）
     monkeypatch.setenv("DEEPSEEK_API_KEY", "")
@@ -221,6 +222,7 @@ async def test_compose_yields_second_person_and_choices(monkeypatch):
 async def test_full_run_via_main_agent(monkeypatch):
     monkeypatch.setenv("STRICT_LLM", "false")
     monkeypatch.setenv("ENABLE_ZHIHU_CLI", "false")
+    monkeypatch.setenv("ENABLE_WEB_FALLBACK", "false")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "")
     monkeypatch.setenv("ARK_API_KEY", "")
     agent = MainAgent()
