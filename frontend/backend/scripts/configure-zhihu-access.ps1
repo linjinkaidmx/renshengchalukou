@@ -1,0 +1,79 @@
+# Configure Zhihu Access Secret for the local game backend and zhihu-cli.
+# The secret is read as SecureString, sent to zhihu-cli over stdin, and never
+# written to a project file or included in a command-line argument.
+
+$ErrorActionPreference = "Stop"
+
+$cli = (Get-Command "zhihu-cli" -ErrorAction SilentlyContinue).Source
+if (-not $cli) {
+    $fallback = "D:\Tools\ZhihuCLI\current\zhihu-cli.exe"
+    if (Test-Path -LiteralPath $fallback) {
+        $cli = $fallback
+    } else {
+        throw "找不到 zhihu-cli.exe。请先安装知乎开放平台 CLI。"
+    }
+}
+
+$secureSecret = Read-Host "请输入知乎开放平台 Access Secret（输入内容不会显示）" -AsSecureString
+if ($secureSecret.Length -lt 8) {
+    throw "Access Secret 看起来为空或长度异常，未修改现有配置。"
+}
+
+$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureSecret)
+$secret = $null
+try {
+    $secret = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+
+    # Validate first and save to Windows Credential Manager through zhihu-cli.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $cli
+    $psi.Arguments = "auth set --secret-stdin"
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $proc.StandardInput.Write($secret)
+    $proc.StandardInput.Close()
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+
+    if ($proc.ExitCode -ne 0) {
+        if ($stdout) { Write-Output $stdout }
+        if ($stderr) { Write-Output $stderr }
+        throw "知乎 CLI 在线验证失败；没有写入新的后端环境变量。请检查 Access Secret 是否正确、账号是否开通相关能力。"
+    }
+
+    # Keep the same credential available to the backend process and future user processes.
+    [Environment]::SetEnvironmentVariable("ZHIHU_ACCESS_SECRET", $secret, "User")
+    [Environment]::SetEnvironmentVariable("ZHIHU_ACCESS_SECRET", $secret, "Process")
+
+    Write-Output "Access Secret 已通过知乎 CLI 在线验证。"
+    Write-Output "已保存到 Windows Credential Manager，并配置为当前用户环境变量。"
+    Write-Output "正在核验账号状态与直答/搜索额度……"
+
+    & $cli auth status --verify
+    if ($LASTEXITCODE -ne 0) {
+        throw "Access Secret 已保存，但 auth status --verify 未通过。"
+    }
+
+    & $cli quota --api-id zhida_openai --api-id zhihu_search --pretty
+    if ($LASTEXITCODE -ne 0) {
+        throw "凭证已保存，但额度查询失败；请查看上方 CLI 错误。"
+    }
+
+    Write-Output ""
+    Write-Output "配置完成。请在这个 PowerShell 窗口中启动 FastAPI；若后端已经运行，请重启后端进程。"
+}
+finally {
+    if ($ptr -ne [IntPtr]::Zero) {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+    }
+    $secret = $null
+    $secureSecret = $null
+}

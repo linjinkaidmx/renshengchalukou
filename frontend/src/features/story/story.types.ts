@@ -215,3 +215,34 @@ export interface MaterialSearchResult {
   candidates: Array<Record<string, unknown>>;
   notice?: string;
 }
+
+
+export interface AgentStoryTestResult {
+  ok: boolean;
+  provider: "zhida";
+  mode: "real_agent";
+  model: string;
+  duration_ms: number;
+  turn_count: number;
+  structured_result: {
+    schema_version: "life-crossroads.agent-result.v1";
+    status: string;
+    intent: StoryIntent;
+    source_screening: Record<string, unknown>;
+    opening_screening: Record<string, unknown>;
+    story: StoryRun | null;
+    story_bible: unknown;
+    consistency_ledger: unknown[];
+    unselected_branches: unknown[];
+    model_summary?: string | null;
+    notice?: string | null;
+  };
+  tool_trace: Array<Record<string, unknown>>;
+  model_trace: Array<Record<string, unknown>>;
+}
+
+
+export interface AgentStoryStreamEvent {
+  event: "status" | "model_turn" | "tool_start" | "tool_result" | "done" | "error";
+  data: Record<string, unknown>;
+}

@@ -1,5 +1,8 @@
 import type { IntentAnswers, StoryIntent } from "../features/intent/intent.types";
+import type { GuidedConversationStreamEvent, GuidedConversationTurnPayload, GuidedConversationTurnResult } from "../features/intent/guidedConversation.types";
 import type {
+  AgentStoryStreamEvent,
+  AgentStoryTestResult,
   BranchTree,
   IntentCardsResponse,
   MaterialSearchResult,
@@ -37,6 +40,138 @@ export class StoryWeaverAdapter extends ApiAdapter implements StoryAdapter {
 
   async searchMaterials(intent: StoryIntent, count = 10): Promise<MaterialSearchResult> {
     return this.post<MaterialSearchResult>(SW + "/materials/search", { intent, count });
+  }
+
+  async runAgentStoryTest(intent: StoryIntent): Promise<AgentStoryTestResult> {
+    return this.post<AgentStoryTestResult>("/api/v1/agent/story-test", { intent });
+  }
+
+  async runGuidedConversationTurnStream(
+    payload: GuidedConversationTurnPayload,
+    onEvent: (event: GuidedConversationStreamEvent) => void,
+  ): Promise<GuidedConversationTurnResult> {
+    const url = this.baseUrl.replace(/\/$/, "") + "/api/v1/agent/conversation/turn/stream";
+    const response = await fetch(url, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as
+        | { message?: string; error_code?: string }
+        | null;
+      throw new Error(body?.error_code
+        ? "[" + body.error_code + "] " + (body.message ?? "动态引导请求失败")
+        : body?.message ?? "动态引导请求失败：HTTP " + response.status);
+    }
+    if (!response.body) throw new Error("浏览器未提供动态引导 SSE response body。");
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResult: GuidedConversationTurnResult | null = null;
+
+    const dispatch = (frame: string) => {
+      let eventName = "message";
+      const dataLines: string[] = [];
+      for (const line of frame.split(/\r?\n/)) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+      }
+      if (!dataLines.length) return;
+      const data = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+      onEvent({ event: eventName, data });
+      if (eventName === "done" && data.result) {
+        finalResult = data.result as GuidedConversationTurnResult;
+      }
+      if (eventName === "error") {
+        throw new Error(String(data.message ?? data.error_code ?? "动态引导 Agent 运行失败"));
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        dispatch(frame);
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) dispatch(buffer);
+    if (!finalResult) throw new Error("动态引导 SSE 已结束，但没有收到 done 结构化结果。");
+    return finalResult;
+  }
+
+
+  async runAgentStoryTestStream(
+    intent: StoryIntent,
+    onEvent: (event: AgentStoryStreamEvent) => void,
+  ): Promise<AgentStoryTestResult> {
+    const url = this.baseUrl.replace(/\/$/, "") + "/api/v1/agent/story-test/stream";
+    const response = await fetch(url, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+      body: JSON.stringify({ intent }),
+    });
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as
+        | { message?: string; error_code?: string }
+        | null;
+      throw new Error(body?.error_code
+        ? "[" + body.error_code + "] " + (body.message ?? "知乎直答请求失败")
+        : body?.message ?? "知乎直答请求失败：HTTP " + response.status);
+    }
+    if (!response.body) throw new Error("浏览器未提供 SSE response body。");
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResult: AgentStoryTestResult | null = null;
+
+    const dispatch = (frame: string) => {
+      let eventName = "message";
+      const dataLines: string[] = [];
+      for (const line of frame.split(/\r?\n/)) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+      }
+      if (!dataLines.length) return;
+      const data = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+      const event = { event: eventName as AgentStoryStreamEvent["event"], data };
+      onEvent(event);
+      if (eventName === "done" && data.result) {
+        finalResult = data.result as AgentStoryTestResult;
+      }
+      if (eventName === "error") {
+        throw new Error(String(data.message ?? data.error_code ?? "知乎直答 Agent 运行失败"));
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        dispatch(frame);
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) dispatch(buffer);
+    if (!finalResult) throw new Error("SSE 已结束，但没有收到 done 结构化结果。");
+    return finalResult;
   }
 
   async searchOpenings(intent: StoryIntent): Promise<OpeningCandidate[]> {

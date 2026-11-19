@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { CHARACTER_OPTIONS, DURATION_OPTIONS, EVENT_OPTIONS, GENRE_OPTIONS, TOPIC_OPTIONS } from "../features/intent/intent.options";
-import { answersFromIntent } from "../features/intent/intent.normalizer";
 import { useStoryStore } from "../features/story/useStoryStore";
 
 export function IntentReviewPage() {
   const { runId = "" } = useParams();
   const navigate = useNavigate();
-  const { state, adapter, setOpeningCandidates, setWizard, setEditingRunId } = useStoryStore();
+  const { state, adapter, setOpeningCandidates } = useStoryStore();
   const run = state.runs.find((item) => item.run_id === runId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -28,17 +27,11 @@ export function IntentReviewPage() {
     } catch (reason) { setError(reason instanceof Error ? reason.message : "开场检索失败。"); }
     finally { setBusy(false); }
   };
-  const edit = () => {
-    setWizard(answersFromIntent(intent));
-    setEditingRunId(runId);
-    navigate("/guide/1");
-  };
-
   return (
     <div className="page-narrow review-page">
       <div className="eyebrow">INTENT READY</div>
       <h1 className="page-heading">你的故事意图，已经整理好了。</h1>
-      <p className="page-lead">先确认这次想经历的方向。开场生成前仍可返回微调。</p>
+      <p className="page-lead">本次故事偏好已整理。确认后生成可用的故事开场。</p>
       <section className="intent-summary panel">
         <div className="summary-block">
           <span className="summary-label">故事主题</span>
@@ -68,7 +61,6 @@ export function IntentReviewPage() {
       <div className="review-note"><span>i</span><p>系统会先筛选满足硬性主题、人物和事件条件的路线；故事类型与第二主题作为软偏好排序。{adapter.mode === "demo" ? "当前使用独立 synthetic_test 合成素材，非知乎真实帖子。" : "真实模式只使用通过原文、授权、人工审核、隐私审核、发布和撤回门禁的素材。"}</p></div>
       {error ? <div className="form-error" role="alert">{error}</div> : null}
       <div className="review-actions">
-        <button className="btn btn-ghost" onClick={edit}>← 返回微调</button>
         <button className="btn btn-primary btn-large" onClick={generate} disabled={busy}>{busy ? "正在筛选路线…" : "生成故事开场 →"}</button>
       </div>
     </div>

@@ -32,7 +32,7 @@ export function HistoryPage() {
           ))}
         </div>
       ) : (
-        <div className="empty-history panel"><div className="empty-history-icon">↗</div><h2>这里还没有故事</h2><p>完成四道固定问题，就能开始第一段人生体验。</p><button className="btn btn-primary" onClick={()=>navigate("/guide/1")}>开始第一段故事 →</button></div>
+        <div className="empty-history panel"><div className="empty-history-icon">↗</div><h2>这里还没有故事</h2><p>用一段话描述想体验的故事，系统会一次性整理偏好；候选帖子由上游提供。</p><button className="btn btn-primary" onClick={()=>navigate("/guide")}>描述故事偏好 →</button></div>
       )}
     </div>
   );
