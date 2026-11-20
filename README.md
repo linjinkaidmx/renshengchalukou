@@ -1,78 +1,168 @@
-# szu-heikesong · 知乎黑客松 S3 项目仓库
+# szu-heikesong · 人生岔路口（知乎黑客松 S3）
 
-> 深大团队 · 知乎黑客松 S3 湾区共创季
+> 深大团队 · 知乎黑客松 S3 湾区共创季  
 > 提交截止：2026-12-07 10:00（之后锁仓，不能再改）
+
+《人生岔路口》是一个基于知乎真实经历语料与 Multi-Agent 叙事引擎的交互式人生抉择故事应用：根据你的意图检索/筛选真实经历，生成 3 个候选开篇并抽取出主人公设定与账本三表，随后在每回合推进与分支选择中结合动态检索、AI 预测续写与时间线一致性校验，最终形成可回溯、有出处溯源的人生分支树。
+
+---
 
 ## 仓库结构
 
-```
-szu-heikesong/
-├── frontend/        # React + Vite + TypeScript 前端与 FastAPI Backend E
+```text
+renshengchalukou-main/
+├── backend/         # FastAPI v2 叙事引擎（app/core/ 提供 /api/v2/*、SQLite 持久化、image_assets/ 文生图、检索与批处理脚本）
+├── frontend/        # React + Vite + TypeScript v2 前端（src/v2/、src/shared/，默认 / 跳转 /v2，经 Vite /api 代理连后端）
+├── rensheng-demo/   # 《人生岔路口》独立自包含离线 Demo（Node 22 + Fastify，51 事件已离线入库，无需 .env）
 ├── skills/
-│   └── story-weaver/ # 完整 Story Weaver Python Skill
-├── backend/         # 检索 D 的现有 Python 工具
-├── rensheng-demo/   # 《人生岔路口》可运行 Demo（自包含，见下方专节）
-├── docs/            # 申报材料 / 选题报告 / 分工文档 / 协作约定 / 会议记录
+│   └── story-weaver/ # 独立可打包运行的 Story Weaver Python Skill（纯标准库，自带单测）
+├── data/            # 仓库内知乎真实素材库（zhihu_stories_clean.json、sources/、raw/、zhihu_stories_catalog.md）
+├── docs/            # 项目文档、协作约定、技术报告与历史归档（索引见 docs/README.md）
 ├── design/          # 设计稿 / logo / 演示截图素材
+├── .cnb.yml         # CNB CI 门禁流水线配置
 └── README.md        # 本文件
 ```
 
-## rensheng-demo · 《人生岔路口》可运行 Demo
+---
 
-一个自包含的最小可运行工程：Node ESM + Fastify 后端状态机 + 沉浸式阅读前端。
+## 快速启动主线前后端（两个终端）
 
-**启动**
+### 环境要求
+
+- **Python 3.11+**（推荐 3.12 或 3.13）
+- **Node.js 22+**（与 CI `node:22` 一致）
+
+### 步骤 1：准备后端环境变量
+
+复制 `backend/.env.example` 为 `backend/.env`：
+
+```powershell
+# Windows PowerShell（仓库根目录执行）
+Copy-Item backend\.env.example backend\.env
+```
+
+```bash
+# macOS / Linux（仓库根目录执行）
+cp backend/.env.example backend/.env
+```
+
+按实际运行方式编辑 `backend/.env`：
+
+- **在线模式（推荐，连接大模型与真实检索）**：
+  - 填写 `DEEPSEEK_API_KEY`（优先）或填写 `ARK_API_KEY` + `ARK_MODEL`。
+  - 如需知乎实时检索，可安装并登录 `zhihu-cli`，或在 `.env` 中填入 `ZHIHU_ACCESS_SECRET`；未接入外网检索时会自动回退到本地 `data/` 语料与 LLM 预测续写。
+  - 如需对接文生图服务，可在 `backend/.env` 中配置 `ARK_IMAGE_MODEL`（默认 `doubao-seedream-5-5-261028`）。
+- **本地无 Key 试跑（离线启发式模式）**：
+  - 在 `backend/.env` 中追加或修改：`STRICT_LLM=false`（默认 `STRICT_LLM=true`，未配置 Key 时 `/health` 会返回 `"status": "misconfigured"` 并拒绝调用 LLM）。
+
+### 步骤 2：终端 1 — 启动 FastAPI 后端（端口 `8000`）
+
+**Windows PowerShell：**
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+**macOS / Linux：**
+
+```bash
+cd backend
+python3 -m venv .venv
+./.venv/bin/python -m pip install -r requirements.txt
+./.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+> **Windows 中文路径排错提示**：部分 Windows 环境在含中文目录（如桌面中文文件夹）下运行 `.venv\Scripts\python.exe` 可能遇到 `_ssl` DLL 加载失败。此时可直接使用系统全局 `python`，通过 `PYTHONPATH` 挂载虚拟环境依赖包启动或运行测试：
+> ```powershell
+> cd backend
+> $env:PYTHONPATH = "$PWD\.venv\Lib\site-packages;$PWD"
+> python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+> ```
+
+后端启动后可打开以下地址核验：
+- 健康检查：`http://127.0.0.1:8000/health`（与 `http://127.0.0.1:8000/api/v2/health`）
+- Swagger 接口文档（`APP_ENV=dev` 时开启）：`http://127.0.0.1:8000/docs`
+
+### 步骤 3：终端 2 — 启动 React 前端（端口 `5173`）
+
+```bash
+cd frontend
+npm ci                  # 首次安装依赖（也可用 npm install）
+npm run dev
+```
+
+浏览器访问 **`http://127.0.0.1:5173`**（访问 `/` 会自动跳转到 `/v2`）。  
+前端通过 [frontend/vite.config.ts](frontend/vite.config.ts) 自动将 `/api` 请求代理至 `http://127.0.0.1:8000`，本地开发无需额外配置跨域；若后端运行在其他地址或端口，可在前端启动前设置 `VITE_STORY_WEAVER_API_TARGET`（或单独针对 v2 设置 `VITE_STORY_WEAVER_V2_API_TARGET`），参考 [frontend/.env.example](frontend/.env.example) 与 [frontend/README.md](frontend/README.md)。
+
+---
+
+## 其他可运行模块
+
+### 1. `rensheng-demo` · 独立离线 Demo（零配置试玩）
+
+一个自包含的最小可运行工程：Node ESM + Fastify 后端状态机 + 沉浸式阅读前端，51 个事件与 107 篇知乎出处已离线入库，游玩期 0 次 LLM 调用、0 次在线搜索调用，**不需要 `.env` 和任何 API Key**。
 
 ```bash
 cd rensheng-demo
 npm install
-npm start          # http://localhost:8787
+npm start               # 默认 http://localhost:8787
 ```
 
-Windows 下也可直接双击 `start.cmd`。
+Windows 下也可直接双击 `rensheng-demo/start.cmd`；若 `8787` 端口被占用，在 PowerShell 中执行 `$env:PORT=8799; npm start`。仅重新抓取/编织事件库时才需参考 `rensheng-demo/.env.example`。
 
-**架构（重点：运行时零生成）**
+### 2. `backend/image_assets/` · 文生图资产模块自检
 
-- 构建期：`pipeline/fetch-sources.js` 检索知乎真实亲历 → `pipeline/weave.js` 固定 17 节点骨架 + DeepSeek 离线编织 → `src/data/events/*.json`
-- 游玩期：只读事件库 + 状态机匹配（`src/engine/matcher.js`），**0 次 LLM 调用、0 次搜索调用**
-- 数据：107 篇真实知乎帖子 / 75 位答主 / 51 个事件，3 主题 × 17 节点，单局 5 次抉择
-- 每段挂真实答主与原帖链接，结算页给出完整证据链
+验证缓存命中、并发去重、超时占位降级与持久化复用逻辑（默认内置测试不消耗线上生图额度）：
 
-**配置**：正常游玩**不需要 `.env`**（内容已离线入库）。只有重新抓取知乎素材 / 重新编织故事时才需要密钥：复制 `rensheng-demo/.env.example` 为 `.env` 后填入（找队长要）。`.env` 已在 `.gitignore` 中，**绝不入库**。
+```powershell
+cd backend
+.\.venv\Scripts\python.exe demo_image_assets.py
+```
 
-**自检**
+（若遇 Windows 中文路径 `.venv` `_ssl` 异常，同样可通过 `$env:PYTHONPATH="$PWD\.venv\Lib\site-packages;$PWD"` 配合全局 `python demo_image_assets.py` 运行。）
+
+### 3. `skills/story-weaver/` · Story Weaver Python Skill
+
+仓库内保留完整 `SKILL.md`、`scripts/`（纯 Python 标准库实现，零第三方依赖）、`references/`、`templates/`、`tests/` 与合成测试夹具，可独立打包运行，与后端主线解耦维护。
+
+---
+
+## 全套测试与 CI 门禁命令
+
+以下检查与 [`.cnb.yml`](.cnb.yml) PR 门禁保持一致，提交 PR 前建议本地全部跑通：
 
 ```bash
-cd rensheng-demo
-npm test            # 静态数据体检 + 36 局端到端走查（CI 同款入口）
+# 1. 后端 pytest
+cd backend && pytest tests/ -v && cd ..
+
+# 2. Story Weaver Skill 单元测试
+PYTHONPATH=skills/story-weaver python -m unittest discover -s skills/story-weaver/tests -v
+
+# 3. 前端单元测试 + TypeScript 类型检查 + Vite 打包 + oxlint
+cd frontend && npm test && npm run build && npm run lint && cd ..
+
+# 4. 离线 Demo 数据体检与 36 局 E2E
+cd rensheng-demo && npm test && cd ..
 ```
 
-> 前端目前是可玩原型，视觉与交互后续继续打磨。
+> PowerShell 中若需设置 `PYTHONPATH` 运行 Skill 单测，可执行：  
+> `$env:PYTHONPATH="skills\story-weaver"; python -m unittest discover -s skills\story-weaver\tests -v`
 
-## 新人五分钟跑起来
-
-目前有两个可运行入口：`rensheng-demo/` 是原始离线 Demo；`frontend/` 是新增 React + Vite 前端与 FastAPI Backend E 接入工程：
-
-```bash
-git clone https://cnb.cool/buchiyali/renshengchalukou.git
-cd renshengchalukou/rensheng-demo
-npm install
-npm start          # http://localhost:8787
-```
-
-**不需要 `.env`，不需要任何 API key** —— 51 个故事事件已离线入库，运行时零生成。启动日志里 `LLM: Mock 模式（未配置 key）` 是正常的。详见《人生岔路口_组员运行指南.md》。
+---
 
 ## Git 协作四条铁律
 
 1. **每天开工先 `git pull origin main`，收工前 commit + push 到自己的分支**（没做完也推，丢电脑不丢代码）
 2. **永远不直接改 main**——在自己分支上改，发 PR 合并
-3. **PR 的 CI 必须绿**：自动跑 rensheng-demo、Story Weaver Skill unittest、FastAPI pytest、frontend 单测/构建/lint；红了先修再合。本地 Playwright 浏览器 E2E 按 frontend/README.md 执行。
+3. **PR 的 CI 必须绿**：`.cnb.yml` 会自动跑 `rensheng-demo`、Story Weaver Skill `unittest`、FastAPI `pytest` 与 `frontend` 单测/构建/lint；红了先修再合
 4. **`.env`、密码、大文件（视频/PSD）不进 git**——素材走网盘，仓库只放代码
 
 ## Issue 派活
 
-队长把任务拆成 issue 派下来，组员在 issue 下认领、由队长指派处理人。提 issue 的标题/正文模板、标签约定、分支命名见 **[docs/CNB协作与派活约定.md](docs/CNB协作与派活约定.md)**。
-
+队长把任务拆成 issue 派下来，组员在 issue 下认领、由队长指派处理人。提 issue 的标题/正文模板、标签约定、分支命名见 **[docs/CNB协作与派活约定.md](docs/CNB协作与派活约定.md)**。  
 PR 正文里写 `关联 #<issue号>` 可自动关联任务卡。
 
 ## 日常工作流
@@ -92,41 +182,27 @@ git push -u origin feature/你的名字-功能名
 # 然后去 CNB 网页发合并请求（PR），等 CI 绿灯后由队长或组员合并
 ```
 
+---
+
 ## 常见问题
 
 | 症状 | 处理 |
 |---|---|
+| `GET /health` 返回 `status: "misconfigured"` | 默认 `STRICT_LLM=true`，说明 `backend/.env` 未填 `DEEPSEEK_API_KEY` 或 `ARK_API_KEY`；测试无 Key 试跑请设 `STRICT_LLM=false` |
+| 前端报网络错误 / API `404` 或 `502` | 确认终端 1 的后端已监听 `127.0.0.1:8000`；默认端口被改时设置 `VITE_STORY_WEAVER_API_TARGET` 并重启 `npm run dev` |
+| Windows 中文路径下 `.venv` 报 `_ssl` DLL 加载失败 | 使用系统全局 `python` 并设置 `$env:PYTHONPATH = "$PWD\.venv\Lib\site-packages;$PWD"` 后执行 `uvicorn` / `pytest` |
+| 端口 `8000` / `5173` / `8787` 被占用 | 后端改 `--port 8001` 并配置前端 `VITE_STORY_WEAVER_API_TARGET=http://127.0.0.1:8001`；前端加 `-- --port 5174`；`rensheng-demo` 设 `$env:PORT=8799` |
 | push 报 403 / 无权限 | 没被加进仓库，找队长拉人（发你的 CNB 用户名）；或令牌没勾仓库读写权限 |
 | commit 写错想撤销 | `git reset --soft HEAD~1`（退回但保留代码） |
 | 改崩了想恢复 | `git restore 文件名`（丢弃未提交的改动，不可恢复，慎用） |
-| 和 main 冲突了 | 别慌，群里喊队长，一起解 |
-| 首页 404 | 确认是在 `rensheng-demo/` 目录下启动的，不要从仓库根目录跑 |
-| 端口 8787 被占用 | PowerShell 里 `$env:PORT=8799; npm start`，然后开 `http://localhost:8799` |
+| 和 main 冲突了 | 先与对应模块同学核对改动范围，解决冲突并重跑全套测试后再推送 |
+
+---
 
 ## 相关链接
 
-- 协作约定：docs/CNB协作与派活约定.md（issue 模板、标签、分支、CI 门禁）
+- 文档总览：[docs/README.md](docs/README.md)
+- 协作约定：[docs/CNB协作与派活约定.md](docs/CNB协作与派活约定.md)（issue 模板、标签、分支、CI 门禁）
+- 前端详情：[frontend/README.md](frontend/README.md)
 - 知一 2.0（存量作品）仓库：https://cnb.cool/buchiyali/heikesong
 - 黑客松官网：知乎搜索「知乎黑客松 S3」
-
-
-## 新版前端与 Story Weaver Skill
-
-新版 React + Vite + TypeScript 工程位于 frontend/，详细架构、接口映射、素材门禁和启动方式见 frontend/README.md。
-
-演示模式启动：
-cd frontend
-设置环境变量 VITE_STORY_MODE=demo
-npm ci
-npm run dev
-
-真实 Skill 模式需先启动 FastAPI。完整 Skill 已随仓库放在 skills/story-weaver，SkillRuntime 默认自动定位，不再依赖开发者电脑的绝对路径。知乎实时检索需要另行安装并登录 zhihu-cli；空 approved_catalog.json 时真实开局会被正确阻止。
-
-PR CI 现在同时检查 rensheng-demo 和 frontend；本地完整验证还包括 Playwright 浏览器 E2E、FastAPI 与 Skill 测试。
-
-
-## Story Weaver Skill（仓库内完整依赖）
-
-本仓库包含完整 SKILL.md、manifest、Python scripts、全部 references、templates、tests 和合成测试夹具。正式 approved_catalog.json 初始为空。
-
-原始 Skill 工作区文件没有被修改；提交的是仓库内独立副本。待授权的 20 篇故事和 26 个事件片段没有复制进仓库，也没有被批准。

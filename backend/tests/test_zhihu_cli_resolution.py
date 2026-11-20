@@ -22,6 +22,7 @@ from app.core import search_agent
 def clean_env(tmp_path, monkeypatch):
     """隔离外部环境：无 ZHIHU_CLI、无 PATH 命中，home 指向临时目录。"""
     monkeypatch.delenv("ZHIHU_CLI", raising=False)
+    monkeypatch.delenv("ZHIHU_CLI_PATH", raising=False)
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: None)
@@ -92,3 +93,16 @@ def test_extended_paths_keep_env_and_path_ahead_of_install_dirs(clean_env, monke
     for resolver in _both_resolvers():
         assert resolver() == r"C:\path\zhihu-cli.exe"
     assert install.exists()
+
+
+def test_legacy_zhihu_cli_path_env_supported_below_zhihu_cli(clean_env, monkeypatch):
+    legacy = _touch_exe(clean_env / "legacy" / "zhihu-cli.exe")
+    primary = _touch_exe(clean_env / "primary" / "zhihu-cli.exe")
+
+    monkeypatch.setenv("ZHIHU_CLI_PATH", str(legacy))
+    for resolver in _both_resolvers():
+        assert resolver() == str(legacy)
+
+    monkeypatch.setenv("ZHIHU_CLI", str(primary))
+    for resolver in _both_resolvers():
+        assert resolver() == str(primary)

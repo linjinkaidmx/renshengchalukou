@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 from app.core.models import AppearanceProfile, CharacterCard
-from app.engine.agents.base_agent import LLMGateway
+from app.core.llm_gateway import LLMGateway
 
 logger = logging.getLogger("app.appearance")
 

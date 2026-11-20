@@ -1,47 +1,40 @@
 """
 FastAPI 应用主入口：
 - 统一生成 X-Request-ID
-- 按 docs/api-spec.md §5.2 将 RequestValidationError (422) 与 EngineError 转为统一 JSON 信封
-- 按 APP_ENV 决定是否挂载 /api/v1/debug/* 路由
+- 统一转换 RequestValidationError 与核心异常为 JSON 信封
+- 仅挂载 v2 主线内核（/api/v2）与健康检查路由
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import JSONResponse
 
-from app.api.v1.narrative_routes import container, debug_router, envelope, router
-from app.api.v1.story_weaver_bridge import BridgeError
-from app.engine.agents.base_agent import LLMCallError
-from app.engine.orchestrator import EngineError
+from app.config import get_settings
+from app.core.http_envelope import envelope
+from app.core.llm_gateway import LLMCallError
 
 
 def create_app() -> FastAPI:
+    settings = get_settings()
     app = FastAPI(
         title="人生岔路口 · Multi-Agent 叙事引擎",
         version="0.2.0",
-        docs_url="/docs" if container.settings.app_env == "dev" else None,
+        docs_url="/docs" if settings.app_env == "dev" else None,
     )
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            container.settings.frontend_base_url,
-            "http://127.0.0.1:5173",
-            "http://localhost:5173",
-            "http://127.0.0.1:5174",
-            "http://127.0.0.1:5175",
-        ],
+        allow_origins=settings.cors_allow_origins_list(),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Request-ID", "X-Story-Weaver-Engine"],
+        expose_headers=["X-Request-ID"],
     )
 
     @app.middleware("http")
@@ -51,24 +44,6 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         response.headers["X-Request-ID"] = req_id
         return response
-
-    @app.exception_handler(EngineError)
-    async def engine_error_handler(request: Request, exc: EngineError) -> JSONResponse:
-        req_id = getattr(request.state, "request_id", f"req_{uuid4().hex[:8]}")
-        return JSONResponse(
-            status_code=exc.http_status,
-            content=envelope(None, req_id, code=exc.code, message=exc.message),
-            headers={"X-Request-ID": req_id},
-        )
-
-    @app.exception_handler(BridgeError)
-    async def bridge_error_handler(request: Request, exc: BridgeError) -> JSONResponse:
-        req_id = getattr(request.state, "request_id", f"req_{uuid4().hex[:8]}")
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"ok": False, "error_code": exc.error_code, "message": exc.message},
-            headers={"X-Request-ID": req_id},
-        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -103,26 +78,31 @@ def create_app() -> FastAPI:
             headers={"X-Request-ID": req_id},
         )
 
-    app.include_router(router)
-    # 新内核（产品架构蓝图 v2）：严格按中枢 + 账本三表 + 滑动窗口树
+    # 主线内核 v2（产品架构蓝图 v2）：中枢 + 账本三表 + 滑动窗口树
     from app.core.api import router as core_router
-    app.include_router(core_router)
-    if container.settings.app_env == "dev":
-        app.include_router(debug_router)
 
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-    async def playground_home() -> HTMLResponse:
-        html_path = Path(__file__).resolve().parent / "web_playground.html"
-        return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+    app.include_router(core_router)
+
+    @app.get("/", include_in_schema=False)
+    async def root_info() -> dict[str, Any]:
+        cur = get_settings()
+        return {
+            "service": "人生岔路口 · Multi-Agent 叙事引擎",
+            "version": "0.2.0",
+            "api_prefix": "/api/v2",
+            "health": "/health",
+            "docs": "/docs" if cur.app_env == "dev" else None,
+        }
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        missing_key = container.settings.strict_llm and container.settings.use_mock_llm
+        cur = get_settings()
+        missing_key = cur.strict_llm and cur.use_mock_llm
         return {
             "status": "misconfigured" if missing_key else "ok",
-            "mode": "heuristic" if container.settings.use_mock_llm else "live_llm",
-            "strict_llm": container.settings.strict_llm,
-            "model": container.settings.active_llm_model,
+            "mode": "heuristic" if cur.use_mock_llm else "live_llm",
+            "strict_llm": cur.strict_llm,
+            "model": cur.active_llm_model,
         }
 
     return app

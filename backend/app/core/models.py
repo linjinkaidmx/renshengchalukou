@@ -9,10 +9,13 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+from .pipeline.schemas import StoryBlueprint
 
 
 def utc_now() -> datetime:
@@ -25,7 +28,7 @@ def utc_now() -> datetime:
 
 WorldView = Literal["realistic", "surreal"]  # 本格(现实) / 变革(超现实)
 RunStatus = Literal[
-    "intent", "opening", "running", "completed", "archived"
+    "intent", "opening", "selecting_opening", "running", "completed", "archived"
 ]
 TensionType = Literal["bold", "steady", "twist"]  # 激进 / 求稳 / 转向
 StageKind = Literal["intro", "development", "turn", "climax", "ending"]  # 起承转合
@@ -46,7 +49,10 @@ class Intent(BaseModel):
     theme: str = ""                       # 主题：想经历什么故事
     tone: str = ""                        # 情感基调
     takeaway: str = ""                    # 想带走什么
-    duration_estimate: str = "medium"    # 预计体验时长（short/medium/long 或自由文本）
+    duration_estimate: str = "medium"    # 预计体验时长（short/medium/long、"10"/"10分钟" 等）
+    # 题材（决定整套写作提示词）：realistic/romance/healing/angst/uplift/suspense/horror/fantasy；
+    # 留空则由 genre_prompts.select_genre 按 tone/theme 自动推断
+    genre: str = ""
     keywords: list[str] = Field(default_factory=list)
 
     # 前半段可选直接给出的主角提示；不给则由主 Agent 开局定死
@@ -54,33 +60,71 @@ class Intent(BaseModel):
 
     @classmethod
     def from_legacy_intent(cls, legacy: dict[str, Any]) -> "Intent":
-        """兼容现有 onboarding 的 StoryIntent / situation,tone,takeaway 字段。"""
-        world_raw = str(legacy.get("world") or legacy.get("mode") or "realistic").lower()
-        world: WorldView = "surreal" if world_raw in {
-            "surreal", "horror", "fantasy", "supernatural"
-        } else "realistic"
-        keywords = [str(x) for x in (
-            legacy.get("keywords")
-            or legacy.get("extra_keywords")
-            or legacy.get("topic_tags")
-            or []
-        ) if x]
+        """兼容现有 onboarding / Story Weaver AskUser 的 StoryIntent 与 situation,tone,takeaway 字段。"""
+        topic_tags = [str(x) for x in (legacy.get("topic_tags") or []) if x]
+        genre_tags = [
+            str(x) for x in (legacy.get("genre_tags") or [])
+            if x and str(x) != "unlimited"
+        ]
+        genre = str(
+            legacy.get("genre")
+            or legacy.get("style")
+            or legacy.get("primary_genre")
+            or (genre_tags[0] if genre_tags else "")
+        )
+
+        explicit_world = str(legacy.get("world") or "").lower()
+        mode_raw = str(legacy.get("mode") or "").lower()
+        world_raw = explicit_world or mode_raw or "realistic"
+        if explicit_world == "realistic":
+            world: WorldView = "realistic"
+        elif world_raw in {"surreal", "horror", "fantasy", "supernatural"}:
+            world = "surreal"
+        elif genre.lower() in {"supernatural", "fantasy"} or any(
+            g.lower() in {"supernatural", "fantasy"} for g in genre_tags
+        ):
+            world = "surreal"
+        else:
+            world = "realistic"
+
+        raw_keywords = [
+            str(x) for x in (legacy.get("keywords") or legacy.get("extra_keywords") or []) if x
+        ]
+        keywords = list(dict.fromkeys([*raw_keywords, *topic_tags]))
+
+        theme = str(legacy.get("theme") or legacy.get("situation") or "")
+        if not theme and topic_tags:
+            theme = "、".join(topic_tags)
+
+        target_minutes_raw = legacy.get("target_minutes")
+        if isinstance(target_minutes_raw, (list, tuple)):
+            target_minutes_val = str(target_minutes_raw[0]) if target_minutes_raw else ""
+        elif target_minutes_raw is not None:
+            target_minutes_val = str(target_minutes_raw)
+        else:
+            target_minutes_val = ""
+
         protagonist_hint = {
             k: str(v)
             for k, v in (legacy.get("protagonist_hint") or {}).items()
             if v
         }
-        # V2-A 的入口采集只向既有 Intent 增加 description，不改变 V1 字段。
+        # V2-A 的入口采集只向既有 Intent 增加 description，不改变其他字段。
         if str(legacy.get("protagonist_description") or "").strip() and "description" not in protagonist_hint:
             protagonist_hint["description"] = str(legacy.get("protagonist_description") or "")
+
         return cls(
             world=world,
-            theme=str(legacy.get("theme") or legacy.get("situation") or ""),
+            theme=theme,
             tone=str(legacy.get("tone") or ""),
             takeaway=str(legacy.get("takeaway") or ""),
             duration_estimate=str(
-                legacy.get("duration_estimate") or legacy.get("duration_tier") or "medium"
+                legacy.get("duration_estimate")
+                or target_minutes_val
+                or legacy.get("duration_tier")
+                or "medium"
             ),
+            genre=genre,
             keywords=keywords[:8],
             protagonist_hint=protagonist_hint,
         )
@@ -331,37 +375,94 @@ class Ledger(BaseModel):
 # 体量规划（时长 → 体量 → 起承转合 → 结局判定）
 # ---------------------------------------------------------------------------
 
-class BudgetPlan(BaseModel):
-    """体量规划：由体验时长折算出的故事规模、四段配额与结局落点预案。
+ROUNDS_PER_MINUTE = 1.0     # 产品口径：选 10 分钟 ≈ 10 个抉择回合
+MIN_ROUNDS, MAX_ROUNDS = 3, 30
+TIER_MINUTES = {"short": 5, "medium": 10, "long": 20}
 
-    注意：target_nodes 指「用户实际走过的决策节点数」，不是整棵预生成树的节点数——
-    滑动窗口会提前铺层，用全树节点数判结局会导致开局就透支体量。
+
+def _split_stage_quota(rounds: int) -> dict[str, int]:
+    """把 rounds 个抉择回合按起承转合切成配额（结局回合另算 1）。"""
+    intro = max(1, round(rounds * 0.2))
+    turn = max(1, round(rounds * 0.2))
+    climax = max(1, round(rounds * 0.15))
+    development = max(0, rounds - intro - turn - climax)
+    # 回合太少时从「起」里匀出名额，保证总和 == rounds
+    overflow = intro + development + turn + climax - rounds
+    while overflow > 0 and intro > 1:
+        intro -= 1
+        overflow -= 1
+    while overflow > 0 and turn > 1:
+        turn -= 1
+        overflow -= 1
+    return {"intro": intro, "development": development, "turn": turn, "climax": climax, "ending": 1}
+
+
+def parse_minutes(duration: str) -> int:
+    """'10' / '10分钟' / '10min' -> 10；short/medium/long（及中文）走档位。"""
+    d = (duration or "").strip().lower()
+    m = re.search(r"(\d+)", d)
+    if m:
+        return int(m.group(1))
+    if any(x in d for x in ("short", "短", "quick", "快")):
+        return TIER_MINUTES["short"]
+    if any(x in d for x in ("long", "长", "deep", "深")):
+        return TIER_MINUTES["long"]
+    return TIER_MINUTES["medium"]
+
+
+class BudgetPlan(BaseModel):
+    """体量规划：体验时长 -> 抉择回合数 -> 起承转合配额 -> 每回合页数。
+
+    口径：
+    - target_nodes = 用户要做的抉择次数（= 带选项的回合数）。根回合 depth=0，
+      第 k 次选择后到达 depth=k；depth == target_nodes 的那一回合就是结局回合。
+    - 每回合是一章 5~6 页的连载（每页约一屏 150~220 字），两次抉择之间隔着这一整章。
+    - target_nodes 指「用户实际走过的」回合，不是整棵预生成树的节点数。
     """
 
-    target_nodes: int = 9                  # 用户大概走过的决策节点数
-    branch_per_node: int = 3               # 每节点选项数（2~3）
+    target_minutes: int = 10
+    target_nodes: int = 10                 # 抉择回合数
+    branch_per_node: int = 3               # 每回合选项数
     stage_quota: dict[StageKind, int] = Field(
-        default_factory=lambda: {
-            "intro": 2, "development": 3, "turn": 2, "climax": 1, "ending": 1
-        }
+        default_factory=lambda: _split_stage_quota(10)  # type: ignore[arg-type]
     )
-    ending_node_min: int = 9               # 走够多少节点才允许收束（量的信号）
-    paragraph_words: tuple[int, int] = (600, 900)  # 粗粒度，不锁死
+    ending_node_min: int = 11              # 路径长度（含根）达到它才允许收束
+    pages_per_node: tuple[int, int] = (5, 6)
+    page_chars: tuple[int, int] = (150, 220)
+    paragraph_words: tuple[int, int] = (800, 1300)  # 一回合总字数（粗粒度，供展示）
 
     @classmethod
     def from_duration(cls, duration: str) -> "BudgetPlan":
-        d = (duration or "").lower()
-        if any(x in d for x in ("short", "短", "quick", "3", "5")):
-            return cls(target_nodes=5, branch_per_node=2,
-                       stage_quota={"intro": 1, "development": 2, "turn": 1,
-                                    "climax": 1, "ending": 1},
-                       ending_node_min=5, paragraph_words=(450, 700))
-        if any(x in d for x in ("long", "长", "deep", "20", "30")):
-            return cls(target_nodes=14, branch_per_node=3,
-                       stage_quota={"intro": 3, "development": 5, "turn": 3,
-                                    "climax": 2, "ending": 1},
-                       ending_node_min=14, paragraph_words=(700, 1000))
-        return cls()
+        minutes = max(1, parse_minutes(duration))
+        rounds = int(round(minutes * ROUNDS_PER_MINUTE))
+        rounds = max(MIN_ROUNDS, min(MAX_ROUNDS, rounds))
+        pages = (5, 6)
+        page_chars = (150, 220)
+        return cls(
+            target_minutes=minutes,
+            target_nodes=rounds,
+            branch_per_node=3,
+            stage_quota=_split_stage_quota(rounds),  # type: ignore[arg-type]
+            ending_node_min=rounds + 1,
+            pages_per_node=pages,
+            page_chars=page_chars,
+            paragraph_words=(pages[0] * page_chars[0], pages[1] * page_chars[1]),
+        )
+
+    def stage_for_depth(self, depth: int) -> StageKind:
+        """第 depth 回合（根=0）处在起承转合哪一段；depth >= target_nodes 即结局。"""
+        if depth >= self.target_nodes:
+            return "ending"
+        cursor = 0
+        for kind in ("intro", "development", "turn", "climax"):
+            cursor += self.stage_quota.get(kind, 0)  # type: ignore[call-overload]
+            if depth < cursor:
+                return kind  # type: ignore[return-value]
+        return "climax"
+
+    def phase_for_depth(self, depth: int) -> float:
+        target = max(1, self.target_nodes)
+        return round(min(0.95, 0.10 + 0.8 * depth / target), 3)
 
 
 # ---------------------------------------------------------------------------
@@ -444,6 +545,7 @@ class SearchResult(BaseModel):
     queries: list[str] = Field(default_factory=list)
     degraded: bool = False
     breakdown: dict[str, int] = Field(default_factory=dict)
+    errors: list[str] = Field(default_factory=list)
 
     @property
     def all_bodies(self) -> list[BodySlice]:
@@ -479,6 +581,11 @@ class CompositionDirective(BaseModel):
     # 否则模型会把已写过的场面（天气/道具/动作）当新素材再抄一遍。
     previous_tail: str = ""
     previous_choice: str = ""             # 用户在上一段做的选择
+    # 节奏与题材（主 Agent 按体量规划 + Intent 填写）
+    genre: str = ""                       # 题材 pack id，决定整套写作提示词
+    total_rounds: int = 10                # 全篇抉择回合数
+    pages_per_node: tuple[int, int] = (5, 6)
+    page_chars: tuple[int, int] = (150, 220)
 
 
 class Choice(BaseModel):
@@ -500,7 +607,9 @@ class StoryNode(BaseModel):
     parent_id: str | None = None
     depth: int = 0
     path_id: str = "shared"
-    narrative: str = ""                   # 第二人称"你"正文
+    narrative: str = ""                   # 第二人称"你"正文（= pages 用空行拼接，兼容旧前端）
+    pages: list[str] = Field(default_factory=list)  # 本回合分页正文（5~6 页，每页约一屏）
+    genre: str = ""                       # 本回合使用的题材 pack
     kan_shan: str = ""                    # 看山旁白
     choices: list[Choice] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
@@ -514,6 +623,14 @@ class StoryNode(BaseModel):
     character_cards: list[CharacterCard] = Field(default_factory=list)
     new_events: list[EventRecord] = Field(default_factory=list)
     new_timeline: list[TimelineRecord] = Field(default_factory=list)
+    chosen_from_label: str = ""
+    choice_id_from: str = ""
+    is_custom_choice: bool = False
+    branch_point: dict[str, Any] | None = None
+    validation_report: dict[str, Any] | None = None
+    branch_retrieval: dict[str, Any] | None = None
+    prefetched: bool = False
+    ledger_delta: dict[str, Any] | None = None
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -601,7 +718,19 @@ class StoryRun(BaseModel):
     budget: BudgetPlan = Field(default_factory=BudgetPlan)
     tree: StoryTree = Field(default_factory=lambda: StoryTree(run_id=""))
     opening_id: str | None = None
+    blueprint: StoryBlueprint | None = None
     ending_text: str = ""
     sources: list[dict[str, Any]] = Field(default_factory=list)
+    entered_node_ids: list[str] = Field(default_factory=list)
+    version: int = 0
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+    def public_dump(self) -> dict[str, Any]:
+        """对外 API 序列化：裁剪蓝图内部暂存原帖全文，保留全部业务与可观测字段。"""
+        data = self.model_dump(mode="json")
+        bp = data.get("blueprint")
+        if isinstance(bp, dict):
+            bp.pop("candidate_posts", None)
+            bp.pop("pending_branch_posts", None)
+        return data

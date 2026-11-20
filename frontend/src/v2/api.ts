@@ -1,6 +1,23 @@
 // 新内核 v2 HTTP 客户端：对接 /api/v2，纯 transport，无业务逻辑伪装。
 
-import type { GuideDraft, Intent, Ledger, StoryNode, StoryRun, TreeView } from "./types";
+import { readSseStream } from "../utils/sse";
+import type {
+  BranchHistoryItem,
+  BranchRetrievalDecision,
+  ConfirmProgressEvent,
+  GenreOption,
+  GuideChatMessage,
+  GuideChatReply,
+  GuideDraft,
+  Intent,
+  Ledger,
+  OpeningCandidate,
+  StoryBlueprint,
+  StoryNode,
+  StoryRun,
+  TreeView,
+  ValidationReport,
+} from "./types";
 
 const BASE = "/api/v2";
 
@@ -20,9 +37,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const v2Api = {
   health: () => request<{ status: string; kernel: string; mode: string }>(`/health`),
 
+  listGenres: () => request<{ genres: GenreOption[] }>(`/genres`),
+
   /** 前半段 AI 对话产出 intent 的接入点（组员代码接进来时调它或后端 /intent） */
   submitIntent: (draft: GuideDraft) =>
     request<{ intent: Intent }>(`/intent`, { method: "POST", body: JSON.stringify(draft) }),
+
+  guideChat: (messages: GuideChatMessage[], draft?: Partial<GuideDraft>) =>
+    request<GuideChatReply>(`/guide/chat`, {
+      method: "POST",
+      body: JSON.stringify({ messages, draft: draft ?? {} }),
+    }),
 
   createRun: (draft: GuideDraft) =>
     request<{ run: StoryRun }>(`/stories`, {
@@ -30,10 +55,82 @@ export const v2Api = {
       body: JSON.stringify({ entry_mode: "guided", intent: draft }),
     }),
 
+  prepareOpenings: (runId: string) =>
+    request<{ run: StoryRun; candidates: OpeningCandidate[] }>(
+      `/stories/${encodeURIComponent(runId)}/openings`,
+      { method: "POST" },
+    ),
+
+  confirmOpening: (runId: string, openingId: string) =>
+    request<{ run: StoryRun; root: StoryNode; blueprint: StoryBlueprint | null }>(
+      `/stories/${encodeURIComponent(runId)}/openings/${encodeURIComponent(openingId)}/confirm`,
+      { method: "POST" },
+    ),
+
+  confirmOpeningStream: async (
+    runId: string,
+    openingId: string,
+    onProgress?: (ev: ConfirmProgressEvent) => void,
+  ): Promise<{ run: StoryRun; root: StoryNode; blueprint: StoryBlueprint | null }> => {
+    const resp = await fetch(
+      `${BASE}/stories/${encodeURIComponent(runId)}/openings/${encodeURIComponent(openingId)}/confirm/stream`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      },
+    );
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      const msg = data?.detail || data?.message || `HTTP ${resp.status}`;
+      throw new Error(String(msg));
+    }
+    if (!resp.body) {
+      throw new Error("浏览器未提供 SSE response body");
+    }
+
+    let finalResult: { run: StoryRun; root: StoryNode; blueprint: StoryBlueprint | null } | null = null;
+
+    await readSseStream(
+      resp.body,
+      (eventName, parsed) => {
+        if (eventName === "progress") {
+          onProgress?.(parsed as unknown as ConfirmProgressEvent);
+        } else if (eventName === "done") {
+          finalResult = {
+            run: parsed.run as StoryRun,
+            root: parsed.root as StoryNode,
+            blueprint: (parsed.blueprint as StoryBlueprint | null) ?? null,
+          };
+        } else if (eventName === "error") {
+          throw new Error(String(parsed.message || "确认开局流水线失败"));
+        }
+      },
+      "progress",
+    );
+
+    if (!finalResult) {
+      throw new Error("确认开局 SSE 流提前结束，未收到 done 结果");
+    }
+    return finalResult;
+  },
+
   openStory: (runId: string) =>
     request<{ run: StoryRun; root: StoryNode }>(`/stories/${encodeURIComponent(runId)}/opening`, {
       method: "POST",
     }),
+
+  getBlueprint: (runId: string) =>
+    request<{ blueprint: StoryBlueprint | null }>(`/stories/${encodeURIComponent(runId)}/blueprint`),
+
+  checkContinuity: (payload: {
+    context: Record<string, unknown>;
+    choices: Array<Record<string, unknown>>;
+    repair?: boolean;
+  }) =>
+    request<{ report: ValidationReport; choices: Array<Record<string, unknown>> }>(
+      `/continuity/check`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
 
   getNode: (runId: string, nodeId: string) =>
     request<{ node: StoryNode }>(`/stories/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}`),
@@ -44,16 +141,51 @@ export const v2Api = {
       status: string;
       completed: boolean;
       ending: string | null;
+      ending_pages?: string[] | null;
+      branch_retrieval?: BranchRetrievalDecision | null;
+      prefetched_hit?: boolean;
     }>(`/stories/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/choose`, {
       method: "POST",
       body: JSON.stringify({ choice_id: choiceId }),
     }),
 
+  chooseCustom: (runId: string, nodeId: string, customChoice: string) =>
+    request<{
+      node: StoryNode;
+      status: string;
+      completed: boolean;
+      ending: string | null;
+      ending_pages?: string[] | null;
+      branch_retrieval?: BranchRetrievalDecision | null;
+      prefetched_hit?: boolean;
+    }>(`/stories/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/choose`, {
+      method: "POST",
+      body: JSON.stringify({ custom_choice: customChoice }),
+    }),
+
   getTree: (runId: string) =>
     request<{ tree: TreeView }>(`/stories/${encodeURIComponent(runId)}/tree`),
 
+  getHistory: (runId: string) =>
+    request<{ run_id: string; current_node_id: string; history: BranchHistoryItem[] }>(
+      `/stories/${encodeURIComponent(runId)}/history`,
+    ),
+
+  rewind: (runId: string, targetNodeId?: string) =>
+    request<{
+      node: StoryNode;
+      status: string;
+      rewound_from_node_id: string;
+      history: BranchHistoryItem[];
+    }>(`/stories/${encodeURIComponent(runId)}/rewind`, {
+      method: "POST",
+      body: JSON.stringify(targetNodeId ? { target_node_id: targetNodeId } : {}),
+    }),
+
   getLedger: (runId: string, pathId?: string) =>
-    request<{ ledger: Ledger; path_id: string }>(`/stories/${encodeURIComponent(runId)}/ledger${pathId ? `?path_id=${encodeURIComponent(pathId)}` : ""}`),
+    request<{ ledger: Ledger; path_id: string }>(
+      `/stories/${encodeURIComponent(runId)}/ledger${pathId ? `?path_id=${encodeURIComponent(pathId)}` : ""}`,
+    ),
 
   getRun: (runId: string) =>
     request<{ run: StoryRun }>(`/stories/${encodeURIComponent(runId)}`),

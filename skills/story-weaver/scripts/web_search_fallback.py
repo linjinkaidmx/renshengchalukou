@@ -94,6 +94,7 @@ def _looks_like_prose(text: str) -> bool:
 
 
 def _extract_article_text(html: str) -> str:
+    """按段落抽正文：先取 <p>，不足时退到 <article> / 常见正文容器的整块文本。"""
     html = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", html)
     paragraphs = [
         _clean(block)
@@ -104,15 +105,21 @@ def _extract_article_text(html: str) -> str:
     if len(joined) >= 200:
         return joined
 
-    match = re.search(r"(?is)<article[^>]*>(.*?)</article>", html)
-    if not match:
-        return joined
-    body = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", match.group(1))
-    body = re.sub(r"(?is)<br\s*/?>|</p>|</div>", "\n", body)
-    text = _clean(body.replace("\n", " \n "))
-    lines = [line.strip() for line in text.split("\n") if len(line.strip()) >= 20]
-    candidate = "\n".join(lines)
-    return candidate if len(candidate) > len(joined) else joined
+    for pattern in (
+        r"(?is)<article[^>]*>(.*?)</article>",
+        r'(?is)<div[^>]+(?:id|class)="[^"]*(?:article|content|post|rich_media)[^"]*"[^>]*>(.*?)</div>',
+    ):
+        match = re.search(pattern, html)
+        if not match:
+            continue
+        body = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", match.group(1))
+        body = re.sub(r"(?is)<br\s*/?>|</p>|</div>", "\n", body)
+        text = _clean(body.replace("\n", " \n "))
+        lines = [line.strip() for line in text.split("\n") if len(line.strip()) >= 20]
+        candidate = "\n".join(lines)
+        if len(candidate) > len(joined):
+            joined = candidate
+    return joined
 
 
 def _trim_boilerplate(content: str, title: str) -> str:

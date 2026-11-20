@@ -7,12 +7,9 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
     "test": "vitest run",
-    "lint": "oxlint src e2e",
+    "lint": "oxlint src",
     "test:watch": "vitest",
-    "test:e2e": "npm run test:e2e:demo && npm run test:e2e:api",
-    "test:e2e:api": "playwright test --config=playwright.api.config.ts",
-    "preview": "vite preview --host 127.0.0.1",
-    "test:e2e:demo": "playwright test --config=playwright.config.ts"
+    "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
     "lz-string": "^1.5.0",

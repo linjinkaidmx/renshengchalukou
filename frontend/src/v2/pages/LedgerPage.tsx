@@ -1,24 +1,30 @@
-// 故事账本：展示三张表（人物/时间线/事件）+ 身份锚 + 因果账本，让"不跑偏"可见。
+// 故事账本：展示三张表（人物/时间线/事件）+ 定基文主人公原型/防 OOC 红线 + 收集原帖与分支点蓝图。
 
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { v2Api } from "../api";
-import type { Ledger } from "../types";
+import type { Ledger, StoryBlueprint } from "../types";
 
 export function V2LedgerPage() {
   const { runId = "" } = useParams();
   const nav = useNavigate();
   const [ledger, setLedger] = useState<Ledger | null>(null);
+  const [blueprint, setBlueprint] = useState<StoryBlueprint | null>(null);
 
   useEffect(() => {
-    v2Api.getLedger(runId).then((r) => setLedger(r.ledger)).catch(() => {});
+    Promise.all([
+      v2Api.getLedger(runId).then((r) => setLedger(r.ledger)).catch(() => {}),
+      v2Api.getBlueprint(runId).then((r) => setBlueprint(r.blueprint)).catch(() => {}),
+    ]);
   }, [runId]);
+
+  const proto = blueprint?.protagonist_prototype;
 
   return (
     <main className="v2-page">
       <div className="v2-topbar">
         <button className="v2-link" onClick={() => nav(`/v2/story/${runId}`)}>← 回到故事</button>
-        <span className="v2-meta">故事账本 · 三张表</span>
+        <span className="v2-meta">故事账本 · 三张表 & 流水线蓝图</span>
       </div>
       {!ledger ? <p>加载账本…</p> : (
         <>
@@ -29,11 +35,74 @@ export function V2LedgerPage() {
             <p>世界观：{ledger.anchor.world === "realistic" ? "现实本格" : "超现实变革"} · 人称：第二人称「你」</p>
           </section>
 
+          {proto && (
+            <section className="v2-card">
+              <h2 className="v2-h2">定基文主人公原型与防 OOC 红线</h2>
+              <p>性格特征：{proto.personality_traits.join("、") || "未指定"}</p>
+              <p>决策风格：{proto.decision_style || "未指定"}</p>
+              <p>现实约束：{proto.resource_constraints.join("；") || "无"}</p>
+              <h3 className="v2-h3">防 OOC 红线</h3>
+              <ul className="v2-list">
+                {proto.ooc_redlines.map((line, i) => <li key={i}>{line}</li>)}
+              </ul>
+            </section>
+          )}
+
+          {blueprint && blueprint.collected_posts.length > 0 && (
+            <section className="v2-card">
+              <h2 className="v2-h2">定基文与续集故事集（{blueprint.collected_posts.length} 篇）</h2>
+              <ul className="v2-list">
+                {blueprint.collected_posts.map((p, idx) => (
+                  <li key={p.content_id}>
+                    <span className="v2-badge">{idx === 0 ? "定基文" : `续集 ${idx}`}</span>{" "}
+                    <b>{p.title || p.content_id}</b>（{p.content_text.length} 字）
+                  </li>
+                ))}
+              </ul>
+              {blueprint.polish_notes && (
+                <p className="v2-genre-hint">润色与基调评估（{blueprint.tone_alignment_score}）：{blueprint.polish_notes}</p>
+              )}
+            </section>
+          )}
+
+          {blueprint && blueprint.branch_points.length > 0 && (
+            <section className="v2-card">
+              <h2 className="v2-h2">Catch 转折点子 Agent 分支档案（{blueprint.branch_points.length}）</h2>
+              <ul className="v2-list">
+                {blueprint.branch_points.map((bp) => (
+                  <li key={bp.branch_id}>
+                    <b>分支点 {bp.order}：</b>
+                    之前：{bp.what_happened_before.slice(0, 50)} ｜ 背景：{bp.background.slice(0, 45)} ｜ 触发：{bp.decision_trigger.slice(0, 50)}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {blueprint && blueprint.branch_retrieval_logs && blueprint.branch_retrieval_logs.length > 0 && (
+            <section className="v2-card">
+              <h2 className="v2-h2">游玩期分支动态二次检索日志（{blueprint.branch_retrieval_logs.length}）</h2>
+              <ul className="v2-list">
+                {blueprint.branch_retrieval_logs.map((item, idx) => (
+                  <li key={idx}>
+                    <span className="v2-badge">{item.matched ? `命中(${item.source})` : "回退续写"}</span>{" "}
+                    第 {item.step_index} 步{item.is_custom_choice ? "[自定义]" : ""}「{item.chosen_from_label}」→ {item.reason}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section className="v2-card">
             <h2 className="v2-h2">人物表（{ledger.persons.length}）</h2>
             <ul className="v2-list">
               {ledger.persons.map((p) => (
-                <li key={p.person_id}><b>{p.name}</b> · {p.role} · {p.gender} {p.age}{p.locked && " · 已锁定"}</li>
+                <li key={p.person_id}>
+                  <b>{p.name}</b> · {p.role}{p.identity ? `(${p.identity})` : ""} {p.gender} {p.age}
+                  {p.traits.length > 0 ? ` · 特征：${p.traits.join("、")}` : ""}
+                  {p.observed_behaviors && p.observed_behaviors.length > 0 ? ` · 近期举动：${p.observed_behaviors.slice(-1)[0]}` : ""}
+                  {p.locked && " · 已锁定"}
+                </li>
               ))}
             </ul>
           </section>
@@ -41,14 +110,24 @@ export function V2LedgerPage() {
           <section className="v2-card">
             <h2 className="v2-h2">时间线表（{ledger.timeline.length}）</h2>
             <ol className="v2-list">
-              {ledger.timeline.slice(-12).map((t) => <li key={t.event_id}>{t.seq}. {t.description}</li>)}
+              {ledger.timeline.slice(-12).map((t) => (
+                <li key={t.event_id}>
+                  {t.seq}. {t.when ? <span className="v2-badge">{t.when}</span> : null} {t.description}
+                </li>
+              ))}
             </ol>
           </section>
 
           <section className="v2-card">
             <h2 className="v2-h2">事件表（{ledger.events.length}）</h2>
             <ul className="v2-list">
-              {ledger.events.slice(-12).map((e) => <li key={e.fact_id}>{e.fact}（来源 {e.source_ids.length} 条）</li>)}
+              {ledger.events.slice(-12).map((e) => (
+                <li key={e.fact_id}>
+                  {e.fact}（来源 {e.source_ids.length} 条）
+                  {e.cause ? ` · 因果：${e.cause}` : ""}
+                  {e.added_tags && e.added_tags.length > 0 ? ` · 状态+[${e.added_tags.join(",")}]` : ""}
+                </li>
+              ))}
             </ul>
           </section>
 

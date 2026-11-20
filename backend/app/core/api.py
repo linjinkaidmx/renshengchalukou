@@ -7,18 +7,26 @@
 
 from __future__ import annotations
 
-from typing import Any
+import json
+from typing import Any, AsyncIterator
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 
+from .genre_prompts import list_genres
+from .llm_gateway import LLMCallError
 from .main_agent import MainAgent
 from .models import Intent, StoryRun
+from .pipeline.schemas import CandidateChoiceSpec, ContinuityContext
+from .pipeline.story_validator_agent import StoryValidatorAgent
+from .run_store import StoryRunStore
 
 router = APIRouter(prefix="/api/v2", tags=["core-v2"])
 
-# 单机内存仓储（后续可替换为持久化）
-_RUNS: dict[str, StoryRun] = {}
-_AGENT = MainAgent()
+# SQLite + 有界 LRU 热缓存持久化仓储（支持服务重启后恢复对局，并保护在途后台预生成对局）
+_RUNS = StoryRunStore()
+_AGENT = MainAgent(on_run_mutated=_RUNS.save_async)
+_RUNS.set_pin_checker(_AGENT.has_active_prefetch)
 
 
 def _get_run(run_id: str) -> StoryRun:
@@ -26,6 +34,11 @@ def _get_run(run_id: str) -> StoryRun:
     if run is None:
         raise HTTPException(status_code=404, detail=f"RUN_NOT_FOUND: {run_id}")
     return run
+
+
+async def _save_run(run: StoryRun) -> StoryRun:
+    async with _AGENT.run_lock(run.run_id):
+        return await _RUNS.save_async(run)
 
 
 @router.get("/health")
@@ -40,11 +53,29 @@ async def health() -> dict[str, Any]:
     }
 
 
+@router.get("/genres")
+async def get_genres() -> dict[str, Any]:
+    """返回全部可选题材提示词规范（供前端展示与选择）。"""
+    return {"genres": list_genres()}
+
+
 @router.post("/intent")
 async def submit_intent(payload: dict[str, Any]) -> dict[str, Any]:
     """入口对接点：接收 AI 引导对话产出的 Intent（或现有 onboarding 字段）。"""
     intent = Intent.from_legacy_intent(payload.get("intent") or payload)
     return {"intent": intent.model_dump()}
+
+
+@router.post("/guide/chat")
+async def guide_chat(payload: dict[str, Any]) -> dict[str, Any]:
+    """入口多轮聊天引导：对话收集世界观、主题、题材基调与体验时长。"""
+    messages = payload.get("messages") or []
+    draft = payload.get("draft") or {}
+    if not isinstance(messages, list):
+        raise HTTPException(status_code=400, detail="INVALID_GUIDE_MESSAGES")
+    if not isinstance(draft, dict):
+        draft = {}
+    return await _AGENT.guide_chat_agent.chat_turn(messages, draft)
 
 
 @router.post("/stories")
@@ -57,20 +88,117 @@ async def create_story(payload: dict[str, Any]) -> dict[str, Any]:
         user_id=payload.get("user_id"),
         anon_token=payload.get("anon_token"),
     )
-    _RUNS[run.run_id] = run
-    return {"run": run.model_dump(mode="json")}
+    await _save_run(run)
+    return {"run": run.public_dump()}
 
 
 @router.post("/stories/{run_id}/opening")
 async def open_story(run_id: str) -> dict[str, Any]:
-    """开局：浇死身份锚 + 铺根下 N 层。"""
+    """兼容开局：自动选定 Top 3 中最优开头为定基文并推进建蓝图。"""
     run = _get_run(run_id)
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
-    root = await _AGENT.open_story(run)
+    try:
+        root = await _AGENT.open_story(run)
+    except LLMCallError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    await _save_run(run)
     return {
-        "run": run.model_dump(mode="json"),
+        "run": run.public_dump(),
         "root": _AGENT.node_view(run, root.node_id),
+    }
+
+
+@router.post("/stories/{run_id}/openings")
+async def prepare_openings(run_id: str) -> dict[str, Any]:
+    """首次仅搜索 5 篇原帖并筛出 Top 3（全空时直接调用 LLM 预测），返回 3 个开场候选供读者选定定基文。"""
+    run = _get_run(run_id)
+    if run.intent is None:
+        raise HTTPException(status_code=400, detail="INTENT_MISSING")
+    try:
+        candidates = await _AGENT.prepare_openings(run)
+    except LLMCallError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    await _save_run(run)
+    return {
+        "run": run.public_dump(),
+        "candidates": [c.model_dump(mode="json") for c in candidates],
+    }
+
+
+@router.post("/stories/{run_id}/openings/{opening_id}/confirm")
+async def confirm_opening(run_id: str, opening_id: str) -> dict[str, Any]:
+    """选定开场作为定基文并完成收集循环、防 OOC 改写、题材润色与分支点抓取。"""
+    run = _get_run(run_id)
+    if run.intent is None:
+        raise HTTPException(status_code=400, detail="INTENT_MISSING")
+    try:
+        root = await _AGENT.confirm_opening(run, opening_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except LLMCallError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    await _save_run(run)
+    return {
+        "run": run.public_dump(),
+        "root": _AGENT.node_view(run, root.node_id),
+        "blueprint": run.blueprint.public_dump() if run.blueprint else None,
+    }
+
+
+@router.post("/stories/{run_id}/openings/{opening_id}/confirm/stream")
+async def confirm_opening_stream(run_id: str, opening_id: str) -> StreamingResponse:
+    """SSE 进度推送版确认开局：实时报告完整性检查 -> 补搜续集 -> 抽原型 -> 改写润色 -> 抓分支点 -> 逻辑校验。"""
+    run = _get_run(run_id)
+    if run.intent is None:
+        raise HTTPException(status_code=400, detail="INTENT_MISSING")
+
+    async def event_stream() -> AsyncIterator[str]:
+        try:
+            async for ev in _AGENT.confirm_opening_stream(run, opening_id):
+                payload = json.dumps(ev.get("data") or {}, ensure_ascii=False)
+                yield f"event: {ev.get('event', 'progress')}\ndata: {payload}\n\n"
+        except Exception as exc:  # noqa: BLE001
+            err_payload = json.dumps({"message": str(exc)}, ensure_ascii=False)
+            yield f"event: error\ndata: {err_payload}\n\n"
+        finally:
+            await _save_run(run)
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+@router.get("/stories/{run_id}/blueprint")
+async def get_blueprint(run_id: str) -> dict[str, Any]:
+    run = _get_run(run_id)
+    return {
+        "blueprint": run.blueprint.public_dump() if run.blueprint else None,
+    }
+
+
+@router.post("/continuity/check")
+async def check_continuity(payload: dict[str, Any]) -> dict[str, Any]:
+    """独立调用故事时间线与上下文逻辑校验子 Agent 检查并可选修复候选选项。"""
+    try:
+        context = ContinuityContext.model_validate(payload.get("context") or {})
+        choices = [
+            CandidateChoiceSpec.model_validate(item)
+            for item in (payload.get("choices") or [])
+        ]
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"INVALID_CONTINUITY_PAYLOAD: {exc}")
+
+    repair = bool(payload.get("repair", True))
+    validator = StoryValidatorAgent()
+    if repair:
+        repaired_choices, report = await validator.audit_and_repair_choices(context, choices)
+        return {
+            "report": report.model_dump(mode="json"),
+            "choices": [c.model_dump(mode="json") for c in repaired_choices],
+        }
+    report = await validator.audit_choices(context, choices)
+    return {
+        "report": report.model_dump(mode="json"),
+        "choices": [c.model_dump(mode="json") for c in choices],
     }
 
 
@@ -87,20 +215,68 @@ async def get_node(run_id: str, node_id: str) -> dict[str, Any]:
 async def choose_node(
     run_id: str, node_id: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
-    """用户选择 -> 子树批量补一层 -> 账本写回 -> 结局判定。"""
+    """用户选择预设分支或自由输入自定义分支 -> 命中预生成/动态知乎二次检索或续写回退 -> 结构化账本回写 -> 结局判定。"""
     run = _get_run(run_id)
-    choice_id = str(payload.get("choice_id") or "")
-    if not choice_id:
-        raise HTTPException(status_code=400, detail="CHOICE_ID_REQUIRED")
+    choice_id = str(payload.get("choice_id") or "").strip()
+    custom_choice = str(payload.get("custom_choice") or "").strip()
+    if not choice_id and not custom_choice:
+        raise HTTPException(status_code=400, detail="CHOICE_OR_CUSTOM_REQUIRED")
     try:
-        node = await _AGENT.choose(run, node_id, choice_id)
+        node = await _AGENT.choose(
+            run,
+            node_id,
+            choice_id or None,
+            custom_choice=custom_choice or None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except KeyError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except LLMCallError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    await _save_run(run)
     return {
         "node": _AGENT.node_view(run, node.node_id),
         "status": run.status,
         "completed": run.status == "completed",
         "ending": run.ending_text if run.status == "completed" else None,
+        "ending_pages": node.pages if run.status == "completed" else None,
+        "branch_retrieval": node.branch_retrieval,
+        "prefetched_hit": node.prefetched,
+    }
+
+
+@router.get("/stories/{run_id}/history")
+async def get_history(run_id: str) -> dict[str, Any]:
+    """返回当前主线走过的全部分支历程，供右侧圆点轨道与只读回看面板使用。"""
+    run = _get_run(run_id)
+    return {
+        "run_id": run.run_id,
+        "current_node_id": run.tree.current_node_id,
+        "history": _AGENT.path_history(run),
+    }
+
+
+@router.post("/stories/{run_id}/rewind")
+async def rewind_story(
+    run_id: str, payload: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """回退到上一分支或指定的祖先历史节点，同步回滚账本并恢复重选状态。"""
+    run = _get_run(run_id)
+    prev_id = run.tree.current_node_id
+    target_node_id = str((payload or {}).get("target_node_id") or "").strip() or None
+    try:
+        node = await _AGENT.rewind(run, target_node_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    await _save_run(run)
+    return {
+        "node": _AGENT.node_view(run, node.node_id),
+        "status": run.status,
+        "rewound_from_node_id": prev_id,
+        "history": _AGENT.path_history(run),
     }
 
 
@@ -108,7 +284,11 @@ async def choose_node(
 async def finish_story(run_id: str) -> dict[str, Any]:
     """手动收束（可选；正常由结局判定自动触发）。"""
     run = _get_run(run_id)
-    ending = await _AGENT.finish(run)
+    try:
+        ending = await _AGENT.finish(run)
+    except LLMCallError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    await _save_run(run)
     return {"ending": ending, "sources": run.sources}
 
 
@@ -131,7 +311,7 @@ async def get_ledger(run_id: str, path_id: str | None = None) -> dict[str, Any]:
 @router.get("/stories/{run_id}")
 async def get_story(run_id: str) -> dict[str, Any]:
     run = _get_run(run_id)
-    payload = run.model_dump(mode="json")
+    payload = run.public_dump()
     current = run.tree.nodes.get(run.tree.current_node_id or "")
     active_path = current.path_id if current else "root"
     payload["ledger"]["characterProfiles"] = run.ledger.character_profiles(active_path)
@@ -140,5 +320,5 @@ async def get_story(run_id: str) -> dict[str, Any]:
 
 @router.get("/stories")
 async def list_stories() -> dict[str, Any]:
-    runs = sorted(_RUNS.values(), key=lambda r: r.updated_at, reverse=True)
-    return {"runs": [r.model_dump(mode="json") for r in runs]}
+    runs = _RUNS.list_runs()
+    return {"runs": [r.public_dump() for r in runs]}
