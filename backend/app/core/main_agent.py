@@ -20,6 +20,8 @@ import os
 import uuid
 from typing import Any, AsyncIterator, Callable
 
+from .appearance_agent import AppearanceAgent
+from .character_registry import CharacterRegistry
 from .compose_agent import _de_ai, _split_pages
 from .genre_prompts import select_genre
 from .llm_gateway import LLMGateway, normalize_narrative_paragraphs
@@ -105,6 +107,7 @@ class MainAgent:
         self.branch_retrieval_agent = BranchRetrievalAgent(llm)
         self.ledger_updater = LedgerUpdaterAgent(llm)
         self.guide_chat_agent = GuideChatAgent(llm)
+        self.appearance_agent = AppearanceAgent(llm)
 
         # (run_id, parent_node_id, choice_id) -> 后台 N=1 预生成任务
         self._prefetch_tasks: dict[tuple[str, str, str], asyncio.Task[StoryNode]] = {}
@@ -188,17 +191,20 @@ class MainAgent:
         anchor.person = "second"
         anchor.factual_source_only = True
         if not run.ledger.persons:
-            run.ledger.persons.append(PersonRecord(
+            CharacterRegistry(run.ledger).register(PersonRecord(
                 person_id="p-protagonist",
                 name=anchor.protagonist_name,
-                role="主角",
+                role="protagonist",
                 gender=anchor.gender,
                 age=anchor.age,
                 background=anchor.background,
                 identity=anchor.identity,
+                identity_hint=anchor.identity,
+                user_description=hint.get("description") or None,
                 locked=True,
                 path_scope="shared",
-            ))
+                path_scopes=["shared"],
+            ), path_id="shared")
 
     def _apply_prototype_to_ledger(self, run: StoryRun, proto: ProtagonistPrototype) -> None:
         assert run.intent is not None
@@ -212,21 +218,33 @@ class MainAgent:
         anchor.person = "second"
         anchor.factual_source_only = True
 
-        run.ledger.persons = [
-            PersonRecord(
-                person_id="p-protagonist",
-                name=proto.name,
-                role="主角",
-                gender=proto.gender,
-                age=proto.age,
-                background=proto.background,
-                identity=proto.identity,
-                traits=list(proto.personality_traits),
-                observed_behaviors=[proto.decision_style] if proto.decision_style else [],
-                locked=True,
-                path_scope="shared",
-            )
-        ]
+        prev_protag = next(
+            (p for p in run.ledger.persons if PersonRecord.normalized_role(p.role) == "protagonist"),
+            None,
+        )
+        hint_desc = (run.intent.protagonist_hint or {}).get("description") or None
+        user_desc = prev_protag.user_description if (prev_protag and prev_protag.user_description is not None) else hint_desc
+
+        protagonist_rec = PersonRecord(
+            person_id="p-protagonist",
+            name=proto.name,
+            role="protagonist",
+            gender=proto.gender,
+            age=proto.age,
+            background=proto.background,
+            identity=proto.identity,
+            identity_hint=proto.identity,
+            user_description=user_desc,
+            traits=list(proto.personality_traits),
+            observed_behaviors=[proto.decision_style] if proto.decision_style else [],
+            locked=True,
+            path_scope="shared",
+            path_scopes=["shared"],
+        )
+        if prev_protag is not None:
+            protagonist_rec.appearance = prev_protag.appearance
+            protagonist_rec.first_seen_node = prev_protag.first_seen_node
+        run.ledger.persons = [protagonist_rec]
 
     @staticmethod
     def _infer_gender(theme: str) -> str:
@@ -444,6 +462,16 @@ class MainAgent:
         prototype = await self.protagonist_agent.extract_from_base_post(base_post, run.intent)
         run.blueprint.protagonist_prototype = prototype
         self._apply_prototype_to_ledger(run, prototype)
+        protagonist = next(
+            (p for p in run.ledger.persons if PersonRecord.normalized_role(p.role) == "protagonist"),
+            None,
+        )
+        if protagonist is not None:
+            protagonist.appearance = await self.appearance_agent.extract_appearance_profile(
+                protagonist.user_description,
+                story_context=f"{run.intent.theme} {run.intent.tone} {run.intent.world}",
+                allow_ai_default=True,
+            )
 
         # 步骤 4.2：防 OOC 多帖融合改写
         yield {
@@ -533,6 +561,7 @@ class MainAgent:
         )
 
         root_id = _new_id("node")
+        root_source_post_id = base_post.content_id or None
         root_delta = await self.ledger_updater.extract_delta(
             chosen_label="",
             narrative=narrative,
@@ -541,6 +570,14 @@ class MainAgent:
             step_index=0,
             prior_active_tags=set(),
             branch_post=base_post,
+        )
+        root_cards = await self.appearance_agent.extract_character_cards(
+            narrative,
+            known_people=run.ledger.person_identity_index("root"),
+            source_node_id=root_id,
+            path_id="root",
+            source_post_id=root_source_post_id,
+            source_slice_id=None,
         )
         root = StoryNode(
             node_id=root_id,
@@ -554,6 +591,8 @@ class MainAgent:
             kan_shan=kan_shan,
             choices=choices,
             source_ids=[p.content_id for p in collected_posts if p.content_id],
+            narrative_source_post_id=root_source_post_id,
+            character_cards=root_cards,
             stage_kind="intro",
             phase_score=run.budget.phase_for_depth(0),
             is_ending=False,
@@ -565,6 +604,8 @@ class MainAgent:
             run.tree.root_id = root_id
             run.tree.current_node_id = root_id
             run.tree.add(root)
+            if protagonist is not None and not protagonist.first_seen_node:
+                protagonist.first_seen_node = root_id
             self._mark_entered_node(run, root_id)
             self._commit_ledger_delta(run, root)
             run.status = "running"
@@ -677,6 +718,15 @@ class MainAgent:
                 step_index=next_depth,
                 prior_active_tags=ctx.active_tags,
             )
+            ending_source_post_id = parent_node.narrative_source_post_id
+            ending_cards = await self.appearance_agent.extract_character_cards(
+                narrative,
+                known_people=run.ledger.person_identity_index(child_path),
+                source_node_id=child_id,
+                path_id=child_path,
+                source_post_id=ending_source_post_id,
+                source_slice_id=None,
+            )
             child = StoryNode(
                 node_id=child_id,
                 run_id=run.run_id,
@@ -689,6 +739,8 @@ class MainAgent:
                 kan_shan=kan_shan,
                 choices=[],
                 source_ids=list(parent_node.source_ids),
+                narrative_source_post_id=ending_source_post_id,
+                character_cards=ending_cards,
                 stage_kind="ending",
                 phase_score=0.95,
                 is_ending=True,
@@ -769,6 +821,20 @@ class MainAgent:
             "continuity_guard_note": continuity_guard_note,
         }
 
+        child_source_post_id = (
+            decision.post.content_id
+            if (decision.matched and decision.post and decision.post.content_id)
+            else parent_node.narrative_source_post_id
+        )
+        child_cards = await self.appearance_agent.extract_character_cards(
+            narrative,
+            known_people=run.ledger.person_identity_index(child_path),
+            source_node_id=child_id,
+            path_id=child_path,
+            source_post_id=child_source_post_id,
+            source_slice_id=None,
+        )
+
         child = StoryNode(
             node_id=child_id,
             run_id=run.run_id,
@@ -781,6 +847,8 @@ class MainAgent:
             kan_shan=kan_shan,
             choices=next_choices,
             source_ids=node_sources,
+            narrative_source_post_id=child_source_post_id,
+            character_cards=child_cards,
             stage_kind=run.budget.stage_for_depth(next_depth),
             phase_score=run.budget.phase_for_depth(next_depth),
             is_ending=False,
@@ -1043,6 +1111,10 @@ class MainAgent:
         target_node = run.tree.nodes.get(target_node_id)
         max_depth = target_node.depth if target_node is not None else 0
 
+        prev_protag = next(
+            (p for p in run.ledger.persons if PersonRecord.normalized_role(p.role) == "protagonist"),
+            None,
+        )
         run.ledger.timeline = []
         run.ledger.events = []
         run.ledger.causality = []
@@ -1051,6 +1123,17 @@ class MainAgent:
             self._apply_prototype_to_ledger(run, run.blueprint.protagonist_prototype)
         else:
             self._anchor_opening(run)
+        if prev_protag is not None:
+            new_protag = next(
+                (p for p in run.ledger.persons if PersonRecord.normalized_role(p.role) == "protagonist"),
+                None,
+            )
+            if new_protag is not None:
+                if prev_protag.user_description is not None:
+                    new_protag.user_description = prev_protag.user_description
+                new_protag.appearance = prev_protag.appearance
+                if prev_protag.first_seen_node:
+                    new_protag.first_seen_node = prev_protag.first_seen_node
 
         kept_source_ids: set[str] = set()
         for nid in path_ids:
@@ -1338,96 +1421,107 @@ class MainAgent:
     # ---------------- 账本写回 ----------------
 
     def _commit_ledger_delta(self, run: StoryRun, node: StoryNode) -> None:
-        if any(t.node_id == node.node_id for t in run.ledger.timeline):
-            return
+        """将当前已进入节点的账本增量与配角卡片写回三表（时间线与人物写回幂等解耦）。"""
+        already_written = any(t.node_id == node.node_id for t in run.ledger.timeline)
         path = node.path_id
-        seq = len([
-            t for t in run.ledger.timeline
-            if run.ledger.scope_matches(t.path_scope, path)
-        ]) + 1
+        if not already_written:
+            seq = len([
+                t for t in run.ledger.timeline
+                if run.ledger.scope_matches(t.path_scope, path)
+            ]) + 1
 
-        if node.ledger_delta:
-            delta = LedgerDelta.model_validate(node.ledger_delta)
-        else:
-            choice_prefix = f"选择「{node.chosen_from_label}」后：" if node.chosen_from_label else ""
-            delta = LedgerDelta(
-                time_marker="开局" if node.depth == 0 else f"第{seq}阶段",
-                timeline_summary=f"{choice_prefix}{node.narrative[-60:]}",
-                facts=[f"走到第{seq}段时：{choice_prefix}{node.narrative[-60:]}"],
-                cause_effect=f"选择「{node.chosen_from_label or '开局'}」推动当前局面",
-            )
-
-        if node.narrative or delta.timeline_summary:
-            run.ledger.timeline.append(TimelineRecord(
-                event_id=_new_id("t"),
-                seq=seq,
-                node_id=node.node_id,
-                description=delta.timeline_summary or node.narrative[-60:],
-                when=delta.time_marker,
-                path_scope=path,
-            ))
-            fact_text = "；".join(delta.facts) if delta.facts else (delta.timeline_summary or node.narrative[-60:])
-            run.ledger.events.append(EventRecord(
-                fact_id=_new_id("f"),
-                fact=fact_text,
-                node_id=node.node_id,
-                source_ids=list(node.source_ids),
-                cause=delta.cause_effect,
-                path_scope=path,
-                added_tags=list(delta.added_tags),
-                removed_tags=list(delta.removed_tags),
-            ))
-
-        # 更新主角已表现行为与配角演化/新出场记录
-        protagonist_rec = next((p for p in run.ledger.persons if p.person_id == "p-protagonist"), None)
-        protag_name = protagonist_rec.name if protagonist_rec else run.ledger.anchor.protagonist_name or "主角"
-        if protagonist_rec and delta.protagonist_behavior:
-            if delta.protagonist_behavior not in protagonist_rec.observed_behaviors:
-                protagonist_rec.observed_behaviors.append(delta.protagonist_behavior)
-
-        for char_info in delta.new_characters:
-            cname = str(char_info.get("name") or "").strip()
-            if not cname or cname == protag_name:
-                continue
-            traits = [str(t) for t in (char_info.get("traits") or []) if str(t).strip()]
-            behavior = str(char_info.get("behavior") or "").strip()
-            rel = str(char_info.get("relationship") or "").strip()
-            existing = next(
-                (
-                    p
-                    for p in run.ledger.persons
-                    if p.name == cname and run.ledger.scope_matches(p.path_scope, path)
-                ),
-                None,
-            )
-            if existing is not None:
-                for tr in traits:
-                    if tr not in existing.traits:
-                        existing.traits.append(tr)
-                if behavior and behavior not in existing.observed_behaviors:
-                    existing.observed_behaviors.append(behavior)
-                if rel and protag_name not in existing.relationships:
-                    existing.relationships[protag_name] = rel
+            if node.ledger_delta:
+                delta = LedgerDelta.model_validate(node.ledger_delta)
             else:
-                run.ledger.persons.append(PersonRecord(
-                    person_id=_new_id("p"),
-                    name=cname,
-                    role=str(char_info.get("role") or "配角"),
-                    identity=str(char_info.get("identity") or cname),
-                    traits=traits,
-                    relationships={protag_name: rel} if rel else {},
-                    observed_behaviors=[behavior] if behavior else [],
-                    locked=False,
+                choice_prefix = f"选择「{node.chosen_from_label}」后：" if node.chosen_from_label else ""
+                delta = LedgerDelta(
+                    time_marker="开局" if node.depth == 0 else f"第{seq}阶段",
+                    timeline_summary=f"{choice_prefix}{node.narrative[-60:]}",
+                    facts=[f"走到第{seq}段时：{choice_prefix}{node.narrative[-60:]}"],
+                    cause_effect=f"选择「{node.chosen_from_label or '开局'}」推动当前局面",
+                )
+
+            if node.narrative or delta.timeline_summary:
+                run.ledger.timeline.append(TimelineRecord(
+                    event_id=_new_id("t"),
+                    seq=seq,
+                    node_id=node.node_id,
+                    description=delta.timeline_summary or node.narrative[-60:],
+                    when=delta.time_marker,
                     path_scope=path,
                 ))
+                fact_text = "；".join(delta.facts) if delta.facts else (delta.timeline_summary or node.narrative[-60:])
+                run.ledger.events.append(EventRecord(
+                    fact_id=_new_id("f"),
+                    fact=fact_text,
+                    node_id=node.node_id,
+                    source_ids=list(node.source_ids),
+                    cause=delta.cause_effect,
+                    path_scope=path,
+                    added_tags=list(delta.added_tags),
+                    removed_tags=list(delta.removed_tags),
+                ))
 
-        if delta.cause_effect and delta.cause_effect not in run.ledger.causality:
-            run.ledger.causality.append(delta.cause_effect)
-        for sid in node.source_ids:
-            if sid:
-                note = f"采用真实素材 {sid} 作为本段的经历依据"
-                if note not in run.ledger.causality:
-                    run.ledger.causality.append(note)
+            # 更新主角已表现行为与配角演化/新出场记录
+            protagonist_rec = next((p for p in run.ledger.persons if p.person_id == "p-protagonist"), None)
+            protag_name = protagonist_rec.name if protagonist_rec else run.ledger.anchor.protagonist_name or "主角"
+            if protagonist_rec and delta.protagonist_behavior:
+                if delta.protagonist_behavior not in protagonist_rec.observed_behaviors:
+                    protagonist_rec.observed_behaviors.append(delta.protagonist_behavior)
+
+            for char_info in delta.new_characters:
+                cname = str(char_info.get("name") or "").strip()
+                if not cname or cname == protag_name:
+                    continue
+                traits = [str(t) for t in (char_info.get("traits") or []) if str(t).strip()]
+                behavior = str(char_info.get("behavior") or "").strip()
+                rel = str(char_info.get("relationship") or "").strip()
+                existing = next(
+                    (
+                        p
+                        for p in run.ledger.persons
+                        if p.name == cname and run.ledger.scope_matches(p.path_scope, path)
+                    ),
+                    None,
+                )
+                if existing is not None:
+                    for tr in traits:
+                        if tr not in existing.traits:
+                            existing.traits.append(tr)
+                    if behavior and behavior not in existing.observed_behaviors:
+                        existing.observed_behaviors.append(behavior)
+                    if rel and protag_name not in existing.relationships:
+                        existing.relationships[protag_name] = rel
+                else:
+                    run.ledger.persons.append(PersonRecord(
+                        person_id=_new_id("p"),
+                        name=cname,
+                        role=str(char_info.get("role") or "supporting"),
+                        identity=str(char_info.get("identity") or cname),
+                        identity_hint=str(char_info.get("identity") or cname),
+                        traits=traits,
+                        relationships={protag_name: rel} if rel else {},
+                        observed_behaviors=[behavior] if behavior else [],
+                        locked=False,
+                        path_scope=path,
+                        path_scopes=[path],
+                    ))
+
+            if delta.cause_effect and delta.cause_effect not in run.ledger.causality:
+                run.ledger.causality.append(delta.cause_effect)
+            for sid in node.source_ids:
+                if sid:
+                    note = f"采用真实素材 {sid} 作为本段的经历依据"
+                    if note not in run.ledger.causality:
+                        run.ledger.causality.append(note)
+
+        # 人物写回与时间线幂等检查分离：已存在 timeline 时也必须补齐人物档案。
+        registry = CharacterRegistry(run.ledger)
+        for card in node.character_cards:
+            card.path_id = card.path_id or path
+            card.source_node_id = card.source_node_id or node.node_id
+            person = registry.register(card, path_id=path)
+            card.character_id = person.person_id
 
         pending_post = (
             run.blueprint.pending_branch_posts.pop(node.node_id, None)
@@ -1484,18 +1578,31 @@ class MainAgent:
         )
         depth = (cur_node.depth + 1) if cur_node is not None else 0
         parent_path = cur_node.path_id if cur_node is not None else "root"
+        ending_id = _new_id("node")
+        ending_path = f"{parent_path}/ending"
+        ending_source_post_id = cur_node.narrative_source_post_id if cur_node is not None else None
+        ending_cards = await self.appearance_agent.extract_character_cards(
+            narrative,
+            known_people=run.ledger.person_identity_index(ending_path),
+            source_node_id=ending_id,
+            path_id=ending_path,
+            source_post_id=ending_source_post_id,
+            source_slice_id=None,
+        )
         ending = StoryNode(
-            node_id=_new_id("node"),
+            node_id=ending_id,
             run_id=run.run_id,
             parent_id=cur_id or None,
             depth=depth,
-            path_id=f"{parent_path}/ending",
+            path_id=ending_path,
             narrative=narrative,
             pages=pages,
             genre=pack.genre_id,
             kan_shan=kan_shan,
             choices=[],
             source_ids=self._collected_source_ids(run),
+            narrative_source_post_id=ending_source_post_id,
+            character_cards=ending_cards,
             stage_kind="ending",
             phase_score=0.95,
             is_ending=True,

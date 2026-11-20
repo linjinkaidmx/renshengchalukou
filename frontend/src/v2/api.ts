@@ -182,8 +182,10 @@ export const v2Api = {
       body: JSON.stringify(targetNodeId ? { target_node_id: targetNodeId } : {}),
     }),
 
-  getLedger: (runId: string) =>
-    request<{ ledger: Ledger }>(`/stories/${encodeURIComponent(runId)}/ledger`),
+  getLedger: (runId: string, pathId?: string) =>
+    request<{ ledger: Ledger; path_id: string }>(
+      `/stories/${encodeURIComponent(runId)}/ledger${pathId ? `?path_id=${encodeURIComponent(pathId)}` : ""}`,
+    ),
 
   getRun: (runId: string) =>
     request<{ run: StoryRun }>(`/stories/${encodeURIComponent(runId)}`),

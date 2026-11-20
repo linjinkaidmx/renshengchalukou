@@ -299,15 +299,23 @@ async def get_tree(run_id: str) -> dict[str, Any]:
 
 
 @router.get("/stories/{run_id}/ledger")
-async def get_ledger(run_id: str) -> dict[str, Any]:
+async def get_ledger(run_id: str, path_id: str | None = None) -> dict[str, Any]:
     run = _get_run(run_id)
-    return {"ledger": run.ledger.model_dump(mode="json")}
+    current = run.tree.nodes.get(run.tree.current_node_id or "")
+    active_path = path_id or (current.path_id if current else "root")
+    ledger = run.ledger.model_dump(mode="json")
+    ledger["characterProfiles"] = run.ledger.character_profiles(active_path)
+    return {"ledger": ledger, "path_id": active_path}
 
 
 @router.get("/stories/{run_id}")
 async def get_story(run_id: str) -> dict[str, Any]:
     run = _get_run(run_id)
-    return {"run": run.public_dump()}
+    payload = run.public_dump()
+    current = run.tree.nodes.get(run.tree.current_node_id or "")
+    active_path = current.path_id if current else "root"
+    payload["ledger"]["characterProfiles"] = run.ledger.character_profiles(active_path)
+    return {"run": payload}
 
 
 @router.get("/stories")

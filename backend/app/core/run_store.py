@@ -15,7 +15,7 @@ import logging
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
 from ..config import get_settings
 from .models import StoryRun
@@ -173,7 +173,7 @@ class StoryRunStore:
         """异步保存包装，避免同步 SQLite I/O 阻塞事件循环。"""
         return await asyncio.to_thread(self.save, run)
 
-    def get(self, run_id: str) -> StoryRun | None:
+    def get(self, run_id: str, default: Any = None) -> StoryRun | Any:
         """优先从热缓存读取；未命中时从 SQLite 恢复并放入热缓存。"""
         with self._lock:
             cached = self._cache.get(run_id)
@@ -189,7 +189,7 @@ class StoryRunStore:
             finally:
                 conn.close()
             if row is None:
-                return None
+                return default
             run = StoryRun.model_validate_json(row["payload_json"])
             run.version = max(int(run.version or 0), int(row["version"] or 0))
             self._put_cache_locked(run)
@@ -265,6 +265,10 @@ class StoryRunStore:
         if run.run_id != run_id:
             run.run_id = run_id
         self.save(run)
+
+    def __delitem__(self, run_id: str) -> None:
+        if not self.delete(run_id):
+            raise KeyError(run_id)
 
     def __contains__(self, run_id: object) -> bool:
         if not isinstance(run_id, str):

@@ -9,10 +9,12 @@
 
 from .genre_prompts import list_genres, select_genre
 from .models import (
-    BodySlice, BudgetPlan, Choice, CompositionDirective, EventRecord, HeadSlice, Intent,
-    Ledger, MaterialPack, PersonRecord, RetrievalDirective, SearchResult,
-    StoryNode, StoryRun, StoryTree, TimelineRecord,
+    AppearanceProfile, BodySlice, BudgetPlan, CharacterCard, Choice, CompositionDirective,
+    EventRecord, HeadSlice, Intent, Ledger, MaterialPack, PersonRecord, RetrievalDirective,
+    SearchResult, StoryNode, StoryRun, StoryTree, TimelineRecord,
 )
+from .appearance_agent import AppearanceAgent
+from .character_registry import CharacterRegistry
 from .main_agent import MainAgent
 from .pipeline import (
     BranchPoint,
@@ -33,10 +35,11 @@ from .pipeline import (
 )
 
 __all__ = [
-    "Intent", "Ledger", "PersonRecord", "TimelineRecord", "EventRecord",
-    "MaterialPack", "HeadSlice", "BodySlice", "RetrievalDirective",
-    "CompositionDirective", "SearchResult", "StoryNode", "StoryRun",
-    "StoryTree", "Choice", "BudgetPlan", "MainAgent", "list_genres", "select_genre",
+    "Intent", "Ledger", "PersonRecord", "AppearanceProfile", "CharacterCard",
+    "TimelineRecord", "EventRecord", "MaterialPack", "HeadSlice", "BodySlice",
+    "RetrievalDirective", "CompositionDirective", "SearchResult", "StoryNode",
+    "StoryRun", "StoryTree", "Choice", "BudgetPlan", "CharacterRegistry",
+    "AppearanceAgent", "MainAgent", "list_genres", "select_genre",
     "RawPostItem", "OpeningCandidate", "TurningPointEstimate", "CompletenessVerdict",
     "ProtagonistPrototype", "BranchPoint", "TimelineEventRecord", "CandidateChoiceSpec",
     "ValidationIssue", "ValidationReport", "ContinuityContext", "StoryBlueprint",
