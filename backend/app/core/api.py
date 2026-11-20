@@ -68,20 +68,31 @@ async def submit_intent(payload: dict[str, Any]) -> dict[str, Any]:
 
 @router.post("/guide/chat")
 async def guide_chat(payload: dict[str, Any]) -> dict[str, Any]:
-    """入口多轮聊天引导：对话收集世界观、主题、题材基调与体验时长。"""
+    """入口多轮聊天引导（Skill 驱动）：三句话 → 三表契约 → 复述确认。
+
+    请求：{messages, tables?, confirmed?}；tables 由前端回传以便增量维护，
+    首次不传则由 Skill 初始化空三表。响应契约见 pipeline/guide_skill.py。
+    """
     messages = payload.get("messages") or []
-    draft = payload.get("draft") or {}
+    tables = payload.get("tables")
     if not isinstance(messages, list):
         raise HTTPException(status_code=400, detail="INVALID_GUIDE_MESSAGES")
-    if not isinstance(draft, dict):
-        draft = {}
-    return await _AGENT.guide_chat_agent.chat_turn(messages, draft)
+    if tables is not None and not isinstance(tables, dict):
+        raise HTTPException(status_code=400, detail="INVALID_GUIDE_TABLES")
+    return await _AGENT.guide_chat_agent.chat_turn(
+        messages, tables, confirmed=bool(payload.get("confirmed"))
+    )
 
 
 @router.post("/stories")
 async def create_story(payload: dict[str, Any]) -> dict[str, Any]:
     raw = payload.get("intent") or payload
-    intent = Intent.from_legacy_intent(raw)
+    # 蓝图：三表是入口与下游的唯一契约；下游只读三表，不读原始对话。
+    raw_tables = payload.get("tables") or (raw.get("tables") if isinstance(raw, dict) else None)
+    if isinstance(raw_tables, dict) and str(raw_tables.get("schema_version") or "").startswith("story-weaver.intent"):
+        intent = Intent.from_blueprint_tables(raw_tables)
+    else:
+        intent = Intent.from_legacy_intent(raw)
     run = _AGENT.create_run(
         intent,
         entry_mode=str(payload.get("entry_mode") or "guided"),

@@ -143,20 +143,48 @@
 .v2-chat-panel { display: flex; flex-direction: column; gap: 12px; }
 .v2-chat-summary { display: flex; flex-wrap: wrap; gap: 6px; }
 .v2-chat-log {
-  max-height: 280px; overflow-y: auto; padding: 10px 12px; border-radius: 10px;
-  background: #f9fafb; border: 1px solid #eef0f4; display: flex; flex-direction: column; gap: 10px;
+  max-height: 420px; overflow-y: auto; padding: 12px 14px; border-radius: 10px;
+  background: #f9fafb; border: 1px solid #eef0f4; display: flex; flex-direction: column; gap: 12px;
 }
-.v2-chat-msg { display: flex; flex-direction: column; gap: 3px; }
+.v2-chat-msg { display: flex; flex-direction: column; gap: 4px; }
 .v2-chat-msg.user { align-items: flex-end; }
 .v2-chat-role { font-size: 11px; color: #9ca3af; }
 .v2-chat-bubble {
-  max-width: 86%; padding: 8px 12px; border-radius: 10px; font-size: 13.5px; line-height: 1.6;
+  max-width: 86%; padding: 9px 13px; border-radius: 12px; font-size: 13.5px; line-height: 1.6;
   background: #fff; border: 1px solid #e5e7eb; color: #1f2937;
 }
 .v2-chat-msg.user .v2-chat-bubble { background: #4f46e5; border-color: #4f46e5; color: #fff; }
-.v2-chat-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .v2-chat-input-row { display: flex; gap: 8px; align-items: center; }
 .v2-chat-input-row .v2-input { flex: 1; }
+.v2-confirm-row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+
+/* Ask User 对话内嵌卡片：挂在 AI 气泡里，选项不出现在窗口外 */
+.inline-ask {
+  max-width: 92%; margin-top: 4px; padding: 12px 14px; border-radius: 12px;
+  background: #fff; border: 1px solid #dfe3ee; display: flex; flex-direction: column; gap: 10px;
+}
+.inline-ask-head { display: flex; gap: 8px; align-items: center; }
+.inline-ask-tag {
+  font-size: 11px; padding: 3px 9px; border-radius: 999px;
+  background: #eef2ff; color: #3730a3; font-weight: 600;
+}
+.inline-ask-hint { font-size: 11px; color: #9ca3af; }
+.inline-ask-question { margin: 0; font-size: 13.5px; line-height: 1.6; color: #1f2937; }
+.inline-ask-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.inline-ask-option {
+  padding: 7px 12px; border-radius: 9px; border: 1px solid #d7dce7;
+  background: #fff; color: #374151; font-size: 13px; cursor: pointer; transition: all .15s;
+}
+.inline-ask-option:hover { border-color: #6366f1; color: #3730a3; background: #f5f6ff; }
+.inline-ask-option.on { border-color: #6366f1; background: #eef2ff; color: #3730a3; }
+.inline-ask-option:disabled { opacity: .5; cursor: default; }
+.inline-ask-custom { display: flex; gap: 8px; padding-top: 8px; border-top: 1px dashed #eef0f4; }
+.inline-ask-custom input { flex: 1; font-size: 13px; padding: 7px 10px; border: 1px solid #e5e7eb; border-radius: 8px; }
+.inline-ask-custom button {
+  padding: 7px 14px; font-size: 13px; border-radius: 8px; cursor: pointer;
+  border: 1px solid #4f46e5; background: #4f46e5; color: #fff;
+}
+.inline-ask-custom button:disabled { opacity: .5; cursor: default; }
 .v2-custom-branch { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #e5e7eb; }
 .v2-meta-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .v2-runtime-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 500; }

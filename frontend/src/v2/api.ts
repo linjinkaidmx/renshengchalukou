@@ -8,6 +8,7 @@ import type {
   GenreOption,
   GuideChatMessage,
   GuideChatReply,
+  BlueprintTables,
   GuideDraft,
   Intent,
   Ledger,
@@ -43,16 +44,27 @@ export const v2Api = {
   submitIntent: (draft: GuideDraft) =>
     request<{ intent: Intent }>(`/intent`, { method: "POST", body: JSON.stringify(draft) }),
 
-  guideChat: (messages: GuideChatMessage[], draft?: Partial<GuideDraft>) =>
+  guideChat: (
+    messages: GuideChatMessage[],
+    tables?: BlueprintTables | null,
+    confirmed = false,
+  ) =>
     request<GuideChatReply>(`/guide/chat`, {
       method: "POST",
-      body: JSON.stringify({ messages, draft: draft ?? {} }),
+      body: JSON.stringify({ messages, tables: tables ?? null, confirmed }),
     }),
 
   createRun: (draft: GuideDraft) =>
     request<{ run: StoryRun }>(`/stories`, {
       method: "POST",
       body: JSON.stringify({ entry_mode: "guided", intent: draft }),
+    }),
+
+  /** 蓝图：用三表契约创建 run（下游只读三表，不读原始对话） */
+  createRunFromTables: (tables: BlueprintTables) =>
+    request<{ run: StoryRun }>(`/stories`, {
+      method: "POST",
+      body: JSON.stringify({ entry_mode: "guided", tables }),
     }),
 
   prepareOpenings: (runId: string) =>

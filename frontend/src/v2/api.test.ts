@@ -158,10 +158,11 @@ describe("v2 API 接入", () => {
         json: async () => ({
           reply: "想体验哪类方向？",
           ready: false,
-          missing_fields: ["theme"],
-          quick_options: [],
-          draft: DRAFT,
-          intent: { theme: "" },
+          need_confirm: false,
+          missing_fields: ["story_wish"],
+          ask_user: null,
+          schema_version: "story-weaver.intent.v2",
+          tables: {},
         }),
       })
       .mockResolvedValueOnce({
@@ -177,7 +178,7 @@ describe("v2 API 接入", () => {
       });
     vi.stubGlobal("fetch", fetchMock);
 
-    const chatRes = await v2Api.guideChat([{ role: "user", content: "想写裸辞创业" }], {});
+    const chatRes = await v2Api.guideChat([{ role: "user", content: "想写裸辞创业" }]);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v2/guide/chat");
     expect(chatRes.reply).toBe("想体验哪类方向？");
 

@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { v2Api } from "./api";
 import type {
   BranchHistoryItem,
+  BlueprintTables,
   ConfirmProgressEvent,
   GuideDraft,
   Ledger,
@@ -71,6 +72,24 @@ export function useV2Store() {
     setBusy(true); setError(null); setProgress(null);
     try {
       const { run: created } = await v2Api.createRun(draft);
+      saveRunId(created.run_id);
+      const { run: updated, candidates } = await v2Api.prepareOpenings(created.run_id);
+      setRun(updated);
+      setOpeningCandidates(candidates);
+      setBlueprint(updated.blueprint ?? null);
+      return created.run_id;
+    } catch (e) {
+      setError(String((e as Error).message || e));
+      throw e;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const createFromTablesAndPrepareOpenings = useCallback(async (tables: BlueprintTables) => {
+    setBusy(true); setError(null); setProgress(null);
+    try {
+      const { run: created } = await v2Api.createRunFromTables(tables);
       saveRunId(created.run_id);
       const { run: updated, candidates } = await v2Api.prepareOpenings(created.run_id);
       setRun(updated);
@@ -242,6 +261,7 @@ export function useV2Store() {
     error,
     create,
     createAndPrepareOpenings,
+    createFromTablesAndPrepareOpenings,
     loadOpenings,
     confirmOpening,
     choose,

@@ -173,19 +173,49 @@ export interface GuideChatMessage {
   content: string;
 }
 
-export interface GuideChatQuickOption {
-  label: string;
-  value: string;
-  description?: string;
+/** Ask User 卡片：由引导 Skill 在对话中按需发出，选项内嵌在 AI 消息气泡里 */
+export interface GuideAskUser {
+  requestId: string;
+  header: string;
+  question: string;
+  options: Array<{ label: string; description?: string }>;
+}
+
+/** 蓝图 §6.4 三表契约（入口与下游唯一契约） */
+export interface BlueprintTables {
+  schema_version: string;
+  user_facts: {
+    story_wish: string;
+    tone: string;
+    time_budget: { tier: string; minutes: number | null; decisions: number | null };
+    vibe: string;
+    avoid: string[];
+    mentioned: Record<string, string>;
+  };
+  derived: {
+    genre: string;
+    story_engine: string;
+    element_blacklist: string[];
+    retrieval_queries: string[];
+    tone_directives: string;
+    branch_budget: number | null;
+  };
+  locks: {
+    immutable: Record<string, unknown>;
+    anchored: Record<string, unknown>;
+    evolvable: string[];
+  };
+  causality_ledger: unknown[];
 }
 
 export interface GuideChatReply {
   reply: string;
   ready: boolean;
+  need_confirm: boolean;
   missing_fields: string[];
-  quick_options: GuideChatQuickOption[];
-  draft: GuideDraft;
-  intent: Intent;
+  ask_user: GuideAskUser | null;
+  tables: BlueprintTables;
+  schema_version: string;
 }
 
 export interface ConfirmProgressEvent {

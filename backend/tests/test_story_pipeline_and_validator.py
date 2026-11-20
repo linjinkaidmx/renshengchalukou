@@ -858,40 +858,56 @@ async def test_api_v2_guide_chat_multiturn_collection(
     app.include_router(core_api.router)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-        # 第 1 轮：初始问候 + 主题快捷选项
-        r1 = await client.post("/api/v2/guide/chat", json={"messages": [], "draft": {}})
+        # 第 1 轮：AI 开场，只问三项必填（story_wish / tone / time_budget）
+        r1 = await client.post("/api/v2/guide/chat", json={"messages": []})
         assert r1.status_code == 200
         d1 = r1.json()
         assert d1["ready"] is False
-        assert "theme" in d1["missing_fields"]
-        assert len(d1["quick_options"]) >= 3
+        assert d1["missing_fields"] == ["story_wish", "tone", "time_budget"]
+        assert d1["ask_user"] and d1["ask_user"]["requestId"] == "guide-story_wish"
+        assert d1["tables"]["schema_version"] == "story-weaver.intent.v2"
 
-        # 第 2 轮：用户输入主题
+        # 第 2 轮：用户说主题 → 写表一，追问基调（仍只问必填项）
         msgs2 = [
-            {"role": "assistant", "content": d1["reply"]},
             {"role": "user", "content": "我想体验搬进老屋后半夜总听见楼上弹珠声"},
         ]
-        r2 = await client.post("/api/v2/guide/chat", json={"messages": msgs2, "draft": d1["draft"]})
+        r2 = await client.post("/api/v2/guide/chat", json={"messages": msgs2, "tables": d1["tables"]})
         assert r2.status_code == 200
         d2 = r2.json()
-        assert "弹珠声" in d2["draft"]["situation"]
+        assert "弹珠声" in d2["tables"]["user_facts"]["story_wish"]
         assert d2["ready"] is False
-        assert "genre" in d2["missing_fields"]
+        assert "tone" in d2["missing_fields"]
+        assert d2["ask_user"]["requestId"] == "guide-tone"
 
-        # 第 3 轮：用户补充题材与时长
+        # 第 3 轮：用户说基调 + 时长 → 三项齐备，进入复述确认，不直接开搜
         msgs3 = [
             *msgs2,
-            {"role": "assistant", "content": d2["reply"]},
-            {"role": "user", "content": "恐怖惊悚，体验10分钟"},
+            {"role": "user", "content": "恐怖惊悚克制一点，体验10分钟"},
         ]
-        r3 = await client.post("/api/v2/guide/chat", json={"messages": msgs3, "draft": d2["draft"]})
+        r3 = await client.post("/api/v2/guide/chat", json={"messages": msgs3, "tables": d2["tables"]})
         assert r3.status_code == 200
         d3 = r3.json()
-        assert d3["ready"] is True
         assert d3["missing_fields"] == []
-        assert d3["draft"]["genre"] == "horror"
-        assert d3["draft"]["target_minutes"] == 10
-        assert d3["intent"]["genre"] == "horror"
+        assert d3["ask_user"] is None
+        assert d3["need_confirm"] is True
+        assert d3["ready"] is False  # 未确认前不算完成
+        assert d3["tables"]["user_facts"]["time_budget"]["minutes"] == 10
+        assert d3["tables"]["derived"]["retrieval_queries"]  # 检索词由表二推导
+
+        # 第 4 轮：用户确认 → ready，三表作为唯一契约交给下游
+        msgs4 = [*msgs3, {"role": "user", "content": "确认"}]
+        r4 = await client.post(
+            "/api/v2/guide/chat",
+            json={"messages": msgs4, "tables": d3["tables"], "confirmed": True},
+        )
+        assert r4.status_code == 200
+        d4 = r4.json()
+        assert d4["ready"] is True
+
+        from app.core.models import Intent
+        intent = Intent.from_blueprint_tables(d4["tables"])
+        assert "弹珠声" in intent.theme
+        assert intent.duration_estimate == "10分钟"
 
 
 @pytest.mark.asyncio

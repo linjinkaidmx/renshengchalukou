@@ -59,6 +59,41 @@ class Intent(BaseModel):
     protagonist_hint: dict[str, str] = Field(default_factory=dict)
 
     @classmethod
+    def from_blueprint_tables(cls, tables: dict[str, Any]) -> "Intent":
+        """蓝图 §6.4 三表契约 → Intent（下游唯一入口，不读原始对话）。
+
+        主题取表一 story_wish；基调取 tone；体量取 time_budget.minutes；
+        题材与检索词取表二推导结果；主角提示留空由主 Agent 开局定死（性别不向用户收集）。
+        """
+        user = dict(tables.get("user_facts") or {})
+        derived = dict(tables.get("derived") or {})
+        locks = dict(tables.get("locks") or {})
+        budget = user.get("time_budget") or {}
+        minutes = budget.get("minutes") if isinstance(budget, dict) else None
+        minutes_text = f"{int(minutes)}分钟" if isinstance(minutes, int) and minutes > 0 else "medium"
+
+        anchored = dict(locks.get("anchored") or {})
+        world_raw = str(derived.get("genre") or anchored.get("genre") or "realistic")
+        world: WorldView = (
+            "surreal" if any(k in world_raw for k in ("奇幻", "科幻", "fantasy", "surreal", "怪谈"))
+            else "realistic"
+        )
+        keywords = [
+            str(x) for x in (derived.get("retrieval_queries") or [])
+            if isinstance(x, str) and x.strip()
+        ]
+        return cls(
+            world=world,
+            theme=str(user.get("story_wish") or ""),
+            tone=str(user.get("tone") or ""),
+            takeaway=str(user.get("vibe") or ""),
+            duration_estimate=minutes_text,
+            genre=str(derived.get("genre") or ""),
+            keywords=keywords[:8],
+            protagonist_hint={},
+        )
+
+    @classmethod
     def from_legacy_intent(cls, legacy: dict[str, Any]) -> "Intent":
         """兼容现有 onboarding / Story Weaver AskUser 的 StoryIntent 与 situation,tone,takeaway 字段。"""
         topic_tags = [str(x) for x in (legacy.get("topic_tags") or []) if x]
