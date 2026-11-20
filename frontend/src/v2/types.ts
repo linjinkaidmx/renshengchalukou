@@ -15,14 +15,76 @@ export interface Intent {
   protagonist_hint: Record<string, string>;
 }
 
+export interface AppearanceProfile {
+  age_range: string | null;
+  gender: string | null;
+  hairstyle: string | null;
+  clothing: string | null;
+  body_type: string | null;
+  temperament: string[];
+  distinctive_features: string[];
+  unresolved_descriptors: string[];
+  inferred_fields: string[];
+  inference_notes: Record<string, string>;
+}
+
+export interface CharacterCard {
+  character_id?: string | null;
+  name: string;
+  role: "supporting";
+  identity_hint: string;
+  age_hint: string | null;
+  appearance_hints: string[];
+  behavior_hints: string[];
+  relationship_to_protagonist: string;
+  source_node_id: string;
+  path_id: string;
+  source_text: string;
+  narrative_evidence: string;
+  source_post_id: string | null;
+  source_slice_id: string | null;
+}
+
+export interface CharacterProfile {
+  characterId: string;
+  name: string;
+  role: "protagonist" | "supporting";
+  userDescription: string | null;
+  appearance: AppearanceProfile;
+  unresolvedDescriptors: string[];
+  inferredFields: string[];
+  inferenceNotes: Record<string, string>;
+  traits: string[];
+  relationships: Record<string, string>;
+  identityHint: string;
+  firstSeenNode: string | null;
+  pathScope: string;
+  pathScopes: string[];
+  voiceId: string | null;
+  styleVersion: number;
+}
+
 export interface PersonRecord {
   person_id: string;
+  characterId?: string;
   name: string;
   role: string;
   gender: string;
   age: string;
   background: string;
   identity: string;
+  identity_hint?: string;
+  aliases?: string[];
+  user_description?: string | null;
+  appearance?: AppearanceProfile;
+  appearance_source_text?: string | null;
+  first_seen_node?: string | null;
+  voice_id?: string | null;
+  style_version?: number;
+  path_scopes?: string[];
+  source_post_ids?: string[];
+  description_history?: string[];
+  merge_conflicts?: Record<string, string[]>;
   traits: string[];
   locked: boolean;
   path_scope: string;
@@ -56,6 +118,7 @@ export interface Ledger {
     user_avoid: string[];
   };
   persons: PersonRecord[];
+  characterProfiles?: CharacterProfile[];
   timeline: TimelineRecord[];
   events: EventRecord[];
   causality: string[];
@@ -87,6 +150,9 @@ export interface StoryNode {
   kan_shan: string;
   choices: Choice[];
   source_ids: string[];
+  narrative_source_post_id?: string | null;
+  narrative_source_slice_id?: string | null;
+  character_cards?: CharacterCard[];
   stage_kind: StageKind;
   phase_score: number;
   is_ending: boolean;
@@ -129,4 +195,5 @@ export interface GuideDraft {
   duration_tier: "short" | "medium" | "long";
   extra_keywords: string[];
   world?: WorldView;
+  protagonist_description?: string;
 }

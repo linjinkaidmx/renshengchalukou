@@ -12,6 +12,8 @@ import logging
 import uuid
 from typing import Any
 
+from .appearance_agent import AppearanceAgent
+from .character_registry import CharacterRegistry
 from .compose_agent import compose_step
 from .models import (
     BudgetPlan,
@@ -55,6 +57,7 @@ class MainAgent:
     def __init__(self) -> None:
         # 预生成任务表：node_id -> Task，防止同一个节点被重复补层
         self._pending: dict[str, asyncio.Task[None]] = {}
+        self.appearance_agent = AppearanceAgent()
 
     # ---------------- 建局 / Intent ----------------
 
@@ -103,17 +106,20 @@ class MainAgent:
         anchor.person = "second"
         anchor.factual_source_only = True
         if not run.ledger.persons:
-            run.ledger.persons.append(PersonRecord(
+            CharacterRegistry(run.ledger).register(PersonRecord(
                 person_id="p-protagonist",
                 name=anchor.protagonist_name,
-                role="主角",
+                role="protagonist",
                 gender=anchor.gender,
                 age=anchor.age,
                 background=anchor.background,
                 identity=anchor.identity,
+                identity_hint=anchor.identity,
+                user_description=hint.get("description") or None,
                 locked=True,
                 path_scope="shared",
-            ))
+                path_scopes=["shared"],
+            ), path_id="shared")
 
     @staticmethod
     def _infer_gender(theme: str) -> str:
@@ -230,10 +236,22 @@ class MainAgent:
             ),
             previous_choice=last_choice_label or "",
         )
-        node, _ = await compose_step(compose_directive)
+        node, used_slices = await compose_step(compose_directive)
         node.parent_id = parent_id
         node.depth = depth
         node.path_id = path_id
+        # compose_step 返回的第一条切片就是实际写入正文的 primary_slice。
+        primary_slice = used_slices[0] if used_slices else None
+        node.narrative_source_post_id = primary_slice.source_post_id if primary_slice else None
+        node.narrative_source_slice_id = primary_slice.slice_id if primary_slice else None
+        node.character_cards = await self.appearance_agent.extract_character_cards(
+            node.narrative,
+            known_people=run.ledger.person_identity_index(path_id),
+            source_node_id=node_id,
+            path_id=path_id,
+            source_post_id=node.narrative_source_post_id,
+            source_slice_id=node.narrative_source_slice_id,
+        )
         return node
 
     async def _grow_guarded(self, *args: Any, **kwargs: Any) -> StoryNode:
@@ -251,6 +269,16 @@ class MainAgent:
         """
         assert run.intent is not None
         self._anchor_opening(run)
+        protagonist = next(
+            (p for p in run.ledger.persons if PersonRecord.normalized_role(p.role) == "protagonist"),
+            None,
+        )
+        if protagonist is not None:
+            protagonist.appearance = await self.appearance_agent.extract_appearance_profile(
+                protagonist.user_description,
+                story_context=f"{run.intent.theme} {run.intent.tone} {run.intent.world}",
+                allow_ai_default=True,
+            )
 
         root_id = _new_id("node")
         root = await self._grow_one_node(
@@ -259,6 +287,12 @@ class MainAgent:
         run.tree.root_id = root_id
         run.tree.current_node_id = root_id
         run.tree.add(root)
+        protagonist = next(
+            (p for p in run.ledger.persons if PersonRecord.normalized_role(p.role) == "protagonist"),
+            None,
+        )
+        if protagonist is not None and not protagonist.first_seen_node:
+            protagonist.first_seen_node = root_id
         self._write_back_ledger(run, root)
 
         run.status = "running"
@@ -402,32 +436,40 @@ class MainAgent:
 
         只在用户真正走过的节点上调用；同一节点重复调用幂等跳过。
         """
-        if any(t.node_id == node.node_id for t in run.ledger.timeline):
-            return
+        already_written = any(t.node_id == node.node_id for t in run.ledger.timeline)
         path = node.path_id
-        seq = len([
-            t for t in run.ledger.timeline
-            if run.ledger.scope_matches(t.path_scope, path)
-        ]) + 1
-        if node.narrative:
-            run.ledger.timeline.append(TimelineRecord(
-                event_id=_new_id("t"),
-                seq=seq,
-                node_id=node.node_id,
-                description=node.narrative[-60:],
-                path_scope=path,
-            ))
-            run.ledger.events.append(EventRecord(
-                fact_id=_new_id("f"),
-                # 只记「这段停在哪」，不记开头场景——开头场景喂回去会被模型当新素材再抄一遍
-                fact=f"走到第{seq}段时：{node.narrative[-60:]}",
-                node_id=node.node_id,
-                source_ids=node.source_ids,
-                path_scope=path,
-            ))
-        for sid in node.source_ids:
-            if sid and sid not in run.ledger.causality:
-                run.ledger.causality.append(f"采用真实素材 {sid} 作为本段的经历依据")
+        if not already_written:
+            seq = len([
+                t for t in run.ledger.timeline
+                if run.ledger.scope_matches(t.path_scope, path)
+            ]) + 1
+            if node.narrative:
+                run.ledger.timeline.append(TimelineRecord(
+                    event_id=_new_id("t"),
+                    seq=seq,
+                    node_id=node.node_id,
+                    description=node.narrative[-60:],
+                    path_scope=path,
+                ))
+                run.ledger.events.append(EventRecord(
+                    fact_id=_new_id("f"),
+                    # 只记「这段停在哪」，不记开头场景——开头场景喂回去会被模型当新素材再抄一遍
+                    fact=f"走到第{seq}段时：{node.narrative[-60:]}",
+                    node_id=node.node_id,
+                    source_ids=node.source_ids,
+                    path_scope=path,
+                ))
+            for sid in node.source_ids:
+                if sid and sid not in run.ledger.causality:
+                    run.ledger.causality.append(f"采用真实素材 {sid} 作为本段的经历依据")
+
+        # 人物写回与时间线幂等检查分离：已存在 timeline 时也必须补齐人物档案。
+        registry = CharacterRegistry(run.ledger)
+        for card in node.character_cards:
+            card.path_id = card.path_id or path
+            card.source_node_id = card.source_node_id or node.node_id
+            person = registry.register(card, path_id=path)
+            card.character_id = person.person_id
 
     # ---------------- 结局判定：量 + 质双信号 ----------------
 
@@ -457,6 +499,8 @@ class MainAgent:
             previous_node=run.tree.nodes[run.tree.current_node_id],
         )
         run.tree.add(ending)
+        # 结局节点也是玩家实际走过的叙事，配角档案必须一并写回 Ledger。
+        self._write_back_ledger(run, ending)
         run.tree.current_node_id = ending_id
         run.ending_text = ending.narrative
         run.sources = self.collect_sources(run)
