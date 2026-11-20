@@ -951,7 +951,7 @@ def _version_key(path: Path) -> tuple[int, ...]:
 
 
 def _cli_candidates() -> list[str]:
-    """zhihu-cli 的候选路径，按优先级排列。"""
+    """zhihu-cli 的候选路径，按优先级排列（与 backend/app/core/zhihu_cli.py 保持一致）。"""
     candidates: list[str] = []
 
     # 环境变量：ZHIHU_CLI 与历史名 ZHIHU_CLI_PATH 都认
@@ -965,13 +965,14 @@ def _cli_candidates() -> list[str]:
         if found:
             candidates.append(found)
 
-    candidates.append(r"D:\Tools\ZhihuCLI\current\zhihu-cli.exe")
-
     local_app_data = (os.environ.get("LOCALAPPDATA") or "").strip()
     if local_app_data:
         candidates.append(
             str(Path(local_app_data) / "ZhihuCLI" / "current" / "zhihu-cli.exe")
         )
+    candidates.append(
+        str(Path.home() / "AppData" / "Local" / "ZhihuCLI" / "current" / "zhihu-cli.exe")
+    )
 
     # 看山工作台（WorkBuddy 客户端）自带的 CLI：~/.box-agent-kanshan/cli/zhihu
     box_cli_dir = Path.home() / ".box-agent-kanshan" / "cli" / "zhihu"

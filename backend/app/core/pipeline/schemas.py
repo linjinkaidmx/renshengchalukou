@@ -190,3 +190,42 @@ class StoryBlueprint(BaseModel):
     tone_alignment_score: float = 1.0
     branch_points: list[BranchPoint] = Field(default_factory=list)
     validation_logs: list[dict[str, Any]] = Field(default_factory=list)
+    branch_retrieval_logs: list[dict[str, Any]] = Field(default_factory=list)
+    branch_fetched_posts: list[RawPostItem] = Field(default_factory=list)
+    candidate_posts: dict[str, RawPostItem] = Field(default_factory=dict)
+    pending_branch_posts: dict[str, RawPostItem] = Field(default_factory=dict)
+    retrieval_diagnostics: list[dict[str, Any]] = Field(default_factory=list)
+
+    def public_dump(self) -> dict[str, Any]:
+        """对外返回蓝图视图，裁剪内部暂存原帖字典避免响应膨胀。"""
+        return self.model_dump(
+            mode="json",
+            exclude={"candidate_posts", "pending_branch_posts"},
+        )
+
+
+class BranchRetrievalDecision(BaseModel):
+    """游玩期分支动态知乎二次检索与适配评估结果。"""
+
+    queries: list[str] = Field(default_factory=list)
+    matched: bool = False
+    source: Literal["live_cli", "live_api", "live_web", "local_corpus", "none"] = "none"
+    post: RawPostItem | None = None
+    suitability_score: float = 0.0
+    reason: str = ""
+    mode: Literal["zhihu_matched_blend", "llm_continuation_fallback"] = (
+        "llm_continuation_fallback"
+    )
+
+
+class LedgerDelta(BaseModel):
+    """单步叙事后抽取的结构化因果账本增量。"""
+
+    time_marker: str = ""
+    timeline_summary: str = ""
+    facts: list[str] = Field(default_factory=list)
+    cause_effect: str = ""
+    added_tags: list[str] = Field(default_factory=list)
+    removed_tags: list[str] = Field(default_factory=list)
+    protagonist_behavior: str = ""
+    new_characters: list[dict[str, Any]] = Field(default_factory=list)

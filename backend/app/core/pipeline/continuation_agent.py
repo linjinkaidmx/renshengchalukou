@@ -16,9 +16,11 @@ from uuid import uuid4
 from app.core.compose_agent import (
     _GENRE_ACTION_POOLS,
     _GENRE_HEURISTIC_SCENES,
+    _best_excerpt,
     _de_ai,
     _parse_model_output,
     _split_pages,
+    _to_second_person,
 )
 from app.core.genre_prompts import GenrePack, build_system_prompt, select_genre, stage_guidance
 from app.core.models import Choice, Intent, TensionType
@@ -28,10 +30,11 @@ from app.core.pipeline.schemas import (
     CandidateChoiceSpec,
     ContinuityContext,
     ProtagonistPrototype,
+    RawPostItem,
     ValidationReport,
 )
 from app.core.pipeline.story_validator_agent import StoryValidatorAgent
-from app.engine.agents.base_agent import LLMCallError, LLMGateway, normalize_narrative_paragraphs
+from app.core.llm_gateway import LLMCallError, LLMGateway, normalize_narrative_paragraphs
 
 _DYNAMIC_NEXT_BP_TRIGGERS: dict[str, list[tuple[str, str]]] = {
     "realistic": [
@@ -253,6 +256,9 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         total_rounds: int,
         pages_per_node: tuple[int, int] = (5, 6),
         page_chars: tuple[int, int] = (150, 220),
+        branch_material: RawPostItem | None = None,
+        is_custom_choice: bool = False,
+        continuity_guard_note: str = "",
     ) -> tuple[list[str], str, str, BranchPoint, list[Choice], ValidationReport]:
         """根据玩家选择续写 5~6 页正文直至下一分支点，并产出经过逻辑校验的新 3 个选项。"""
         pack = select_genre(intent)
@@ -274,18 +280,34 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 if next_planned_bp
                 else "当前已进入玩家自主推动的新支线，请严格顺着玩家刚做的选择继续写。"
             )
+            material_block = (
+                f"\n【动态补充检索到的真实知乎原帖素材（请将核心细节以第二人称与主角原型「{prototype.name}」自然融合，不要照抄第一人称「我」）】：\n"
+                f"标题：《{branch_material.title}》（作者：{branch_material.author_name or '匿名'}）\n"
+                f"正文参考：{branch_material.content_text[:1100]}\n"
+                if branch_material is not None
+                else "\n【动态检索结果】：未找到高匹配新原帖，请直接以续写 Agent 结合原型与因果账本推演下段剧情。\n"
+            )
+            guard_block = (
+                f"\n【时间线与防吃书红线提醒】：{continuity_guard_note}\n"
+                if continuity_guard_note
+                else ""
+            )
             history_lines = "\n".join(
                 f"- 第{e.step_index}步「{e.chosen_action}」：{e.narrative_excerpt[:100]}"
                 for e in context_before.past_events[-5:]
             ) or "开局刚做第一个选择"
+            facts_line = "；".join(context_before.established_facts[-5:]) or "暂无"
             user_prompt = (
                 f"固定主角原型（全程严禁 OOC）：{prototype.name}，{prototype.gender}，{prototype.age}，{prototype.identity}\n"
                 f"性格特征：{'、'.join(prototype.personality_traits)}｜决策风格：{prototype.decision_style}\n"
                 f"OOC 红线：{prototype.ooc_redlines}\n"
                 f"{pacing}\n"
                 f"已发生时间线：\n{history_lines}\n"
+                f"已确证事实：{facts_line}\n"
                 f"上一段停在：{context_before.current_narrative[-360:]}\n"
-                f"【玩家刚刚真实做出的选择】：{chosen_label}\n"
+                f"【玩家刚刚{'自由输入自定义' if is_custom_choice else '真实做出的'}选择】：{chosen_label}\n"
+                f"{guard_block}"
+                f"{material_block}"
                 f"{plan_hint}\n\n"
                 f"请严格写满 {lo}~{hi} 页（每页 {page_chars[0]}~{page_chars[1]} 字），"
                 "先写出玩家选择后的直接行动与真实代价，再推向下一个必须拍板的岔路口并悬停，禁止提前替主角做下一步决定。"
@@ -313,6 +335,8 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 step_index=step_index,
                 pages_per_node=pages_per_node,
                 page_chars=page_chars,
+                branch_material=branch_material,
+                continuity_guard_note=continuity_guard_note,
             )
 
         # 生成下一分支点的结构化三要素（若无预设或玩家选了偏离主干的路线则动态演化）
@@ -411,13 +435,30 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         step_index: int,
         pages_per_node: tuple[int, int],
         page_chars: tuple[int, int],
+        branch_material: RawPostItem | None = None,
+        continuity_guard_note: str = "",
     ) -> tuple[list[str], str, str]:
         cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
         openers: list[str] = cfg["openers"]
         hooks: list[str] = cfg["hooks"]
 
-        p1 = f"你做出了选择：「{chosen_label}」。\n\n{openers[step_index % len(openers)]}"
-        if next_planned_bp and next_planned_bp.segment_text.strip():
+        guard_prefix = (
+            f"在既有事实约束下（{continuity_guard_note.split('：', 1)[-1][:46]}），你没有推翻先前发生的一切，而是换了一种现实做法切入。"
+            if continuity_guard_note
+            else ""
+        )
+        p1 = f"你做出了选择：「{chosen_label}」。{guard_prefix}\n\n{openers[step_index % len(openers)]}"
+        if branch_material is not None and branch_material.content_text.strip():
+            raw_sec = _de_ai(_to_second_person(branch_material.content_text), pack)
+            excerpt_1 = _best_excerpt(raw_sec, limit=190)
+            remainder = raw_sec[len(excerpt_1) :].strip() if len(raw_sec) > len(excerpt_1) + 40 else ""
+            excerpt_2 = _best_excerpt(remainder, limit=180) if remainder else cfg["middle"]
+            p2 = (
+                f"按照{prototype.name}一贯的脾气，你先把眼前的直接后果一一落到实处。"
+                f"{excerpt_1 or f'沿着「{chosen_label}」往下走，局势很快显出新的纹理。'}"
+            )
+            p3 = excerpt_2 or cfg["middle"]
+        elif next_planned_bp and next_planned_bp.segment_text.strip():
             # 取预设主干片段的真实事件细节，同时保持与玩家选择自然衔接
             seg = next_planned_bp.segment_text.strip()
             paras = [x.strip() for x in re.split(r"\n\n+", seg) if x.strip()]

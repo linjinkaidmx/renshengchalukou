@@ -26,7 +26,7 @@ from app.core.pipeline.schemas import (
     ValidationIssue,
     ValidationReport,
 )
-from app.engine.agents.base_agent import LLMGateway
+from app.core.llm_gateway import LLMGateway
 
 logger = logging.getLogger("app.core.pipeline.validator")
 
@@ -83,7 +83,8 @@ _IRREVERSIBLE_RULES: tuple[IrreversibleRule, ...] = (
         reverted_re=re.compile(r"(?:正式入职|入职了?新|签了?新劳动合同|去新公司报到|新岗位报到|重新入职)"),
         forbidden_choice_re=re.compile(
             r"(?:辞了再说|提交辞职|递交辞呈|直接裸辞|明天提辞职|交辞呈|提离职|把工牌交还|"
-            r"先保住手里的收入|留在工位|留在公司|留下来边干边看|先找好下家再谈离开|骑驴找马|边上班边|继续在原岗位)"
+            r"先保住手里的收入|留在原?公司(?:工位)?|留在工位|回原公司|回工位|留下来边干边看|"
+            r"先找好下家再谈离开|骑驴找马|边上班边|继续在原岗位|接着写.{0,6}周报)"
         ),
         reason="主角此前已经提交辞职离开原公司，不能再重复提交辞职，也不能选择依赖「仍在原公司就职」的选项",
     ),
@@ -349,6 +350,73 @@ def _text_similarity(a: str, b: str) -> float:
     if not ga or not gb:
         return 0.0
     return len(ga & gb) / len(ga | gb)
+
+
+def extract_delta_tags(
+    narrative: str,
+    chosen_label: str = "",
+    prior_active_tags: set[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    """从单步选择与叙事片段中抽取新增与失效的状态标签，供因果账本增量写回复用。"""
+    added: list[str] = []
+    removed: list[str] = []
+    prior = set(prior_active_tags or set())
+
+    aborted = bool(
+        narrative
+        and re.search(r"最终还是没|临时反悔|撤回了|放回抽屉|没有发出去", narrative)
+    )
+    segments: list[tuple[str, bool]] = []
+    if chosen_label.strip() and not aborted:
+        segments.append((chosen_label.strip(), True))
+    if narrative.strip():
+        segments.append((narrative.strip(), False))
+
+    for seg_text, is_chosen in segments:
+        for rule in _IRREVERSIBLE_RULES:
+            for m in rule.confirmed_re.finditer(seg_text):
+                if is_chosen or _is_committed_fact(seg_text, m.start(), m.end()):
+                    for tag in rule.confirmed_tags:
+                        if tag not in added:
+                            added.append(tag)
+                    break
+            if rule.reverted_re.pattern != r"(?!x)x":
+                for rm in rule.reverted_re.finditer(seg_text):
+                    if is_chosen or _is_committed_fact(seg_text, rm.start(), rm.end()):
+                        for tag in rule.confirmed_tags:
+                            if tag in prior or tag in added:
+                                if tag not in removed:
+                                    removed.append(tag)
+                                if tag in added:
+                                    added.remove(tag)
+                        break
+
+        for dm in _DISPOSED_OBJECT_RE.finditer(seg_text):
+            if not is_chosen and not _is_committed_fact(seg_text, dm.start(), dm.end()):
+                continue
+            raw_obj = dm.group(1).strip()
+            action_verb = dm.group(2).strip()
+            core_obj = _TRAILING_ADVERB_RE.sub("", _DEMONSTRATIVE_HEAD_RE.sub("", raw_obj)).strip()
+            if len(core_obj) < 2 or core_obj in _GENERIC_DUMMY_OBJECTS:
+                continue
+            tag = f"已{action_verb}「{core_obj}」"
+            if tag not in added:
+                added.append(tag)
+
+        for tag in list(prior):
+            m_obj = re.match(r"^已.+?「(.+?)」$", tag)
+            if not m_obj:
+                continue
+            obj_name = m_obj.group(1)
+            restore_re = re.compile(
+                rf"(?:重新买回|重新补办|找回了?|重写了?|恢复了?|又买了一[份本张个]).{{0,8}}{re.escape(obj_name)}"
+            )
+            rm = restore_re.search(seg_text)
+            if rm and (is_chosen or _is_committed_fact(seg_text, rm.start(), rm.end())):
+                if tag not in removed:
+                    removed.append(tag)
+
+    return added, removed
 
 
 class StoryValidatorAgent(DynamicLLMAgent):

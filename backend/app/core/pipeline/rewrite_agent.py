@@ -15,7 +15,7 @@ from app.core.genre_prompts import select_genre
 from app.core.models import Intent
 from app.core.pipeline._base import DynamicLLMAgent
 from app.core.pipeline.schemas import ProtagonistPrototype, RawPostItem
-from app.engine.agents.base_agent import LLMCallError, normalize_narrative_paragraphs
+from app.core.llm_gateway import LLMCallError, normalize_narrative_paragraphs
 
 
 class RewriteAgent(DynamicLLMAgent):

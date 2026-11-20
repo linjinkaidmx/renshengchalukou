@@ -22,7 +22,7 @@ from app.core.pipeline.schemas import (
     RawPostItem,
     TurningPointEstimate,
 )
-from app.engine.agents.base_agent import LLMCallError
+from app.core.llm_gateway import LLMCallError
 
 _EARLY_ONLY_RE = re.compile(r"(?:刚刚|才开始|还没来得及|不知道该怎么办|明天一早|第一步)")
 _RESOLUTION_RE = re.compile(r"(?:后来|半年后|一年后|最后|终于|尘埃落定|结果|如今|重新|落脚|告一段落|回头看)")

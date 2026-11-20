@@ -53,12 +53,14 @@ export interface OpeningCandidate {
   hook_tension: number;
   source_ref: {
     source_id?: string;
+    source_type?: string;
     content_id?: string;
     title?: string;
     author_name?: string;
     url?: string;
     excerpt?: string;
     retrieval_source?: string;
+    predicted_by_llm?: boolean;
   };
 }
 
@@ -149,6 +151,41 @@ export interface StoryBlueprint {
   tone_alignment_score: number;
   branch_points: BranchPoint[];
   validation_logs: Array<ValidationReport & { step_index?: number; branch_id?: string }>;
+  branch_retrieval_logs?: Array<BranchRetrievalDecision & { step_index?: number; node_id?: string; chosen_from_label?: string; is_custom_choice?: boolean }>;
+  branch_fetched_posts?: RawPostItem[];
+}
+
+export interface BranchRetrievalDecision {
+  queries: string[];
+  matched: boolean;
+  source: string;
+  post?: RawPostItem | null;
+  post_id?: string | null;
+  post_title?: string | null;
+  suitability_score: number;
+  reason: string;
+  mode: "zhihu_matched_blend" | "llm_continuation_fallback";
+  continuity_guard_note?: string;
+}
+
+export interface GuideChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface GuideChatQuickOption {
+  label: string;
+  value: string;
+  description?: string;
+}
+
+export interface GuideChatReply {
+  reply: string;
+  ready: boolean;
+  missing_fields: string[];
+  quick_options: GuideChatQuickOption[];
+  draft: GuideDraft;
+  intent: Intent;
 }
 
 export interface ConfirmProgressEvent {
@@ -167,6 +204,8 @@ export interface PersonRecord {
   background: string;
   identity: string;
   traits: string[];
+  relationships?: Record<string, string>;
+  observed_behaviors?: string[];
   locked: boolean;
   path_scope: string;
 }
@@ -175,6 +214,7 @@ export interface TimelineRecord {
   event_id: string;
   seq: number;
   description: string;
+  when?: string;
   path_scope: string;
 }
 
@@ -184,6 +224,8 @@ export interface EventRecord {
   source_ids: string[];
   cause: string;
   path_scope: string;
+  added_tags?: string[];
+  removed_tags?: string[];
 }
 
 export interface Ledger {
@@ -240,8 +282,13 @@ export interface StoryNode {
   phase_score: number;
   is_ending: boolean;
   chosen_from_label?: string;
+  choice_id_from?: string;
+  is_custom_choice?: boolean;
   branch_point?: BranchPoint | null;
   validation_report?: ValidationReport | null;
+  branch_retrieval?: BranchRetrievalDecision | null;
+  prefetched?: boolean;
+  prefetch_ready_choice_ids?: string[];
 }
 
 export interface TreeView {
@@ -256,7 +303,31 @@ export interface TreeView {
     choices: Choice[];
     is_ending: boolean;
     frozen_state: "active" | "frozen" | "current";
+    chosen_from_label?: string;
+    choice_id_from?: string;
+    is_custom_choice?: boolean;
+    prefetched?: boolean;
   }>;
+}
+
+export interface BranchHistoryItem {
+  node_id: string;
+  depth: number;
+  stage_kind: StageKind;
+  chosen_from_label: string;
+  is_custom_choice: boolean;
+  is_ending: boolean;
+  is_current: boolean;
+  time_marker: string;
+  summary: string;
+  narrative: string;
+  pages: string[];
+  kan_shan: string;
+  choices: Choice[];
+  next_chosen_label: string;
+  next_choice_id: string;
+  branch_retrieval?: BranchRetrievalDecision | null;
+  other_explored_count?: number;
 }
 
 export interface StoryRun {
@@ -282,6 +353,7 @@ export interface StoryRun {
     author_name?: string;
     url?: string;
     role?: string;
+    retrieval_source?: string;
   }>;
   created_at: string;
   updated_at: string;

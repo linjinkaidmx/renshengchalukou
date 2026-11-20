@@ -11,12 +11,24 @@ export function V2TreePage() {
   const nav = useNavigate();
   const { tree: storeTree } = useV2Store();
   const [tree, setTree] = useState<TreeView | null>(storeTree);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!tree) v2Api.getTree(runId).then((r) => setTree(r.tree)).catch(() => {});
   }, [runId, tree]);
 
   if (!tree) return <main className="v2-page"><p>加载分支地图…</p></main>;
+
+  const onRewindHere = async (nodeId: string) => {
+    if (busyId) return;
+    setBusyId(nodeId);
+    try {
+      await v2Api.rewind(runId, nodeId);
+      nav(`/v2/story/${runId}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const byDepth: Record<number, string[]> = {};
   Object.values(tree.nodes).forEach((n) => {
@@ -36,17 +48,39 @@ export function V2TreePage() {
             <h4 className="v2-h3">第 {d} 层</h4>
             {byDepth[d].map((id) => {
               const n = tree.nodes[id];
+              const isCurrent = id === tree.current_node_id;
               return (
-                <div key={id} className={`v2-tree-node ${n.frozen_state} ${id === tree.current_node_id ? "cur" : ""}`}>
-                  <span className="v2-tree-id">{id.slice(-6)}</span>
-                  {n.is_ending && <span className="v2-badge">结局</span>}
+                <div key={id} className={`v2-tree-node ${n.frozen_state} ${isCurrent ? "cur" : ""}`}>
+                  <div>
+                    <span className="v2-tree-id">{id.slice(-6)}</span>
+                    {n.chosen_from_label && (
+                      <div className="v2-tree-choice" title={n.chosen_from_label}>
+                        {n.chosen_from_label.slice(0, 12)}
+                      </div>
+                    )}
+                    {!isCurrent && (
+                      <button
+                        type="button"
+                        className="v2-tree-rewind"
+                        disabled={Boolean(busyId)}
+                        onClick={() => void onRewindHere(id)}
+                      >
+                        {busyId === id ? "回退中…" : "↩ 回退至此"}
+                      </button>
+                    )}
+                  </div>
+                  <div className="v2-tree-tags">
+                    {n.prefetched && <span className="v2-badge">⚡预</span>}
+                    {n.is_custom_choice && <span className="v2-badge">自</span>}
+                    {n.is_ending && <span className="v2-badge">结局</span>}
+                  </div>
                 </div>
               );
             })}
           </div>
         ))}
       </div>
-      <p className="v2-footnote">灰色节点是用户没走的兄弟子树——按蓝图冻结保留，随时可回头探索。</p>
+      <p className="v2-footnote">灰色节点是被冻结的旁支或已放弃路线；任意历史节点都可点「↩ 回退至此」重新选择。</p>
     </main>
   );
 }

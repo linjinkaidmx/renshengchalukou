@@ -164,14 +164,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="把 retrieve.py 的产物转成叙事引擎可读的素材数组")
     ap.add_argument("inputs", nargs="+", help="_retrieve_*.json 文件（支持多个）")
     ap.add_argument("--out", default=None,
-                    help="输出目录，默认 ../rensheng-demo/src/data/sources")
+                    help="输出目录，默认 ../data/sources")
     ap.add_argument("--dry-run", action="store_true", help="只打印统计，不写文件")
     ap.add_argument("--no-dedupe", action="store_true",
                     help="不跟目标目录已有素材去重（默认会跳过重复的文章）")
     args = ap.parse_args()
 
     backend_dir = Path(__file__).resolve().parent
-    out_dir = Path(args.out) if args.out else (backend_dir.parent / "rensheng-demo" / "src" / "data" / "sources")
+    out_dir = Path(args.out) if args.out else (backend_dir.parent / "data" / "sources")
 
     merged: dict[str, dict] = {}
     all_stats = []

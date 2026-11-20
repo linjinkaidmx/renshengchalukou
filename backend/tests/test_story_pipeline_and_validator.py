@@ -6,7 +6,6 @@
 3. 定基文主人公原型抽取 + 防 OOC 多帖改写 + 题材语言润色
 4. StoryValidatorAgent 时间线与上下文逻辑校验（不可逆状态、物件消耗、重复动作、状态迁移、防误杀、LLM 语义审查与闭环自动修复）
 5. v2 全流程端到端 + SSE 进度流 + /api/v2/continuity/check 独立接口
-6. v1 引擎 SpeculativeRunner 接入 StoryValidatorAgent 集成校验与审计日志
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from app.config import EngineSettings
+from app.core.llm_gateway import LLMGateway
 from app.core.main_agent import MainAgent
 from app.core.models import Intent
 from app.core.pipeline import (
@@ -34,12 +34,6 @@ from app.core.pipeline import (
     TurningPointCatcherAgent,
 )
 from app.core.search_agent import search_initial_top3_posts, search_sequel_top1_post
-from app.engine.agents.base_agent import LLMGateway
-from app.engine.blackboard.story_blackboard import StoryBlackboard
-from app.engine.protocols import ProtagonistProfile, StoryIntent
-from app.engine.schemas.blackboard_state import EpisodicStep, StorySnapshot
-from app.engine.schemas.tree_node import LookaheadNode, NodeRolloutStatus
-from app.engine.tree.speculative_runner import SpeculativeRunner
 
 
 def _make_offline_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -635,62 +629,587 @@ async def test_api_v2_three_openings_sse_confirm_and_full_playthrough(
 
 
 # =========================================================================
-# 6. v1 引擎 SpeculativeRunner 接入 StoryValidatorAgent 集成验证
+# 6. 融合架构能力：游玩期动态知乎检索/续写回退 + 自由分支 + N=1 预生成 + 结构化账本 + 聊天收集
 # =========================================================================
 
 
 @pytest.mark.asyncio
-async def test_v1_speculative_runner_verifies_and_repairs_conflicting_children(
+async def test_branch_dynamic_retrieval_hit_and_fallback_to_continuation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _make_offline_env(monkeypatch)
-    runner = SpeculativeRunner()
-    blackboard = StoryBlackboard(
-        run_id="r_v1_val",
-        intent=StoryIntent(
-            entry_mode="prompt",
-            situation="28岁运营裸辞后找工作",
-            tone="冷静写实",
-            takeaway="体验代价",
+    from app.core.pipeline.schemas import RawPostItem
+
+    agent = MainAgent(enable_prefetch=False)
+    intent = Intent(
+        theme="28岁大厂运营裸辞后的三个月过渡",
+        tone="冷静写实",
+        keywords=["裸辞", "空窗期", "求职"],
+        duration_estimate="5分钟",
+    )
+    run = agent.create_run(intent)
+    await agent.prepare_openings(run)
+    assert run.blueprint and run.blueprint.opening_candidates
+    root = await agent.confirm_opening(run, run.blueprint.opening_candidates[0].opening_id)
+
+    # Case A：模拟检索到一篇贴合分支且未用过的知乎原帖 -> 触发融合续写并录入分支补搜出处
+    matched_post = RawPostItem(
+        content_id="dyn-hit-001",
+        title="裸辞第三个月我接了外包顾问单扛过房租压力",
+        author_name="匿名运营人",
+        url="https://zhihu.com/question/99001",
+        content_text=(
+            "辞职两个月后银行卡余额快见底了，我没有继续死磕大厂全职投递，而是联系了之前共事过的一位老熟人，"
+            "先接了一个为期两周的短期外包梳理项目。那笔八千块的回款虽然远比不上以前月薪，"
+            "却实打实帮我把月底的房租和下个月社保垫上了，夜里睡不着觉的焦虑一下子松了一半。"
+            "更意外的是，正是靠着这个外包项目里认识的新业务负责人，我慢慢摸出了一套靠真实能力接单和筛选团队的新路子，"
+            "不再盲目把所有时间都押在无止境的常规面试上。"
         ),
-        protagonist=ProtagonistProfile(name="林舟", gender="男", age="28岁", background="运营"),
-        episodic_log=[
-            EpisodicStep(
-                step_index=1,
-                choice_id="c1",
-                chosen_label="直接提交辞职离开公司",
-                narrative_text="周五你把工牌交回前台并办完离职走出了大楼。",
-                phase_after=0.25,
+        story_signal=0.88,
+        retrieval_source="live_api",
+    )
+
+    async def fake_sequel_hit(*args, **kwargs):
+        return matched_post, {"breakdown": {"live_api": 1}}
+
+    monkeypatch.setattr(
+        "app.core.pipeline.branch_retrieval_agent.search_sequel_top1_post",
+        fake_sequel_hit,
+    )
+    node1 = await agent.choose(run, root.node_id, root.choices[0].choice_id)
+    assert node1.branch_retrieval is not None
+    assert node1.branch_retrieval["matched"] is True
+    assert node1.branch_retrieval["mode"] == "zhihu_matched_blend"
+    assert node1.branch_retrieval["post_id"] == "dyn-hit-001"
+    assert "八千块" in node1.narrative or "两周的短期外包" in node1.narrative
+    assert any(p.content_id == "dyn-hit-001" for p in run.blueprint.branch_fetched_posts)
+    sources = agent.collect_sources(run)
+    assert any(s.get("source_id") == "dyn-hit-001" and s.get("role") == "分支补搜" for s in sources)
+
+    # Case B：模拟检索返回明显跑题短帖 -> evaluate_suitability 拒绝 -> 自动回退续写 Agent
+    off_topic_short = RawPostItem(
+        content_id="dyn-bad-002",
+        title="考研二战倒计时三个月怎么背政治",
+        author_name="研友",
+        content_text="考研专业课每天背两章就可以了，时间还够。",
+        story_signal=0.6,
+        retrieval_source="local_corpus",
+    )
+
+    async def fake_sequel_miss(*args, **kwargs):
+        return off_topic_short, {"breakdown": {"local_corpus": 1}}
+
+    monkeypatch.setattr(
+        "app.core.pipeline.branch_retrieval_agent.search_sequel_top1_post",
+        fake_sequel_miss,
+    )
+    node2 = await agent.choose(run, node1.node_id, node1.choices[0].choice_id)
+    assert node2.branch_retrieval is not None
+    assert node2.branch_retrieval["matched"] is False
+    assert node2.branch_retrieval["mode"] == "llm_continuation_fallback"
+    assert len(node2.pages) >= 5
+    assert node2.validation_report and node2.validation_report["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_custom_free_text_branch_and_continuity_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _make_offline_env(monkeypatch)
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from app.core import api as core_api
+
+    monkeypatch.setenv("V2_ENABLE_PREFETCH", "false")
+    core_api._RUNS.clear()
+    core_api._AGENT = MainAgent(enable_prefetch=False)
+
+    app = FastAPI()
+    app.include_router(core_api.router)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        create_resp = await client.post(
+            "/api/v2/stories",
+            json={
+                "entry_mode": "guided",
+                "intent": {
+                    "situation": "28岁大厂运营决定裸辞后重新找出路",
+                    "tone": "冷静写实",
+                    "duration_estimate": "5分钟",
+                },
+            },
+        )
+        run_id = create_resp.json()["run"]["run_id"]
+        op_resp = await client.post(f"/api/v2/stories/{run_id}/openings")
+        opening_id = op_resp.json()["candidates"][0]["opening_id"]
+        conf_resp = await client.post(
+            f"/api/v2/stories/{run_id}/openings/{opening_id}/confirm"
+        )
+        root_node = conf_resp.json()["root"]
+
+        # 1. 空选择返回 400
+        bad_resp = await client.post(
+            f"/api/v2/stories/{run_id}/nodes/{root_node['node_id']}/choose",
+            json={},
+        )
+        assert bad_resp.status_code == 400
+
+        # 2. HTTP 提交自由文本自定义分支
+        custom_resp = await client.post(
+            f"/api/v2/stories/{run_id}/nodes/{root_node['node_id']}/choose",
+            json={"custom_choice": "约两位老同行合开一个轻量化运营工作室试试水"},
+        )
+        assert custom_resp.status_code == 200
+        c_data = custom_resp.json()
+        assert c_data["node"]["is_custom_choice"] is True
+        assert "轻量化运营工作室" in c_data["node"]["chosen_from_label"]
+        assert len(c_data["node"]["pages"]) >= 5
+        assert c_data["branch_retrieval"] is not None
+
+        # 3. 验证当自定义分支与前文不可逆事实冲突时（已离职后又输入回工位上班），注入防吃书守护并平滑推进
+        run_obj = core_api._RUNS[run_id]
+        n_after_resign = await core_api._AGENT.choose(
+            run_obj,
+            c_data["node"]["node_id"],
+            custom_choice="正式递交辞呈把工牌交回前台彻底离职",
+        )
+        assert "已离职" in (n_after_resign.ledger_delta or {}).get("added_tags", [])
+        n_guard = await core_api._AGENT.choose(
+            run_obj,
+            n_after_resign.node_id,
+            custom_choice="干脆留在原公司工位接着写本周运营周报",
+        )
+        assert n_guard.branch_retrieval is not None
+        assert n_guard.branch_retrieval.get("continuity_guard_note")
+        assert "没有推翻先前发生的一切" in n_guard.narrative
+
+
+@pytest.mark.asyncio
+async def test_n1_lookahead_prefetch_cache_hit_sibling_freeze_and_no_ledger_pollution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _make_offline_env(monkeypatch)
+    agent = MainAgent(enable_prefetch=True)
+    intent = Intent(
+        theme="28岁大厂运营想裸辞休息半年",
+        tone="冷静写实",
+        keywords=["裸辞", "空窗期"],
+        duration_estimate="5分钟",
+    )
+    run = agent.create_run(intent)
+    await agent.prepare_openings(run)
+    root = await agent.confirm_opening(run, run.blueprint.opening_candidates[0].opening_id)
+
+    # 等待 N=1 后台静默预生成把 root 下 3 个候选全铺完
+    await agent.await_prefetch(run.run_id, root.node_id)
+    child_ids = run.tree.children.get(root.node_id, [])
+    assert len(child_ids) == 3
+    for cid in child_ids:
+        assert run.tree.nodes[cid].prefetched is True
+        assert run.tree.frozen[cid] == "active"
+
+    # 关键断言：预生成阶段不得提前污染因果账本或蓝图档案
+    assert len(run.ledger.timeline) == 1
+    assert len(run.ledger.events) == 1
+    assert len(run.blueprint.branch_retrieval_logs) == 0
+    assert len(run.blueprint.branch_fetched_posts) == 0
+    assert set(agent.node_view(run, root.node_id)["prefetch_ready_choice_ids"]) == {
+        c.choice_id for c in root.choices
+    }
+
+    # 选中第 1 个选项 -> 直接命中缓存、其余两个兄弟被冻结、仅提交当前分支的结构化账本
+    picked_cid = root.choices[0].choice_id
+    chosen = await agent.choose(run, root.node_id, picked_cid)
+    assert chosen.prefetched is True
+    assert run.tree.frozen[chosen.node_id] == "current"
+    frozen_sibs = [cid for cid in child_ids if cid != chosen.node_id]
+    assert len(frozen_sibs) == 2
+    assert all(run.tree.frozen[sib] == "frozen" for sib in frozen_sibs)
+    assert len(run.ledger.timeline) == 2
+    assert run.ledger.timeline[-1].when
+    assert run.ledger.events[-1].cause
+    assert len(run.blueprint.branch_retrieval_logs) == 1
+
+    # 验证结构化配角人物与标签回写
+    delta_with_char = await agent.ledger_updater.extract_delta(
+        chosen_label="当面约主管陈总把离职手续办完",
+        narrative="周三下午你去找部门主管陈总当面递交辞呈并把工牌交回前台彻底离职，陈总皱眉提醒了几个项目交接时间。",
+        prototype=run.blueprint.protagonist_prototype,
+        existing_persons=run.ledger.persons,
+        step_index=2,
+        prior_active_tags=set(),
+    )
+    assert "已离职" in delta_with_char.added_tags
+    assert any("陈总" in str(ch.get("name")) for ch in delta_with_char.new_characters)
+
+    await agent.cancel_prefetch(run.run_id)
+
+
+@pytest.mark.asyncio
+async def test_api_v2_guide_chat_multiturn_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _make_offline_env(monkeypatch)
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from app.core import api as core_api
+
+    app = FastAPI()
+    app.include_router(core_api.router)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 第 1 轮：初始问候 + 主题快捷选项
+        r1 = await client.post("/api/v2/guide/chat", json={"messages": [], "draft": {}})
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["ready"] is False
+        assert "theme" in d1["missing_fields"]
+        assert len(d1["quick_options"]) >= 3
+
+        # 第 2 轮：用户输入主题
+        msgs2 = [
+            {"role": "assistant", "content": d1["reply"]},
+            {"role": "user", "content": "我想体验搬进老屋后半夜总听见楼上弹珠声"},
+        ]
+        r2 = await client.post("/api/v2/guide/chat", json={"messages": msgs2, "draft": d1["draft"]})
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert "弹珠声" in d2["draft"]["situation"]
+        assert d2["ready"] is False
+        assert "genre" in d2["missing_fields"]
+
+        # 第 3 轮：用户补充题材与时长
+        msgs3 = [
+            *msgs2,
+            {"role": "assistant", "content": d2["reply"]},
+            {"role": "user", "content": "恐怖惊悚，体验10分钟"},
+        ]
+        r3 = await client.post("/api/v2/guide/chat", json={"messages": msgs3, "draft": d2["draft"]})
+        assert r3.status_code == 200
+        d3 = r3.json()
+        assert d3["ready"] is True
+        assert d3["missing_fields"] == []
+        assert d3["draft"]["genre"] == "horror"
+        assert d3["draft"]["target_minutes"] == 10
+        assert d3["intent"]["genre"] == "horror"
+
+
+@pytest.mark.asyncio
+async def test_rewind_and_history_rollback_ledger_and_allow_rechoose(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _make_offline_env(monkeypatch)
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from app.core import api as core_api
+
+    monkeypatch.setenv("V2_ENABLE_PREFETCH", "true")
+    core_api._RUNS.clear()
+    core_api._AGENT = MainAgent(enable_prefetch=True)
+
+    app = FastAPI()
+    app.include_router(core_api.router)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        create_resp = await client.post(
+            "/api/v2/stories",
+            json={
+                "entry_mode": "guided",
+                "intent": {
+                    "situation": "28岁大厂运营想裸辞休息半年",
+                    "tone": "冷静写实",
+                    "duration_estimate": "3分钟",
+                },
+            },
+        )
+        run_id = create_resp.json()["run"]["run_id"]
+        op_resp = await client.post(f"/api/v2/stories/{run_id}/openings")
+        opening_id = op_resp.json()["candidates"][0]["opening_id"]
+        conf_resp = await client.post(
+            f"/api/v2/stories/{run_id}/openings/{opening_id}/confirm"
+        )
+        root_node = conf_resp.json()["root"]
+        root_id = root_node["node_id"]
+
+        run_obj = core_api._RUNS[run_id]
+        # 根节点不能再回退 -> 400
+        bad_rw = await client.post(f"/api/v2/stories/{run_id}/rewind", json={})
+        assert bad_rw.status_code == 400
+
+        # 等第 0 层的 N=1 预生成落盘
+        await core_api._AGENT.await_prefetch(run_id, root_id)
+
+        # 第 1 步走入一个会触发不可逆状态“已离职”的自定义分支
+        c1_resp = await client.post(
+            f"/api/v2/stories/{run_id}/nodes/{root_id}/choose",
+            json={"custom_choice": "正式递交辞呈把工牌交回前台彻底离职"},
+        )
+        assert c1_resp.status_code == 200
+        n1_id = c1_resp.json()["node"]["node_id"]
+        assert any("已离职" in e.added_tags for e in run_obj.ledger.events)
+
+        # 再往下走 1 步
+        n1_choices = c1_resp.json()["node"]["choices"]
+        c2_resp = await client.post(
+            f"/api/v2/stories/{run_id}/nodes/{n1_id}/choose",
+            json={"choice_id": n1_choices[0]["choice_id"]},
+        )
+        assert c2_resp.status_code == 200
+        n2_id = c2_resp.json()["node"]["node_id"]
+
+        # 校验 GET /history 返回完整 3 幕历程及当时选择
+        hist_resp = await client.get(f"/api/v2/stories/{run_id}/history")
+        assert hist_resp.status_code == 200
+        hist = hist_resp.json()["history"]
+        assert len(hist) == 3
+        assert hist[0]["node_id"] == root_id
+        assert "彻底离职" in hist[0]["next_chosen_label"]
+        assert hist[2]["node_id"] == n2_id
+        assert hist[2]["is_current"] is True
+
+        # 不传 target_node_id：退回上一分支 n1_id，n2_id 标 frozen
+        rw_prev = await client.post(f"/api/v2/stories/{run_id}/rewind", json={})
+        assert rw_prev.status_code == 200
+        assert rw_prev.json()["node"]["node_id"] == n1_id
+        assert run_obj.tree.current_node_id == n1_id
+        assert run_obj.tree.frozen[n2_id] == "frozen"
+        assert len(rw_prev.json()["history"]) == 2
+
+        # 直接指定 target_node_id=root_id 回退到开局根节点 -> 已离职状态与后续账本必须完全清除
+        rw_root = await client.post(
+            f"/api/v2/stories/{run_id}/rewind",
+            json={"target_node_id": root_id},
+        )
+        assert rw_root.status_code == 200
+        assert rw_root.json()["node"]["node_id"] == root_id
+        assert not any("已离职" in e.added_tags for e in run_obj.ledger.events)
+        assert len(run_obj.ledger.timeline) == 1
+        assert run_obj.tree.frozen[n1_id] == "frozen"
+
+        # 回退到 root 后改选第 2 个预设分支（应可命中先前恢复 active 的预生成缓存并继续跑到 3 分钟结局）
+        await core_api._AGENT.await_prefetch(run_id, root_id)
+        alt_cid = root_node["choices"][1]["choice_id"]
+        alt_step1 = await client.post(
+            f"/api/v2/stories/{run_id}/nodes/{root_id}/choose",
+            json={"choice_id": alt_cid},
+        )
+        assert alt_step1.status_code == 200
+        assert alt_step1.json()["prefetched_hit"] is True
+
+        cur = alt_step1.json()["node"]
+        for _ in range(5):
+            if cur["is_ending"] or not cur["choices"]:
+                break
+            nxt = await client.post(
+                f"/api/v2/stories/{run_id}/nodes/{cur['node_id']}/choose",
+                json={"choice_id": cur["choices"][0]["choice_id"]},
             )
-        ],
+            assert nxt.status_code == 200
+            cur = nxt.json()["node"]
+        assert cur["is_ending"] is True
+        assert run_obj.status == "completed"
+
+        # 结局页依然可退回到上一分支重选结局 -> 状态恢复 running，ending_text 清空
+        rw_from_ending = await client.post(f"/api/v2/stories/{run_id}/rewind", json={})
+        assert rw_from_ending.status_code == 200
+        assert run_obj.status == "running"
+        assert run_obj.ending_text == ""
+        assert rw_from_ending.json()["node"]["is_ending"] is False
+
+        await core_api._AGENT.cancel_prefetch(run_id)
+
+
+@pytest.mark.asyncio
+async def test_empty_retrieval_no_hardcoded_fallback_and_llm_prediction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core import search_agent
+    from app.core.llm_gateway import LLMCallError
+    from app.core.models import RetrievalDirective
+
+    _make_offline_env(monkeypatch)
+    monkeypatch.setattr(search_agent, "load_local_corpus", lambda: [])
+
+    intent = Intent(
+        theme="去南极科考站值守一个极夜",
+        tone="克制、真实",
+        keywords=["南极", "科考站"],
+        duration_estimate="5分钟",
+        genre="realistic",
     )
-    root = LookaheadNode(
-        node_id="n_root",
-        snapshot=StorySnapshot(current_phase=0.25, step_count=1, genre="realistic"),
-        status=NodeRolloutStatus.READY,
-        children=[
-            LookaheadNode(
-                node_id="n_c1",
-                choice_id="c1",
-                choice_label="先保住手里的收入，留在公司边干边看",
-                tension_type="steady",
-                pregenerated_narrative="旧缓存应被清空",
-            ),
-            LookaheadNode(
-                node_id="n_c2",
-                choice_id="c2",
-                choice_label="联系前同事打听新团队空缺",
-                tension_type="twist",
-                pregenerated_narrative="无冲突节点的预生成缓存必须保留",
-            ),
-        ],
+
+    # 1. search_materials 与 search_initial_top3_posts 不再伪造硬编码小作文
+    res = await search_agent.search_materials(
+        RetrievalDirective(run_id="r-empty", node_id="n0", intent=intent, count=5)
     )
-    report = await runner.verify_and_repair_lookahead_children(
-        root, blackboard, "回到出租屋，你打开电脑准备更新简历。"
-    )
-    assert report is not None
-    assert report.passed is True
-    assert "c1" in report.repaired_choice_ids
-    assert root.children[0].pregenerated_narrative is None
-    assert root.children[1].pregenerated_narrative == "无冲突节点的预生成缓存必须保留"
-    assert len(blackboard.continuity_audit_logs) == 1
+    assert res.materials == []
+    assert res.degraded is True
+    assert len(res.errors) >= 1
+
+    fetched, top3, meta = await search_initial_top3_posts(intent, fetch_count=5, top_k=3)
+    assert fetched == []
+    assert top3 == []
+    assert meta["empty_retrieval"] is True
+    assert meta["degraded"] is True
+
+    # 2. strict_llm=True 且无 API key 且检索全空时，必须显式抛出 LLMCallError（不能偷塞占位小作文）
+    monkeypatch.setenv("STRICT_LLM", "true")
+    strict_agent = MainAgent(enable_prefetch=False)
+    strict_run = strict_agent.create_run(intent)
+    with pytest.raises(LLMCallError):
+        await strict_agent.prepare_openings(strict_run)
+    assert strict_run.status == "opening"
+
+    # 3. 检索全空 + 注入 Live LLM -> 直接由 LLM 预测生成 3 个开局并完成开局与推进
+    class FakePredictLLM(LLMGateway):
+        @property
+        def is_live(self) -> bool:
+            return True
+
+        @property
+        def strict_required(self) -> bool:
+            return True
+
+        async def chat_text(self, system: str, user: str, **kwargs):
+            if "===STORYLINE===" in user:
+                return (
+                    "===TITLE===\n极夜前最后一次补给船\n"
+                    "===OPENING===\n"
+                    "二月的南极站外风速刚降到十二节，你穿着防寒服蹲在燃油罐旁边逐桶核对库存数字，还剩四十八天极夜就要彻底合上大门。"
+                    "对讲机里站长通知最后一班补给船因为浮冰改道，下一批蔬菜和备件最早要三个月后才送得到，你得今晚决定先把哪组发电机留作主备。\n"
+                    "===STORYLINE===\n"
+                    "补给延误让站内十二名队员的配给和采暖负荷一下子绷紧，第二天通讯室又收到邻站发来的求援电报，你在资源见底前必须在守站与支援之间做决定。"
+                )
+            if "---CHOICES---" in system:
+                return (
+                    "第一页：风雪贴着观测窗吹过去，你把配电箱日志重新核对了一遍。\n---PAGE---\n"
+                    "第二页：机械师老周敲门进来，手里拿着冻裂的备用阀说仓库里只剩最后两套。\n---PAGE---\n"
+                    "第三页：食堂白板上的口粮余量又划掉了一行，大家说话都开始省着劲。\n---PAGE---\n"
+                    "第四页：夜里两点对讲机突然响起邻站的杂音，说他们的雪地车陷在冰隙边。\n---PAGE---\n"
+                    "第五页：你把站内电量和雪地车油量摆在同一张表上，离日落还剩两小时。\n"
+                    "---KANSHAN---\n"
+                    "风雪里的每一升柴油都是硬通货，这一步得把账算实了再迈。\n"
+                    "---CHOICES---\n"
+                    "带两桶柴油连夜开雪地车去接应\n"
+                    "先稳住本站锅炉和通讯中继守线\n"
+                    "派无人机先探路再决定是否出车"
+                )
+            if "RewriteAgent" in system or "最终润色" in system:
+                return (
+                    "第一段：二月的南极越冬站外风速刚降到十二节，你穿着防寒服蹲在燃油罐旁边逐桶核对库存数字，还剩四十八天极夜就要彻底合上大门。\n\n"
+                    "第二段：对讲机里站长老周通知最后一班补给船因为浮冰改道，下一批新鲜蔬菜和发电机配件最早要三个月后才能运进站里。\n\n"
+                    "第三段：仓库管理员报完盘点数字，备件只剩两套，供暖锅炉每天烧掉一百八十升柴油，全站十二个人都看着你拿主意。\n\n"
+                    "第四段：夜里两点值班室突然收到邻站发来的短波求援信号，说他们的雪地车陷在冰隙边，随车带着两桶防冻液。\n\n"
+                    "第五段：你把站内供电预算和救援路线的耗油表铺在桌上，距离日落还剩不到两小时，你必须在守站和出车之间立刻表态。"
+                )
+            return (
+                "第一页：风雪贴着观测窗吹过去，你把配电箱日志逐页核对了一遍。\n---PAGE---\n"
+                "第二页：机械师老周敲门进来，手里拿着冻裂的备用阀说仓库里只剩最后两套。\n---PAGE---\n"
+                "第三页：食堂白板上的口粮余量又划掉了一行，大家说话都开始省着劲。\n---PAGE---\n"
+                "第四页：夜里两点对讲机突然响起邻站的杂音，说他们的雪地车陷在冰隙边。\n---PAGE---\n"
+                "第五页：你把站内电量和雪地车油量摆在同一张表上，离日落还剩两小时。\n"
+                "---KANSHAN---\n"
+                "风雪里的每一升柴油都是硬通货，这一步得把账算实了再迈。"
+            )
+
+        async def chat_json(self, system: str, user: str, **kwargs):
+            if "ooc_redlines" in user:
+                return {
+                    "name": "陆川",
+                    "gender": "男",
+                    "age": "31岁",
+                    "identity": "南极越冬站机械工程师",
+                    "background": "负责全站发电与供暖维护，习惯先看表再说话。",
+                    "personality_traits": ["冷静", "重数据"],
+                    "values_and_motivations": ["全站安全第一"],
+                    "decision_style": "先算清底线再拍板",
+                    "speech_style": "简短直接",
+                    "resource_constraints": ["柴油存量有限", "极夜无法外援"],
+                    "key_relationships": ["站长老周"],
+                    "ooc_redlines": ["不得无故抛下设备盲目冒险"],
+                    "anchor_details": ["四十八天极夜", "十二名队员"],
+                }
+            if "tone_alignment_score" in user:
+                return {"tone_alignment_score": 0.92, "needs_polish": True, "notes": "保留真实数字细节"}
+            if "branch_points" in user:
+                return {
+                    "branch_points": [
+                        {
+                            "order": idx,
+                            "what_happened_before": f"第{idx}阶段补给与发电负荷持续吃紧",
+                            "background": "距极夜封站越来越近，站内备用配件和柴油都要精打细算",
+                            "decision_trigger": "值班室收到新的紧急情况，需要立刻拍板下一步方案",
+                            "canonical_direction": "优先保障供暖与人员安全后再处理外围支援",
+                        }
+                        for idx in range(1, 6)
+                    ]
+                }
+            if '"choices"' in user:
+                return {
+                    "choices": [
+                        {
+                            "choice_id": "c1",
+                            "tension": "bold",
+                            "label": "带两桶柴油连夜开雪地车去冰隙边接应",
+                            "hint": "耗油冒风雪但能及时救人",
+                        },
+                        {
+                            "choice_id": "c2",
+                            "tension": "steady",
+                            "label": "先留守主站盯紧锅炉功率与备用电路",
+                            "hint": "守住十二人采暖底线",
+                        },
+                        {
+                            "choice_id": "c3",
+                            "tension": "twist",
+                            "label": "先派无人机摸清冰隙裂缝再定出车路线",
+                            "hint": "用时间换情报降低翻车风险",
+                        },
+                    ]
+                }
+            if '"queries"' in user:
+                return {"queries": ["南极越冬 科考站 极夜 经历"]}
+            if "time_marker" in user or "timeline_summary" in user:
+                return {
+                    "time_marker": "极夜前夜",
+                    "timeline_summary": "核对库存并面对补给改道与邻站求援两难",
+                    "facts": ["最后一班补给船因浮冰改道"],
+                    "cause_effect": "补给延误迫使重新分配发电与救援预算",
+                    "added_tags": [],
+                    "removed_tags": [],
+                    "protagonist_behavior": "先核查实时油量与备件",
+                    "new_characters": [],
+                }
+            return None
+
+    fake_llm = FakePredictLLM(EngineSettings(strict_llm=True, deepseek_api_key="sk-fake"))
+    live_agent = MainAgent(llm=fake_llm, enable_prefetch=False)
+    live_run = live_agent.create_run(intent)
+    candidates = await live_agent.prepare_openings(live_run)
+
+    assert live_run.status == "selecting_opening"
+    assert len(candidates) == 3
+    assert all(c.source_ref.get("retrieval_source") == "llm_generated" for c in candidates)
+    assert all(c.source_ref.get("predicted_by_llm") is True for c in candidates)
+
+    root = await live_agent.confirm_opening(live_run, candidates[0].opening_id)
+    assert live_run.blueprint is not None
+    assert live_run.blueprint.base_post is not None
+    assert live_run.blueprint.base_post.retrieval_source == "llm_generated"
+    assert live_run.blueprint.needs_llm_bridge is True
+    assert len(root.choices) == 3
+
+    next_node = await live_agent.choose(live_run, root.node_id, root.choices[0].choice_id)
+    assert next_node.depth == 1
+    assert len(next_node.pages) >= 5
+
+
+def test_app_mounts_only_v2_and_health() -> None:
+    from app.main import create_app
+
+    app = create_app()
+    paths = app.openapi()["paths"]
+    assert "/api/v2/stories" in paths
+    assert "/api/v2/genres" in paths
+    assert "/health" in paths
+    assert not any(p.startswith("/api/v1/") for p in paths)

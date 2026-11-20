@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.engine.agents.base_agent import BaseAgent, LLMGateway
+from app.core.llm_gateway import BaseAgent, LLMGateway
 
 
 class DynamicLLMAgent(BaseAgent):

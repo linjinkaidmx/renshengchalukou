@@ -1,23 +1,18 @@
 // 首页 / 引导占位：前半段 AI 对话由组员实现，这里同时提供简短表单与 AskUser 卡片定调入口，
 // 产出 GuideDraft 交给后端 /intent 接入点。
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAskUser } from "../../features/ask/useAskUser";
+import { useAskUser } from "../../shared/ask/useAskUser";
 import { v2Api } from "../api";
+import { useV2Genres } from "../genres";
 import { listSavedRunIds, useV2Store } from "../store";
-import type { GenreOption, GuideDraft, WorldView } from "../types";
-
-const DEFAULT_GENRES: GenreOption[] = [
-  { genre_id: "realistic", label: "现实·克制", tone_hint: "克制、真实", description: "克制白描、真实数字与职场/生活质感，用细节推动选择" },
-  { genre_id: "romance", label: "言情·温情", tone_hint: "温情、心动、细腻", description: "言情细腻推拉、心动细节与对白潜台词，情感按台阶升温" },
-  { genre_id: "healing", label: "治愈·释然", tone_hint: "温暖、释然", description: "温情治愈慢镜头、小事件大温度，人与人的真实靠近与释然" },
-  { genre_id: "angst", label: "虐心·纠结", tone_hint: "压抑、纠结", description: "克制钝痛与真实两难，没有纯坏人，每个选择都有重量" },
-  { genre_id: "uplift", label: "爽文·逆袭", tone_hint: "痛快、逆风翻盘", description: "先抑后扬、有现实逻辑的痛快反击与逆风翻盘" },
-  { genre_id: "suspense", label: "悬疑·推理", tone_hint: "悬疑、烧脑、步步紧逼", description: "公平线索、信息控制与步步紧逼的反转钩子" },
-  { genre_id: "horror", label: "恐怖·惊悚", tone_hint: "恐怖、惊悚、细思极恐", description: "日常中渗入异常、感官惊悚与留白恐惧，细思极恐" },
-  { genre_id: "fantasy", label: "奇幻·科幻", tone_hint: "奇幻、想象力、超现实", description: "规则先行、代价驱动的奇幻/科幻/冒险求生体验" },
-];
+import type {
+  GuideChatMessage,
+  GuideChatQuickOption,
+  GuideDraft,
+  WorldView,
+} from "../types";
 
 const LENGTH_OPTIONS: Array<{ minutes: number; tier: GuideDraft["duration_tier"]; label: string }> = [
   { minutes: 5, tier: "short", label: "5 分钟（约 5 回合）" },
@@ -39,7 +34,7 @@ export function V2LandingPage() {
   const nav = useNavigate();
   const { ask } = useAskUser();
   const { createAndPrepareOpenings, busy, error } = useV2Store();
-  const [genres, setGenres] = useState<GenreOption[]>(DEFAULT_GENRES);
+  const { genres } = useV2Genres();
   const [draft, setDraft] = useState<GuideDraft>({
     situation: "",
     tone: "克制、真实",
@@ -52,20 +47,70 @@ export function V2LandingPage() {
     world: "realistic" as WorldView,
   });
   const [saved] = useState<string[]>(() => listSavedRunIds());
-
-  useEffect(() => {
-    let cancelled = false;
-    v2Api.listGenres()
-      .then((res) => {
-        if (!cancelled && Array.isArray(res.genres) && res.genres.length > 0) {
-          setGenres(res.genres);
-        }
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
+  const [entryTab, setEntryTab] = useState<"chat" | "form">("form");
+  const [chatMessages, setChatMessages] = useState<GuideChatMessage[]>([]);
+  const [chatQuickOptions, setChatQuickOptions] = useState<GuideChatQuickOption[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatReady, setChatReady] = useState(false);
+  const [chatDraft, setChatDraft] = useState<Partial<GuideDraft>>({});
 
   const currentGenre = genres.find((g) => g.genre_id === draft.genre) ?? genres[0];
+
+  const initChatIfNeeded = async () => {
+    if (chatMessages.length > 0 || chatBusy) return;
+    setChatBusy(true);
+    try {
+      const res = await v2Api.guideChat([], chatDraft);
+      setChatMessages([{ role: "assistant", content: res.reply }]);
+      setChatQuickOptions(res.quick_options || []);
+      setChatReady(Boolean(res.ready));
+    } catch {
+      setChatMessages([
+        { role: "assistant", content: "你好！告诉我你想体验什么样的故事主题、题材感受和大概时长？" },
+      ]);
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const switchEntryTab = (next: "chat" | "form") => {
+    setEntryTab(next);
+    if (next === "chat") {
+      void initChatIfNeeded();
+    }
+  };
+
+  const sendChatMessage = async (rawText: string) => {
+    const content = rawText.trim();
+    if (!content || chatBusy) return;
+    const nextHistory: GuideChatMessage[] = [...chatMessages, { role: "user", content }];
+    setChatMessages(nextHistory);
+    setChatInput("");
+    setChatBusy(true);
+    try {
+      const res = await v2Api.guideChat(nextHistory, chatDraft);
+      setChatMessages([...nextHistory, { role: "assistant", content: res.reply }]);
+      setChatQuickOptions(res.quick_options || []);
+      setChatReady(Boolean(res.ready));
+      if (res.draft) {
+        setChatDraft(res.draft);
+        setDraft((prev) => ({
+          ...prev,
+          ...(res.draft.situation ? { situation: res.draft.situation } : {}),
+          ...(res.draft.tone ? { tone: res.draft.tone } : {}),
+          ...(res.draft.genre ? { genre: res.draft.genre } : {}),
+          ...(res.draft.world ? { world: res.draft.world } : {}),
+          ...(res.draft.duration_tier ? { duration_tier: res.draft.duration_tier } : {}),
+          ...(res.draft.target_minutes ? { target_minutes: res.draft.target_minutes } : {}),
+          ...(res.draft.duration_estimate ? { duration_estimate: res.draft.duration_estimate } : {}),
+          ...(res.draft.extra_keywords?.length ? { extra_keywords: res.draft.extra_keywords } : {}),
+        }));
+      }
+    } finally {
+      setChatBusy(false);
+    }
+  };
 
   const openAskUserSetup = async () => {
     const qTopic = "你想经历哪类生活处境或故事方向？";
@@ -148,69 +193,174 @@ export function V2LandingPage() {
       </section>
 
       <section className="v2-card">
-        <div className="v2-card-head">
-          <label className="v2-label">你想经历一个什么样的故事？</label>
-          <button type="button" className="v2-link" onClick={openAskUserSetup}>
-            用 AskUser 卡片快速定调 →
+        <div className="v2-mode-tabs" role="tablist" aria-label="故事收集方式">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={entryTab === "chat"}
+            className={`v2-mode-tab ${entryTab === "chat" ? "on" : ""}`}
+            onClick={() => switchEntryTab("chat")}
+          >
+            💬 AI 对话收集（推荐）
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={entryTab === "form"}
+            className={`v2-mode-tab ${entryTab === "form" ? "on" : ""}`}
+            onClick={() => switchEntryTab("form")}
+          >
+            📝 快速表单 / AskUser
           </button>
         </div>
-        <textarea
-          className="v2-input v2-textarea"
-          placeholder="例如：想裸辞又怕空窗期，纠结要不要接手朋友的小店；或搬进老屋后半夜总听见楼上弹珠声……"
-          value={draft.situation}
-          onChange={(e) => setDraft({ ...draft, situation: e.target.value })}
-        />
 
-        <label className="v2-label">想要什么感觉？（决定整套写作提示词）</label>
-        <div className="v2-chip-row">
-          {genres.map((g) => (
+        {entryTab === "chat" ? (
+          <div className="v2-chat-panel">
+            <div className="v2-chat-summary">
+              <span className="v2-step-pill done">世界观：{draft.world === "surreal" ? "超现实" : "现实本格"}</span>
+              <span className={`v2-step-pill ${draft.situation ? "done" : ""}`}>
+                主题：{draft.situation ? draft.situation.slice(0, 14) : "待确定"}
+              </span>
+              <span className={`v2-step-pill ${chatDraft.genre || draft.genre ? "done" : ""}`}>
+                题材：{currentGenre?.label || draft.genre}
+              </span>
+              <span className="v2-step-pill done">
+                时长：{draft.duration_estimate || `${draft.target_minutes ?? 10}分钟`}
+              </span>
+            </div>
+
+            <div className="v2-chat-log" aria-live="polite">
+              {chatMessages.map((m, idx) => (
+                <div key={idx} className={`v2-chat-msg ${m.role}`}>
+                  <span className="v2-chat-role">{m.role === "assistant" ? "看山引导" : "你"}</span>
+                  <div className="v2-chat-bubble">{m.content}</div>
+                </div>
+              ))}
+              {chatBusy && <p className="v2-busy">引导助手思考中…</p>}
+            </div>
+
+            {chatQuickOptions.length > 0 && (
+              <div className="v2-chat-options">
+                {chatQuickOptions.map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    className="v2-chip"
+                    disabled={chatBusy}
+                    title={opt.description || opt.value}
+                    onClick={() => sendChatMessage(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="v2-chat-input-row">
+              <input
+                type="text"
+                className="v2-input"
+                placeholder="输入你的想法，例如：我想体验30岁裸辞去小城市开咖啡馆，悬疑带点克制，10分钟"
+                value={chatInput}
+                disabled={chatBusy}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendChatMessage(chatInput);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="v2-pager-btn primary"
+                disabled={chatBusy || !chatInput.trim()}
+                onClick={() => void sendChatMessage(chatInput)}
+              >
+                发送
+              </button>
+            </div>
+
+            {error && <p className="v2-error">{error}</p>}
             <button
-              key={g.genre_id}
-              type="button"
-              className={`v2-chip ${draft.genre === g.genre_id ? "on" : ""}`}
-              onClick={() => setDraft({ ...draft, genre: g.genre_id, tone: g.tone_hint })}
+              className="v2-primary"
+              disabled={busy || !draft.situation.trim()}
+              onClick={start}
             >
-              {g.label}
+              {busy
+                ? "正在搜寻 Top 5 并生成 3 个开头…"
+                : chatReady
+                  ? "属性已齐备 · 开始生成 3 个开头 →"
+                  : "按当前设定直接生成 3 个开头 →"}
             </button>
-          ))}
-        </div>
-        {currentGenre?.description && (
-          <p className="v2-genre-hint">
-            当前规范：{currentGenre.description}
-          </p>
+          </div>
+        ) : (
+          <>
+            <div className="v2-card-head">
+              <label className="v2-label">你想经历一个什么样的故事？</label>
+              <button type="button" className="v2-link" onClick={openAskUserSetup}>
+                用 AskUser 卡片快速定调 →
+              </button>
+            </div>
+            <textarea
+              className="v2-input v2-textarea"
+              placeholder="例如：想裸辞又怕空窗期，纠结要不要接手朋友的小店；或搬进老屋后半夜总听见楼上弹珠声……"
+              value={draft.situation}
+              onChange={(e) => setDraft({ ...draft, situation: e.target.value })}
+            />
+
+            <label className="v2-label">想要什么感觉？（决定整套写作提示词）</label>
+            <div className="v2-chip-row">
+              {genres.map((g) => (
+                <button
+                  key={g.genre_id}
+                  type="button"
+                  className={`v2-chip ${draft.genre === g.genre_id ? "on" : ""}`}
+                  onClick={() => setDraft({ ...draft, genre: g.genre_id, tone: g.tone_hint })}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+            {currentGenre?.description && (
+              <p className="v2-genre-hint">
+                当前规范：{currentGenre.description}
+              </p>
+            )}
+
+            <label className="v2-label">世界观</label>
+            <div className="v2-chip-row">
+              <button type="button" className={`v2-chip ${draft.world === "realistic" ? "on" : ""}`}
+                onClick={() => setDraft({ ...draft, world: "realistic" })}>现实本格</button>
+              <button type="button" className={`v2-chip ${draft.world === "surreal" ? "on" : ""}`}
+                onClick={() => setDraft({ ...draft, world: "surreal" })}>超现实变革</button>
+            </div>
+
+            <label className="v2-label">想体验多久？</label>
+            <div className="v2-chip-row">
+              {LENGTH_OPTIONS.map((o) => (
+                <button
+                  key={o.minutes}
+                  type="button"
+                  className={`v2-chip ${draft.target_minutes === o.minutes ? "on" : ""}`}
+                  onClick={() => setDraft({
+                    ...draft,
+                    duration_tier: o.tier,
+                    target_minutes: o.minutes,
+                    duration_estimate: `${o.minutes}分钟`,
+                  })}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+
+            {error && <p className="v2-error">{error}</p>}
+            <button className="v2-primary" disabled={busy || !draft.situation.trim()} onClick={start}>
+              {busy ? "正在铺开故事…" : "开始这段人生"}
+            </button>
+          </>
         )}
-
-        <label className="v2-label">世界观</label>
-        <div className="v2-chip-row">
-          <button type="button" className={`v2-chip ${draft.world === "realistic" ? "on" : ""}`}
-            onClick={() => setDraft({ ...draft, world: "realistic" })}>现实本格</button>
-          <button type="button" className={`v2-chip ${draft.world === "surreal" ? "on" : ""}`}
-            onClick={() => setDraft({ ...draft, world: "surreal" })}>超现实变革</button>
-        </div>
-
-        <label className="v2-label">想体验多久？</label>
-        <div className="v2-chip-row">
-          {LENGTH_OPTIONS.map((o) => (
-            <button
-              key={o.minutes}
-              type="button"
-              className={`v2-chip ${draft.target_minutes === o.minutes ? "on" : ""}`}
-              onClick={() => setDraft({
-                ...draft,
-                duration_tier: o.tier,
-                target_minutes: o.minutes,
-                duration_estimate: `${o.minutes}分钟`,
-              })}
-            >
-              {o.label}
-            </button>
-          ))}
-        </div>
-
-        {error && <p className="v2-error">{error}</p>}
-        <button className="v2-primary" disabled={busy || !draft.situation.trim()} onClick={start}>
-          {busy ? "正在铺开故事…" : "开始这段人生"}
-        </button>
       </section>
 
       {saved.length > 0 && (

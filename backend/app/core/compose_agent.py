@@ -686,7 +686,7 @@ def _knowledge_fallback(
 # ---- 执笔（真 LLM + 降级启发式）------------------------------------------
 
 def _llm() -> Any:
-    from app.engine.agents.base_agent import LLMGateway
+    from app.core.llm_gateway import LLMGateway
     return LLMGateway()
 
 
@@ -752,10 +752,15 @@ async def _write_narrative(
     lo, hi = directive.pages_per_node
     c_lo, c_hi = directive.page_chars
     takeaway_line = f"｜读者想带走：{directive.intent.takeaway}" if directive.intent.takeaway else ""
+    material_section = (
+        f"【知乎真实素材（贴着写，保留细节）】\n{material_text}"
+        if material_text
+        else "【当前无外部素材，请结合主角档案与前文由 LLM 直接预测并推进接下来的故事】"
+    )
     user = (
         f"{_anchor_prompt(anchor)}\n\n{_ledger_prompt(directive.ledger_slice)}\n\n"
         f"{pacing}\n\n"
-        f"【知乎真实素材（贴着写，保留细节）】\n{material_text or '（无素材，按主角处境写一段合理的推进）'}"
+        f"{material_section}"
         f"{continuity}\n\n"
         f"题材：{pack.label}｜基调：{directive.intent.tone or pack.tone_hint}{takeaway_line}。\n"
         f"请严格按 system 中的「{pack.label}」规范与 {lo}~{hi} 页（每页 {c_lo}~{c_hi} 字）分页格式开始写。"
@@ -772,7 +777,11 @@ async def _write_narrative(
                 return out
             logger.warning("[compose] LLM 返回空文本，降级启发式")
         except Exception as exc:  # noqa: BLE001
+            if getattr(gateway, "strict_required", False) and not material_text:
+                raise
             logger.warning("[compose] LLM 执笔失败，降级启发式：%s", exc)
+    elif getattr(gateway, "strict_required", False) and not material_text:
+        gateway.ensure_live()
     # 降级：分题材分页启发式正文（第二人称、贴素材、去 AI 味）
     return _heuristic_narrative(directive, slices, pack, is_ending, head=head)
 

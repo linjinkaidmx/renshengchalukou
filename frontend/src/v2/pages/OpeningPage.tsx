@@ -86,6 +86,11 @@ export function V2OpeningPage() {
           <div className="v2-opening-grid">
             {openingCandidates.map((cand, idx) => {
               const isSelected = cand.opening_id === activeCandidate?.opening_id;
+              const isAiPredicted =
+                cand.source_ref?.predicted_by_llm ||
+                cand.source_ref?.retrieval_source === "llm_generated" ||
+                cand.source_ref?.retrieval_source === "llm_heuristic_fallback" ||
+                cand.source_post_id.startsWith("llm-");
               return (
                 <article
                   key={cand.opening_id}
@@ -95,7 +100,11 @@ export function V2OpeningPage() {
                   <div className="v2-opening-card-head">
                     <span className="v2-genre-badge">开头 {idx + 1}</span>
                     <span className="v2-meta">
-                      {cand.source_ref?.title ? `原帖：《${cand.source_ref.title.slice(0, 18)}》` : "知乎亲历"}
+                      {isAiPredicted
+                        ? "AI 预测开篇"
+                        : cand.source_ref?.title
+                          ? `原帖：《${cand.source_ref.title.slice(0, 18)}》`
+                          : "知乎亲历"}
                     </span>
                   </div>
                   <h2 className="v2-opening-title">{cand.title}</h2>

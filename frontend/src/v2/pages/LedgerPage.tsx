@@ -79,11 +79,30 @@ export function V2LedgerPage() {
             </section>
           )}
 
+          {blueprint && blueprint.branch_retrieval_logs && blueprint.branch_retrieval_logs.length > 0 && (
+            <section className="v2-card">
+              <h2 className="v2-h2">游玩期分支动态二次检索日志（{blueprint.branch_retrieval_logs.length}）</h2>
+              <ul className="v2-list">
+                {blueprint.branch_retrieval_logs.map((item, idx) => (
+                  <li key={idx}>
+                    <span className="v2-badge">{item.matched ? `命中(${item.source})` : "回退续写"}</span>{" "}
+                    第 {item.step_index} 步{item.is_custom_choice ? "[自定义]" : ""}「{item.chosen_from_label}」→ {item.reason}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section className="v2-card">
             <h2 className="v2-h2">人物表（{ledger.persons.length}）</h2>
             <ul className="v2-list">
               {ledger.persons.map((p) => (
-                <li key={p.person_id}><b>{p.name}</b> · {p.role} · {p.gender} {p.age}{p.locked && " · 已锁定"}</li>
+                <li key={p.person_id}>
+                  <b>{p.name}</b> · {p.role}{p.identity ? `(${p.identity})` : ""} {p.gender} {p.age}
+                  {p.traits.length > 0 ? ` · 特征：${p.traits.join("、")}` : ""}
+                  {p.observed_behaviors && p.observed_behaviors.length > 0 ? ` · 近期举动：${p.observed_behaviors.slice(-1)[0]}` : ""}
+                  {p.locked && " · 已锁定"}
+                </li>
               ))}
             </ul>
           </section>
@@ -91,14 +110,24 @@ export function V2LedgerPage() {
           <section className="v2-card">
             <h2 className="v2-h2">时间线表（{ledger.timeline.length}）</h2>
             <ol className="v2-list">
-              {ledger.timeline.slice(-12).map((t) => <li key={t.event_id}>{t.seq}. {t.description}</li>)}
+              {ledger.timeline.slice(-12).map((t) => (
+                <li key={t.event_id}>
+                  {t.seq}. {t.when ? <span className="v2-badge">{t.when}</span> : null} {t.description}
+                </li>
+              ))}
             </ol>
           </section>
 
           <section className="v2-card">
             <h2 className="v2-h2">事件表（{ledger.events.length}）</h2>
             <ul className="v2-list">
-              {ledger.events.slice(-12).map((e) => <li key={e.fact_id}>{e.fact}（来源 {e.source_ids.length} 条）</li>)}
+              {ledger.events.slice(-12).map((e) => (
+                <li key={e.fact_id}>
+                  {e.fact}（来源 {e.source_ids.length} 条）
+                  {e.cause ? ` · 因果：${e.cause}` : ""}
+                  {e.added_tags && e.added_tags.length > 0 ? ` · 状态+[${e.added_tags.join(",")}]` : ""}
+                </li>
+              ))}
             </ul>
           </section>
 

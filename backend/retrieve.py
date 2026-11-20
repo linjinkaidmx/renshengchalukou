@@ -23,63 +23,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Iterable
 
+_BACKEND_DIR = Path(__file__).resolve().parent
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
 
-def _version_key(path: Path) -> tuple[int, ...]:
-    """按版本号排序，避免依赖文件时间。"""
-    parts = re.findall(r"\d+", path.name)
-    return tuple(int(part) for part in parts) if parts else (0,)
-
-
-def _candidate_cli_paths() -> list[Path]:
-    """本机可能的安装位置，按优先级排列（环境变量与 PATH 之外的兜底）。"""
-    candidates: list[Path] = []
-
-    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
-    if local_app_data:
-        candidates.append(Path(local_app_data) / "ZhihuCLI" / "current" / "zhihu-cli.exe")
-    candidates.append(Path.home() / "AppData" / "Local" / "ZhihuCLI" / "current" / "zhihu-cli.exe")
-
-    # 看山工作台（WorkBuddy 客户端）自带的 CLI：~/.box-agent-kanshan/cli/zhihu
-    box_cli_dir = Path.home() / ".box-agent-kanshan" / "cli" / "zhihu"
-    candidates.append(box_cli_dir / "current" / "zhihu-cli.exe")
-    versions_dir = box_cli_dir / "versions"
-    if versions_dir.is_dir():
-        try:
-            newest_first = sorted(versions_dir.iterdir(), key=_version_key, reverse=True)
-        except OSError:
-            newest_first = []
-        for version_dir in newest_first:
-            exe = version_dir / "zhihu-cli.exe"
-            if exe.exists():
-                candidates.append(exe)
-                break
-
-    return candidates
-
-
-def resolve_zhihu_cli() -> str | None:
-    """按约定顺序查找 zhihu-cli：ZHIHU_CLI 环境变量 -> PATH -> 本机安装目录。
-
-    安装目录依次为 %LOCALAPPDATA%\\ZhihuCLI\\current、看山工作台自带的
-    ~/.box-agent-kanshan/cli/zhihu/current（版本目录取最新一个）。
-    """
-    env_path = os.environ.get("ZHIHU_CLI", "").strip()
-    if env_path:
-        if Path(env_path).exists() or shutil.which(env_path):
-            return env_path
-
-    in_path = shutil.which("zhihu-cli")
-    if in_path:
-        return in_path
-
-    for cand in _candidate_cli_paths():
-        if cand.exists():
-            return str(cand)
-    return None
-
+from app.core.zhihu_cli import _candidate_cli_paths, _version_key, resolve_zhihu_cli
 
 # 向后兼容旧常量名，供外部调用或单测覆盖
-ZHIHU_CLI = resolve_zhihu_cli() or r"C:/Users/1/AppData/Local/ZhihuCLI/current/zhihu-cli.exe"
+ZHIHU_CLI = resolve_zhihu_cli() or ""
 
 MODES = {
     "real": {

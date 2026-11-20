@@ -148,4 +148,95 @@ describe("v2 API 接入", () => {
     expect(fetchMock.mock.calls[1][0]).toBe("/api/v2/continuity/check");
     vi.unstubAllGlobals();
   });
+
+  it("guideChat 与 chooseCustom 发送正确负载到对应 /api/v2 端点", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          reply: "想体验哪类方向？",
+          ready: false,
+          missing_fields: ["theme"],
+          quick_options: [],
+          draft: DRAFT,
+          intent: { theme: "" },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          node: { node_id: "n2", is_custom_choice: true },
+          status: "running",
+          completed: false,
+          ending: null,
+          prefetched_hit: false,
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const chatRes = await v2Api.guideChat([{ role: "user", content: "想写裸辞创业" }], {});
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v2/guide/chat");
+    expect(chatRes.reply).toBe("想体验哪类方向？");
+
+    const customRes = await v2Api.chooseCustom("run-1", "n1", "合开独立工作室");
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe("/api/v2/stories/run-1/nodes/n1/choose");
+    expect(JSON.parse(String(init.body)).custom_choice).toBe("合开独立工作室");
+    expect(customRes.node.is_custom_choice).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("getHistory 与 rewind 对接回看及回退接口", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          run_id: "run-1",
+          current_node_id: "n2",
+          history: [{ node_id: "n1", depth: 0 }, { node_id: "n2", depth: 1 }],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          node: { node_id: "n1" },
+          status: "running",
+          rewound_from_node_id: "n2",
+          history: [{ node_id: "n1", depth: 0 }],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          node: { node_id: "n0" },
+          status: "running",
+          rewound_from_node_id: "n1",
+          history: [{ node_id: "n0", depth: 0 }],
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const hist = await v2Api.getHistory("run-1");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v2/stories/run-1/history");
+    expect(hist.history).toHaveLength(2);
+
+    const rwPrev = await v2Api.rewind("run-1");
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v2/stories/run-1/rewind");
+    expect(JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body))).toEqual({});
+    expect(rwPrev.node.node_id).toBe("n1");
+
+    const rwTarget = await v2Api.rewind("run-1", "n0");
+    expect(JSON.parse(String((fetchMock.mock.calls[2][1] as RequestInit).body))).toEqual({
+      target_node_id: "n0",
+    });
+    expect(rwTarget.node.node_id).toBe("n0");
+    vi.unstubAllGlobals();
+  });
 });

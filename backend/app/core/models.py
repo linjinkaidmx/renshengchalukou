@@ -421,6 +421,7 @@ class SearchResult(BaseModel):
     queries: list[str] = Field(default_factory=list)
     degraded: bool = False
     breakdown: dict[str, int] = Field(default_factory=dict)
+    errors: list[str] = Field(default_factory=list)
 
     @property
     def all_bodies(self) -> list[BodySlice]:
@@ -496,8 +497,13 @@ class StoryNode(BaseModel):
     new_events: list[EventRecord] = Field(default_factory=list)
     new_timeline: list[TimelineRecord] = Field(default_factory=list)
     chosen_from_label: str = ""
+    choice_id_from: str = ""
+    is_custom_choice: bool = False
     branch_point: dict[str, Any] | None = None
     validation_report: dict[str, Any] | None = None
+    branch_retrieval: dict[str, Any] | None = None
+    prefetched: bool = False
+    ledger_delta: dict[str, Any] | None = None
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -588,5 +594,16 @@ class StoryRun(BaseModel):
     blueprint: StoryBlueprint | None = None
     ending_text: str = ""
     sources: list[dict[str, Any]] = Field(default_factory=list)
+    entered_node_ids: list[str] = Field(default_factory=list)
+    version: int = 0
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+    def public_dump(self) -> dict[str, Any]:
+        """对外 API 序列化：裁剪蓝图内部暂存原帖全文，保留全部业务与可观测字段。"""
+        data = self.model_dump(mode="json")
+        bp = data.get("blueprint")
+        if isinstance(bp, dict):
+            bp.pop("candidate_posts", None)
+            bp.pop("pending_branch_posts", None)
+        return data

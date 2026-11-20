@@ -3,7 +3,6 @@ import ReactDOM from "react-dom/client";
 import { AppProviders } from "./app/AppProviders";
 import { App } from "./app/App";
 import "./styles/global.css";
-import "./styles/app.css";
 import "./styles/ask.css";
 import "./styles/v2.css";
 

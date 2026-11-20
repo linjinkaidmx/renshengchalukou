@@ -16,9 +16,11 @@ from .models import (
 from .main_agent import MainAgent
 from .pipeline import (
     BranchPoint,
+    BranchRetrievalDecision,
     CandidateChoiceSpec,
     CompletenessVerdict,
     ContinuityContext,
+    LedgerDelta,
     OpeningCandidate,
     ProtagonistPrototype,
     RawPostItem,
@@ -38,5 +40,5 @@ __all__ = [
     "RawPostItem", "OpeningCandidate", "TurningPointEstimate", "CompletenessVerdict",
     "ProtagonistPrototype", "BranchPoint", "TimelineEventRecord", "CandidateChoiceSpec",
     "ValidationIssue", "ValidationReport", "ContinuityContext", "StoryBlueprint",
-    "StoryValidatorAgent",
+    "BranchRetrievalDecision", "LedgerDelta", "StoryValidatorAgent",
 ]

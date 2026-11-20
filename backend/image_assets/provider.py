@@ -65,23 +65,30 @@ class HTTPProvider(ImageProvider):
     生成的图 URL 有 24 小时时效，故下载保存到本地 public/assets。
     """
     ARK_BASE = "https://ark.cn-beijing.volces.com/api/v3"
+    DEFAULT_IMAGE_MODEL = "doubao-seedream-5-5-261028"
     ASPECT_SIZE = {"3:4": "1024x1365", "16:9": "1365x768", "1:1": "1024x1024"}
 
     def __init__(self, api_key: str | None = None,
-                 model: str = "doubao-seedream-5-5-261028",
-                 base_url: str = ARK_BASE):
-        # key 从参数或环境变量 ARK_API_KEY 读，不硬编码
+                 model: str | None = None,
+                 base_url: str | None = None):
+        # key / model / base_url 均优先读参数或环境变量，不硬编码死值
         self.api_key = api_key or os.environ.get("ARK_API_KEY")
-        self.model = model
-        self.base_url = base_url
+        self.model = (
+            (model or "").strip()
+            or os.environ.get("ARK_IMAGE_MODEL", "").strip()
+            or self.DEFAULT_IMAGE_MODEL
+        )
+        self.base_url = (
+            (base_url or "").strip()
+            or os.environ.get("ARK_BASE_URL", "").strip()
+            or self.ARK_BASE
+        ).rstrip("/")
 
     async def generate(self, req: GenRequest) -> GenResult:
         if not self.api_key:
             raise RuntimeError("未配置 API key")
 
         import httpx
-        import hashlib
-        import os
 
         payload = {
             "model": self.model,

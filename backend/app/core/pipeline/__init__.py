@@ -6,10 +6,12 @@ from typing import TYPE_CHECKING, Any
 
 from .schemas import (
     BranchPoint,
+    BranchRetrievalDecision,
     CandidateChoiceSpec,
     CompletenessVerdict,
     ConflictType,
     ContinuityContext,
+    LedgerDelta,
     OpeningCandidate,
     ProtagonistPrototype,
     RawPostItem,
@@ -22,8 +24,11 @@ from .schemas import (
 )
 
 if TYPE_CHECKING:
+    from .branch_retrieval_agent import BranchRetrievalAgent
     from .completeness_tool import StoryCompletenessTool
     from .continuation_agent import ContinuationWriterAgent
+    from .guide_chat_agent import GuideChatAgent
+    from .ledger_updater import LedgerUpdaterAgent
     from .opening_candidates import OpeningSelectorAgent, generate_three_openings
     from .polish_agent import PolishAgent
     from .protagonist_agent import ProtagonistExtractorAgent
@@ -43,6 +48,9 @@ _LAZY_MAP: dict[str, tuple[str, str]] = {
     "PolishAgent": (".polish_agent", "PolishAgent"),
     "StoryValidatorAgent": (".story_validator_agent", "StoryValidatorAgent"),
     "ContinuationWriterAgent": (".continuation_agent", "ContinuationWriterAgent"),
+    "BranchRetrievalAgent": (".branch_retrieval_agent", "BranchRetrievalAgent"),
+    "LedgerUpdaterAgent": (".ledger_updater", "LedgerUpdaterAgent"),
+    "GuideChatAgent": (".guide_chat_agent", "GuideChatAgent"),
 }
 
 
@@ -71,6 +79,8 @@ __all__ = [
     "ValidationReport",
     "ContinuityContext",
     "StoryBlueprint",
+    "BranchRetrievalDecision",
+    "LedgerDelta",
     "ConflictType",
     "TensionType",
     "OpeningSelectorAgent",
@@ -83,4 +93,7 @@ __all__ = [
     "PolishAgent",
     "StoryValidatorAgent",
     "ContinuationWriterAgent",
+    "BranchRetrievalAgent",
+    "LedgerUpdaterAgent",
+    "GuideChatAgent",
 ]

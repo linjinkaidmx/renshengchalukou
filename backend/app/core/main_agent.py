@@ -13,12 +13,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
+import os
 import uuid
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 from .compose_agent import _de_ai, _split_pages
 from .genre_prompts import select_genre
+from .llm_gateway import LLMGateway, normalize_narrative_paragraphs
 from .models import (
     BudgetPlan,
     Choice,
@@ -34,7 +38,14 @@ from .models import (
 )
 from .pipeline import (
     BranchPoint,
+    BranchRetrievalAgent,
+    BranchRetrievalDecision,
+    CandidateChoiceSpec,
     ContinuityContext,
+    ContinuationWriterAgent,
+    GuideChatAgent,
+    LedgerDelta,
+    LedgerUpdaterAgent,
     OpeningCandidate,
     OpeningSelectorAgent,
     PolishAgent,
@@ -48,15 +59,14 @@ from .pipeline import (
     StoryValidatorAgent,
     TimelineEventRecord,
     TurningPointCatcherAgent,
-    ContinuationWriterAgent,
 )
 from .search_agent import search_initial_top3_posts, search_sequel_top1_post
-from app.engine.agents.base_agent import LLMGateway, normalize_narrative_paragraphs
 
 logger = logging.getLogger("app.core.main")
 
 _TREE_WINDOW = 1
 DEFAULT_MAX_SEQUEL_ROUNDS = 4
+_PREFETCH_CONCURRENCY = 3
 
 
 def _new_id(prefix: str) -> str:
@@ -71,9 +81,18 @@ class MainAgent:
         *,
         llm: LLMGateway | None = None,
         max_sequel_rounds: int = DEFAULT_MAX_SEQUEL_ROUNDS,
+        enable_prefetch: bool | None = None,
+        on_run_mutated: Callable[[StoryRun], Any] | None = None,
     ) -> None:
         self.llm = llm
         self.max_sequel_rounds = max(1, max_sequel_rounds)
+        self._on_run_mutated = on_run_mutated
+        if enable_prefetch is None:
+            env_flag = os.getenv("V2_ENABLE_PREFETCH", "true").strip().lower()
+            self.enable_prefetch = env_flag not in ("0", "false", "no")
+        else:
+            self.enable_prefetch = bool(enable_prefetch)
+
         self.opening_selector = OpeningSelectorAgent(llm)
         self.turning_point_agent = TurningPointCatcherAgent(llm)
         self.completeness_tool = StoryCompletenessTool(llm)
@@ -83,8 +102,40 @@ class MainAgent:
         self.polish_agent = PolishAgent(llm)
         self.validator_agent = StoryValidatorAgent(llm)
         self.continuation_agent = ContinuationWriterAgent(llm, validator=self.validator_agent)
-        # run_id -> {content_id: RawPostItem}，用于在定基文确定前保留首次 Top 3 原帖全文
-        self._candidate_posts: dict[str, dict[str, RawPostItem]] = {}
+        self.branch_retrieval_agent = BranchRetrievalAgent(llm)
+        self.ledger_updater = LedgerUpdaterAgent(llm)
+        self.guide_chat_agent = GuideChatAgent(llm)
+
+        # (run_id, parent_node_id, choice_id) -> 后台 N=1 预生成任务
+        self._prefetch_tasks: dict[tuple[str, str, str], asyncio.Task[StoryNode]] = {}
+        self._prefetch_semaphore = asyncio.Semaphore(_PREFETCH_CONCURRENCY)
+        # run_id -> 异步写锁，序列化选择、回退与后台预生成写树/落盘
+        self._run_locks: dict[str, asyncio.Lock] = {}
+
+    def run_lock(self, run_id: str) -> asyncio.Lock:
+        lock = self._run_locks.get(run_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._run_locks[run_id] = lock
+        return lock
+
+    def has_active_prefetch(self, run_id: str) -> bool:
+        return any(
+            r_id == run_id and not task.done()
+            for (r_id, _p_id, _c_id), task in self._prefetch_tasks.items()
+        )
+
+    async def _persist_run(self, run: StoryRun) -> None:
+        if self._on_run_mutated is None:
+            return
+        res = self._on_run_mutated(run)
+        if inspect.isawaitable(res):
+            await res
+
+    @staticmethod
+    def _mark_entered_node(run: StoryRun, node_id: str) -> None:
+        if node_id and node_id not in run.entered_node_ids:
+            run.entered_node_ids.append(node_id)
 
     # ---------------- 建局 / Intent ----------------
 
@@ -189,19 +240,33 @@ class MainAgent:
     # ---------------- 阶段 2：首次搜 5 篇 -> Top 3 -> 3 个开头 ----------------
 
     async def prepare_openings(self, run: StoryRun) -> list[OpeningCandidate]:
-        """首次只搜 5 篇原帖（不直接切片），筛选 Top 3 并各生成 1 个开头供读者挑选定基文。"""
+        """首次只搜 5 篇原帖（不直接切片），筛选 Top 3 并各生成 1 个开头；全空时直接调用 LLM 预测生成。"""
         assert run.intent is not None
         self._anchor_opening(run)
 
-        fetched_posts, top3_posts, _meta = await search_initial_top3_posts(
+        fetched_posts, top3_posts, meta = await search_initial_top3_posts(
             run.intent, fetch_count=5, top_k=3
         )
-        self._candidate_posts[run.run_id] = {
-            p.content_id: p for p in [*fetched_posts, *top3_posts] if p.content_id
-        }
-        candidates = await self.opening_selector.generate_three_openings(top3_posts, run.intent)
+        diag_entry: dict[str, Any] = {"stage": "initial_openings", **(meta or {})}
 
-        run.blueprint = StoryBlueprint(opening_candidates=candidates)
+        if top3_posts:
+            candidates = await self.opening_selector.generate_three_openings(top3_posts, run.intent)
+            candidate_posts = {
+                p.content_id: p for p in [*fetched_posts, *top3_posts] if p.content_id
+            }
+        else:
+            logger.warning("所有检索源均未命中有效帖子，切换为 LLM 直接预测生成开局: %s", meta)
+            candidates, predicted_posts = await self.opening_selector.generate_llm_predicted_openings(
+                run.intent, count=3
+            )
+            candidate_posts = {p.content_id: p for p in predicted_posts if p.content_id}
+            diag_entry["llm_predicted_opening"] = True
+
+        run.blueprint = StoryBlueprint(
+            opening_candidates=candidates,
+            candidate_posts=candidate_posts,
+            retrieval_diagnostics=[diag_entry],
+        )
         run.status = "selecting_opening"
         run.updated_at = utc_now()
         return candidates
@@ -230,7 +295,7 @@ class MainAgent:
         if cand is None:
             raise KeyError(f"开场候选不存在: {opening_id}")
 
-        post_map = self._candidate_posts.get(run.run_id, {})
+        post_map = run.blueprint.candidate_posts or {}
         base_post = post_map.get(cand.source_post_id) or RawPostItem(
             content_id=cand.source_post_id or f"base-{uuid.uuid4().hex[:6]}",
             title=cand.title,
@@ -245,106 +310,131 @@ class MainAgent:
         run.title = cand.title or run.title
         run.blueprint.selected_opening_id = opening_id
         run.blueprint.base_post = base_post
+        # 定基文已锁定，释放暂存候选全文，避免状态无限膨胀
+        run.blueprint.candidate_posts = {}
         collected_posts: list[RawPostItem] = [base_post]
         run.blueprint.collected_posts = collected_posts
         run.blueprint.completeness_history = []
         run.blueprint.sequel_queries_history = []
         run.blueprint.needs_llm_bridge = False
 
+        is_llm_predicted_base = base_post.retrieval_source in (
+            "llm_generated",
+            "llm_heuristic_fallback",
+        )
         yield {
             "event": "progress",
             "data": {
                 "stage": "base_post_locked",
                 "progress": 12,
-                "message": f"已锁定定基文《{base_post.title[:22] or cand.title}》，开始故事完整性检测…",
-                "detail": {"base_post_id": base_post.content_id},
+                "message": (
+                    f"已锁定 AI 预测定基文《{base_post.title[:22] or cand.title}》，准备由 LLM 推演全篇脉络…"
+                    if is_llm_predicted_base
+                    else f"已锁定定基文《{base_post.title[:22] or cand.title}》，开始故事完整性检测…"
+                ),
+                "detail": {
+                    "base_post_id": base_post.content_id,
+                    "retrieval_source": base_post.retrieval_source,
+                },
             },
         }
 
         target_branch_count = run.budget.target_nodes
-        for round_idx in range(self.max_sequel_rounds + 1):
-            estimate = await self.turning_point_agent.estimate_turning_points(
-                collected_posts, run.intent
-            )
-            verdict = await self.completeness_tool.evaluate(
-                collected_posts, estimate, target_branch_count, run.intent
-            )
-            run.blueprint.completeness_history.append(verdict)
+        if is_llm_predicted_base:
+            run.blueprint.needs_llm_bridge = True
             yield {
                 "event": "progress",
                 "data": {
                     "stage": "completeness_check",
-                    "progress": min(48, 18 + round_idx * 8),
-                    "message": (
-                        f"完整性检验（第 {round_idx + 1} 次）：转折点 {verdict.detected_turning_points}/{verdict.target_branch_count}，"
-                        f"有效字数 {verdict.effective_chars} -> {'达标' if verdict.is_complete else '需继续补全'}"
-                    ),
-                    "detail": verdict.model_dump(mode="json"),
+                    "progress": 48,
+                    "message": "未检索到匹配的真实原帖，直接由 LLM 基于您的设定预测推演后续剧情…",
                 },
             }
-
-            if verdict.is_complete:
-                break
-
-            if round_idx >= self.max_sequel_rounds:
-                run.blueprint.needs_llm_bridge = True
+        else:
+            for round_idx in range(self.max_sequel_rounds + 1):
+                estimate = await self.turning_point_agent.estimate_turning_points(
+                    collected_posts, run.intent
+                )
+                verdict = await self.completeness_tool.evaluate(
+                    collected_posts, estimate, target_branch_count, run.intent
+                )
+                run.blueprint.completeness_history.append(verdict)
                 yield {
                     "event": "progress",
                     "data": {
-                        "stage": "sequel_cap_reached",
-                        "progress": 50,
-                        "message": f"已达最大续集检索轮次（{self.max_sequel_rounds} 轮），将结合主人公原型平滑桥接后续",
+                        "stage": "completeness_check",
+                        "progress": min(48, 18 + round_idx * 8),
+                        "message": (
+                            f"完整性检验（第 {round_idx + 1} 次）：转折点 {verdict.detected_turning_points}/{verdict.target_branch_count}，"
+                            f"有效字数 {verdict.effective_chars} -> {'达标' if verdict.is_complete else '需继续补全'}"
+                        ),
+                        "detail": verdict.model_dump(mode="json"),
                     },
                 }
-                break
 
-            prev_queries = [
-                q
-                for item in run.blueprint.sequel_queries_history
-                for q in item.get("queries", [])
-            ]
-            queries = await self.sequel_query_agent.generate_sequel_queries(
-                collected_posts,
-                verdict,
-                run.intent,
-                previous_queries=prev_queries,
-                round_index=round_idx + 1,
-            )
-            exclude_ids = {p.content_id for p in collected_posts if p.content_id}
-            sequel_post, _ = await search_sequel_top1_post(
-                run.intent, queries, exclude_content_ids=exclude_ids, fetch_count=5
-            )
-            run.blueprint.sequel_queries_history.append(
-                {
-                    "round": round_idx + 1,
-                    "queries": queries,
-                    "found_post_id": sequel_post.content_id if sequel_post else None,
-                    "found_title": sequel_post.title if sequel_post else None,
-                }
-            )
-            if sequel_post is None:
-                run.blueprint.needs_llm_bridge = True
+                if verdict.is_complete:
+                    break
+
+                if round_idx >= self.max_sequel_rounds:
+                    run.blueprint.needs_llm_bridge = True
+                    yield {
+                        "event": "progress",
+                        "data": {
+                            "stage": "sequel_cap_reached",
+                            "progress": 50,
+                            "message": f"已达最大续集检索轮次（{self.max_sequel_rounds} 轮），将结合主人公原型平滑桥接后续",
+                        },
+                    }
+                    break
+
+                prev_queries = [
+                    q
+                    for item in run.blueprint.sequel_queries_history
+                    for q in item.get("queries", [])
+                ]
+                queries = await self.sequel_query_agent.generate_sequel_queries(
+                    collected_posts,
+                    verdict,
+                    run.intent,
+                    previous_queries=prev_queries,
+                    round_index=round_idx + 1,
+                )
+                exclude_ids = {p.content_id for p in collected_posts if p.content_id}
+                sequel_post, sequel_meta = await search_sequel_top1_post(
+                    run.intent, queries, exclude_content_ids=exclude_ids, fetch_count=5
+                )
+                run.blueprint.sequel_queries_history.append(
+                    {
+                        "round": round_idx + 1,
+                        "queries": queries,
+                        "found_post_id": sequel_post.content_id if sequel_post else None,
+                        "found_title": sequel_post.title if sequel_post else None,
+                        "breakdown": (sequel_meta or {}).get("breakdown"),
+                    }
+                )
+                if sequel_post is None:
+                    run.blueprint.needs_llm_bridge = True
+                    yield {
+                        "event": "progress",
+                        "data": {
+                            "stage": "sequel_exhausted",
+                            "progress": 50,
+                            "message": "暂无更多不重复续集原帖，启用连贯桥接补全故事",
+                        },
+                    }
+                    break
+
+                collected_posts.append(sequel_post)
+                run.blueprint.collected_posts = collected_posts
                 yield {
                     "event": "progress",
                     "data": {
-                        "stage": "sequel_exhausted",
-                        "progress": 50,
-                        "message": "暂无更多不重复续集原帖，启用连贯桥接补全故事",
+                        "stage": "sequel_collected",
+                        "progress": min(52, 22 + (round_idx + 1) * 7),
+                        "message": f"已补入续集 Top 1《{sequel_post.title[:22]}》（当前共 {len(collected_posts)} 篇素材）",
+                        "detail": {"sequel_post_id": sequel_post.content_id, "queries": queries},
                     },
                 }
-                break
-
-            collected_posts.append(sequel_post)
-            run.blueprint.collected_posts = collected_posts
-            yield {
-                "event": "progress",
-                "data": {
-                    "stage": "sequel_collected",
-                    "progress": min(52, 22 + (round_idx + 1) * 7),
-                    "message": f"已补入续集 Top 1《{sequel_post.title[:22]}》（当前共 {len(collected_posts)} 篇素材）",
-                    "detail": {"sequel_post_id": sequel_post.content_id, "queries": queries},
-                },
-            }
 
         # 步骤 4.1：从定基文抽取主人公原型（防 OOC 先决条件）
         yield {
@@ -443,6 +533,15 @@ class MainAgent:
         )
 
         root_id = _new_id("node")
+        root_delta = await self.ledger_updater.extract_delta(
+            chosen_label="",
+            narrative=narrative,
+            prototype=prototype,
+            existing_persons=run.ledger.persons,
+            step_index=0,
+            prior_active_tags=set(),
+            branch_post=base_post,
+        )
         root = StoryNode(
             node_id=root_id,
             run_id=run.run_id,
@@ -460,21 +559,26 @@ class MainAgent:
             is_ending=False,
             branch_point=first_bp.model_dump(mode="json"),
             validation_report=val_report.model_dump(mode="json"),
+            ledger_delta=root_delta.model_dump(mode="json"),
         )
-        run.tree.root_id = root_id
-        run.tree.current_node_id = root_id
-        run.tree.add(root)
-        self._write_back_ledger(run, root)
-        run.status = "running"
-        run.updated_at = utc_now()
+        async with self.run_lock(run.run_id):
+            run.tree.root_id = root_id
+            run.tree.current_node_id = root_id
+            run.tree.add(root)
+            self._mark_entered_node(run, root_id)
+            self._commit_ledger_delta(run, root)
+            run.status = "running"
+            run.updated_at = utc_now()
+            await self._persist_run(run)
+        self.schedule_lookahead(run, root)
 
         yield {
             "event": "done",
             "data": {
                 "progress": 100,
-                "run": run.model_dump(mode="json"),
+                "run": run.public_dump(),
                 "root": self.node_view(run, root_id),
-                "blueprint": run.blueprint.model_dump(mode="json"),
+                "blueprint": run.blueprint.public_dump(),
             },
         }
 
@@ -495,30 +599,59 @@ class MainAgent:
             raise RuntimeError("未能生成开局候选")
         return await self.confirm_opening(run, candidates[0].opening_id)
 
-    # ---------------- 阶段 5：用户选择 -> 续写至下一分支点 -> 故事逻辑校验 ----------------
+    # ---------------- 阶段 5：N=1 后台预生成 + 用户选择(预设/自由分支) + 动态知乎检索/续写回退 ----------------
 
-    async def choose(
-        self, run: StoryRun, node_id: str, choice_id: str
-    ) -> StoryNode:
+    def _path_source_ids(self, run: StoryRun, node: StoryNode) -> set[str]:
+        ids = set(self._collected_source_ids(run))
+        if run.blueprint:
+            ids.update(p.content_id for p in run.blueprint.branch_fetched_posts if p.content_id)
+        for nid in run.tree.path_to(node.node_id):
+            n = run.tree.nodes.get(nid)
+            if n:
+                ids.update(sid for sid in n.source_ids if sid)
+        return ids
+
+    async def _build_child_node(
+        self,
+        run: StoryRun,
+        parent_node: StoryNode,
+        *,
+        choice_id: str,
+        chosen_label: str,
+        is_custom: bool = False,
+        prefetched: bool = False,
+    ) -> tuple[StoryNode, BranchRetrievalDecision | None]:
+        """无副作用构造子节点（严禁在预生成阶段修改 run.ledger / run.blueprint / current_node_id）。"""
         assert run.intent is not None
-        node = run.tree.nodes.get(node_id)
-        if node is None:
-            raise KeyError(f"节点不存在: {node_id}")
-        choice = next((c for c in node.choices if c.choice_id == choice_id), None)
-        if choice is None:
-            raise KeyError(f"选项不存在: {choice_id}")
-
-        next_depth = node.depth + 1
+        next_depth = parent_node.depth + 1
         expected_ending = next_depth >= run.budget.target_nodes
         pack = select_genre(run.intent)
         prototype = self._resolve_prototype(run)
-        ctx = self._build_continuity_context(run, node, prototype, pack.genre_id)
+        ctx = self._build_continuity_context(run, parent_node, prototype, pack.genre_id)
         child_id = _new_id("node")
-        child_path = f"{node.path_id}/{choice_id}"
+        child_path = f"{parent_node.path_id}/{choice_id}"
+
+        continuity_guard_note = ""
+        if is_custom:
+            custom_report = await self.validator_agent.audit_choices(
+                ctx,
+                [
+                    CandidateChoiceSpec(
+                        choice_id=choice_id,
+                        label=chosen_label,
+                        tension="bold",
+                    )
+                ],
+            )
+            criticals = [i for i in custom_report.issues if i.severity == "critical"]
+            if criticals:
+                continuity_guard_note = "；".join(
+                    f"{i.reason}（已发生事实：{i.evidence_from_story}）" for i in criticals[:2]
+                )
 
         if expected_ending:
             pages, narrative, kan_shan = await self.continuation_agent.write_final_ending(
-                chosen_label=choice.label,
+                chosen_label=chosen_label,
                 prototype=prototype,
                 intent=run.intent,
                 context_before=ctx,
@@ -536,10 +669,18 @@ class MainAgent:
                 protagonist_name=prototype.name,
             )
             narrative = "\n\n".join(pages)
+            ending_delta = await self.ledger_updater.extract_delta(
+                chosen_label=chosen_label,
+                narrative=narrative,
+                prototype=prototype,
+                existing_persons=list(run.ledger.persons),
+                step_index=next_depth,
+                prior_active_tags=ctx.active_tags,
+            )
             child = StoryNode(
                 node_id=child_id,
                 run_id=run.run_id,
-                parent_id=node_id,
+                parent_id=parent_node.node_id,
                 depth=next_depth,
                 path_id=child_path,
                 narrative=narrative,
@@ -547,26 +688,36 @@ class MainAgent:
                 genre=pack.genre_id,
                 kan_shan=kan_shan,
                 choices=[],
-                source_ids=self._collected_source_ids(run),
+                source_ids=list(parent_node.source_ids),
                 stage_kind="ending",
                 phase_score=0.95,
                 is_ending=True,
-                chosen_from_label=choice.label,
+                chosen_from_label=chosen_label,
+                choice_id_from=choice_id,
+                is_custom_choice=is_custom,
+                prefetched=prefetched,
+                ledger_delta=ending_delta.model_dump(mode="json"),
             )
-            run.tree.add(child)
-            run.tree.current_node_id = child_id
-            self._write_back_ledger(run, child)
-            run.tree.freeze_siblings_of(child_id)
-            self._finalize_ending(run, child)
-            return child
+            return child, None
+
+        # 非终局分支：先基于“上文梗概 + 分支梗概”动态检索知乎/素材库并评估适配度
+        exclude_ids = self._path_source_ids(run, parent_node)
+        decision = await self.branch_retrieval_agent.retrieve_suitable_post(
+            chosen_label,
+            ctx,
+            prototype,
+            run.intent,
+            exclude_content_ids=exclude_ids,
+            is_custom=is_custom,
+        )
 
         bp_list = run.blueprint.branch_points if run.blueprint else []
-        current_bp = BranchPoint.model_validate(node.branch_point) if node.branch_point else None
+        current_bp = BranchPoint.model_validate(parent_node.branch_point) if parent_node.branch_point else None
         next_planned_bp = bp_list[next_depth] if next_depth < len(bp_list) else None
 
         pages, narrative, kan_shan, next_bp, next_choices, val_report = (
             await self.continuation_agent.continue_to_next_branch(
-                chosen_label=choice.label,
+                chosen_label=chosen_label,
                 current_branch_point=current_bp,
                 next_planned_bp=next_planned_bp,
                 prototype=prototype,
@@ -576,6 +727,9 @@ class MainAgent:
                 total_rounds=run.budget.target_nodes,
                 pages_per_node=run.budget.pages_per_node,
                 page_chars=run.budget.page_chars,
+                branch_material=decision.post if decision.matched else None,
+                is_custom_choice=is_custom,
+                continuity_guard_note=continuity_guard_note,
             )
         )
         pages = self._ensure_paginated_pages(
@@ -588,20 +742,37 @@ class MainAgent:
         )
         narrative = "\n\n".join(pages)
 
-        if run.blueprint is not None:
-            run.blueprint.validation_logs.append(
-                {
-                    "step_index": next_depth,
-                    "branch_id": next_bp.branch_id,
-                    "chosen_from_label": choice.label,
-                    **val_report.model_dump(mode="json"),
-                }
-            )
+        step_delta = await self.ledger_updater.extract_delta(
+            chosen_label=chosen_label,
+            narrative=narrative,
+            prototype=prototype,
+            existing_persons=list(run.ledger.persons),
+            step_index=next_depth,
+            prior_active_tags=ctx.active_tags,
+            branch_post=decision.post if decision.matched else None,
+        )
+
+        node_sources = list(dict.fromkeys(parent_node.source_ids))
+        if decision.matched and decision.post and decision.post.content_id:
+            if decision.post.content_id not in node_sources:
+                node_sources.append(decision.post.content_id)
+
+        retrieval_summary = {
+            "queries": decision.queries,
+            "matched": decision.matched,
+            "source": decision.source,
+            "post_id": decision.post.content_id if decision.post else None,
+            "post_title": decision.post.title if decision.post else None,
+            "suitability_score": decision.suitability_score,
+            "reason": decision.reason,
+            "mode": decision.mode,
+            "continuity_guard_note": continuity_guard_note,
+        }
 
         child = StoryNode(
             node_id=child_id,
             run_id=run.run_id,
-            parent_id=node_id,
+            parent_id=parent_node.node_id,
             depth=next_depth,
             path_id=child_path,
             narrative=narrative,
@@ -609,20 +780,436 @@ class MainAgent:
             genre=pack.genre_id,
             kan_shan=kan_shan,
             choices=next_choices,
-            source_ids=self._collected_source_ids(run),
+            source_ids=node_sources,
             stage_kind=run.budget.stage_for_depth(next_depth),
             phase_score=run.budget.phase_for_depth(next_depth),
             is_ending=False,
-            chosen_from_label=choice.label,
+            chosen_from_label=chosen_label,
+            choice_id_from=choice_id,
+            is_custom_choice=is_custom,
             branch_point=next_bp.model_dump(mode="json"),
             validation_report=val_report.model_dump(mode="json"),
+            branch_retrieval=retrieval_summary,
+            prefetched=prefetched,
+            ledger_delta=step_delta.model_dump(mode="json"),
         )
-        run.tree.add(child)
-        run.tree.current_node_id = child_id
-        self._write_back_ledger(run, child)
-        run.tree.freeze_siblings_of(child_id)
-        run.updated_at = utc_now()
+        return child, decision
+
+    def _find_cached_child(
+        self, run: StoryRun, parent_node_id: str, choice_id: str
+    ) -> StoryNode | None:
+        for cid in run.tree.children.get(parent_node_id, []):
+            node = run.tree.nodes.get(cid)
+            if (
+                node is not None
+                and not node.is_custom_choice
+                and node.choice_id_from == choice_id
+                and run.tree.frozen.get(cid) != "frozen"
+            ):
+                return node
+        return None
+
+    def schedule_lookahead(self, run: StoryRun, parent_node: StoryNode) -> None:
+        """为当前节点下尚未预生成的选项启动 N=1 后台静默预生成。"""
+        if not self.enable_prefetch or parent_node.is_ending or not parent_node.choices:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if loop.is_closed():
+            return
+
+        for choice in parent_node.choices:
+            if self._find_cached_child(run, parent_node.node_id, choice.choice_id) is not None:
+                continue
+            key = (run.run_id, parent_node.node_id, choice.choice_id)
+            existing_task = self._prefetch_tasks.get(key)
+            if existing_task is not None and not existing_task.done():
+                continue
+
+            async def _worker(ch: Choice = choice) -> StoryNode:
+                async with self._prefetch_semaphore:
+                    child, decision = await self._build_child_node(
+                        run,
+                        parent_node,
+                        choice_id=ch.choice_id,
+                        chosen_label=ch.label,
+                        is_custom=False,
+                        prefetched=True,
+                    )
+                    async with self.run_lock(run.run_id):
+                        if (
+                            run.status == "running"
+                            and run.tree.current_node_id == parent_node.node_id
+                            and self._find_cached_child(run, parent_node.node_id, ch.choice_id) is None
+                        ):
+                            run.tree.add(child)
+                            if (
+                                decision is not None
+                                and decision.matched
+                                and decision.post is not None
+                                and run.blueprint is not None
+                            ):
+                                run.blueprint.pending_branch_posts[child.node_id] = decision.post
+                            run.updated_at = utc_now()
+                            await self._persist_run(run)
+                    return child
+
+            task = asyncio.create_task(_worker())
+            self._prefetch_tasks[key] = task
+
+            def _cleanup(t: asyncio.Task[StoryNode], k: tuple[str, str, str] = key) -> None:
+                if self._prefetch_tasks.get(k) is t:
+                    self._prefetch_tasks.pop(k, None)
+                if not t.cancelled():
+                    exc = t.exception()
+                    if exc is not None:
+                        logger.debug("N=1 后台预生成任务异常（不影响主流程）: %s", exc)
+
+            task.add_done_callback(_cleanup)
+
+    async def await_prefetch(self, run_id: str, node_id: str) -> list[StoryNode]:
+        """等待指定父节点下全部后台预生成完成（供测试与可观测检查使用）。"""
+        matching = [
+            task
+            for (r_id, p_id, _c_id), task in list(self._prefetch_tasks.items())
+            if r_id == run_id and p_id == node_id and not task.done()
+        ]
+        if not matching:
+            return []
+        results = await asyncio.gather(*matching, return_exceptions=True)
+        return [r for r in results if isinstance(r, StoryNode)]
+
+    async def cancel_prefetch(
+        self,
+        run_id: str,
+        *,
+        parent_node_id: str | None = None,
+        keep_choice_id: str | None = None,
+        await_cancelled: bool = True,
+    ) -> None:
+        """取消未选兄弟或终局剩余的后台预生成任务，确保无悬空任务残留。"""
+        to_cancel: list[asyncio.Task[StoryNode]] = []
+        for key, task in list(self._prefetch_tasks.items()):
+            r_id, p_id, c_id = key
+            if r_id != run_id:
+                continue
+            if parent_node_id is not None and p_id != parent_node_id:
+                continue
+            if keep_choice_id is not None and c_id == keep_choice_id:
+                continue
+            self._prefetch_tasks.pop(key, None)
+            if not task.done():
+                task.cancel()
+                to_cancel.append(task)
+        if await_cancelled and to_cancel:
+            await asyncio.gather(*to_cancel, return_exceptions=True)
+
+    async def choose(
+        self,
+        run: StoryRun,
+        node_id: str,
+        choice_id: str | None = None,
+        *,
+        custom_choice: str | None = None,
+    ) -> StoryNode:
+        assert run.intent is not None
+        node = run.tree.nodes.get(node_id)
+        if node is None:
+            raise KeyError(f"节点不存在: {node_id}")
+
+        clean_custom = (custom_choice or "").strip()
+        if clean_custom:
+            if len(clean_custom) < 2 or len(clean_custom) > 120:
+                raise ValueError("自定义分支内容长度需在 2~120 字之间")
+            is_custom = True
+            chosen_label = clean_custom
+            effective_choice_id = f"custom_{uuid.uuid4().hex[:6]}"
+        elif choice_id:
+            choice = next((c for c in node.choices if c.choice_id == choice_id), None)
+            if choice is None:
+                raise KeyError(f"选项不存在: {choice_id}")
+            is_custom = False
+            chosen_label = choice.label
+            effective_choice_id = choice.choice_id
+        else:
+            raise ValueError("必须提供 choice_id 或 custom_choice")
+
+        # 先取消未选中的兄弟在途预生成任务（自定义分支取消当前节点下全部预生成）
+        await self.cancel_prefetch(
+            run.run_id,
+            parent_node_id=node_id,
+            keep_choice_id=None if is_custom else effective_choice_id,
+            await_cancelled=False,
+        )
+
+        child: StoryNode | None = None
+        decision_built: BranchRetrievalDecision | None = None
+        if not is_custom:
+            cached = self._find_cached_child(run, node_id, effective_choice_id)
+            if cached is not None:
+                cached.prefetched = True
+                child = cached
+            else:
+                inflight = self._prefetch_tasks.pop(
+                    (run.run_id, node_id, effective_choice_id), None
+                )
+                if inflight is not None:
+                    try:
+                        built = await inflight
+                        built.prefetched = True
+                        child = built
+                    except asyncio.CancelledError:
+                        child = None
+                    except Exception:
+                        child = None
+
+        if child is None:
+            child, decision_built = await self._build_child_node(
+                run,
+                node,
+                choice_id=effective_choice_id,
+                chosen_label=chosen_label,
+                is_custom=is_custom,
+                prefetched=False,
+            )
+
+        async with self.run_lock(run.run_id):
+            if child.node_id not in run.tree.nodes:
+                run.tree.add(child)
+            if (
+                decision_built is not None
+                and decision_built.matched
+                and decision_built.post is not None
+                and run.blueprint is not None
+            ):
+                run.blueprint.pending_branch_posts[child.node_id] = decision_built.post
+
+            # 仅在玩家真实进入该分支后才提交账本、蓝图日志与兄弟冻结
+            run.tree.current_node_id = child.node_id
+            self._mark_entered_node(run, child.node_id)
+            self._commit_ledger_delta(run, child)
+            run.tree.freeze_siblings_of(child.node_id)
+
+            # 清理已被冻结且未走入的兄弟预生成临时素材缓存
+            if run.blueprint is not None:
+                for sib_id in run.tree.children.get(node_id, []):
+                    if sib_id != child.node_id:
+                        run.blueprint.pending_branch_posts.pop(sib_id, None)
+
+            if run.blueprint is not None and not child.is_ending:
+                if child.validation_report:
+                    run.blueprint.validation_logs.append(
+                        {
+                            "step_index": child.depth,
+                            "branch_id": (child.branch_point or {}).get("branch_id", ""),
+                            "chosen_from_label": child.chosen_from_label,
+                            **child.validation_report,
+                        }
+                    )
+                if child.branch_retrieval:
+                    run.blueprint.branch_retrieval_logs.append(
+                        {
+                            "step_index": child.depth,
+                            "node_id": child.node_id,
+                            "chosen_from_label": child.chosen_from_label,
+                            "is_custom_choice": child.is_custom_choice,
+                            **child.branch_retrieval,
+                        }
+                    )
+
+            if child.is_ending:
+                self._finalize_ending(run, child)
+                await self._persist_run(run)
+            else:
+                run.updated_at = utc_now()
+                await self._persist_run(run)
+
+        if child.is_ending:
+            await self.cancel_prefetch(run.run_id, await_cancelled=True)
+            return child
+
+        self.schedule_lookahead(run, child)
         return child
+
+    # ---------------- 回退与分支历程回看 ----------------
+
+    def _rebuild_ledger_for_path(self, run: StoryRun, target_node_id: str) -> None:
+        """按目标路径从头确定性重建因果账本与蓝图记录，彻底消除被回退分支的事实残留。"""
+        assert run.intent is not None
+        path_ids = run.tree.path_to(target_node_id)
+        path_set = set(path_ids)
+        target_node = run.tree.nodes.get(target_node_id)
+        max_depth = target_node.depth if target_node is not None else 0
+
+        run.ledger.timeline = []
+        run.ledger.events = []
+        run.ledger.causality = []
+        run.ledger.persons = []
+        if run.blueprint and run.blueprint.protagonist_prototype:
+            self._apply_prototype_to_ledger(run, run.blueprint.protagonist_prototype)
+        else:
+            self._anchor_opening(run)
+
+        kept_source_ids: set[str] = set()
+        for nid in path_ids:
+            node = run.tree.nodes.get(nid)
+            if node is None:
+                continue
+            self._commit_ledger_delta(run, node)
+            kept_source_ids.update(sid for sid in node.source_ids if sid)
+
+        if run.blueprint is not None:
+            run.blueprint.branch_retrieval_logs = [
+                item
+                for item in run.blueprint.branch_retrieval_logs
+                if str(item.get("node_id") or "") in path_set
+            ]
+            run.blueprint.validation_logs = [
+                item
+                for item in run.blueprint.validation_logs
+                if int(item.get("step_index") or 0) <= max_depth
+            ]
+            run.blueprint.branch_fetched_posts = [
+                post
+                for post in run.blueprint.branch_fetched_posts
+                if post.content_id in kept_source_ids
+            ]
+
+    def path_history(self, run: StoryRun) -> list[dict[str, Any]]:
+        """返回从根节点到当前节点的完整历程快照，供前端右侧回看轨道与只读复盘面板渲染。"""
+        cur_id = run.tree.current_node_id
+        if not cur_id or cur_id not in run.tree.nodes:
+            return []
+        path_ids = run.tree.path_to(cur_id)
+        tl_by_node = {t.node_id: t for t in run.ledger.timeline if t.node_id}
+        entered = set(run.entered_node_ids)
+
+        items: list[dict[str, Any]] = []
+        for idx, nid in enumerate(path_ids):
+            node = run.tree.nodes.get(nid)
+            if node is None:
+                continue
+            next_nid = path_ids[idx + 1] if idx + 1 < len(path_ids) else None
+            next_node = run.tree.nodes.get(next_nid) if next_nid else None
+            tl_rec = tl_by_node.get(nid)
+            other_explored = sum(
+                1
+                for cid in run.tree.children.get(nid, [])
+                if cid != next_nid and cid in entered
+            )
+            summary = (
+                tl_rec.description
+                if tl_rec and tl_rec.description
+                else (node.pages[-1][:68] if node.pages else node.narrative[:68])
+            )
+            items.append(
+                {
+                    "node_id": node.node_id,
+                    "depth": node.depth,
+                    "stage_kind": node.stage_kind,
+                    "chosen_from_label": node.chosen_from_label,
+                    "is_custom_choice": node.is_custom_choice,
+                    "is_ending": node.is_ending,
+                    "is_current": node.node_id == cur_id,
+                    "time_marker": tl_rec.when if tl_rec and tl_rec.when else (
+                        "开局" if node.depth == 0 else f"第{node.depth + 1}幕"
+                    ),
+                    "summary": summary,
+                    "narrative": node.narrative,
+                    "pages": list(node.pages),
+                    "kan_shan": node.kan_shan,
+                    "choices": [c.model_dump() for c in node.choices],
+                    "next_chosen_label": next_node.chosen_from_label if next_node else "",
+                    "next_choice_id": next_node.choice_id_from if next_node else "",
+                    "branch_retrieval": node.branch_retrieval,
+                    "other_explored_count": other_explored,
+                }
+            )
+        return items
+
+    async def rewind(
+        self, run: StoryRun, target_node_id: str | None = None
+    ) -> StoryNode:
+        """回退到上一个分支或指定的历史祖先节点，并同步回滚账本与恢复其余预设预生成。"""
+        assert run.intent is not None
+        cur_id = run.tree.current_node_id
+        cur_node = run.tree.nodes.get(cur_id)
+        if cur_node is None:
+            raise KeyError(f"当前节点不存在: {cur_id}")
+
+        await self.cancel_prefetch(run.run_id, await_cancelled=True)
+
+        if not target_node_id:
+            if not cur_node.parent_id:
+                raise ValueError("ALREADY_AT_ROOT: 当前已在开局第一个分支点，无法继续回退")
+            target_id = cur_node.parent_id
+        else:
+            if target_node_id not in run.tree.nodes:
+                raise KeyError(f"目标节点不存在: {target_node_id}")
+            target_id = target_node_id
+
+        if target_id == cur_id:
+            return cur_node
+
+        old_path = run.tree.path_to(cur_id)
+        if target_id not in old_path:
+            # 若回退到当前树中已存在的另一条分支历史节点，使用其祖先链
+            new_ancestors = set(run.tree.path_to(target_id))
+            abandoned_child_id: str | None = None
+        else:
+            idx = old_path.index(target_id)
+            abandoned_child_id = old_path[idx + 1] if idx + 1 < len(old_path) else None
+            new_ancestors = set(old_path[: idx + 1])
+
+        async with self.run_lock(run.run_id):
+            target_node = run.tree.nodes[target_id]
+            run.tree.current_node_id = target_id
+
+            abandoned_subtree = (
+                run.tree.subtree_ids(abandoned_child_id) if abandoned_child_id else set()
+            )
+            # 目标节点下未选且未探入的预生成叶节点恢复 active，已被回退放弃的子分支整棵标 frozen
+            entered_set = set(run.entered_node_ids)
+            restorable_leaves = {
+                cid
+                for cid in run.tree.children.get(target_id, [])
+                if cid != abandoned_child_id
+                and cid not in abandoned_subtree
+                and (cn := run.tree.nodes.get(cid)) is not None
+                and not cn.is_custom_choice
+                and not run.tree.children.get(cid)
+                and cid not in entered_set
+            }
+
+            for nid in list(run.tree.nodes.keys()):
+                if nid == target_id:
+                    run.tree.frozen[nid] = "current"
+                elif nid in abandoned_subtree:
+                    run.tree.frozen[nid] = "frozen"
+                    if run.blueprint is not None:
+                        run.blueprint.pending_branch_posts.pop(nid, None)
+                elif nid in new_ancestors or nid in restorable_leaves:
+                    run.tree.frozen[nid] = "active"
+                else:
+                    run.tree.frozen[nid] = "frozen"
+
+            self._rebuild_ledger_for_path(run, target_id)
+
+            if not target_node.is_ending:
+                run.status = "running"
+                run.ending_text = ""
+                run.sources = []
+                run.updated_at = utc_now()
+            else:
+                self._finalize_ending(run, target_node)
+            await self._persist_run(run)
+
+        if not target_node.is_ending:
+            self.schedule_lookahead(run, target_node)
+
+        return target_node
 
     # ---------------- 辅助与上下文拼装 ----------------
 
@@ -687,6 +1274,16 @@ class MainAgent:
     ) -> ContinuityContext:
         assert run.intent is not None
         path_ids = run.tree.path_to(current_node.node_id)
+        events_by_node: dict[str, EventRecord] = {}
+        active_tags: set[str] = set()
+        for ev in list(run.ledger.events):
+            if run.ledger.scope_matches(ev.path_scope, current_node.path_id):
+                active_tags.update(ev.added_tags)
+                active_tags.difference_update(ev.removed_tags)
+            if ev.node_id:
+                events_by_node[ev.node_id] = ev
+        timeline_by_node = {t.node_id: t for t in list(run.ledger.timeline) if t.node_id}
+
         past_events: list[TimelineEventRecord] = []
         past_choices: list[str] = []
         for seq_idx, nid in enumerate(path_ids, start=1):
@@ -695,13 +1292,16 @@ class MainAgent:
                 continue
             if n.chosen_from_label:
                 past_choices.append(n.chosen_from_label)
+            ev_rec = events_by_node.get(nid)
+            tl_rec = timeline_by_node.get(nid)
             past_events.append(
                 TimelineEventRecord(
                     seq=seq_idx,
                     step_index=n.depth,
                     chosen_action=n.chosen_from_label or ("开局" if n.depth == 0 else ""),
                     narrative_excerpt=n.narrative[-320:],
-                    facts=[],
+                    facts=[ev_rec.fact] if ev_rec and ev_rec.fact else [],
+                    time_marker=tl_rec.when if tl_rec else "",
                 )
             )
         return ContinuityContext(
@@ -712,7 +1312,7 @@ class MainAgent:
             step_index=current_node.depth,
             total_stages=run.budget.target_nodes,
             phase_score=current_node.phase_score,
-            active_tags=set(),
+            active_tags=active_tags,
             past_events=past_events,
             past_choices=past_choices,
             current_narrative=current_node.narrative,
@@ -737,7 +1337,7 @@ class MainAgent:
 
     # ---------------- 账本写回 ----------------
 
-    def _write_back_ledger(self, run: StoryRun, node: StoryNode) -> None:
+    def _commit_ledger_delta(self, run: StoryRun, node: StoryNode) -> None:
         if any(t.node_id == node.node_id for t in run.ledger.timeline):
             return
         path = node.path_id
@@ -745,25 +1345,101 @@ class MainAgent:
             t for t in run.ledger.timeline
             if run.ledger.scope_matches(t.path_scope, path)
         ]) + 1
-        choice_prefix = f"选择「{node.chosen_from_label}」后：" if node.chosen_from_label else ""
-        if node.narrative:
+
+        if node.ledger_delta:
+            delta = LedgerDelta.model_validate(node.ledger_delta)
+        else:
+            choice_prefix = f"选择「{node.chosen_from_label}」后：" if node.chosen_from_label else ""
+            delta = LedgerDelta(
+                time_marker="开局" if node.depth == 0 else f"第{seq}阶段",
+                timeline_summary=f"{choice_prefix}{node.narrative[-60:]}",
+                facts=[f"走到第{seq}段时：{choice_prefix}{node.narrative[-60:]}"],
+                cause_effect=f"选择「{node.chosen_from_label or '开局'}」推动当前局面",
+            )
+
+        if node.narrative or delta.timeline_summary:
             run.ledger.timeline.append(TimelineRecord(
                 event_id=_new_id("t"),
                 seq=seq,
                 node_id=node.node_id,
-                description=f"{choice_prefix}{node.narrative[-60:]}",
+                description=delta.timeline_summary or node.narrative[-60:],
+                when=delta.time_marker,
                 path_scope=path,
             ))
+            fact_text = "；".join(delta.facts) if delta.facts else (delta.timeline_summary or node.narrative[-60:])
             run.ledger.events.append(EventRecord(
                 fact_id=_new_id("f"),
-                fact=f"走到第{seq}段时：{choice_prefix}{node.narrative[-60:]}",
+                fact=fact_text,
                 node_id=node.node_id,
-                source_ids=node.source_ids,
+                source_ids=list(node.source_ids),
+                cause=delta.cause_effect,
                 path_scope=path,
+                added_tags=list(delta.added_tags),
+                removed_tags=list(delta.removed_tags),
             ))
+
+        # 更新主角已表现行为与配角演化/新出场记录
+        protagonist_rec = next((p for p in run.ledger.persons if p.person_id == "p-protagonist"), None)
+        protag_name = protagonist_rec.name if protagonist_rec else run.ledger.anchor.protagonist_name or "主角"
+        if protagonist_rec and delta.protagonist_behavior:
+            if delta.protagonist_behavior not in protagonist_rec.observed_behaviors:
+                protagonist_rec.observed_behaviors.append(delta.protagonist_behavior)
+
+        for char_info in delta.new_characters:
+            cname = str(char_info.get("name") or "").strip()
+            if not cname or cname == protag_name:
+                continue
+            traits = [str(t) for t in (char_info.get("traits") or []) if str(t).strip()]
+            behavior = str(char_info.get("behavior") or "").strip()
+            rel = str(char_info.get("relationship") or "").strip()
+            existing = next(
+                (
+                    p
+                    for p in run.ledger.persons
+                    if p.name == cname and run.ledger.scope_matches(p.path_scope, path)
+                ),
+                None,
+            )
+            if existing is not None:
+                for tr in traits:
+                    if tr not in existing.traits:
+                        existing.traits.append(tr)
+                if behavior and behavior not in existing.observed_behaviors:
+                    existing.observed_behaviors.append(behavior)
+                if rel and protag_name not in existing.relationships:
+                    existing.relationships[protag_name] = rel
+            else:
+                run.ledger.persons.append(PersonRecord(
+                    person_id=_new_id("p"),
+                    name=cname,
+                    role=str(char_info.get("role") or "配角"),
+                    identity=str(char_info.get("identity") or cname),
+                    traits=traits,
+                    relationships={protag_name: rel} if rel else {},
+                    observed_behaviors=[behavior] if behavior else [],
+                    locked=False,
+                    path_scope=path,
+                ))
+
+        if delta.cause_effect and delta.cause_effect not in run.ledger.causality:
+            run.ledger.causality.append(delta.cause_effect)
         for sid in node.source_ids:
-            if sid and sid not in run.ledger.causality:
-                run.ledger.causality.append(f"采用真实素材 {sid} 作为本段的经历依据")
+            if sid:
+                note = f"采用真实素材 {sid} 作为本段的经历依据"
+                if note not in run.ledger.causality:
+                    run.ledger.causality.append(note)
+
+        pending_post = (
+            run.blueprint.pending_branch_posts.pop(node.node_id, None)
+            if run.blueprint is not None
+            else None
+        )
+        if pending_post is not None and run.blueprint is not None:
+            if not any(p.content_id == pending_post.content_id for p in run.blueprint.branch_fetched_posts):
+                run.blueprint.branch_fetched_posts.append(pending_post)
+
+    def _write_back_ledger(self, run: StoryRun, node: StoryNode) -> None:
+        self._commit_ledger_delta(run, node)
 
     # ---------------- 结局判定 & 收束 ----------------
 
@@ -784,6 +1460,7 @@ class MainAgent:
 
     async def finish(self, run: StoryRun) -> str:
         assert run.intent is not None
+        await self.cancel_prefetch(run.run_id, await_cancelled=True)
         cur_id = run.tree.current_node_id
         cur_node = run.tree.nodes.get(cur_id)
         if cur_node is not None and cur_node.is_ending:
@@ -823,13 +1500,16 @@ class MainAgent:
             phase_score=0.95,
             is_ending=True,
         )
-        run.tree.add(ending)
-        self._write_back_ledger(run, ending)
-        self._finalize_ending(run, ending)
+        async with self.run_lock(run.run_id):
+            run.tree.add(ending)
+            self._mark_entered_node(run, ending.node_id)
+            self._commit_ledger_delta(run, ending)
+            self._finalize_ending(run, ending)
+            await self._persist_run(run)
         return ending.narrative
 
     def collect_sources(self, run: StoryRun) -> list[dict[str, Any]]:
-        """汇总本局真实原帖溯源清单（含定基文与所有入选续集原帖）。"""
+        """汇总本局真实原帖溯源清单（含定基文、续集原帖及游玩期分支动态补搜原帖）。"""
         seen: set[str] = set()
         out: list[dict[str, Any]] = []
         if run.blueprint and run.blueprint.collected_posts:
@@ -839,6 +1519,12 @@ class MainAgent:
                 if not sid or sid in seen:
                     continue
                 seen.add(sid)
+                is_ai_pred = post.retrieval_source in ("llm_generated", "llm_heuristic_fallback")
+                role_label = (
+                    "AI 预测开篇"
+                    if is_ai_pred
+                    else ("定基文" if sid == base_id or idx == 0 else f"续集 {idx}")
+                )
                 out.append(
                     {
                         "source_id": sid,
@@ -846,10 +1532,37 @@ class MainAgent:
                         "title": post.title,
                         "author_name": post.author_name,
                         "url": post.url,
-                        "role": "定基文" if sid == base_id or idx == 0 else f"续集 {idx}",
+                        "role": role_label,
+                        "retrieval_source": post.retrieval_source,
+                    }
+                )
+        if run.blueprint and run.blueprint.branch_fetched_posts:
+            for post in run.blueprint.branch_fetched_posts:
+                sid = post.content_id
+                if not sid or sid in seen:
+                    continue
+                seen.add(sid)
+                matched_node_id = next(
+                    (
+                        n.node_id
+                        for n in run.tree.nodes.values()
+                        if sid in n.source_ids and run.tree.frozen.get(n.node_id) != "frozen"
+                    ),
+                    run.tree.current_node_id or "branch",
+                )
+                out.append(
+                    {
+                        "source_id": sid,
+                        "node_id": matched_node_id,
+                        "title": post.title,
+                        "author_name": post.author_name,
+                        "url": post.url,
+                        "role": "分支补搜",
                     }
                 )
         for node in run.tree.nodes.values():
+            if run.tree.frozen.get(node.node_id) == "frozen":
+                continue
             for sid in node.source_ids:
                 if not sid or sid in seen:
                     continue
@@ -873,6 +1586,10 @@ class MainAgent:
                     "choices": [c.model_dump() for c in n.choices],
                     "is_ending": n.is_ending,
                     "frozen_state": run.tree.frozen.get(nid, "active"),
+                    "chosen_from_label": n.chosen_from_label,
+                    "choice_id_from": n.choice_id_from,
+                    "is_custom_choice": n.is_custom_choice,
+                    "prefetched": n.prefetched,
                 }
                 for nid, n in run.tree.nodes.items()
             },
@@ -882,7 +1599,15 @@ class MainAgent:
         node = run.tree.nodes.get(node_id)
         if not node:
             return {}
+        ready_choice_ids = [
+            child.choice_id_from
+            for cid in run.tree.children.get(node_id, [])
+            if (child := run.tree.nodes.get(cid)) is not None
+            and child.choice_id_from
+            and not child.is_custom_choice
+        ]
         return {
             **node.model_dump(mode="json"),
             "choices": [c.model_dump() for c in node.choices],
+            "prefetch_ready_choice_ids": ready_choice_ids,
         }

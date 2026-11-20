@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import { v2Api } from "./api";
 import type {
+  BranchHistoryItem,
   ConfirmProgressEvent,
   GuideDraft,
   Ledger,
@@ -37,6 +38,7 @@ export function useV2Store() {
   const [tree, setTree] = useState<TreeView | null>(null);
   const [openingCandidates, setOpeningCandidates] = useState<OpeningCandidate[]>([]);
   const [blueprint, setBlueprint] = useState<StoryBlueprint | null>(null);
+  const [history, setHistory] = useState<BranchHistoryItem[]>([]);
   const [progress, setProgress] = useState<ConfirmProgressEvent | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,12 +51,13 @@ export function useV2Store() {
       setRun({ ...created, status: "running" });
       setNode(root);
       saveRunId(created.run_id);
-      const [{ ledger: l }, { tree: t }, { blueprint: bp }] = await Promise.all([
+      const [{ ledger: l }, { tree: t }, { blueprint: bp }, { history: h }] = await Promise.all([
         v2Api.getLedger(created.run_id),
         v2Api.getTree(created.run_id),
         v2Api.getBlueprint(created.run_id).catch(() => ({ blueprint: null })),
+        v2Api.getHistory(created.run_id).catch(() => ({ history: [] as BranchHistoryItem[] })),
       ]);
-      setLedger(l); setTree(t); setBlueprint(bp);
+      setLedger(l); setTree(t); setBlueprint(bp); setHistory(h);
       return created.run_id;
     } catch (e) {
       setError(String((e as Error).message || e));
@@ -121,12 +124,14 @@ export function useV2Store() {
       setRun(result.run);
       setNode(result.root);
       setBlueprint(result.blueprint);
-      const [{ ledger: l }, { tree: t }] = await Promise.all([
+      const [{ ledger: l }, { tree: t }, { history: h }] = await Promise.all([
         v2Api.getLedger(runId),
         v2Api.getTree(runId),
+        v2Api.getHistory(runId).catch(() => ({ history: [] as BranchHistoryItem[] })),
       ]);
       setLedger(l);
       setTree(t);
+      setHistory(h);
       return result;
     } catch (e) {
       setError(String((e as Error).message || e));
@@ -136,18 +141,24 @@ export function useV2Store() {
     }
   }, []);
 
+  const refreshSideState = useCallback(async (runId: string) => {
+    const [{ run: fresh }, { tree: t }, { ledger: l }, { blueprint: bp }, { history: h }] = await Promise.all([
+      v2Api.getRun(runId),
+      v2Api.getTree(runId),
+      v2Api.getLedger(runId),
+      v2Api.getBlueprint(runId).catch(() => ({ blueprint: null })),
+      v2Api.getHistory(runId).catch(() => ({ history: [] as BranchHistoryItem[] })),
+    ]);
+    setRun(fresh); setTree(t); setLedger(l); setBlueprint(bp); setHistory(h);
+    return fresh;
+  }, []);
+
   const choose = useCallback(async (runId: string, nodeId: string, choiceId: string) => {
     setBusy(true); setError(null);
     try {
       const res = await v2Api.choose(runId, nodeId, choiceId);
       setNode(res.node);
-      const [{ run: fresh }, { tree: t }, { ledger: l }, { blueprint: bp }] = await Promise.all([
-        v2Api.getRun(runId),
-        v2Api.getTree(runId),
-        v2Api.getLedger(runId),
-        v2Api.getBlueprint(runId).catch(() => ({ blueprint: null })),
-      ]);
-      setRun(fresh); setTree(t); setLedger(l); setBlueprint(bp);
+      await refreshSideState(runId);
       return res;
     } catch (e) {
       setError(String((e as Error).message || e));
@@ -155,7 +166,38 @@ export function useV2Store() {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [refreshSideState]);
+
+  const chooseCustom = useCallback(async (runId: string, nodeId: string, customChoice: string) => {
+    setBusy(true); setError(null);
+    try {
+      const res = await v2Api.chooseCustom(runId, nodeId, customChoice);
+      setNode(res.node);
+      await refreshSideState(runId);
+      return res;
+    } catch (e) {
+      setError(String((e as Error).message || e));
+      throw e;
+    } finally {
+      setBusy(false);
+    }
+  }, [refreshSideState]);
+
+  const rewind = useCallback(async (runId: string, targetNodeId?: string) => {
+    setBusy(true); setError(null);
+    try {
+      const res = await v2Api.rewind(runId, targetNodeId);
+      setNode(res.node);
+      setHistory(res.history || []);
+      await refreshSideState(runId);
+      return res;
+    } catch (e) {
+      setError(String((e as Error).message || e));
+      throw e;
+    } finally {
+      setBusy(false);
+    }
+  }, [refreshSideState]);
 
   const resume = useCallback(async (runId: string) => {
     setBusy(true); setError(null);
@@ -166,10 +208,12 @@ export function useV2Store() {
       if (r.blueprint?.opening_candidates?.length) {
         setOpeningCandidates(r.blueprint.opening_candidates);
       }
-      const [{ tree: t }, { ledger: l }] = await Promise.all([
-        v2Api.getTree(runId), v2Api.getLedger(runId),
+      const [{ tree: t }, { ledger: l }, { history: h }] = await Promise.all([
+        v2Api.getTree(runId),
+        v2Api.getLedger(runId),
+        v2Api.getHistory(runId).catch(() => ({ history: [] as BranchHistoryItem[] })),
       ]);
-      setTree(t); setLedger(l);
+      setTree(t); setLedger(l); setHistory(h);
       if (r.status === "completed") {
         setNode(null);
       } else if (t.current_node_id) {
@@ -192,6 +236,7 @@ export function useV2Store() {
     tree,
     openingCandidates,
     blueprint,
+    history,
     progress,
     busy,
     error,
@@ -200,6 +245,8 @@ export function useV2Store() {
     loadOpenings,
     confirmOpening,
     choose,
+    chooseCustom,
+    rewind,
     resume,
     setError,
   };

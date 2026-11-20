@@ -9,17 +9,16 @@ from dotenv import load_dotenv
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = BACKEND_DIR.parent
-DEMO_SOURCES_DIR = REPO_ROOT / "rensheng-demo" / "src" / "data" / "sources"
+REPO_SOURCES_DIR = REPO_ROOT / "data" / "sources"
+DEMO_SOURCES_DIR = (
+    REPO_SOURCES_DIR
+    if REPO_SOURCES_DIR.exists()
+    else (REPO_ROOT / "rensheng-demo" / "src" / "data" / "sources")
+)
 
 
 def _resolve_clean_stories_file() -> Path:
-    for candidate in (
-        REPO_ROOT / "data" / "zhihu_stories_clean.json",
-        REPO_ROOT.parent / "data" / "zhihu_stories_clean.json",
-    ):
-        if candidate.exists():
-            return candidate
-    return REPO_ROOT.parent / "data" / "zhihu_stories_clean.json"
+    return REPO_ROOT / "data" / "zhihu_stories_clean.json"
 
 
 EXTRA_CLEAN_STORIES_FILE = _resolve_clean_stories_file()
@@ -34,6 +33,9 @@ class EngineSettings(BaseModel):
     app_env: str = "dev"
     auth_mode: str = "mock"
     frontend_base_url: str = "http://127.0.0.1:5173"
+    cors_allow_origins: str = (
+        "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://127.0.0.1:5175"
+    )
 
     # 知乎数据开放平台配置（优先走 retrieve.py -> zhihu-cli，其次开放平台 HTTP API，最终兜底本地知乎亲历库）
     enable_zhihu_cli: bool = True
@@ -67,6 +69,10 @@ class EngineSettings(BaseModel):
     max_regenerate_count: int = 5
     sources_dir: Path = DEMO_SOURCES_DIR
     extra_sources_file: Path = EXTRA_CLEAN_STORIES_FILE
+    material_db_path: Path = BACKEND_DIR / "data" / "materials.db"
+    story_runs_db_path: Path = BACKEND_DIR / "data" / "story_runs.db"
+    material_jsonl_path: Path = BACKEND_DIR / "material" / "corpus_pool.jsonl"
+    persist_search_materials: bool = True
 
     @property
     def active_llm_api_key(self) -> str:
@@ -98,12 +104,24 @@ class EngineSettings(BaseModel):
     def use_mock_llm(self) -> bool:
         return not bool(self.active_llm_api_key)
 
+    def cors_allow_origins_list(self) -> list[str]:
+        origins = [self.frontend_base_url.strip()] if self.frontend_base_url.strip() else []
+        for item in self.cors_allow_origins.split(","):
+            origin = item.strip()
+            if origin and origin not in origins:
+                origins.append(origin)
+        return origins
+
 
 def get_settings() -> EngineSettings:
     return EngineSettings(
         app_env=os.getenv("APP_ENV", "dev"),
         auth_mode=os.getenv("AUTH_MODE", "mock"),
         frontend_base_url=os.getenv("FRONTEND_BASE_URL", "http://127.0.0.1:5173"),
+        cors_allow_origins=os.getenv(
+            "CORS_ALLOW_ORIGINS",
+            "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://127.0.0.1:5175",
+        ),
         enable_zhihu_cli=os.getenv("ENABLE_ZHIHU_CLI", "true").strip().lower() not in ("0", "false", "no"),
         enable_web_fallback=os.getenv("ENABLE_WEB_FALLBACK", "true").strip().lower() not in ("0", "false", "no"),
         zhihu_access_secret=os.getenv("ZHIHU_ACCESS_SECRET", ""),
@@ -128,4 +146,16 @@ def get_settings() -> EngineSettings:
         lookahead_depth=int(os.getenv("LOOKAHEAD_DEPTH", "2")),
         default_total_stages=int(os.getenv("DEFAULT_TOTAL_STAGES", "8")),
         max_regenerate_count=int(os.getenv("MAX_REGENERATE_COUNT", "5")),
+        material_db_path=Path(
+            os.getenv("MATERIAL_DB_PATH", "").strip() or (BACKEND_DIR / "data" / "materials.db")
+        ),
+        story_runs_db_path=Path(
+            os.getenv("STORY_RUNS_DB_PATH", "").strip() or (BACKEND_DIR / "data" / "story_runs.db")
+        ),
+        material_jsonl_path=Path(
+            os.getenv("MATERIAL_JSONL_PATH", "").strip()
+            or (BACKEND_DIR / "material" / "corpus_pool.jsonl")
+        ),
+        persist_search_materials=os.getenv("PERSIST_SEARCH_MATERIALS", "true").strip().lower()
+        not in ("0", "false", "no"),
     )

@@ -19,7 +19,7 @@ from app.core.pipeline.schemas import (
     RawPostItem,
     TurningPointEstimate,
 )
-from app.engine.agents.base_agent import LLMCallError
+from app.core.llm_gateway import LLMCallError
 
 _TIME_PROGRESS_RE = re.compile(
     r"(?:第二天|次日|后来|然后|不久|几周后|几个月后|半年后|一年后|月底|年底|转眼|到了|那天|当晚|随后|接下来)"
