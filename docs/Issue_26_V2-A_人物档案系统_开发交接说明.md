@@ -395,7 +395,7 @@ appearance_hints 只放可画面化外貌；“总在厨房”属于行为/场�
 - [x] 前端 TypeScript 构建、Vitest 通过。
 - [x] 仓库规定的 V1 npm test 不退化。
 - [x] 不修改 AskUser 核心文件，不覆盖其他组员工作。
-- [ ] 在功能分支提交，PR 关联 #26；不直接 push main。
+- [x] 在功能分支提交并推送；CNB PR #39 关联 #26；未直接修改 main。
 
 ---
 
@@ -611,7 +611,7 @@ V2-A 负责最后三步中的人物识别、档案契约、校验和写回；不
 - 前端 TypeScript / 生产构建：`npm run build`，`tsc -b` 与 `vite build` 通过。
 - 新增测试覆盖：人物注册/查询/更新/合并、跨分支 ID 复用、同类人物跨帖子隔离、路径祖先/兄弟分支隔离、原话保留、模糊描述、未知字段、AI 默认推断标记、有限重试与模型失败兜底、叙事人物卡提取、Ledger API 路径筛选与下游字段契约。
 
-PR 创建与 Git 推送结果将在最终交付后补录。
+PR 已创建并验证：[#39 feat(issue-26): 人物档案系统 V2-A](https://cnb.cool/buchiyali/renshengchalukou/-/pulls/39)，目标 main，功能分支 feature/13th-month-v2a-character-profile，状态 Open，CNB mergeable_state=mergeable。
 
 
 ### 13.5 三组外貌输入 / 输出示例
@@ -765,3 +765,14 @@ B 分支的档案查询只返回主角；人物身份索引可以提供母亲的
 3. **仅姓名命中**：`query_by_name` 返回多个候选，不自动合并；召回率高但不承担误合并风险，留给明确消歧或人工 merge。
 
 当前实现采用前两种做自动复用，第三种只查询候选；merge 永远保留目标 ID 并记录冲突。
+
+
+### 13.8 Git 与 PR 交付记录
+
+- 功能分支：`feature/13th-month-v2a-character-profile`
+- 初始实现提交：`1efbafd29f878e3c6cdecc2f44edcb03b4f9fe77`
+- 推送：已推送至 `origin/feature/13th-month-v2a-character-profile`，远端 SHA 与本地一致。
+- CNB PR：[#39 feat(issue-26): 人物档案系统 V2-A](https://cnb.cool/buchiyali/renshengchalukou/-/pulls/39)
+- PR 目标：`main`；源分支：`feature/13th-month-v2a-character-profile`
+- PR 正文包含 `Refs #26`；当前状态 Open，`mergeable_state=mergeable`。
+- 未合并 PR，未直接修改 `main`。
