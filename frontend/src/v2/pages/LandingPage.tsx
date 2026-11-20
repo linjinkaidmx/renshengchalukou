@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAskUser } from "../../features/ask/useAskUser";
 import { listSavedRunIds, useV2Store } from "../store";
 import type { GuideDraft, WorldView } from "../types";
 
@@ -15,7 +16,9 @@ const LENGTH_OPTIONS: Array<{ value: GuideDraft["duration_tier"]; label: string 
 
 export function V2LandingPage() {
   const nav = useNavigate();
+  const { ask } = useAskUser();
   const { create, busy, error } = useV2Store();
+  const [asking, setAsking] = useState(false);
   const [draft, setDraft] = useState<GuideDraft>({
     situation: "", tone: "克制、真实", takeaway: "", duration_tier: "medium",
     extra_keywords: [], world: "realistic" as WorldView,
@@ -23,9 +26,33 @@ export function V2LandingPage() {
   const [saved] = useState<string[]>(() => listSavedRunIds());
 
   const start = async () => {
-    if (!draft.situation.trim()) return;
-    const runId = await create(draft);
-    nav(`/v2/story/${runId}`);
+    if (!draft.situation.trim() || asking || busy) return;
+    const question = "你希望主角外表是什么样子？可以直接描述年龄、发型、穿着、体态、气质；模糊的要求也可以先原样说出来。";
+    setAsking(true);
+    try {
+      const response = await ask({
+        requestId: `protagonist-appearance-${Date.now()}`,
+        questions: [{
+          question,
+          header: "主角外貌",
+          options: [
+            { label: "交给 AI 设定", description: "根据故事背景生成基础外貌；没有依据的年龄和性别会保持未知。" },
+            { label: "按我输入的描述", description: "可以在下方自由输入框写下外貌细节，原话会保留。" },
+          ],
+        }],
+      });
+      const answerValue = response.answers[question];
+      const answerText = Array.isArray(answerValue) ? answerValue[0] : answerValue;
+      const defaults = new Set(["交给 AI 设定", "按我输入的描述", "Other"]);
+      const freeText = response.response && !defaults.has(response.response.trim())
+        ? response.response
+        : (typeof answerText === "string" && !defaults.has(answerText.trim()) ? answerText : "");
+      const protagonistDescription = response.dismissed ? "" : freeText;
+      const runId = await create({ ...draft, protagonist_description: protagonistDescription });
+      nav(`/v2/story/${runId}`);
+    } finally {
+      setAsking(false);
+    }
   };
 
   return (
@@ -73,8 +100,8 @@ export function V2LandingPage() {
         </div>
 
         {error && <p className="v2-error">{error}</p>}
-        <button className="v2-primary" disabled={busy || !draft.situation.trim()} onClick={start}>
-          {busy ? "正在铺开故事…" : "开始这段人生"}
+        <button className="v2-primary" disabled={busy || asking || !draft.situation.trim()} onClick={start}>
+          {asking ? "正在确认主角外貌…" : busy ? "正在铺开故事…" : "开始这段人生"}
         </button>
       </section>
 

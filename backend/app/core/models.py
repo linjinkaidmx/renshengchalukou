@@ -65,6 +65,14 @@ class Intent(BaseModel):
             or legacy.get("topic_tags")
             or []
         ) if x]
+        protagonist_hint = {
+            k: str(v)
+            for k, v in (legacy.get("protagonist_hint") or {}).items()
+            if v
+        }
+        # V2-A 的入口采集只向既有 Intent 增加 description，不改变 V1 字段。
+        if str(legacy.get("protagonist_description") or "").strip() and "description" not in protagonist_hint:
+            protagonist_hint["description"] = str(legacy.get("protagonist_description") or "")
         return cls(
             world=world,
             theme=str(legacy.get("theme") or legacy.get("situation") or ""),
@@ -74,17 +82,28 @@ class Intent(BaseModel):
                 legacy.get("duration_estimate") or legacy.get("duration_tier") or "medium"
             ),
             keywords=keywords[:8],
-            protagonist_hint={
-                k: str(v)
-                for k, v in (legacy.get("protagonist_hint") or {}).items()
-                if v
-            },
+            protagonist_hint=protagonist_hint,
         )
 
 
 # ---------------------------------------------------------------------------
 # 因果账本三张表（主 Agent 持有，渐进写入）
 # ---------------------------------------------------------------------------
+
+class AppearanceProfile(BaseModel):
+    """可视化外貌字段。未提供的信息保持 None，模糊描述进入 unresolved_descriptors。"""
+
+    age_range: str | None = None
+    gender: str | None = None
+    hairstyle: str | None = None
+    clothing: str | None = None
+    body_type: str | None = None
+    temperament: list[str] = Field(default_factory=list)
+    distinctive_features: list[str] = Field(default_factory=list)
+    unresolved_descriptors: list[str] = Field(default_factory=list)
+    inferred_fields: list[str] = Field(default_factory=list)
+    inference_notes: dict[str, str] = Field(default_factory=dict)
+
 
 class PersonRecord(BaseModel):
     """人物表一行：某人/某角色的身份、性格、关系与已表现行为。"""
@@ -99,8 +118,71 @@ class PersonRecord(BaseModel):
     traits: list[str] = Field(default_factory=list)
     relationships: dict[str, str] = Field(default_factory=dict)  # 他人 -> 关系
     observed_behaviors: list[str] = Field(default_factory=list)
+    # V2-A 人物档案；person_id 是 Ledger 内稳定 ID，下游契约映射为 characterId。
+    identity_hint: str = ""
+    aliases: list[str] = Field(default_factory=list)
+    user_description: str | None = None       # 用户原话，严禁被结构化结果覆盖
+    appearance: AppearanceProfile = Field(default_factory=AppearanceProfile)
+    appearance_source_text: str | None = None # 配角从最终叙事提取的证据片段
+    first_seen_node: str | None = None
+    voice_id: str | None = None                # V3-A 预留，V2-A 不生成音色
+    style_version: int = 1                     # 角色视觉设定版本
+    path_scopes: list[str] = Field(default_factory=list)  # 支持同一人物出现在多条分支
+    source_post_ids: list[str] = Field(default_factory=list)  # 人物证据来源，不等同于作者
+    description_history: list[str] = Field(default_factory=list)
+    merge_conflicts: dict[str, list[str]] = Field(default_factory=dict)
     path_scope: str = "shared"            # shared 或某条 path_id
     locked: bool = False                  # 身份锚：开局定死不得改
+
+    @property
+    def character_id(self) -> str:
+        """与下游 V2/V3 契约对齐的只读别名。"""
+        return self.person_id
+
+    @staticmethod
+    def normalized_role(role: str) -> str:
+        return "protagonist" if role in {"protagonist", "主角"} else "supporting"
+
+    def to_character_profile(self) -> dict[str, Any]:
+        """V2-B/V2-C/V3-A 共用的稳定人物档案出参。"""
+        scopes = self.path_scopes or [self.path_scope]
+        return {
+            "characterId": self.person_id,
+            "name": self.name,
+            "role": self.normalized_role(self.role),
+            "userDescription": self.user_description,
+            "appearance": self.appearance.model_dump(mode="json"),
+            "unresolvedDescriptors": list(self.appearance.unresolved_descriptors),
+            "inferredFields": list(self.appearance.inferred_fields),
+            "inferenceNotes": dict(self.appearance.inference_notes),
+            "traits": list(self.traits),
+            "relationships": dict(self.relationships),
+            "identityHint": self.identity_hint or self.identity,
+            "firstSeenNode": self.first_seen_node,
+            "pathScope": "shared" if "shared" in scopes else (scopes[0] if scopes else self.path_scope),
+            "pathScopes": scopes,
+            "voiceId": self.voice_id,
+            "styleVersion": self.style_version,
+        }
+
+
+class CharacterCard(BaseModel):
+    """从最终故事正文提取的配角草案；只有用户真正走过节点时才写入 Ledger。"""
+
+    character_id: str | None = None
+    name: str
+    role: Literal["supporting"] = "supporting"
+    identity_hint: str = ""
+    age_hint: str | None = None
+    appearance_hints: list[str] = Field(default_factory=list)
+    behavior_hints: list[str] = Field(default_factory=list)
+    relationship_to_protagonist: str = ""
+    source_node_id: str = ""
+    path_id: str = ""
+    source_text: str = ""
+    narrative_evidence: str = ""  # 人物首次出现的叙事证据，供下游追溯
+    source_post_id: str | None = None
+    source_slice_id: str | None = None
 
 
 class TimelineRecord(BaseModel):
@@ -166,10 +248,51 @@ class Ledger(BaseModel):
     def person_snapshot(self, path_id: str = "shared", limit: int = 12) -> list[dict[str, Any]]:
         """取喂料切片：主角 + 当前路径相关人物（含 shared）。"""
         rows = [
-            p.model_dump() for p in self.persons
-            if self.scope_matches(p.path_scope, path_id)
+            {
+                **p.model_dump(mode="json"),
+                "characterId": p.person_id,
+                "role": p.normalized_role(p.role),
+                "path_scopes": p.path_scopes or [p.path_scope],
+            }
+            for p in self.persons
+            if self.person_scope_matches(p, path_id)
         ]
         return rows[:limit]
+
+    @staticmethod
+    def person_scope_matches(person: PersonRecord, path_id: str) -> bool:
+        """人物可见性：shared 全局可见，其余只沿祖先路径继承，不跨兄弟分支。"""
+        scopes = person.path_scopes or [person.path_scope]
+        if "shared" in scopes:
+            return True
+        if not path_id or path_id == "shared":
+            return False
+        return any(path_id == scope or path_id.startswith(scope + "/") for scope in scopes if scope)
+
+    def person_identity_index(self, path_id: str | None = None) -> list[dict[str, Any]]:
+        """仅供人物识别 Agent 做身份消歧；不注入叙事正文，避免兄弟分支串线。"""
+        return [
+            {
+                "characterId": p.person_id,
+                "name": p.name,
+                "aliases": list(p.aliases),
+                "role": p.normalized_role(p.role),
+                "identityHint": p.identity_hint or p.identity,
+                "visibleOnPath": path_id is None or self.person_scope_matches(p, path_id),
+                "relationshipToProtagonist": p.relationships.get("protagonist", "") if path_id is None or self.person_scope_matches(p, path_id) else "",
+                "appearanceHints": list(p.appearance.distinctive_features) if path_id is None or self.person_scope_matches(p, path_id) else [],
+                "pathScopes": p.path_scopes or [p.path_scope],
+            }
+            for p in self.persons
+        ]
+
+    def character_profiles(self, path_id: str = "shared") -> list[dict[str, Any]]:
+        """下游消费的 camelCase 人物档案；沿用现有 Ledger 存储。"""
+        return [
+            p.to_character_profile()
+            for p in self.persons
+            if self.person_scope_matches(p, path_id)
+        ]
 
     def fact_snapshot(self, path_id: str = "shared", limit: int = 12) -> list[str]:
         """取喂料切片：已确证事实（含 shared）。"""
@@ -381,11 +504,14 @@ class StoryNode(BaseModel):
     kan_shan: str = ""                    # 看山旁白
     choices: list[Choice] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
+    narrative_source_post_id: str | None = None
+    narrative_source_slice_id: str | None = None
     stage_kind: StageKind = "development"
     phase_score: float = 0.3
     is_ending: bool = False
     # 账本增量：写完复核后写回三表
     new_persons: list[PersonRecord] = Field(default_factory=list)
+    character_cards: list[CharacterCard] = Field(default_factory=list)
     new_events: list[EventRecord] = Field(default_factory=list)
     new_timeline: list[TimelineRecord] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
