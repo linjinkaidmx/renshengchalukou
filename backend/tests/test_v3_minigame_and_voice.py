@@ -258,3 +258,107 @@ def test_character_voice_update_endpoint_reuses_existing_ledger_person(tmp_path,
     restored = store.get(run.run_id)
     assert restored is not None
     assert restored.ledger.persons[0].voice_id == "browser:voice-xiaolin"
+
+
+def test_minigame_http_start_resume_complete_and_choose_bypass_protection(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.core import api as api_module
+    from app.main import app
+    from app.core.models import StoryTree
+
+    store = StoryRunStore(tmp_path / "minigame-api.sqlite")
+    agent = MainAgent(on_run_mutated=store.save_async)
+    run = StoryRun(
+        run_id="run-minigame-api",
+        intent=Intent(theme="雨夜追人"),
+        enable_minigames=True,
+    )
+    root = StoryNode(
+        node_id="root",
+        run_id=run.run_id,
+        depth=0,
+        path_id="root",
+        choices=[
+            Choice(
+                choice_id="chase",
+                label="冲出去追上他",
+                tension="bold",
+                minigame=MiniGameConfig(
+                    type="memory_sequence",
+                    title="记住线索",
+                    config={"sequence_length": 4, "display_ms": 800, "attempts": 1},
+                    failure_choice_id="miss",
+                ),
+            ),
+            Choice(choice_id="miss", label="错过了他", tension="steady"),
+        ],
+    )
+    run.tree = StoryTree(run_id=run.run_id, root_id=root.node_id, current_node_id=root.node_id)
+    run.tree.add(root)
+    asyncio.run(store.save_async(run))
+    monkeypatch.setattr(api_module, "_RUNS", store)
+    monkeypatch.setattr(api_module, "_AGENT", agent)
+    monkeypatch.setattr(api_module, "_MINIGAMES", MiniGameService())
+
+    client = TestClient(app)
+    bypass = client.post(
+        f"/api/v2/stories/{run.run_id}/nodes/root/choose",
+        json={"choice_id": "miss"},
+    )
+    assert bypass.status_code == 400
+    assert "MINIGAME_REQUIRED" in bypass.json()["detail"]
+
+    started = client.post(
+        f"/api/v2/stories/{run.run_id}/nodes/root/choices/chase/minigame/start",
+        json={"client_request_id": "api-request-1"},
+    )
+    assert started.status_code == 200
+    public_session = started.json()["session"]
+    assert "expected_answer" not in public_session
+    assert public_session["status"] == "pending"
+
+    resumed = client.get(
+        f"/api/v2/stories/{run.run_id}/minigame-sessions/{public_session['session_id']}"
+    )
+    assert resumed.status_code == 200
+    assert resumed.json()["session"]["status"] == "pending"
+
+    choose_calls = 0
+
+    async def deterministic_choose(run_arg, node_id, choice_id, *, minigame_session_id=None, custom_choice=None):
+        nonlocal choose_calls
+        choose_calls += 1
+        assert choice_id == "miss"
+        session = run_arg.minigame_sessions[minigame_session_id]
+        child = StoryNode(
+            node_id="after-failure",
+            run_id=run_arg.run_id,
+            parent_id=node_id,
+            depth=1,
+            chosen_from_label="错过了他",
+        )
+        run_arg.tree.add(child)
+        run_arg.tree.current_node_id = child.node_id
+        session.status = "committed"
+        session.next_node_id = child.node_id
+        await store.save_async(run_arg)
+        return child
+
+    monkeypatch.setattr(agent, "choose", deterministic_choose)
+    completed = client.post(
+        f"/api/v2/stories/{run.run_id}/minigame-sessions/{public_session['session_id']}/complete",
+        json={"answer": {"sequence": ["wrong"]}},
+    )
+    assert completed.status_code == 200
+    assert completed.json()["result"] == "failed"
+    assert completed.json()["resolved_choice_id"] == "miss"
+    assert completed.json()["node"]["node_id"] == "after-failure"
+
+    replay = client.post(
+        f"/api/v2/stories/{run.run_id}/minigame-sessions/{public_session['session_id']}/complete",
+        json={"answer": {"sequence": ["wrong"]}},
+    )
+    assert replay.status_code == 200
+    assert replay.json()["node"]["node_id"] == "after-failure"
+    assert choose_calls == 1
