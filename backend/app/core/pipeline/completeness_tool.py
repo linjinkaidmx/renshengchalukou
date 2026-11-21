@@ -75,6 +75,7 @@ class StoryCompletenessTool(DynamicLLMAgent):
                 user_prompt,
                 temperature=0.15,
                 max_tokens=700,
+                required_keys=("arc_complete", "conflict_evolved", "branchable_enough"),
             )
             if not isinstance(data, dict):
                 raise LLMCallError("StoryCompletenessTool 未能从 LLM 获取合法 JSON")

@@ -54,7 +54,7 @@ class EngineSettings(BaseModel):
     ark_model: str = ""
 
     llm_model: str = ""
-    llm_timeout_seconds: float = 60.0
+    llm_timeout_seconds: float = 180.0
     llm_max_concurrency: int = 8
     llm_disable_thinking: bool = True
     llm_min_tokens_when_thinking: int = 2048
@@ -135,7 +135,7 @@ def get_settings() -> EngineSettings:
         ark_base_url=os.getenv("ARK_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3"),
         ark_model=os.getenv("ARK_MODEL", ""),
         llm_model=os.getenv("LLM_MODEL", ""),
-        llm_timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "60.0")),
+        llm_timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "180.0")),
         llm_disable_thinking=os.getenv("LLM_DISABLE_THINKING", "true").strip().lower()
         not in ("0", "false", "no"),
         llm_min_tokens_when_thinking=int(os.getenv("LLM_MIN_TOKENS_WHEN_THINKING", "2048")),
