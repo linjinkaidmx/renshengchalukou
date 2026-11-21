@@ -88,6 +88,7 @@ class TurningPointCatcherAgent(DynamicLLMAgent):
                 user_prompt,
                 temperature=0.15,
                 max_tokens=700,
+                required_keys=("turning_point_count",),
             )
             if not isinstance(data, dict):
                 raise LLMCallError("TurningPointCatcherAgent (estimate) 未能从 LLM 获取合法 JSON")

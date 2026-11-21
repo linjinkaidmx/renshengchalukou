@@ -1345,3 +1345,205 @@ async def test_llm_chat_json_tolerates_think_tags_prose_and_code_fences(
     monkeypatch.setattr(gw, "_post_completion", _fake_post)
     parsed = await gw.chat_json("system", "user")
     assert parsed == {"turning_point_count": 4, "summaries": ["A", "B"]}
+
+    # 4. 完全非 JSON 文本时应抛出 JSONDecodeError，不能触发 UnboundLocalError
+    import json
+    with pytest.raises(json.JSONDecodeError):
+        _parse_json_from_text("完全不是JSON的纯文本")
+
+
+@pytest.mark.asyncio
+async def test_llm_gateway_ark_thinking_param_and_retry_expands_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import EngineSettings
+    from app.core.llm_gateway import LLMGateway
+
+    ark_gw = LLMGateway(
+        EngineSettings(
+            strict_llm=True,
+            ark_api_key="ark-fake",
+            ark_model="doubao-seed-test",
+        )
+    )
+    ark_payload = ark_gw._build_payload(
+        system="s", user="u", temperature=0.2, max_tokens=700, json_mode=True
+    )
+    assert ark_payload.get("thinking") == {"type": "disabled"}
+    assert "enable_thinking" not in ark_payload
+
+    seen_max_tokens: list[int] = []
+
+    async def _fake_post(**kwargs):
+        seen_max_tokens.append(int(kwargs["max_tokens"]))
+        if len(seen_max_tokens) == 1:
+            return {
+                "choices": [
+                    {
+                        "message": {"content": "我们需要分析帖子内容，先思考……"},
+                        "finish_reason": "length",
+                    }
+                ]
+            }
+        return {
+            "choices": [
+                {
+                    "message": {"content": '{"turning_point_count": 3, "summaries": ["重逢"]}'},
+                    "finish_reason": "stop",
+                }
+            ]
+        }
+
+    monkeypatch.setattr(ark_gw, "_post_completion", _fake_post)
+    result = await ark_gw.chat_json("s", "u", max_tokens=700)
+    assert result == {"turning_point_count": 3, "summaries": ["重逢"]}
+    assert len(seen_max_tokens) == 2
+    assert seen_max_tokens[0] == 700
+    assert seen_max_tokens[1] >= 3000
+
+
+@pytest.mark.asyncio
+async def test_robust_json_extraction_last_valid_trailing_comma_self_repair_and_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import EngineSettings
+    from app.core.llm_gateway import LLMGateway, _parse_json_from_text
+
+    # 1. 前面有 [1]、[2] 编号与草稿对象，后面才是目标完整 JSON（且含嵌套对象）
+    noisy = (
+        "分析步骤 [1] 先看结构 [2] 暂定草稿 {\"note\": \"draft\"}。\n"
+        "最终结论：\n"
+        "{\"arc_complete\": false, \"conflict_evolved\": true, "
+        "\"branchable_enough\": true, \"meta\": {\"stage\": \"转折\"}}"
+    )
+    parsed_noisy = _parse_json_from_text(
+        noisy,
+        expect_dict=True,
+        required_keys=("arc_complete", "conflict_evolved", "branchable_enough"),
+    )
+    assert isinstance(parsed_noisy, dict)
+    assert parsed_noisy["arc_complete"] is False
+    assert parsed_noisy["meta"] == {"stage": "转折"}
+
+    # 2. 尾随逗号 + 单元素对象数组自动解包
+    dirty = '[{"arc_complete": true, "reason": "ok",}]'
+    assert _parse_json_from_text(dirty, expect_dict=True) == {
+        "arc_complete": True,
+        "reason": "ok",
+    }
+
+    # 3. 首轮缺 required_keys 时触发纠错重试 + 放大 max_tokens
+    gw = LLMGateway(EngineSettings(strict_llm=True, deepseek_api_key="sk-fake"))
+    calls: list[dict[str, object]] = []
+
+    async def _fake_post_repair(**kwargs):
+        calls.append({"user": kwargs["user"], "max_tokens": kwargs["max_tokens"]})
+        if len(calls) == 1:
+            return {
+                "choices": [
+                    {
+                        "message": {"content": '{"arc_complete": false}'},
+                        "finish_reason": "stop",
+                    }
+                ]
+            }
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": '{"arc_complete": false, "conflict_evolved": true, "branchable_enough": true}'
+                    },
+                    "finish_reason": "stop",
+                }
+            ]
+        }
+
+    monkeypatch.setattr(gw, "_post_completion", _fake_post_repair)
+    repaired = await gw.chat_json(
+        "s",
+        "原始提示",
+        max_tokens=700,
+        required_keys=("arc_complete", "conflict_evolved", "branchable_enough"),
+    )
+    assert repaired == {
+        "arc_complete": False,
+        "conflict_evolved": True,
+        "branchable_enough": True,
+    }
+    assert len(calls) == 2
+    assert "格式纠错" in str(calls[1]["user"])
+    assert "conflict_evolved" in str(calls[1]["user"])
+    assert int(calls[1]["max_tokens"]) >= 3000  # type: ignore[arg-type]
+
+    # 4. 默认超时应已放宽到 180.0s
+    assert EngineSettings().llm_timeout_seconds == 180.0
+
+
+@pytest.mark.asyncio
+async def test_deepseek_thinking_fallback_chain_and_empty_length_disables_json_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import EngineSettings
+    from app.core.llm_gateway import LLMGateway
+
+    ds_gw = LLMGateway(EngineSettings(strict_llm=True, deepseek_api_key="sk-fake"))
+
+    # 1. deepseek.com 默认发送 thinking: {"type": "disabled"}，并按 thinking_obj -> enable_thinking -> None 降级
+    p1 = ds_gw._build_payload(system="s", user="u", temperature=0.2, max_tokens=700, json_mode=True)
+    assert p1.get("thinking") == {"type": "disabled"}
+    assert "enable_thinking" not in p1
+
+    assert ds_gw._advance_thinking_mode() is True
+    p2 = ds_gw._build_payload(system="s", user="u", temperature=0.2, max_tokens=700, json_mode=True)
+    assert p2.get("enable_thinking") is False
+    assert "thinking" not in p2
+
+    assert ds_gw._advance_thinking_mode() is True
+    p3 = ds_gw._build_payload(system="s", user="u", temperature=0.2, max_tokens=700, json_mode=True)
+    assert "thinking" not in p3
+    assert "enable_thinking" not in p3
+    assert ds_gw._advance_thinking_mode() is False
+
+    # 2. chat_json 首轮返回空内容 + finish_reason="length"（带 reasoning_content）时，
+    #    第二轮应自动关闭 json_mode=False 且 max_tokens >= 8192 并成功解析
+    gw2 = LLMGateway(EngineSettings(strict_llm=True, deepseek_api_key="sk-fake"))
+    recorded: list[dict[str, object]] = []
+
+    async def _fake_post(**kwargs):
+        recorded.append({"json_mode": kwargs["json_mode"], "max_tokens": kwargs["max_tokens"]})
+        if len(recorded) == 1:
+            return {
+                "choices": [
+                    {
+                        "message": {"content": "", "reasoning_content": "长思考过程……"},
+                        "finish_reason": "length",
+                    }
+                ]
+            }
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": '{"arc_complete": true, "conflict_evolved": true, "branchable_enough": true}'
+                    },
+                    "finish_reason": "stop",
+                }
+            ]
+        }
+
+    monkeypatch.setattr(gw2, "_post_completion", _fake_post)
+    out = await gw2.chat_json(
+        "s",
+        "u",
+        max_tokens=700,
+        required_keys=("arc_complete", "conflict_evolved", "branchable_enough"),
+    )
+    assert out == {
+        "arc_complete": True,
+        "conflict_evolved": True,
+        "branchable_enough": True,
+    }
+    assert recorded[0] == {"json_mode": True, "max_tokens": 700}
+    assert recorded[1]["json_mode"] is False
+    assert int(recorded[1]["max_tokens"]) >= 8192  # type: ignore[arg-type]
+    assert gw2._model_is_thinking is True
