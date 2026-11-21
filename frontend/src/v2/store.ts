@@ -1,7 +1,7 @@
 // 新内核 v2 全局状态：当前 run、开场候选、SSE 进度、蓝图、当前节点、账本、分支树。
 
 import { useCallback, useState } from "react";
-import { v2Api } from "./api";
+import { StreamPipelineError, v2Api } from "./api";
 import type {
   BranchHistoryItem,
   BlueprintTables,
@@ -137,7 +137,10 @@ export function useV2Store() {
         result = await v2Api.confirmOpeningStream(runId, openingId, (ev) => {
           setProgress(ev);
         });
-      } catch {
+      } catch (streamErr) {
+        if (streamErr instanceof StreamPipelineError) {
+          throw streamErr;
+        }
         result = await v2Api.confirmOpening(runId, openingId);
       }
       setRun(result.run);
@@ -153,6 +156,7 @@ export function useV2Store() {
       setHistory(h);
       return result;
     } catch (e) {
+      setProgress(null);
       setError(String((e as Error).message || e));
       throw e;
     } finally {

@@ -25,6 +25,14 @@ import type {
 
 const BASE = "/api/v2";
 
+export class StreamPipelineError extends Error {
+  readonly noFallback = true;
+  constructor(message: string) {
+    super(message);
+    this.name = "StreamPipelineError";
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(BASE + path, {
     ...init,
@@ -97,7 +105,7 @@ export const v2Api = {
     if (!resp.ok) {
       const data = await resp.json().catch(() => ({}));
       const msg = data?.detail || data?.message || `HTTP ${resp.status}`;
-      throw new Error(String(msg));
+      throw new StreamPipelineError(String(msg));
     }
     if (!resp.body) {
       throw new Error("浏览器未提供 SSE response body");
@@ -117,7 +125,7 @@ export const v2Api = {
             blueprint: (parsed.blueprint as StoryBlueprint | null) ?? null,
           };
         } else if (eventName === "error") {
-          throw new Error(String(parsed.message || "确认开局流水线失败"));
+          throw new StreamPipelineError(String(parsed.message || "确认开局流水线失败"));
         }
       },
       "progress",

@@ -1229,3 +1229,119 @@ def test_app_mounts_only_v2_and_health() -> None:
     assert "/api/v2/genres" in paths
     assert "/health" in paths
     assert not any(p.startswith("/api/v1/") for p in paths)
+
+
+@pytest.mark.asyncio
+async def test_prepare_openings_backfills_to_three_when_retrieval_returns_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _make_offline_env(monkeypatch)
+    from app.core import main_agent as ma
+    from app.core.models import Intent
+    from app.core.pipeline.schemas import RawPostItem
+
+    only_post = RawPostItem(
+        content_id="zh-only-1",
+        title="32岁裸辞后，我在出租屋算了一笔账",
+        author_name="匿名",
+        url="",
+        content_text="那年冬天我把工牌交回去，银行卡里剩三万二，房租两千八，我坐在桌前算了整整一夜后面的出路。",
+        story_signal=0.82,
+        retrieval_source="live_api",
+        theme="职场转型",
+    )
+
+    async def _fake_search_top3(*_args, **_kwargs):
+        return [only_post], [only_post], {"breakdown": {"live_api": 1}}
+
+    monkeypatch.setattr(ma, "search_initial_top3_posts", _fake_search_top3)
+
+    agent = MainAgent(enable_prefetch=False)
+    run = agent.create_run(Intent(theme="32岁裸辞后的现实选择", tone="克制", genre="realistic"))
+    candidates = await agent.prepare_openings(run)
+
+    assert len(candidates) == 3
+    assert len({c.opening_id for c in candidates}) == 3
+    assert candidates[0].source_post_id == "zh-only-1"
+    assert all(c.source_post_id in run.blueprint.candidate_posts for c in candidates)
+    assert run.blueprint.retrieval_diagnostics[0]["llm_predicted_backfill_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_search_initial_top3_posts_backfills_from_local_when_live_filtered_below_three(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _make_offline_env(monkeypatch)
+    from app.core import search_agent as sa
+    from app.core.models import Intent
+
+    monkeypatch.setattr(sa.get_settings(), "enable_zhihu_cli", False)
+    monkeypatch.setattr(sa.get_settings(), "enable_web_fallback", False)
+
+    # 模拟开放平台返回了 5 篇，但前 4 篇是观点帖/过短帖，仅第 5 篇是有效故事
+    live_5 = [
+        {"id": "op-1", "title": "如何看待裸辞？", "content": "我觉得年轻人不要轻易辞职，要多思考职业规划。" * 8, "vote": 100},
+        {"id": "op-2", "title": "职场转型的三大建议", "content": "第一做好存款，第二做好调研，第三保持心态。" * 8, "vote": 90},
+        {"id": "short-3", "title": "我辞职了", "content": "昨天交了离职申请。", "vote": 50},
+        {"id": "op-4", "title": "为什么很多人不敢裸辞？", "content": "本质上是现金流和沉没成本的问题。" * 8, "vote": 80},
+        {
+            "id": "story-5",
+            "title": "30岁裸辞那天我把电脑寄回公司",
+            "content": (
+                "那天下午我决定裸辞，把工牌和工作电脑放在公司前台，走出去时风很大。口袋里只有四千块现金，我在地铁口站了十分钟，于是决定先回家跟爸妈坦白。"
+                "后来回到出租屋已经是晚上九点，没想到房东发微信催下个月的房租。最后我打开笔记本把过去三年职场项目的复盘写了两千字，心里反而踏实了。"
+            ),
+            "vote": 999999,
+        },
+    ]
+
+    async def _fake_open_api(*_args, **_kwargs):
+        return live_5
+
+    monkeypatch.setattr(sa, "_search_open_api", _fake_open_api)
+    monkeypatch.setattr(sa, "_persist_live_materials", lambda *_a, **_kw: None)
+
+    intent = Intent(theme="裸辞后的选择", tone="克制", genre="realistic")
+    _fetched, top3, meta = await sa.search_initial_top3_posts(intent, fetch_count=5, top_k=3)
+
+    assert len(top3) == 3
+    assert any(p.content_id == "story-5" for p in top3)
+    assert meta["breakdown"]["local_corpus"] >= 2
+
+
+@pytest.mark.asyncio
+async def test_llm_chat_json_tolerates_think_tags_prose_and_code_fences(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import EngineSettings
+    from app.core.llm_gateway import LLMGateway, _parse_json_from_text
+
+    # 1. 带 <think> 标签
+    raw_think = '<think>先分析一下转折点数量……</think>\n{"turning_point_count": 3, "summaries": ["辞职"]}'
+    assert _parse_json_from_text(raw_think) == {"turning_point_count": 3, "summaries": ["辞职"]}
+
+    # 2. 前后附带中文说明
+    raw_prose = '好的，分析结果如下：{"turning_point_count": 2, "has_timeline_progression": true} 以上供参考。'
+    assert _parse_json_from_text(raw_prose) == {
+        "turning_point_count": 2,
+        "has_timeline_progression": True,
+    }
+
+    # 3. 前面带说明 + 嵌入 markdown json 代码块（并经 LLMGateway.chat_json 完整通路）
+    raw_fence = (
+        "下面是我整理后的 JSON：\n"
+        "```json\n"
+        '{"turning_point_count": 4, "summaries": ["A", "B"]}\n'
+        "```\n"
+        "请查收。"
+    )
+    assert _parse_json_from_text(raw_fence) == {"turning_point_count": 4, "summaries": ["A", "B"]}
+
+    gw = LLMGateway(EngineSettings(strict_llm=True, deepseek_api_key="sk-fake"))
+
+    async def _fake_post(**_kwargs):
+        return {"choices": [{"message": {"content": raw_fence}, "finish_reason": "stop"}]}
+
+    monkeypatch.setattr(gw, "_post_completion", _fake_post)
+    parsed = await gw.chat_json("system", "user")
+    assert parsed == {"turning_point_count": 4, "summaries": ["A", "B"]}

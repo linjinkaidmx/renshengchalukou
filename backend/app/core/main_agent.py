@@ -276,6 +276,23 @@ class MainAgent:
             candidate_posts = {
                 p.content_id: p for p in [*fetched_posts, *top3_posts] if p.content_id
             }
+            if len(candidates) < 3:
+                missing_count = 3 - len(candidates)
+                logger.warning(
+                    "有效真实开局候选仅 %d 篇，使用 LLM 预测补齐 %d 篇: %s",
+                    len(candidates),
+                    missing_count,
+                    meta,
+                )
+                extra_cands, predicted_posts = await self.opening_selector.generate_llm_predicted_openings(
+                    run.intent, count=missing_count
+                )
+                candidates.extend(extra_cands)
+                for p in predicted_posts:
+                    if p.content_id:
+                        candidate_posts[p.content_id] = p
+                diag_entry["llm_predicted_opening"] = True
+                diag_entry["llm_predicted_backfill_count"] = len(extra_cands)
         else:
             logger.warning("所有检索源均未命中有效帖子，切换为 LLM 直接预测生成开局: %s", meta)
             candidates, predicted_posts = await self.opening_selector.generate_llm_predicted_openings(
@@ -332,8 +349,6 @@ class MainAgent:
         run.title = cand.title or run.title
         run.blueprint.selected_opening_id = opening_id
         run.blueprint.base_post = base_post
-        # 定基文已锁定，释放暂存候选全文，避免状态无限膨胀
-        run.blueprint.candidate_posts = {}
         collected_posts: list[RawPostItem] = [base_post]
         run.blueprint.collected_posts = collected_posts
         run.blueprint.completeness_history = []
@@ -612,6 +627,9 @@ class MainAgent:
                 protagonist.first_seen_node = root_id
             self._mark_entered_node(run, root_id)
             self._commit_ledger_delta(run, root)
+            # 确认流水线完成后再释放暂存候选全文，避免失败重试丢原帖
+            if run.blueprint is not None:
+                run.blueprint.candidate_posts = {}
             run.status = "running"
             run.updated_at = utc_now()
             await self._persist_run(run)

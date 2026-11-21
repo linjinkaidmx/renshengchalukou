@@ -874,12 +874,18 @@ async def search_initial_top3_posts(
             _persist_live_materials, tagged, queries=queries, theme=intent.theme
         )
 
-    if len(tagged) < fetch_count:
+    scored = _score_raw_candidates(
+        tagged[:fetch_count], intent, queries, min_chars=120, allow_off_topic=True, min_results=top_k
+    )
+
+    # 外部 5 篇经观点/故事体过滤后若不足 top_k（默认 3 篇），继续从本地语料补足有效故事帖
+    if len(tagged) < fetch_count or len(scored) < top_k:
         local = load_local_corpus()
         pack_words = " ".join(select_genre(intent).retrieval_words)
         topic_source = f"{intent.theme} {' '.join(intent.keywords)} {pack_words}".strip()
         preferred_local = infer_preferred_themes(intent, queries, None)
         topic_now = infer_topic(topic_source, intent.theme)
+        world_now = infer_world(intent)
 
         def local_key(r: dict[str, Any]) -> tuple[int, int, int]:
             title = r.get("title", "") or ""
@@ -890,20 +896,28 @@ async def search_initial_top3_posts(
 
         local_sorted = sorted(local, key=local_key, reverse=True)
         local_added = 0
+        valid_count = len(scored)
         for r in local_sorted:
-            if len(tagged) >= fetch_count:
+            if len(tagged) >= fetch_count and valid_count >= top_k:
                 break
             cid = r["id"]
             if cid in seen_raw:
                 continue
-            if title_is_opinion(r.get("title", "")) or len(r.get("content", "")) < 150:
+            title = r.get("title", "") or ""
+            content = r.get("content", "") or ""
+            if title_is_opinion(title) or len(content) < 150 or not body_is_story(content, world_now):
                 continue
             seen_raw.add(cid)
             tagged.append((r, "local_corpus"))
             local_added += 1
+            valid_count += 1
         breakdown["local_corpus"] = local_added
-        if local_added == 0:
+        if local_added == 0 and len(scored) < top_k:
             errors.append("local_corpus: 本地语料库无匹配帖子")
+        if local_added > 0:
+            scored = _score_raw_candidates(
+                tagged, intent, queries, min_chars=120, allow_off_topic=True, min_results=top_k
+            )
 
     fetched_items = [
         _raw_dict_to_item(
@@ -912,12 +926,8 @@ async def search_initial_top3_posts(
             signal=story_signal(str(raw.get("content") or ""), int(raw.get("vote") or 0)),
             source=src,
         )
-        for raw, src in tagged[:fetch_count]
+        for raw, src in tagged[: max(fetch_count, len(tagged))]
     ]
-
-    scored = _score_raw_candidates(
-        tagged[:fetch_count], intent, queries, min_chars=120, allow_off_topic=True, min_results=top_k
-    )
 
     if not scored:
         if "all_sources_empty: 未检索到符合质量条件的有效故事帖子" not in errors:
