@@ -58,6 +58,8 @@ export function V2OpeningPage() {
     try {
       await confirmOpening(runId, activeCandidate.opening_id);
       nav(`/v2/story/${runId}`);
+    } catch {
+      /* 错误已由 store 写入 error */
     } finally {
       setConfirming(false);
     }
@@ -157,6 +159,8 @@ export function V2OpeningPage() {
             </div>
           </div>
         )}
+
+        {error && <p className="v2-error">{error}</p>}
 
         <button
           className="v2-primary"

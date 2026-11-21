@@ -33,6 +33,48 @@ def _strip_json_fences(raw: str) -> str:
     return text.strip()
 
 
+_THINK_TAG_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", flags=re.DOTALL | re.IGNORECASE)
+
+
+def _parse_json_from_text(raw: str) -> dict[str, Any] | list[Any]:
+    """容错提取大模型输出中的 JSON（兼容 <think> 标签、前后说明文字与 Markdown 代码块）。"""
+    cleaned = _THINK_TAG_RE.sub("", raw or "").strip()
+    stripped = _strip_json_fences(cleaned)
+    try:
+        parsed = json.loads(stripped)
+        if isinstance(parsed, (dict, list)):
+            return parsed
+    except json.JSONDecodeError as first_err:
+        pass
+    else:
+        first_err = json.JSONDecodeError("JSON 根节点必须为对象或数组", stripped, 0)
+
+    for match in _JSON_FENCE_RE.finditer(cleaned):
+        block = match.group(1).strip()
+        if not block:
+            continue
+        try:
+            parsed = json.loads(block)
+            if isinstance(parsed, (dict, list)):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+
+    decoder = json.JSONDecoder()
+    for idx, ch in enumerate(cleaned):
+        if ch not in "{[":
+            continue
+        try:
+            parsed, _ = decoder.raw_decode(cleaned, idx)
+            if isinstance(parsed, (dict, list)):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+
+    raise first_err
+
+
 class LLMGateway:
     """异步 LLM 网关：支持 chat_json、chat_text 与 stream_text。"""
 
@@ -212,6 +254,7 @@ class LLMGateway:
             )
             if not isinstance(data, dict):
                 continue
+            content = ""
             try:
                 choice = data["choices"][0]
                 content = choice["message"].get("content") or ""
@@ -219,10 +262,10 @@ class LLMGateway:
                     last_err = f"LLM chat_json 返回空内容 (finish_reason={choice.get('finish_reason')})"
                     logger.warning("%s (model=%s)", last_err, self.settings.active_llm_model)
                     continue
-                return json.loads(_strip_json_fences(content))
+                return _parse_json_from_text(content)
             except Exception as exc:
                 last_err = f"LLM chat_json JSON 解析失败: {exc!r}"
-                logger.warning(last_err)
+                logger.warning("%s | raw=%r", last_err, content[:240])
 
         if self.strict_required:
             raise LLMCallError(last_err)
