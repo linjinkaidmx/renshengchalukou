@@ -30,6 +30,7 @@ from .models import (
     Choice,
     EventRecord,
     Intent,
+    MiniGameConfig,
     PersonRecord,
     StageKind,
     StoryNode,
@@ -38,6 +39,7 @@ from .models import (
     TimelineRecord,
     utc_now,
 )
+from .speech_segments import build_speech_segments
 from .pipeline import (
     BranchPoint,
     BranchRetrievalAgent,
@@ -149,6 +151,7 @@ class MainAgent:
         entry_mode: str = "guided",
         user_id: str | None = None,
         anon_token: str | None = None,
+        enable_minigames: bool = False,
     ) -> StoryRun:
         run_id = _new_id("run")
         resolved_genre = select_genre(intent).genre_id
@@ -163,6 +166,7 @@ class MainAgent:
             intent=normalized_intent,
             budget=budget,
             status="opening",
+            enable_minigames=enable_minigames,
         )
         run.tree = StoryTree(run_id=run_id, depth_limit=_TREE_WINDOW)
         return run
@@ -861,7 +865,50 @@ class MainAgent:
             prefetched=prefetched,
             ledger_delta=step_delta.model_dump(mode="json"),
         )
+        if next_depth == 1 and run.enable_minigames:
+            self._attach_demo_minigame_gate(child)
         return child, decision
+
+    @staticmethod
+    def _attach_demo_minigame_gate(node: StoryNode) -> None:
+        """只给第一个发展节点中被叙事引擎标为 bold 的关键选择挂记忆挑战。"""
+        if node.is_ending or len(node.choices) < 2:
+            return
+        if any(choice.minigame is not None for choice in node.choices):
+            return
+        target = next((choice for choice in node.choices if choice.tension == "bold"), None)
+        if target is None:
+            return
+        fallback = next(
+            (
+                choice for choice in node.choices
+                if choice.choice_id != target.choice_id and choice.tension == "steady"
+            ),
+            next((choice for choice in node.choices if choice.choice_id != target.choice_id), None),
+        )
+        if fallback is None:
+            return
+        target.minigame = MiniGameConfig(
+            type="memory_sequence",
+            title="记住这组线索",
+            config={"sequence_length": 4, "display_ms": 1200, "attempts": 1},
+            failure_choice_id=fallback.choice_id,
+        )
+
+    @staticmethod
+    def _invalidate_minigame_sessions(
+        run: StoryRun,
+        *,
+        node_id: str | None = None,
+        except_session_id: str | None = None,
+    ) -> None:
+        for session in run.minigame_sessions.values():
+            if session.session_id == except_session_id:
+                continue
+            if node_id is not None and session.node_id != node_id:
+                continue
+            if session.status in {"pending", "passed", "failed"}:
+                session.status = "invalidated"
 
     def _find_cached_child(
         self, run: StoryRun, parent_node_id: str, choice_id: str
@@ -981,14 +1028,21 @@ class MainAgent:
         choice_id: str | None = None,
         *,
         custom_choice: str | None = None,
+        minigame_session_id: str | None = None,
     ) -> StoryNode:
         assert run.intent is not None
+        if run.tree.current_node_id != node_id:
+            raise ValueError("STALE_NODE: 只能从当前活动节点推进故事")
         node = run.tree.nodes.get(node_id)
         if node is None:
             raise KeyError(f"节点不存在: {node_id}")
 
         clean_custom = (custom_choice or "").strip()
         if clean_custom:
+            if minigame_session_id:
+                raise ValueError("MINIGAME_SESSION_CANNOT_AUTHORIZE_CUSTOM_CHOICE")
+            if any(choice.minigame is not None for choice in node.choices):
+                raise ValueError("MINIGAME_REQUIRED: 当前节点存在小游戏门禁，不能用自定义分支绕过")
             if len(clean_custom) < 2 or len(clean_custom) > 120:
                 raise ValueError("自定义分支内容长度需在 2~120 字之间")
             is_custom = True
@@ -1001,6 +1055,9 @@ class MainAgent:
             is_custom = False
             chosen_label = choice.label
             effective_choice_id = choice.choice_id
+            self._validate_minigame_authorization(
+                run, node, effective_choice_id, minigame_session_id
+            )
         else:
             raise ValueError("必须提供 choice_id 或 custom_choice")
 
@@ -1044,6 +1101,17 @@ class MainAgent:
             )
 
         async with self.run_lock(run.run_id):
+            if run.tree.current_node_id != node_id:
+                if minigame_session_id:
+                    session = run.minigame_sessions.get(minigame_session_id)
+                    if session is not None and session.status in {"passed", "failed"}:
+                        session.status = "invalidated"
+                        await self._persist_run(run)
+                raise ValueError("STALE_NODE: 节点已变化，旧选择不能再次推进")
+            if minigame_session_id:
+                self._validate_minigame_authorization(
+                    run, node, effective_choice_id, minigame_session_id
+                )
             if child.node_id not in run.tree.nodes:
                 run.tree.add(child)
             if (
@@ -1058,6 +1126,16 @@ class MainAgent:
             run.tree.current_node_id = child.node_id
             self._mark_entered_node(run, child.node_id)
             self._commit_ledger_delta(run, child)
+            self._invalidate_minigame_sessions(
+                run, node_id=node_id, except_session_id=minigame_session_id
+            )
+            if minigame_session_id:
+                session = run.minigame_sessions.get(minigame_session_id)
+                if session is None or session.status not in {"passed", "failed"}:
+                    raise ValueError("MINIGAME_SESSION_NOT_VERIFIED")
+                session.status = "committed"
+                session.next_node_id = child.node_id
+                session.completed_at = utc_now()
             run.tree.freeze_siblings_of(child.node_id)
 
             # 清理已被冻结且未走入的兄弟预生成临时素材缓存
@@ -1100,6 +1178,59 @@ class MainAgent:
 
         self.schedule_lookahead(run, child)
         return child
+
+    @staticmethod
+    def _validate_minigame_authorization(
+        run: StoryRun,
+        node: StoryNode,
+        resolved_choice_id: str,
+        session_id: str | None,
+    ) -> None:
+        choice = next(
+            (item for item in node.choices if item.choice_id == resolved_choice_id),
+            None,
+        )
+        if session_id is None:
+            has_gate = any(item.minigame is not None for item in node.choices)
+            is_reserved_failure = any(
+                item.minigame is not None
+                and item.minigame.failure_choice_id == resolved_choice_id
+                for item in node.choices
+            )
+            is_custom = resolved_choice_id == "custom"
+            if (
+                (choice is not None and choice.minigame is not None)
+                or is_reserved_failure
+                or (is_custom and has_gate)
+            ):
+                raise ValueError("MINIGAME_REQUIRED: 请先完成该选项对应的小游戏")
+            return
+
+        session = run.minigame_sessions.get(session_id)
+        if (
+            session is None
+            or session.run_id != run.run_id
+            or session.node_id != node.node_id
+            or session.status not in {"passed", "failed"}
+            or not session.submitted_answer_hash
+            or utc_now() >= session.expires_at
+        ):
+            raise ValueError("MINIGAME_SESSION_NOT_VERIFIED")
+        original = next(
+            (item for item in node.choices if item.choice_id == session.choice_id),
+            None,
+        )
+        if original is None or original.minigame is None:
+            raise ValueError("MINIGAME_CONFIG_NOT_FOUND")
+        expected_resolved = (
+            session.choice_id if session.result == "passed" else session.failure_choice_id
+        )
+        if (
+            original.minigame.failure_choice_id != session.failure_choice_id
+            or session.resolved_choice_id != expected_resolved
+            or resolved_choice_id != expected_resolved
+        ):
+            raise ValueError("MINIGAME_RESOLVED_CHOICE_MISMATCH")
 
     # ---------------- 回退与分支历程回看 ----------------
 
@@ -1248,6 +1379,7 @@ class MainAgent:
 
         async with self.run_lock(run.run_id):
             target_node = run.tree.nodes[target_id]
+            self._invalidate_minigame_sessions(run)
             run.tree.current_node_id = target_id
 
             abandoned_subtree = (
@@ -1522,6 +1654,14 @@ class MainAgent:
             card.source_node_id = card.source_node_id or node.node_id
             person = registry.register(card, path_id=path)
             card.character_id = person.person_id
+
+        node.speech_segments = build_speech_segments(
+            node_id=node.node_id,
+            pages=node.pages,
+            narrative=node.narrative,
+            ledger=run.ledger,
+            path_id=path,
+        )
 
         pending_post = (
             run.blueprint.pending_branch_posts.pop(node.node_id, None)
