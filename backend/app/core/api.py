@@ -13,9 +13,11 @@ from typing import Any, AsyncIterator
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 
+from .character_registry import CharacterRegistry
 from .genre_prompts import list_genres
 from .llm_gateway import LLMCallError
 from .main_agent import MainAgent
+from .minigame_service import MiniGameError, MiniGameService
 from .models import Intent, StoryRun
 from .pipeline.schemas import CandidateChoiceSpec, ContinuityContext
 from .pipeline.story_validator_agent import StoryValidatorAgent
@@ -26,6 +28,7 @@ router = APIRouter(prefix="/api/v2", tags=["core-v2"])
 # SQLite + 有界 LRU 热缓存持久化仓储（支持服务重启后恢复对局，并保护在途后台预生成对局）
 _RUNS = StoryRunStore()
 _AGENT = MainAgent(on_run_mutated=_RUNS.save_async)
+_MINIGAMES = MiniGameService()
 _RUNS.set_pin_checker(_AGENT.has_active_prefetch)
 
 
@@ -98,6 +101,7 @@ async def create_story(payload: dict[str, Any]) -> dict[str, Any]:
         entry_mode=str(payload.get("entry_mode") or "guided"),
         user_id=payload.get("user_id"),
         anon_token=payload.get("anon_token"),
+        enable_minigames=payload.get("enable_minigames") is True,
     )
     await _save_run(run)
     return {"run": run.public_dump()}
@@ -257,6 +261,62 @@ async def choose_node(
     }
 
 
+@router.post("/stories/{run_id}/nodes/{node_id}/choices/{choice_id}/minigame/start")
+async def start_minigame(
+    run_id: str, node_id: str, choice_id: str, payload: dict[str, Any]
+) -> dict[str, Any]:
+    run = _get_run(run_id)
+    try:
+        session = await _MINIGAMES.start(
+            run,
+            node_id,
+            choice_id,
+            str(payload.get("client_request_id") or ""),
+            _AGENT,
+        )
+    except MiniGameError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    return {"session": session.public_dump()}
+
+
+@router.get("/stories/{run_id}/minigame-sessions/{session_id}")
+async def resume_minigame(run_id: str, session_id: str) -> dict[str, Any]:
+    run = _get_run(run_id)
+    try:
+        session = await _MINIGAMES.resume(run, session_id, _AGENT)
+    except MiniGameError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    return {"session": session.public_dump()}
+
+
+@router.post("/stories/{run_id}/minigame-sessions/{session_id}/complete")
+async def complete_minigame(
+    run_id: str, session_id: str, payload: dict[str, Any]
+) -> dict[str, Any]:
+    run = _get_run(run_id)
+    answer = payload.get("answer")
+    if answer is not None and not isinstance(answer, dict):
+        raise HTTPException(status_code=400, detail="MINIGAME_ANSWER_MUST_BE_OBJECT")
+    try:
+        session, node = await _MINIGAMES.complete(run, session_id, answer, _AGENT)
+    except MiniGameError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    except LLMCallError as exc:
+        # 结果已由服务端判定并持久化；相同 session 可重试完成剧情推进。
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    node_id = node.node_id if node is not None else session.next_node_id
+    node_view = _AGENT.node_view(run, node_id) if node_id else None
+    return {
+        "session": session.public_dump(),
+        "result": session.result,
+        "resolved_choice_id": session.resolved_choice_id,
+        "node": node_view,
+        "status": run.status,
+        "completed": run.status == "completed",
+        "ending": run.ending_text if run.status == "completed" else None,
+    }
+
+
 @router.get("/stories/{run_id}/history")
 async def get_history(run_id: str) -> dict[str, Any]:
     """返回当前主线走过的全部分支历程，供右侧圆点轨道与只读回看面板使用。"""
@@ -317,6 +377,32 @@ async def get_ledger(run_id: str, path_id: str | None = None) -> dict[str, Any]:
     ledger = run.ledger.model_dump(mode="json")
     ledger["characterProfiles"] = run.ledger.character_profiles(active_path)
     return {"ledger": ledger, "path_id": active_path}
+
+
+@router.patch("/stories/{run_id}/characters/{character_id}/voice")
+async def update_character_voice(
+    run_id: str, character_id: str, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """只更新当前故事路径中已有 Ledger 人物的 voice_id，不创建第二套人物库。"""
+    run = _get_run(run_id)
+    voice_id = payload.get("voice_id")
+    if not isinstance(voice_id, str) or not voice_id.strip() or len(voice_id.strip()) > 200:
+        raise HTTPException(status_code=400, detail="VOICE_ID_REQUIRED")
+
+    current = run.tree.nodes.get(run.tree.current_node_id or "")
+    active_path = current.path_id if current else "root"
+    registry = CharacterRegistry(run.ledger)
+    person = registry.query_by_id(character_id)
+    if person is None or not run.ledger.person_scope_matches(person, active_path):
+        raise HTTPException(status_code=404, detail="CHARACTER_NOT_FOUND_ON_ACTIVE_PATH")
+
+    updated = registry.update(character_id, {"voice_id": voice_id.strip()}, path_id=active_path)
+    await _save_run(run)
+    profile = next(
+        (item for item in run.ledger.character_profiles(active_path) if item.get("characterId") == character_id),
+        updated.model_dump(mode="json"),
+    )
+    return {"character": updated.model_dump(mode="json"), "character_profile": profile}
 
 
 @router.get("/stories/{run_id}")

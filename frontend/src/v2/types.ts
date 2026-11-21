@@ -357,6 +357,56 @@ export interface Choice {
   tension: TensionType;
   search_hint: string;
   source_id: string;
+  minigame?: MiniGameConfig | null;
+}
+
+export interface MiniGameConfig {
+  type: string;
+  title: string;
+  config: Record<string, unknown>;
+  failure_choice_id: string;
+}
+
+export type MiniGameSessionStatus =
+  | "pending"
+  | "passed"
+  | "failed"
+  | "committed"
+  | "expired"
+  | "invalidated";
+
+export interface MiniGameSession {
+  session_id: string;
+  run_id: string;
+  node_id: string;
+  choice_id: string;
+  game_type: string;
+  title: string;
+  status: MiniGameSessionStatus;
+  challenge_payload: {
+    sequence?: string[];
+    options?: string[];
+    display_ms?: number;
+    sequence_length?: number;
+    [key: string]: unknown;
+  };
+  failure_choice_id: string;
+  result: "passed" | "failed" | null;
+  resolved_choice_id: string | null;
+  next_node_id: string | null;
+  expires_at: string;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface SpeechSegment {
+  segment_id: string;
+  page_index: number;
+  order: number;
+  speaker_type: "narrator" | "character";
+  character_id: string | null;
+  voice_id?: string | null;
+  text: string;
 }
 
 export interface StoryNode {
@@ -367,6 +417,7 @@ export interface StoryNode {
   path_id: string;
   narrative: string;
   pages?: string[];
+  speech_segments?: SpeechSegment[];
   genre?: string;
   kan_shan: string;
   choices: Choice[];
@@ -418,6 +469,7 @@ export interface BranchHistoryItem {
   summary: string;
   narrative: string;
   pages: string[];
+  speech_segments?: SpeechSegment[];
   kan_shan: string;
   choices: Choice[];
   next_chosen_label: string;

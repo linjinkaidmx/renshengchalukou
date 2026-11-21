@@ -4,6 +4,7 @@ import { readSseStream } from "../utils/sse";
 import type {
   BranchHistoryItem,
   BranchRetrievalDecision,
+  CharacterProfile,
   ConfirmProgressEvent,
   GenreOption,
   GuideChatMessage,
@@ -12,7 +13,9 @@ import type {
   GuideDraft,
   Intent,
   Ledger,
+  MiniGameSession,
   OpeningCandidate,
+  PersonRecord,
   StoryBlueprint,
   StoryNode,
   StoryRun,
@@ -57,14 +60,14 @@ export const v2Api = {
   createRun: (draft: GuideDraft) =>
     request<{ run: StoryRun }>(`/stories`, {
       method: "POST",
-      body: JSON.stringify({ entry_mode: "guided", intent: draft }),
+      body: JSON.stringify({ entry_mode: "guided", intent: draft, enable_minigames: true }),
     }),
 
   /** 蓝图：用三表契约创建 run（下游只读三表，不读原始对话） */
   createRunFromTables: (tables: BlueprintTables) =>
     request<{ run: StoryRun }>(`/stories`, {
       method: "POST",
-      body: JSON.stringify({ entry_mode: "guided", tables }),
+      body: JSON.stringify({ entry_mode: "guided", tables, enable_minigames: true }),
     }),
 
   prepareOpenings: (runId: string) =>
@@ -175,6 +178,31 @@ export const v2Api = {
       body: JSON.stringify({ custom_choice: customChoice }),
     }),
 
+  startMinigame: (runId: string, nodeId: string, choiceId: string, clientRequestId: string) =>
+    request<{ session: MiniGameSession }>(
+      `/stories/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/choices/${encodeURIComponent(choiceId)}/minigame/start`,
+      { method: "POST", body: JSON.stringify({ client_request_id: clientRequestId }) },
+    ),
+
+  getMinigameSession: (runId: string, sessionId: string) =>
+    request<{ session: MiniGameSession }>(
+      `/stories/${encodeURIComponent(runId)}/minigame-sessions/${encodeURIComponent(sessionId)}`,
+    ),
+
+  completeMinigame: (runId: string, sessionId: string, answer?: { sequence: string[] }) =>
+    request<{
+      session: MiniGameSession;
+      result: "passed" | "failed" | null;
+      resolved_choice_id: string | null;
+      node: StoryNode | null;
+      status: string;
+      completed: boolean;
+      ending: string | null;
+    }>(`/stories/${encodeURIComponent(runId)}/minigame-sessions/${encodeURIComponent(sessionId)}/complete`, {
+      method: "POST",
+      body: JSON.stringify(answer ? { answer } : {}),
+    }),
+
   getTree: (runId: string) =>
     request<{ tree: TreeView }>(`/stories/${encodeURIComponent(runId)}/tree`),
 
@@ -197,6 +225,12 @@ export const v2Api = {
   getLedger: (runId: string, pathId?: string) =>
     request<{ ledger: Ledger; path_id: string }>(
       `/stories/${encodeURIComponent(runId)}/ledger${pathId ? `?path_id=${encodeURIComponent(pathId)}` : ""}`,
+    ),
+
+  updateCharacterVoice: (runId: string, characterId: string, voiceId: string) =>
+    request<{ character: PersonRecord; character_profile: CharacterProfile }>(
+      `/stories/${encodeURIComponent(runId)}/characters/${encodeURIComponent(characterId)}/voice`,
+      { method: "PATCH", body: JSON.stringify({ voice_id: voiceId }) },
     ),
 
   getRun: (runId: string) =>

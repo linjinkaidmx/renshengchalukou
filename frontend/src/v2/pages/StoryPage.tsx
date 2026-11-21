@@ -1,14 +1,25 @@
 // 故事主流程：每回合 5~6 页沉浸阅读 -> 读完最后一页后做选择 -> 引擎实时搜帖、拼接、子树补层 -> 结局。
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative } from "../../shared/paginateNarrative";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
 import { useV2Genres } from "../genres";
+import { v2Api } from "../api";
+import { MiniGameHost } from "../minigame/MiniGameHost";
+import { VoicePlayer } from "../voice/VoicePlayer";
+import type { MiniGameSession } from "../types";
 import { useV2Store } from "../store";
 
 function ParagraphText({ text }: { text: string }) {
   return <div className="v2-narrative">{(text || "").split(/\n\n+/).filter(Boolean).map((p, i) => <p key={i}>{p}</p>)}</div>;
+}
+
+interface StoredMiniGameResume {
+  nodeId: string;
+  choiceId: string;
+  clientRequestId: string;
+  sessionId?: string;
 }
 
 export function V2StoryPage() {
@@ -23,6 +34,12 @@ export function V2StoryPage() {
   const activeKey = reviewItem ? `rev:${reviewItem.node_id}` : (node?.node_id ?? runId);
   const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: activeKey, index: 0 });
   const [customInput, setCustomInput] = useState("");
+  const [activeMinigame, setActiveMinigame] = useState<MiniGameSession | null>(null);
+  const [minigameBusy, setMinigameBusy] = useState(false);
+  const [minigameError, setMinigameError] = useState<string | null>(null);
+  const recoveryKeyRef = useRef<string | null>(null);
+  const minigameStorageKey = `lks-v2-minigame:${runId}`;
+  const currentNodeId = node?.node_id;
   const pageIndex = pageState.key === activeKey ? pageState.index : 0;
   const setPageIndex = (updater: number | ((prev: number) => number)) =>
     setPageState((prev) => {
@@ -35,6 +52,58 @@ export function V2StoryPage() {
     if (!node && runId) resume(runId).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId]);
+
+  useEffect(() => {
+    if (!currentNodeId || !runId || activeMinigame || minigameBusy) return;
+    const recoveryKey = `${runId}:${currentNodeId}`;
+    if (recoveryKeyRef.current === recoveryKey) return;
+    recoveryKeyRef.current = recoveryKey;
+
+    const raw = window.localStorage.getItem(minigameStorageKey);
+    if (!raw) return;
+
+    let stored: StoredMiniGameResume;
+    try {
+      stored = JSON.parse(raw) as StoredMiniGameResume;
+    } catch {
+      window.localStorage.removeItem(minigameStorageKey);
+      return;
+    }
+
+    if (!stored.sessionId && stored.nodeId !== currentNodeId) {
+      window.localStorage.removeItem(minigameStorageKey);
+      return;
+    }
+
+    let alive = true;
+    void (async () => {
+      try {
+        const response = stored.sessionId
+          ? await v2Api.getMinigameSession(runId, stored.sessionId)
+          : await v2Api.startMinigame(runId, stored.nodeId, stored.choiceId, stored.clientRequestId);
+        const session = response.session;
+        if (!alive) return;
+        stored.sessionId = session.session_id;
+        window.localStorage.setItem(minigameStorageKey, JSON.stringify(stored));
+
+        if (session.status === "pending" && session.node_id === currentNodeId) {
+          setActiveMinigame(session);
+        } else if (session.status === "passed" || session.status === "failed") {
+          const completed = await v2Api.completeMinigame(runId, session.session_id);
+          if (alive) setActiveMinigame(completed.session);
+        } else if (session.status === "committed") {
+          setActiveMinigame(session);
+        } else {
+          window.localStorage.removeItem(minigameStorageKey);
+          setMinigameError("这次小游戏会话已失效，请从当前剧情重新选择。");
+        }
+      } catch (recoveryError) {
+        if (!alive) return;
+        setMinigameError(recoveryError instanceof Error ? recoveryError.message : "小游戏恢复失败");
+      }
+    })();
+    return () => { alive = false; };
+  }, [currentNodeId, runId, activeMinigame, minigameBusy, minigameStorageKey]);
 
   useEffect(() => {
     window.scrollTo?.({ top: 0, behavior: "smooth" });
@@ -56,24 +125,91 @@ export function V2StoryPage() {
   const genreLabel = labelOf(genreId);
   const displayKanshan = reviewItem ? reviewItem.kan_shan : node?.kan_shan;
   const displayChoices = reviewItem ? reviewItem.choices : (node?.choices ?? []);
+  const displaySpeechSegments = reviewItem ? reviewItem.speech_segments : node?.speech_segments;
+  const hasMinigameGate = !reviewItem && Boolean(node?.choices.some((item) => item.minigame));
   const canRewindPrev = (node?.depth ?? 0) > 0 || history.length > 1;
 
   const onChoose = async (choiceId: string) => {
-    if (!node || reviewItem) return;
+    if (!node || reviewItem || busy || minigameBusy) return;
+    const choice = node.choices.find((item) => item.choice_id === choiceId);
+    if (choice?.minigame) {
+      const clientRequestId = window.crypto?.randomUUID?.() ?? `mg-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const stored: StoredMiniGameResume = {
+        nodeId: node.node_id,
+        choiceId,
+        clientRequestId,
+      };
+      window.localStorage.setItem(minigameStorageKey, JSON.stringify(stored));
+      setMinigameBusy(true);
+      setMinigameError(null);
+      try {
+        const response = await v2Api.startMinigame(runId, node.node_id, choiceId, clientRequestId);
+        stored.sessionId = response.session.session_id;
+        window.localStorage.setItem(minigameStorageKey, JSON.stringify(stored));
+        setActiveMinigame(response.session);
+      } catch (startError) {
+        window.localStorage.removeItem(minigameStorageKey);
+        setMinigameError(startError instanceof Error ? startError.message : "小游戏启动失败");
+      } finally {
+        setMinigameBusy(false);
+      }
+      return;
+    }
     setReviewNodeId(null);
     await choose(runId, node.node_id, choiceId);
   };
 
+  const onMinigameSubmit = async (answer: { sequence: string[] }) => {
+    if (!activeMinigame || minigameBusy) return;
+    setMinigameBusy(true);
+    setMinigameError(null);
+    try {
+      const response = await v2Api.completeMinigame(runId, activeMinigame.session_id, answer);
+      setActiveMinigame(response.session);
+    } catch (completeError) {
+      setMinigameError(completeError instanceof Error ? completeError.message : "小游戏判定失败");
+      try {
+        const recovered = await v2Api.getMinigameSession(runId, activeMinigame.session_id);
+        setActiveMinigame(recovered.session);
+      } catch {
+        // 保留原挑战界面，允许用户稍后重试。
+      }
+    } finally {
+      setMinigameBusy(false);
+    }
+  };
+
+  const onMinigameContinue = async () => {
+    if (!activeMinigame || minigameBusy) return;
+    setMinigameBusy(true);
+    setMinigameError(null);
+    try {
+      if (activeMinigame.status === "passed" || activeMinigame.status === "failed") {
+        const completed = await v2Api.completeMinigame(runId, activeMinigame.session_id);
+        setActiveMinigame(completed.session);
+      }
+      window.localStorage.removeItem(minigameStorageKey);
+      setActiveMinigame(null);
+      await resume(runId);
+    } catch (continueError) {
+      setMinigameError(continueError instanceof Error ? continueError.message : "剧情恢复失败");
+    } finally {
+      setMinigameBusy(false);
+    }
+  };
+
   const onChooseCustom = async () => {
     const txt = customInput.trim();
-    if (!node || reviewItem || txt.length < 2 || busy) return;
+    if (!node || reviewItem || txt.length < 2 || busy || minigameBusy || node.choices.some((item) => item.minigame)) return;
     setReviewNodeId(null);
     await chooseCustom(runId, node.node_id, txt);
     setCustomInput("");
   };
 
   const onRewind = async (targetNodeId?: string) => {
-    if (busy) return;
+    if (busy || minigameBusy) return;
+    window.localStorage.removeItem(minigameStorageKey);
+    setActiveMinigame(null);
     const res = await rewind(runId, targetNodeId);
     setReviewNodeId(null);
     const rewoundPages = paginateNarrative(res.node.narrative, res.node.pages);
@@ -173,6 +309,14 @@ export function V2StoryPage() {
             )
           )}
           <ParagraphText text={currentPageText} />
+          <VoicePlayer
+            key={`${activeKey}:${safePageIndex}`}
+            segments={displaySpeechSegments}
+            pageIndex={safePageIndex}
+            fallbackText={currentPageText}
+            playbackKey={`${activeKey}:${safePageIndex}`}
+            ledger={ledger}
+          />
 
           {pages.length > 1 && (
             <div className="v2-pager" aria-label="章节分页导航">
@@ -278,17 +422,18 @@ export function V2StoryPage() {
                       </div>
                     )}
                     {node.choices.map((c) => (
-                      <button key={c.choice_id} className="v2-choice" disabled={busy}
+                      <button key={c.choice_id} className={`v2-choice ${c.minigame ? "has-minigame" : ""}`} disabled={busy || minigameBusy}
                         onClick={() => onChoose(c.choice_id)}>
                         <span>
                           {c.label}
+                          {c.minigame && <em className="v2-prefetch-dot"> · 🎮 完成挑战后选择</em>}
                           {readyChoiceSet.has(c.choice_id) && <em className="v2-prefetch-dot"> · ⚡已预载</em>}
                         </span>
                         {c.hint && <small>{c.hint}</small>}
                       </button>
                     ))}
 
-                    <div className="v2-custom-branch">
+                    {!hasMinigameGate && <div className="v2-custom-branch">
                       <label className="v2-label" htmlFor="v2-custom-choice-input">
                         或者输入你的自定义分支（结合上文先检索知乎相似经历，无匹配再交由续写引擎推进）
                       </label>
@@ -318,7 +463,7 @@ export function V2StoryPage() {
                           走这条路 →
                         </button>
                       </div>
-                    </div>
+                    </div>}
                   </div>
                 )
               )}
@@ -332,6 +477,16 @@ export function V2StoryPage() {
           主角：{ledger.anchor.protagonist_name}（{ledger.anchor.gender}，{ledger.anchor.age}）·
           已发生 {ledger.timeline.length} 件事 · 已用 {ledger.events.length} 条事实
         </p>
+      )}
+
+      {activeMinigame && (
+        <MiniGameHost
+          session={activeMinigame}
+          busy={minigameBusy}
+          error={minigameError}
+          onSubmit={onMinigameSubmit}
+          onContinue={() => void onMinigameContinue()}
+        />
       )}
 
       <BranchHistoryRail

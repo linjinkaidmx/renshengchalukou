@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { v2Api } from "../api";
-import type { Ledger, StoryBlueprint } from "../types";
+import type { CharacterProfile, Ledger, StoryBlueprint } from "../types";
+import { VoiceSelector } from "../voice/VoiceSelector";
 
 export function V2LedgerPage() {
   const { runId = "" } = useParams();
@@ -19,6 +20,17 @@ export function V2LedgerPage() {
   }, [runId]);
 
   const proto = blueprint?.protagonist_prototype;
+  const updateVoiceProfile = (profile: CharacterProfile) => {
+    setLedger((current) => current ? {
+      ...current,
+      characterProfiles: (current.characterProfiles ?? []).map((item) =>
+        item.characterId === profile.characterId ? profile : item,
+      ),
+      persons: current.persons.map((person) =>
+        person.person_id === profile.characterId ? { ...person, voice_id: profile.voiceId } : person,
+      ),
+    } : current);
+  };
 
   return (
     <main className="v2-page">
@@ -106,6 +118,24 @@ export function V2LedgerPage() {
               ))}
             </ul>
           </section>
+
+          {(ledger.characterProfiles ?? []).length > 0 && (
+            <section className="v2-card">
+              <h2 className="v2-h2">人物音色绑定</h2>
+              <p className="v2-genre-hint">每个人物可以绑定浏览器提供的独立音色；设备没有对应音色时，播放自动回退到默认旁白。</p>
+              <div className="voice-profile-list">
+                {(ledger.characterProfiles ?? []).map((profile) => (
+                  <div className="voice-profile-row" key={profile.characterId + ":" + (profile.voiceId ?? "")}>
+                    <div>
+                      <b>{profile.name}</b>
+                      <small>{profile.role}</small>
+                    </div>
+                    <VoiceSelector runId={runId} character={profile} onUpdated={updateVoiceProfile} />
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section className="v2-card">
             <h2 className="v2-h2">时间线表（{ledger.timeline.length}）</h2>

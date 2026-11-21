@@ -45,6 +45,7 @@ describe("v2 API 接入", () => {
     expect(body.intent.situation).toBe("想裸辞又怕空窗期");
     expect(body.intent.genre).toBe("realistic");
     expect(body.intent.target_minutes).toBe(5);
+    expect(body.enable_minigames).toBe(true);
     vi.unstubAllGlobals();
   });
 
@@ -238,6 +239,34 @@ describe("v2 API 接入", () => {
       target_node_id: "n0",
     });
     expect(rwTarget.node.node_id).toBe("n0");
+    vi.unstubAllGlobals();
+  });
+
+  it("minigame endpoints resume and complete sessions; voice binding uses PATCH", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ session: { session_id: "mg-1" } }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ session: { session_id: "mg-1" } }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ session: { session_id: "mg-1" }, result: "passed", resolved_choice_id: "c1", node: { node_id: "n2" }, status: "running", completed: false, ending: null }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ character: {}, character_profile: { characterId: "p1", voiceId: "browser:voice-1" } }) });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await v2Api.startMinigame("run-1", "n1", "c1", "request-1");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v2/stories/run-1/nodes/n1/choices/c1/minigame/start");
+    expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body))).toEqual({ client_request_id: "request-1" });
+
+    await v2Api.getMinigameSession("run-1", "mg-1");
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v2/stories/run-1/minigame-sessions/mg-1");
+
+    const completed = await v2Api.completeMinigame("run-1", "mg-1", { sequence: ["A", "B"] });
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/v2/stories/run-1/minigame-sessions/mg-1/complete");
+    expect(JSON.parse(String((fetchMock.mock.calls[2][1] as RequestInit).body))).toEqual({ answer: { sequence: ["A", "B"] } });
+    expect(completed.resolved_choice_id).toBe("c1");
+
+    await v2Api.updateCharacterVoice("run-1", "p1", "browser:voice-1");
+    expect(fetchMock.mock.calls[3][0]).toBe("/api/v2/stories/run-1/characters/p1/voice");
+    expect((fetchMock.mock.calls[3][1] as RequestInit).method).toBe("PATCH");
+    expect(JSON.parse(String((fetchMock.mock.calls[3][1] as RequestInit).body))).toEqual({ voice_id: "browser:voice-1" });
     vi.unstubAllGlobals();
   });
 });

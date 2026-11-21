@@ -623,6 +623,57 @@ class CompositionDirective(BaseModel):
     page_chars: tuple[int, int] = (150, 220)
 
 
+class MiniGameConfig(BaseModel):
+    """附着在故事选项上的小游戏配置；没有配置时沿用原选择流程。"""
+
+    type: str
+    title: str = "过场挑战"
+    config: dict[str, Any] = Field(default_factory=dict)
+    failure_choice_id: str
+
+
+class SpeechSegment(BaseModel):
+    """一段可播放文本；人物声音只通过稳定 character_id 关联 Ledger。"""
+
+    segment_id: str
+    page_index: int = 0
+    order: int = 0
+    speaker_type: Literal["narrator", "character"] = "narrator"
+    character_id: str | None = None
+    voice_id: str | None = None
+    text: str
+
+
+class MiniGameSession(BaseModel):
+    """小游戏服务端会话。expected_answer 与提交指纹只保存在 StoryRun 内部。"""
+
+    session_id: str
+    run_id: str
+    node_id: str
+    choice_id: str
+    game_type: str
+    title: str
+    status: Literal["pending", "passed", "failed", "committed", "expired", "invalidated"] = "pending"
+    challenge_payload: dict[str, Any] = Field(default_factory=dict)
+    expected_answer: dict[str, Any] = Field(default_factory=dict)
+    failure_choice_id: str
+    result: Literal["passed", "failed"] | None = None
+    resolved_choice_id: str | None = None
+    next_node_id: str | None = None
+    client_request_id: str
+    submitted_answer_hash: str | None = None
+    expires_at: datetime
+    created_at: datetime = Field(default_factory=utc_now)
+    completed_at: datetime | None = None
+
+    def public_dump(self) -> dict[str, Any]:
+        """仅返回前端恢复挑战所需的数据，不暴露答案和幂等指纹。"""
+        return self.model_dump(
+            mode="json",
+            exclude={"expected_answer", "submitted_answer_hash", "client_request_id"},
+        )
+
+
 class Choice(BaseModel):
     """故事节点的一个选项；search_hint 是下一段预判关键词。"""
 
@@ -632,6 +683,7 @@ class Choice(BaseModel):
     tension: TensionType = "steady"
     search_hint: str = ""                 # 下次搜索据此限定范围
     source_id: str = ""                   # 该选项锚定的真实帖子（知识分叉可空）
+    minigame: MiniGameConfig | None = None  # V3：可选过场小游戏，不影响普通选项
 
 
 class StoryNode(BaseModel):
@@ -644,6 +696,7 @@ class StoryNode(BaseModel):
     path_id: str = "shared"
     narrative: str = ""                   # 第二人称"你"正文（= pages 用空行拼接，兼容旧前端）
     pages: list[str] = Field(default_factory=list)  # 本回合分页正文（5~6 页，每页约一屏）
+    speech_segments: list[SpeechSegment] = Field(default_factory=list)  # V3：逐段说话人结构
     genre: str = ""                       # 本回合使用的题材 pack
     kan_shan: str = ""                    # 看山旁白
     choices: list[Choice] = Field(default_factory=list)
@@ -754,6 +807,8 @@ class StoryRun(BaseModel):
     tree: StoryTree = Field(default_factory=lambda: StoryTree(run_id=""))
     opening_id: str | None = None
     blueprint: StoryBlueprint | None = None
+    enable_minigames: bool = False
+    minigame_sessions: dict[str, MiniGameSession] = Field(default_factory=dict)
     ending_text: str = ""
     sources: list[dict[str, Any]] = Field(default_factory=list)
     entered_node_ids: list[str] = Field(default_factory=list)
@@ -768,4 +823,6 @@ class StoryRun(BaseModel):
         if isinstance(bp, dict):
             bp.pop("candidate_posts", None)
             bp.pop("pending_branch_posts", None)
+        # 小游戏答案、会话状态和幂等信息只允许通过专用 session 接口读取。
+        data.pop("minigame_sessions", None)
         return data
