@@ -7,12 +7,17 @@ export interface VoiceOption {
   default?: boolean;
 }
 
+export interface VoiceSpeakOptions {
+  rate?: number;
+}
+
 export interface VoiceProvider {
   listVoices(): Promise<VoiceOption[]>;
-  speak(segment: SpeechSegment, voiceId?: string | null): Promise<void>;
+  speak(segment: SpeechSegment, voiceId?: string | null, options?: VoiceSpeakOptions): Promise<void>;
   pause(): void;
   resume(): void;
   stop(): void;
+  dispose?(): void;
 }
 
 /** ASR 扩展契约；本轮只定义接口，不接入录音与转写实现。 */
@@ -21,3 +26,6 @@ export interface VoiceInputProvider {
 }
 
 export const DEFAULT_NARRATOR_VOICE_ID = "browser:default";
+export const DEFAULT_NARRATOR_PREF_KEY = "lks-v2-narrator-voice";
+export const VOICE_RATE_PREF_KEY = "lks-v2-voice-rate";
+export const VOICE_AUTOPLAY_PREF_KEY = "lks-v2-voice-autoplay";

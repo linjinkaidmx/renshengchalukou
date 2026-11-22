@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 
 export interface MemorySequenceChallenge {
-  sequence: string[];
-  options: string[];
-  display_ms: number;
-  sequence_length: number;
+  sequence?: string[];
+  options?: string[];
+  display_ms?: number;
+  sequence_length?: number;
+  reveal_expired?: boolean;
+  [key: string]: unknown;
 }
 
 interface MemorySequenceGameProps {
   sessionId: string;
-  challenge: MemorySequenceChallenge;
+  challenge: Record<string, unknown>;
   busy?: boolean;
-  onSubmit: (answer: { sequence: string[] }) => void;
+  onSubmit: (answer: Record<string, unknown>) => void;
 }
 
 export function MemorySequenceGame({
@@ -21,26 +23,73 @@ export function MemorySequenceGame({
   onSubmit,
 }: MemorySequenceGameProps) {
   const sequence = useMemo(
-    () => (Array.isArray(challenge.sequence) ? challenge.sequence : []),
+    () => (Array.isArray(challenge.sequence) ? challenge.sequence.map(String) : []),
     [challenge.sequence],
   );
   const options = useMemo(
-    () => (Array.isArray(challenge.options) ? challenge.options : []),
+    () => (Array.isArray(challenge.options) ? challenge.options.map(String) : []),
     [challenge.options],
   );
-  const [phase, setPhase] = useState<"showing" | "input">("showing");
+  const displayMs = Math.max(500, Number(challenge.display_ms) || 2200);
+  const targetLength = Math.max(sequence.length, Number(challenge.sequence_length) || 0);
+  const revealExpired = Boolean(challenge.reveal_expired) || sequence.length === 0;
+
+  const [phase, setPhase] = useState<"showing" | "input">(() =>
+    revealExpired ? "input" : "showing",
+  );
   const [selected, setSelected] = useState<string[]>([]);
 
   useEffect(() => {
-    const timer = window.setTimeout(
-      () => setPhase("input"),
-      Math.max(500, Number(challenge.display_ms) || 1200),
-    );
+    if (phase !== "showing") return;
+    const timer = window.setTimeout(() => setPhase("input"), displayMs);
     return () => window.clearTimeout(timer);
-  }, [sessionId, challenge.display_ms]);
+  }, [sessionId, displayMs, phase]);
+
+  useEffect(() => {
+    if (phase !== "input" || busy) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const isButton = target?.tagName === "BUTTON";
+      if (event.key === "Backspace") {
+        event.preventDefault();
+        setSelected((current) => current.slice(0, -1));
+        return;
+      }
+      if (event.key === "Enter" && !isButton) {
+        if (targetLength > 0 && selected.length === targetLength) {
+          event.preventDefault();
+          onSubmit({ sequence: selected });
+        }
+        return;
+      }
+      if (/^[1-9]$/.test(event.key)) {
+        const index = Number(event.key) - 1;
+        if (index >= 0 && index < options.length && selected.length < targetLength) {
+          event.preventDefault();
+          setSelected((current) =>
+            current.length < targetLength ? [...current, options[index]] : current,
+          );
+        }
+        return;
+      }
+      if (event.key.length === 1) {
+        const upper = event.key.toUpperCase();
+        const matched = options.find((opt) => opt.length === 1 && opt.toUpperCase() === upper);
+        if (matched && selected.length < targetLength) {
+          event.preventDefault();
+          setSelected((current) =>
+            current.length < targetLength ? [...current, matched] : current,
+          );
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [phase, busy, options, selected, targetLength, onSubmit]);
 
   const addSymbol = (symbol: string) => {
-    if (phase !== "input" || busy || selected.length >= sequence.length) return;
+    if (phase !== "input" || busy || selected.length >= targetLength) return;
     setSelected((current) => [...current, symbol]);
   };
 
@@ -49,19 +98,38 @@ export function MemorySequenceGame({
       <p className="minigame-instruction">
         {phase === "showing"
           ? "记住下面出现的顺序，符号很快就会消失。"
-          : "按刚才的顺序点选 " + sequence.length + " 个符号。"}
+          : revealExpired
+            ? "展示时间已过，请凭记忆作答或跳过挑战。"
+            : "按刚才的顺序点选 " + targetLength + " 个线索。"}
       </p>
 
       {phase === "showing" ? (
-        <div className="minigame-sequence minigame-sequence-visible" aria-label="记忆序列">
-          {sequence.map((symbol, index) => (
-            <span className="minigame-symbol" key={symbol + "-" + index}>{symbol}</span>
-          ))}
-        </div>
+        <>
+          <div className="minigame-sequence minigame-sequence-visible" aria-label="记忆序列">
+            {sequence.map((symbol, index) => (
+              <span className="minigame-symbol" key={symbol + "-" + index}>{symbol}</span>
+            ))}
+          </div>
+          <div className="minigame-timer-track" aria-hidden="true">
+            <div
+              className="minigame-timer-bar"
+              style={{ animationDuration: `${displayMs}ms` }}
+            />
+          </div>
+          <div className="minigame-actions">
+            <button
+              className="minigame-secondary"
+              type="button"
+              onClick={() => setPhase("input")}
+            >
+              我已记住，开始作答
+            </button>
+          </div>
+        </>
       ) : (
         <>
           <div className="minigame-sequence minigame-sequence-answer" aria-label="已选择序列">
-            {Array.from({ length: sequence.length }, (_, index) => (
+            {Array.from({ length: targetLength }, (_, index) => (
               <span className={"minigame-symbol " + (selected[index] ? "is-selected" : "is-empty")} key={index}>
                 {selected[index] ?? "·"}
               </span>
@@ -73,14 +141,25 @@ export function MemorySequenceGame({
                 className="minigame-option"
                 type="button"
                 key={symbol}
-                disabled={busy || selected.length >= sequence.length}
+                disabled={busy || selected.length >= targetLength}
                 onClick={() => addSymbol(symbol)}
               >
                 {symbol}
               </button>
             ))}
           </div>
+          <p className="minigame-shortcut-hint">
+            支持键盘数字键 1~{Math.min(9, options.length)} 快速选词、Backspace 退格、Enter 提交
+          </p>
           <div className="minigame-actions">
+            <button
+              className="minigame-secondary"
+              type="button"
+              disabled={busy || selected.length === 0}
+              onClick={() => setSelected((current) => current.slice(0, -1))}
+            >
+              退格
+            </button>
             <button
               className="minigame-secondary"
               type="button"
@@ -92,7 +171,7 @@ export function MemorySequenceGame({
             <button
               className="minigame-primary"
               type="button"
-              disabled={busy || selected.length !== sequence.length}
+              disabled={busy || targetLength === 0 || selected.length !== targetLength}
               onClick={() => onSubmit({ sequence: selected })}
             >
               {busy ? "正在判定…" : "提交答案"}

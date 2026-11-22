@@ -416,6 +416,16 @@
 .voice-player-actions button:disabled { opacity: .45; cursor: not-allowed; }
 .voice-player-actions .voice-stop { color: #64748b; }
 .voice-player-hint { color: #64748b; }
+.voice-player-rate { display: inline-flex; align-items: center; gap: 4px; color: #475569; }
+.voice-player-rate select {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 3px 6px;
+  background: #fff;
+  color: #334155;
+  font-size: 12px;
+}
+.voice-player-autoplay { display: inline-flex; align-items: center; gap: 4px; color: #475569; cursor: pointer; }
 .voice-player-error, .voice-selector-error { color: #b91c1c; }
 .voice-profile-list { display: grid; gap: 10px; }
 .voice-profile-row {
@@ -428,19 +438,32 @@
 }
 .voice-profile-row > div:first-child { display: grid; gap: 3px; }
 .voice-profile-row small { color: #64748b; }
-.voice-selector { display: grid; gap: 4px; min-width: 220px; font-size: 12px; }
+.voice-selector { display: grid; gap: 4px; min-width: 240px; font-size: 12px; }
+.voice-selector-controls { display: flex; align-items: center; gap: 8px; }
 .voice-selector select {
-  max-width: 320px;
+  flex: 1;
+  max-width: 280px;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   padding: 7px 9px;
   background: #fff;
   color: #334155;
 }
+.voice-preview-btn {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: #fff;
+  color: #1e40af;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.voice-preview-btn:disabled { opacity: .45; cursor: not-allowed; }
 .voice-selector small { color: #64748b; }
 
 /* V3: minigame host and memory-sequence challenge */
 .v2-choice.has-minigame { border-color: #9db7e8; background: #f7faff; }
+.v2-choice.is-minigame-fallback { opacity: .68; border-style: dashed; background: #f8fafc; cursor: not-allowed; }
 .minigame-overlay {
   position: fixed;
   inset: 0;
@@ -465,33 +488,54 @@
 .minigame-eyebrow { color: #5272a8; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
 .minigame-dialog h2 { margin: 7px 0 0; color: #172554; font-size: 22px; }
 .minigame-instruction { margin: 0 0 16px; color: #475569; line-height: 1.7; }
-.minigame-sequence { display: flex; justify-content: center; gap: 9px; margin: 18px 0 22px; }
+.minigame-sequence { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin: 18px 0 20px; }
 .minigame-symbol {
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 58px;
+  min-width: 56px;
+  height: 54px;
+  padding: 0 10px;
   border: 1px solid #c7d7f2;
   border-radius: 12px;
   background: #eff6ff;
   color: #1e3a8a;
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 800;
 }
 .minigame-symbol.is-empty { background: #f8fafc; color: #cbd5e1; border-style: dashed; }
+.minigame-timer-track {
+  height: 5px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+@keyframes minigame-timer-shrink {
+  from { width: 100%; }
+  to { width: 0%; }
+}
+.minigame-timer-bar {
+  height: 100%;
+  background: #315b9f;
+  animation-name: minigame-timer-shrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
 .minigame-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 .minigame-option {
   min-height: 52px;
+  padding: 0 8px;
   border: 1px solid #cbd5e1;
   border-radius: 11px;
   background: #fff;
   color: #1e293b;
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 700;
   cursor: pointer;
 }
 .minigame-option:hover:not(:disabled) { border-color: #7195d3; background: #f1f6ff; }
 .minigame-option:disabled { opacity: .45; cursor: not-allowed; }
+.minigame-shortcut-hint { margin: 10px 0 0; text-align: center; color: #64748b; font-size: 12px; }
 .minigame-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
 .minigame-primary, .minigame-secondary {
   border: 1px solid #b7c8e6;
@@ -523,7 +567,7 @@
 
 @media (max-width: 600px) {
   .minigame-dialog { padding: 18px; }
-  .minigame-symbol { width: 42px; height: 48px; font-size: 18px; }
+  .minigame-symbol { min-width: 46px; height: 46px; font-size: 15px; }
   .voice-profile-row { align-items: flex-start; flex-direction: column; }
   .voice-selector { width: 100%; min-width: 0; }
   .voice-selector select { max-width: 100%; }

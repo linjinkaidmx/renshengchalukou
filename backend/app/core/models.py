@@ -662,16 +662,30 @@ class MiniGameSession(BaseModel):
     next_node_id: str | None = None
     client_request_id: str
     submitted_answer_hash: str | None = None
+    display_deadline: datetime | None = None
     expires_at: datetime
     created_at: datetime = Field(default_factory=utc_now)
     completed_at: datetime | None = None
 
     def public_dump(self) -> dict[str, Any]:
         """仅返回前端恢复挑战所需的数据，不暴露答案和幂等指纹。"""
-        return self.model_dump(
+        data = self.model_dump(
             mode="json",
             exclude={"expected_answer", "submitted_answer_hash", "client_request_id"},
         )
+        if self.status == "pending" and self.display_deadline is not None:
+            deadline = (
+                self.display_deadline
+                if self.display_deadline.tzinfo is not None
+                else self.display_deadline.replace(tzinfo=timezone.utc)
+            )
+            if utc_now() >= deadline and isinstance(data.get("challenge_payload"), dict):
+                payload = dict(data["challenge_payload"])
+                if "sequence" in payload:
+                    payload.pop("sequence", None)
+                    payload["reveal_expired"] = True
+                data["challenge_payload"] = payload
+        return data
 
 
 class Choice(BaseModel):

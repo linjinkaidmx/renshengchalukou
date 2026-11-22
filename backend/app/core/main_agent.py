@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timezone
 import inspect
 import logging
 import os
@@ -887,15 +888,21 @@ class MainAgent:
             prefetched=prefetched,
             ledger_delta=step_delta.model_dump(mode="json"),
         )
-        if next_depth == 1 and run.enable_minigames:
-            self._attach_demo_minigame_gate(child)
+        if run.enable_minigames and next_depth >= 1:
+            path_has_minigame = any(
+                any(choice.minigame is not None for choice in ancestor.choices)
+                for nid in run.tree.path_to(parent_node.node_id)
+                if (ancestor := run.tree.nodes.get(nid)) is not None
+            )
+            if not path_has_minigame:
+                self._attach_demo_minigame_gate(child)
         # 生图：节点生成后异步出背景 + 出场角色立绘（不阻塞叙事返回）
         self._schedule_image(run, child)
         return child, decision
 
     @staticmethod
     def _attach_demo_minigame_gate(node: StoryNode) -> None:
-        """只给第一个发展节点中被叙事引擎标为 bold 的关键选择挂记忆挑战。"""
+        """给尚未触发过小游戏的路径中首个含 bold 关键选择的节点挂记忆挑战。"""
         if node.is_ending or len(node.choices) < 2:
             return
         if any(choice.minigame is not None for choice in node.choices):
@@ -915,7 +922,12 @@ class MainAgent:
         target.minigame = MiniGameConfig(
             type="memory_sequence",
             title="记住这组线索",
-            config={"sequence_length": 4, "display_ms": 1200, "attempts": 1},
+            config={
+                "sequence_length": 4,
+                "display_ms": 2200,
+                "attempts": 1,
+                "symbols": ["门禁", "车票", "密钥", "便签", "录音", "工牌"],
+            },
             failure_choice_id=fallback.choice_id,
         )
 
@@ -1309,13 +1321,18 @@ class MainAgent:
             return
 
         session = run.minigame_sessions.get(session_id)
+        expires_at = (
+            session.expires_at
+            if session is not None and session.expires_at.tzinfo is not None
+            else session.expires_at.replace(tzinfo=timezone.utc) if session is not None else None
+        )
         if (
             session is None
             or session.run_id != run.run_id
             or session.node_id != node.node_id
             or session.status not in {"passed", "failed"}
             or not session.submitted_answer_hash
-            or utc_now() >= session.expires_at
+            or (expires_at is not None and utc_now() >= expires_at)
         ):
             raise ValueError("MINIGAME_SESSION_NOT_VERIFIED")
         original = next(
@@ -1344,10 +1361,28 @@ class MainAgent:
         target_node = run.tree.nodes.get(target_node_id)
         max_depth = target_node.depth if target_node is not None else 0
 
+        prev_voice_by_id = {
+            p.person_id: p.voice_id
+            for p in run.ledger.persons
+            if p.person_id and p.voice_id
+        }
+        name_counts: dict[str, int] = {}
+        for p in run.ledger.persons:
+            key = (p.name or "").strip()
+            if key:
+                name_counts[key] = name_counts.get(key, 0) + 1
+        prev_voice_by_unique_name = {
+            (p.name or "").strip(): p.voice_id
+            for p in run.ledger.persons
+            if (p.name or "").strip()
+            and p.voice_id
+            and name_counts.get((p.name or "").strip(), 0) == 1
+        }
         prev_protag = next(
             (p for p in run.ledger.persons if PersonRecord.normalized_role(p.role) == "protagonist"),
             None,
         )
+        prev_protag_voice = prev_protag.voice_id if prev_protag else None
         run.ledger.timeline = []
         run.ledger.events = []
         run.ledger.causality = []
@@ -1367,6 +1402,8 @@ class MainAgent:
                 new_protag.appearance = prev_protag.appearance
                 if prev_protag.first_seen_node:
                     new_protag.first_seen_node = prev_protag.first_seen_node
+                if prev_protag_voice:
+                    new_protag.voice_id = prev_protag_voice
 
         kept_source_ids: set[str] = set()
         for nid in path_ids:
@@ -1375,6 +1412,16 @@ class MainAgent:
                 continue
             self._commit_ledger_delta(run, node)
             kept_source_ids.update(sid for sid in node.source_ids if sid)
+
+        for person in run.ledger.persons:
+            if person.voice_id:
+                continue
+            if person.person_id in prev_voice_by_id:
+                person.voice_id = prev_voice_by_id[person.person_id]
+            else:
+                name_key = (person.name or "").strip()
+                if name_key in prev_voice_by_unique_name:
+                    person.voice_id = prev_voice_by_unique_name[name_key]
 
         if run.blueprint is not None:
             run.blueprint.branch_retrieval_logs = [
@@ -1435,6 +1482,7 @@ class MainAgent:
                     "summary": summary,
                     "narrative": node.narrative,
                     "pages": list(node.pages),
+                    "speech_segments": [seg.model_dump(mode="json") for seg in node.speech_segments],
                     "kan_shan": node.kan_shan,
                     "choices": [c.model_dump() for c in node.choices],
                     "next_chosen_label": next_node.chosen_from_label if next_node else "",

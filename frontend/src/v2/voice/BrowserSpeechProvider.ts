@@ -3,12 +3,76 @@ import {
   DEFAULT_NARRATOR_VOICE_ID,
   type VoiceOption,
   type VoiceProvider,
+  type VoiceSpeakOptions,
 } from "./voice.types";
+
+function createAbortError(message: string): Error {
+  return typeof DOMException !== "undefined"
+    ? new DOMException(message, "AbortError")
+    : Object.assign(new Error(message), { name: "AbortError" });
+}
+
+export function splitIntoChunks(text: string, maxLen = 75): string[] {
+  const cleaned = text.trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= maxLen) return [cleaned];
+
+  const sentencePieces = cleaned
+    .split(/(?<=[。！？!?；;\n])/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  const finePieces: string[] = [];
+  for (const piece of sentencePieces) {
+    if (piece.length <= maxLen) {
+      finePieces.push(piece);
+      continue;
+    }
+    const commaPieces = piece
+      .split(/(?<=[，,])/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    for (const sub of commaPieces) {
+      if (sub.length <= maxLen) {
+        finePieces.push(sub);
+      } else {
+        for (let idx = 0; idx < sub.length; idx += maxLen) {
+          finePieces.push(sub.slice(idx, idx + maxLen));
+        }
+      }
+    }
+  }
+
+  const merged: string[] = [];
+  for (const piece of finePieces) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.length + piece.length <= maxLen) {
+      merged[merged.length - 1] = `${prev}${piece}`;
+    } else {
+      merged.push(piece);
+    }
+  }
+  return merged;
+}
+
+export function sortVoicesChineseFirst(voices: VoiceOption[]): VoiceOption[] {
+  const zh: VoiceOption[] = [];
+  const other: VoiceOption[] = [];
+  for (const voice of voices) {
+    if (voice.lang.toLowerCase().startsWith("zh")) {
+      zh.push(voice);
+    } else {
+      other.push(voice);
+    }
+  }
+  return [...zh, ...other];
+}
 
 export class BrowserSpeechProvider implements VoiceProvider {
   private readonly synthesis: SpeechSynthesis | null;
   private readonly voicesById = new Map<string, SpeechSynthesisVoice>();
   private currentReject: ((reason?: unknown) => void) | null = null;
+  private currentUtterance: SpeechSynthesisUtterance | null = null;
   private playbackGeneration = 0;
 
   constructor(synthesis?: SpeechSynthesis | null) {
@@ -38,7 +102,7 @@ export class BrowserSpeechProvider implements VoiceProvider {
     }
 
     this.voicesById.clear();
-    return voices.map((voice) => {
+    const mapped = voices.map((voice) => {
       const id = "browser:" + voice.voiceURI;
       this.voicesById.set(id, voice);
       return {
@@ -48,15 +112,26 @@ export class BrowserSpeechProvider implements VoiceProvider {
         default: voice.default,
       };
     });
+    return sortVoicesChineseFirst(mapped);
   }
 
-  async speak(segment: SpeechSegment, voiceId?: string | null): Promise<void> {
+  async speak(
+    segment: SpeechSegment,
+    voiceId?: string | null,
+    options?: VoiceSpeakOptions,
+  ): Promise<void> {
     if (!this.synthesis || typeof SpeechSynthesisUtterance === "undefined") {
       throw new Error("当前浏览器不支持语音合成");
     }
-    if (!segment.text.trim()) return;
+    const chunks = splitIntoChunks(segment.text);
+    if (chunks.length === 0) return;
 
-    this.stop();
+    if (
+      this.currentReject ||
+      Boolean(this.synthesis.speaking || this.synthesis.pending)
+    ) {
+      this.stop();
+    }
     const generation = this.playbackGeneration;
     let available = this.synthesis.getVoices();
     if (available.length === 0) {
@@ -64,7 +139,7 @@ export class BrowserSpeechProvider implements VoiceProvider {
       available = this.synthesis.getVoices();
     }
     if (generation !== this.playbackGeneration) {
-      throw new DOMException("语音播放已停止", "AbortError");
+      throw createAbortError("语音播放已停止");
     }
 
     // VoicePlayer 与 VoiceSelector 各自持有 Provider 实例；按持久化 voiceURI
@@ -78,24 +153,47 @@ export class BrowserSpeechProvider implements VoiceProvider {
       available.find((voice) => voice.default) ??
       available[0];
     const selected = requested ?? chineseDefault;
-    const utterance = new SpeechSynthesisUtterance(segment.text);
-    utterance.lang = selected?.lang || "zh-CN";
-    utterance.rate = 1;
-    utterance.pitch = 1;
-    if (selected) utterance.voice = selected;
+    const rawRate = options?.rate ?? 1;
+    const rate = Number.isFinite(rawRate) ? Math.min(2, Math.max(0.5, rawRate)) : 1;
 
-    await new Promise<void>((resolve, reject) => {
-      this.currentReject = reject;
-      utterance.onend = () => {
-        this.currentReject = null;
-        resolve();
-      };
-      utterance.onerror = (event) => {
-        this.currentReject = null;
-        reject(new Error("浏览器语音播放失败：" + (event.error || "unknown")));
-      };
-      this.synthesis?.speak(utterance);
-    });
+    for (const chunk of chunks) {
+      if (generation !== this.playbackGeneration) {
+        throw createAbortError("语音播放已停止");
+      }
+      const utterance = new SpeechSynthesisUtterance(chunk);
+      utterance.lang = selected?.lang || "zh-CN";
+      utterance.rate = rate;
+      utterance.pitch = 1;
+      if (selected) utterance.voice = selected;
+
+      await new Promise<void>((resolve, reject) => {
+        this.currentUtterance = utterance;
+        this.currentReject = reject;
+        utterance.onend = () => {
+          if (this.currentUtterance === utterance) {
+            this.currentUtterance = null;
+          }
+          if (this.currentReject === reject) {
+            this.currentReject = null;
+          }
+          resolve();
+        };
+        utterance.onerror = (event) => {
+          if (this.currentUtterance === utterance) {
+            this.currentUtterance = null;
+          }
+          if (this.currentReject === reject) {
+            this.currentReject = null;
+          }
+          if (event.error === "canceled" || event.error === "interrupted") {
+            reject(createAbortError("语音播放已停止"));
+            return;
+          }
+          reject(new Error("浏览器语音播放失败：" + (event.error || "unknown")));
+        };
+        this.synthesis?.speak(utterance);
+      });
+    }
   }
 
   pause(): void {
@@ -110,13 +208,14 @@ export class BrowserSpeechProvider implements VoiceProvider {
     this.playbackGeneration += 1;
     const reject = this.currentReject;
     this.currentReject = null;
+    if (this.currentUtterance) {
+      this.currentUtterance.onend = null;
+      this.currentUtterance.onerror = null;
+      this.currentUtterance = null;
+    }
     this.synthesis?.cancel();
     if (reject) {
-      const error =
-        typeof DOMException !== "undefined"
-          ? new DOMException("语音播放已停止", "AbortError")
-          : Object.assign(new Error("语音播放已停止"), { name: "AbortError" });
-      reject(error);
+      reject(createAbortError("语音播放已停止"));
     }
   }
 }
