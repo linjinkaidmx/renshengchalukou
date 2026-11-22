@@ -252,6 +252,23 @@ export function useV2Store() {
     }
   }, []);
 
+  const applyCommittedNode = useCallback(async (runId: string, nextNode: StoryNode | null) => {
+    if (!nextNode) {
+      await resume(runId);
+      return;
+    }
+    setBusy(true); setError(null);
+    try {
+      setNode(nextNode);
+      await refreshSideState(runId);
+    } catch (e) {
+      setError(String((e as Error).message || e));
+      throw e;
+    } finally {
+      setBusy(false);
+    }
+  }, [refreshSideState, resume]);
+
   return {
     run,
     node,
@@ -272,6 +289,7 @@ export function useV2Store() {
     chooseCustom,
     rewind,
     resume,
+    applyCommittedNode,
     setError,
   };
 }

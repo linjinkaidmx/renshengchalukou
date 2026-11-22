@@ -8,7 +8,7 @@ import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
 import { MiniGameHost } from "../minigame/MiniGameHost";
 import { VoicePlayer } from "../voice/VoicePlayer";
-import type { MiniGameSession } from "../types";
+import type { MiniGameSession, StoryNode } from "../types";
 import { useV2Store } from "../store";
 
 function ParagraphText({ text }: { text: string }) {
@@ -25,7 +25,7 @@ interface StoredMiniGameResume {
 export function V2StoryPage() {
   const { runId = "" } = useParams();
   const nav = useNavigate();
-  const { run, node, ledger, history, busy, error, choose, chooseCustom, rewind, resume } = useV2Store();
+  const { run, node, ledger, history, busy, error, choose, chooseCustom, rewind, resume, applyCommittedNode } = useV2Store();
   const { labelOf } = useV2Genres();
   const [reviewNodeId, setReviewNodeId] = useState<string | null>(null);
   const reviewItem = reviewNodeId
@@ -37,6 +37,9 @@ export function V2StoryPage() {
   const [activeMinigame, setActiveMinigame] = useState<MiniGameSession | null>(null);
   const [minigameBusy, setMinigameBusy] = useState(false);
   const [minigameError, setMinigameError] = useState<string | null>(null);
+  const [voiceStopSignal, setVoiceStopSignal] = useState(0);
+  const [autoPlayKey, setAutoPlayKey] = useState<string | null>(null);
+  const completedNodeRef = useRef<StoryNode | null>(null);
   const recoveryKeyRef = useRef<string | null>(null);
   const minigameStorageKey = `lks-v2-minigame:${runId}`;
   const currentNodeId = node?.node_id;
@@ -47,6 +50,12 @@ export function V2StoryPage() {
       const next = typeof updater === "function" ? updater(cur) : updater;
       return { key: activeKey, index: next };
     });
+
+  useEffect(() => {
+    if (activeMinigame) {
+      setVoiceStopSignal((count) => count + 1);
+    }
+  }, [activeMinigame]);
 
   useEffect(() => {
     if (!node && runId) resume(runId).catch(() => {});
@@ -87,10 +96,14 @@ export function V2StoryPage() {
         window.localStorage.setItem(minigameStorageKey, JSON.stringify(stored));
 
         if (session.status === "pending" && session.node_id === currentNodeId) {
+          completedNodeRef.current = null;
           setActiveMinigame(session);
         } else if (session.status === "passed" || session.status === "failed") {
           const completed = await v2Api.completeMinigame(runId, session.session_id);
-          if (alive) setActiveMinigame(completed.session);
+          if (alive) {
+            completedNodeRef.current = completed.node;
+            setActiveMinigame(completed.session);
+          }
         } else if (session.status === "committed") {
           setActiveMinigame(session);
         } else {
@@ -126,11 +139,23 @@ export function V2StoryPage() {
   const displayKanshan = reviewItem ? reviewItem.kan_shan : node?.kan_shan;
   const displayChoices = reviewItem ? reviewItem.choices : (node?.choices ?? []);
   const displaySpeechSegments = reviewItem ? reviewItem.speech_segments : node?.speech_segments;
+  const reservedFailureChoiceIds = new Set(
+    (node?.choices ?? [])
+      .map((item) => item.minigame?.failure_choice_id)
+      .filter((id): id is string => Boolean(id)),
+  );
   const hasMinigameGate = !reviewItem && Boolean(node?.choices.some((item) => item.minigame));
   const canRewindPrev = (node?.depth ?? 0) > 0 || history.length > 1;
 
+  const handleAutoAdvance = () => {
+    if (safePageIndex >= pages.length - 1) return;
+    const nextIdx = safePageIndex + 1;
+    setAutoPlayKey(`${activeKey}:${nextIdx}`);
+    setPageIndex(nextIdx);
+  };
+
   const onChoose = async (choiceId: string) => {
-    if (!node || reviewItem || busy || minigameBusy) return;
+    if (!node || reviewItem || busy || minigameBusy || reservedFailureChoiceIds.has(choiceId)) return;
     const choice = node.choices.find((item) => item.choice_id === choiceId);
     if (choice?.minigame) {
       const clientRequestId = window.crypto?.randomUUID?.() ?? `mg-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -142,6 +167,7 @@ export function V2StoryPage() {
       window.localStorage.setItem(minigameStorageKey, JSON.stringify(stored));
       setMinigameBusy(true);
       setMinigameError(null);
+      completedNodeRef.current = null;
       try {
         const response = await v2Api.startMinigame(runId, node.node_id, choiceId, clientRequestId);
         stored.sessionId = response.session.session_id;
@@ -155,16 +181,19 @@ export function V2StoryPage() {
       }
       return;
     }
+    setMinigameError(null);
+    setAutoPlayKey(null);
     setReviewNodeId(null);
     await choose(runId, node.node_id, choiceId);
   };
 
-  const onMinigameSubmit = async (answer: { sequence: string[] }) => {
+  const onMinigameSubmit = async (answer: Record<string, unknown>) => {
     if (!activeMinigame || minigameBusy) return;
     setMinigameBusy(true);
     setMinigameError(null);
     try {
       const response = await v2Api.completeMinigame(runId, activeMinigame.session_id, answer);
+      completedNodeRef.current = response.node;
       setActiveMinigame(response.session);
     } catch (completeError) {
       setMinigameError(completeError instanceof Error ? completeError.message : "小游戏判定失败");
@@ -184,13 +213,17 @@ export function V2StoryPage() {
     setMinigameBusy(true);
     setMinigameError(null);
     try {
+      let nextNode = completedNodeRef.current;
       if (activeMinigame.status === "passed" || activeMinigame.status === "failed") {
         const completed = await v2Api.completeMinigame(runId, activeMinigame.session_id);
         setActiveMinigame(completed.session);
+        nextNode = completed.node;
       }
       window.localStorage.removeItem(minigameStorageKey);
+      completedNodeRef.current = null;
       setActiveMinigame(null);
-      await resume(runId);
+      setAutoPlayKey(null);
+      await applyCommittedNode(runId, nextNode);
     } catch (continueError) {
       setMinigameError(continueError instanceof Error ? continueError.message : "剧情恢复失败");
     } finally {
@@ -201,6 +234,8 @@ export function V2StoryPage() {
   const onChooseCustom = async () => {
     const txt = customInput.trim();
     if (!node || reviewItem || txt.length < 2 || busy || minigameBusy || node.choices.some((item) => item.minigame)) return;
+    setMinigameError(null);
+    setAutoPlayKey(null);
     setReviewNodeId(null);
     await chooseCustom(runId, node.node_id, txt);
     setCustomInput("");
@@ -209,7 +244,10 @@ export function V2StoryPage() {
   const onRewind = async (targetNodeId?: string) => {
     if (busy || minigameBusy) return;
     window.localStorage.removeItem(minigameStorageKey);
+    completedNodeRef.current = null;
     setActiveMinigame(null);
+    setMinigameError(null);
+    setAutoPlayKey(null);
     const res = await rewind(runId, targetNodeId);
     setReviewNodeId(null);
     const rewoundPages = paginateNarrative(res.node.narrative, res.node.pages);
@@ -244,6 +282,7 @@ export function V2StoryPage() {
       </div>
 
       {error && <p className="v2-error">{error}</p>}
+      {!activeMinigame && minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
       {busy && <p className="v2-busy">正在处理分支切换（回退或命中预生成将即时完成）…</p>}
 
       {reviewItem && (
@@ -313,9 +352,14 @@ export function V2StoryPage() {
             key={`${activeKey}:${safePageIndex}`}
             segments={displaySpeechSegments}
             pageIndex={safePageIndex}
+            pageCount={pages.length}
             fallbackText={currentPageText}
+            kanShanText={atLastPage ? displayKanshan : null}
             playbackKey={`${activeKey}:${safePageIndex}`}
             ledger={ledger}
+            forceStopSignal={voiceStopSignal}
+            autoPlayOnMount={autoPlayKey === `${activeKey}:${safePageIndex}`}
+            onPageComplete={pages.length > 1 ? handleAutoAdvance : undefined}
           />
 
           {pages.length > 1 && (
@@ -324,7 +368,10 @@ export function V2StoryPage() {
                 type="button"
                 className="v2-pager-btn"
                 disabled={safePageIndex <= 0}
-                onClick={() => setPageIndex((i) => Math.max(0, i - 1))}
+                onClick={() => {
+                  setAutoPlayKey(null);
+                  setPageIndex((i) => Math.max(0, i - 1));
+                }}
               >
                 ← 上一页
               </button>
@@ -335,7 +382,10 @@ export function V2StoryPage() {
                     type="button"
                     aria-label={`第 ${idx + 1} 页`}
                     className={`v2-page-dot ${idx === safePageIndex ? "active" : ""}`}
-                    onClick={() => setPageIndex(idx)}
+                    onClick={() => {
+                      setAutoPlayKey(null);
+                      setPageIndex(idx);
+                    }}
                   />
                 ))}
               </div>
@@ -343,7 +393,10 @@ export function V2StoryPage() {
                 <button
                   type="button"
                   className="v2-pager-btn primary"
-                  onClick={() => setPageIndex((i) => Math.min(pages.length - 1, i + 1))}
+                  onClick={() => {
+                    setAutoPlayKey(null);
+                    setPageIndex((i) => Math.min(pages.length - 1, i + 1));
+                  }}
                 >
                   下一页 →
                 </button>
@@ -421,17 +474,25 @@ export function V2StoryPage() {
                         <div><small>背景：{node.branch_point.background}</small></div>
                       </div>
                     )}
-                    {node.choices.map((c) => (
-                      <button key={c.choice_id} className={`v2-choice ${c.minigame ? "has-minigame" : ""}`} disabled={busy || minigameBusy}
-                        onClick={() => onChoose(c.choice_id)}>
-                        <span>
-                          {c.label}
-                          {c.minigame && <em className="v2-prefetch-dot"> · 🎮 完成挑战后选择</em>}
-                          {readyChoiceSet.has(c.choice_id) && <em className="v2-prefetch-dot"> · ⚡已预载</em>}
-                        </span>
-                        {c.hint && <small>{c.hint}</small>}
-                      </button>
-                    ))}
+                    {node.choices.map((c) => {
+                      const isReservedFallback = reservedFailureChoiceIds.has(c.choice_id);
+                      return (
+                        <button
+                          key={c.choice_id}
+                          className={`v2-choice ${c.minigame ? "has-minigame" : ""} ${isReservedFallback ? "is-minigame-fallback" : ""}`}
+                          disabled={busy || minigameBusy || isReservedFallback}
+                          onClick={() => onChoose(c.choice_id)}
+                        >
+                          <span>
+                            {c.label}
+                            {c.minigame && <em className="v2-prefetch-dot"> · 🎮 完成挑战后选择</em>}
+                            {isReservedFallback && <em className="v2-prefetch-dot"> · 挑战失败或跳过时的备用分支</em>}
+                            {readyChoiceSet.has(c.choice_id) && <em className="v2-prefetch-dot"> · ⚡已预载</em>}
+                          </span>
+                          {c.hint && <small>{c.hint}</small>}
+                        </button>
+                      );
+                    })}
 
                     {!hasMinigameGate && <div className="v2-custom-branch">
                       <label className="v2-label" htmlFor="v2-custom-choice-input">

@@ -1,20 +1,20 @@
-import type { ComponentType } from "react";
+import { useEffect, type ComponentType } from "react";
 import type { MiniGameSession } from "../types";
-import { MemorySequenceGame, type MemorySequenceChallenge } from "./MemorySequenceGame";
+import { MemorySequenceGame } from "./MemorySequenceGame";
 
 interface MiniGameHostProps {
   session: MiniGameSession;
   busy?: boolean;
   error?: string | null;
-  onSubmit: (answer: { sequence: string[] }) => void;
+  onSubmit: (answer: Record<string, unknown>) => void;
   onContinue: () => void;
 }
 
 type GameComponentProps = {
   sessionId: string;
-  challenge: MemorySequenceChallenge;
+  challenge: Record<string, unknown>;
   busy?: boolean;
-  onSubmit: (answer: { sequence: string[] }) => void;
+  onSubmit: (answer: Record<string, unknown>) => void;
 };
 
 const GAME_COMPONENTS: Record<string, ComponentType<GameComponentProps>> = {
@@ -29,8 +29,20 @@ export function MiniGameHost({
   onContinue,
 }: MiniGameHostProps) {
   const Game = GAME_COMPONENTS[session.game_type];
-  const challenge = session.challenge_payload as MemorySequenceChallenge;
+  const challenge = (session.challenge_payload ?? {}) as Record<string, unknown>;
   const committed = session.status === "committed";
+
+  useEffect(() => {
+    if (!committed || busy) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onContinue();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [committed, busy, onContinue]);
 
   return (
     <div className="minigame-overlay" role="presentation">
@@ -62,6 +74,7 @@ export function MiniGameHost({
           </div>
         ) : Game ? (
           <Game
+            key={session.session_id}
             sessionId={session.session_id}
             challenge={challenge}
             busy={busy}

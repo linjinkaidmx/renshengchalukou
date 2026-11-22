@@ -2,13 +2,25 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 import pytest
 
 from app.core.main_agent import MainAgent
-from app.core.minigame_registry import MemorySequenceGame
+from app.core.minigame_registry import MemorySequenceGame, MiniGameValidationError
 from app.core.minigame_service import MiniGameError, MiniGameService
-from app.core.models import Choice, Intent, Ledger, MiniGameConfig, PersonRecord, StoryNode, StoryRun
+from app.core.models import (
+    CharacterCard,
+    Choice,
+    Intent,
+    Ledger,
+    MiniGameConfig,
+    PersonRecord,
+    StoryNode,
+    StoryRun,
+    StoryTree,
+    utc_now,
+)
 from app.core.run_store import StoryRunStore
 from app.core.speech_segments import build_speech_segments
 
@@ -362,3 +374,172 @@ def test_minigame_http_start_resume_complete_and_choose_bypass_protection(tmp_pa
     assert replay.status_code == 200
     assert replay.json()["node"]["node_id"] == "after-failure"
     assert choose_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_minigame_start_expires_stale_pending_and_hides_sequence_after_display_deadline(tmp_path):
+    run = _run()
+    store = StoryRunStore(tmp_path / "expire.sqlite")
+    agent = _StoryAgentStub(store)
+    service = MiniGameService()
+
+    first = await service.start(run, "root", "bold", "req-1", agent)
+    assert "sequence" in first.public_dump()["challenge_payload"]
+
+    # 模拟超过展示窗口，再调用 resume() 时不得重新泄露序列答案。
+    first.display_deadline = utc_now() - timedelta(seconds=1)
+    resumed = await service.resume(run, first.session_id, agent)
+    resumed_payload = resumed.public_dump()["challenge_payload"]
+    assert "sequence" not in resumed_payload
+    assert resumed_payload.get("reveal_expired") is True
+
+    # 模拟超过整体 TTL，再次 start() 必须把旧会话标为 expired 并新建会话。
+    first.expires_at = utc_now() - timedelta(seconds=1)
+    second = await service.start(run, "root", "bold", "req-2", agent)
+    assert first.status == "expired"
+    assert second.session_id != first.session_id
+    assert second.status == "pending"
+    assert len(service._session_locks) == 0
+
+
+def test_memory_game_supports_custom_symbols_and_rejects_invalid_symbols():
+    game = MemorySequenceGame()
+    challenge = game.create_challenge(
+        {
+            "sequence_length": 3,
+            "display_ms": 2200,
+            "attempts": 1,
+            "symbols": ["门禁", "车票", "密钥", "工牌"],
+        }
+    )
+    assert len(challenge.challenge_payload["sequence"]) == 3
+    assert set(challenge.challenge_payload["sequence"]).issubset({"门禁", "车票", "密钥", "工牌"})
+    assert challenge.challenge_payload["options"] == ["门禁", "车票", "密钥", "工牌"]
+
+    with pytest.raises(MiniGameValidationError, match="重复"):
+        game.create_challenge({"symbols": ["门禁", "门禁", "车票"]})
+    with pytest.raises(MiniGameValidationError, match="3~8"):
+        game.create_challenge({"symbols": ["门禁", "车票"]})
+
+
+def test_speech_segments_supports_protagonist_colon_continuation_and_proximity():
+    ledger = Ledger(
+        persons=[
+            PersonRecord(
+                person_id="p-protagonist",
+                name="林舟",
+                role="protagonist",
+                voice_id="browser:protag",
+                path_scope="shared",
+            ),
+            PersonRecord(
+                person_id="character-xiaolin",
+                name="小林",
+                role="supporting",
+                voice_id="browser:xiaolin",
+                path_scope="shared",
+            ),
+            PersonRecord(
+                person_id="character-chen",
+                name="陈明远",
+                role="supporting",
+                voice_id="browser:chen",
+                path_scope="shared",
+            ),
+        ]
+    )
+    pages = [
+        "你说：“我也这么想。”小林：“今天别加班了。”",
+        "小林看着陈明远说：“其实是我。”“先等等，”小林顿了顿，又补充道：“别急。”",
+    ]
+    segments = build_speech_segments(
+        node_id="n-speech",
+        pages=pages,
+        narrative="",
+        ledger=ledger,
+        path_id="root",
+    )
+    char_segments = [(seg.page_index, seg.character_id, seg.text) for seg in segments if seg.speaker_type == "character"]
+    assert char_segments == [
+        (0, "p-protagonist", "我也这么想。"),
+        (0, "character-xiaolin", "今天别加班了。"),
+        (1, "character-xiaolin", "其实是我。"),
+        (1, "character-xiaolin", "先等等，"),
+        (1, "character-xiaolin", "别急。"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rewind_preserves_voice_ids_and_path_history_includes_speech_segments(tmp_path):
+    store = StoryRunStore(tmp_path / "rewind-voice.sqlite")
+    agent = MainAgent(enable_prefetch=False, on_run_mutated=store.save_async)
+    run = StoryRun(
+        run_id="run-rewind-voice",
+        intent=Intent(theme="夜班抉择"),
+        ledger=Ledger(
+            persons=[
+                PersonRecord(
+                    person_id="p-protagonist",
+                    name="林舟",
+                    role="protagonist",
+                    voice_id="browser:protag-v1",
+                    path_scope="shared",
+                )
+            ]
+        ),
+    )
+    root = StoryNode(
+        node_id="root",
+        run_id=run.run_id,
+        depth=0,
+        path_id="root",
+        pages=["小林轻声说：“先看看情况。”"],
+        narrative="小林轻声说：“先看看情况。”",
+        character_cards=[
+            CharacterCard(
+                character_id="character-xiaolin",
+                name="小林",
+                identity_hint="同事",
+                relationship_to_protagonist="同事",
+                source_node_id="root",
+                path_id="root",
+                source_text="小林轻声说",
+                narrative_evidence="小林轻声说",
+                source_post_id=None,
+                source_slice_id=None,
+            )
+        ],
+        choices=[Choice(choice_id="c1", label="继续")],
+    )
+    child = StoryNode(
+        node_id="child-1",
+        run_id=run.run_id,
+        parent_id="root",
+        depth=1,
+        path_id="root",
+        pages=["你叹了口气：“走吧。”"],
+        narrative="你叹了口气：“走吧。”",
+        chosen_from_label="继续",
+        choice_id_from="c1",
+    )
+    run.tree = StoryTree(run_id=run.run_id, root_id="root", current_node_id="child-1")
+    run.tree.add(root)
+    run.tree.add(child)
+    agent._commit_ledger_delta(run, root)
+    agent._commit_ledger_delta(run, child)
+
+    xiaolin = next(p for p in run.ledger.persons if p.person_id == "character-xiaolin")
+    xiaolin.voice_id = "browser:xiaolin-v2"
+
+    history_before = agent.path_history(run)
+    assert len(history_before) == 2
+    assert len(history_before[0]["speech_segments"]) >= 1
+    assert history_before[0]["speech_segments"][-1]["character_id"] == "character-xiaolin"
+
+    rewound = await agent.rewind(run)
+    assert rewound.node_id == "root"
+
+    protag_after = next(p for p in run.ledger.persons if p.person_id == "p-protagonist")
+    xiaolin_after = next(p for p in run.ledger.persons if p.person_id == "character-xiaolin")
+    assert protag_after.voice_id == "browser:protag-v1"
+    assert xiaolin_after.voice_id == "browser:xiaolin-v2"

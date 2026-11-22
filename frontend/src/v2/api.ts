@@ -197,7 +197,7 @@ export const v2Api = {
       `/stories/${encodeURIComponent(runId)}/minigame-sessions/${encodeURIComponent(sessionId)}`,
     ),
 
-  completeMinigame: (runId: string, sessionId: string, answer?: { sequence: string[] }) =>
+  completeMinigame: (runId: string, sessionId: string, answer?: Record<string, unknown>) =>
     request<{
       session: MiniGameSession;
       result: "passed" | "failed" | null;

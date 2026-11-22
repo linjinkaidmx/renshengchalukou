@@ -388,6 +388,7 @@ export interface MiniGameSession {
     options?: string[];
     display_ms?: number;
     sequence_length?: number;
+    reveal_expired?: boolean;
     [key: string]: unknown;
   };
   failure_choice_id: string;

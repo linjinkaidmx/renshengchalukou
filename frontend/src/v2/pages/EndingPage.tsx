@@ -5,6 +5,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative } from "../../shared/paginateNarrative";
 import { v2Api } from "../api";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
+import { VoicePlayer } from "../voice/VoicePlayer";
 import type { BranchHistoryItem, StoryRun } from "../types";
 
 export function V2EndingPage() {
@@ -15,6 +16,7 @@ export function V2EndingPage() {
   const [reviewNodeId, setReviewNodeId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: runId, index: 0 });
+  const [autoPlayKey, setAutoPlayKey] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -40,8 +42,18 @@ export function V2EndingPage() {
     ? paginateNarrative(reviewItem.narrative, reviewItem.pages)
     : paginateNarrative(run?.ending_text, endingNode?.pages);
   const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
-  const currentText = pages[safePageIndex] ?? "（结局生成中）";
+  const rawPageText = pages[safePageIndex] ?? "";
+  const currentText = rawPageText || "（结局生成中）";
   const atLastPage = safePageIndex >= Math.max(0, pages.length - 1);
+  const displaySpeechSegments = reviewItem ? reviewItem.speech_segments : endingNode?.speech_segments;
+  const displayKanShan = reviewItem ? reviewItem.kan_shan : endingNode?.kan_shan;
+
+  const handleAutoAdvance = () => {
+    if (safePageIndex >= pages.length - 1) return;
+    const nextIdx = safePageIndex + 1;
+    setAutoPlayKey(`${pageKey}:${nextIdx}`);
+    setPageIndex(nextIdx);
+  };
 
   const handleRewind = async (targetNodeId?: string) => {
     if (busy) return;
@@ -104,6 +116,18 @@ export function V2EndingPage() {
             <div className="v2-narrative">
               {currentText.split(/\n\n+/).filter(Boolean).map((p, i) => <p key={i}>{p}</p>)}
             </div>
+            <VoicePlayer
+              key={`${pageKey}:${safePageIndex}`}
+              segments={displaySpeechSegments}
+              pageIndex={safePageIndex}
+              pageCount={pages.length}
+              fallbackText={rawPageText}
+              kanShanText={atLastPage ? displayKanShan : null}
+              playbackKey={`${pageKey}:${safePageIndex}`}
+              ledger={run.ledger}
+              autoPlayOnMount={autoPlayKey === `${pageKey}:${safePageIndex}`}
+              onPageComplete={pages.length > 1 ? handleAutoAdvance : undefined}
+            />
 
             {pages.length > 1 && (
               <div className="v2-pager" aria-label="结局分页导航">
@@ -111,7 +135,10 @@ export function V2EndingPage() {
                   type="button"
                   className="v2-pager-btn"
                   disabled={safePageIndex <= 0}
-                  onClick={() => setPageIndex((i) => Math.max(0, i - 1))}
+                  onClick={() => {
+                    setAutoPlayKey(null);
+                    setPageIndex((i) => Math.max(0, i - 1));
+                  }}
                 >
                   ← 上一页
                 </button>
@@ -122,7 +149,10 @@ export function V2EndingPage() {
                       type="button"
                       aria-label={`第 ${idx + 1} 页`}
                       className={`v2-page-dot ${idx === safePageIndex ? "active" : ""}`}
-                      onClick={() => setPageIndex(idx)}
+                      onClick={() => {
+                        setAutoPlayKey(null);
+                        setPageIndex(idx);
+                      }}
                     />
                   ))}
                 </div>
@@ -130,7 +160,10 @@ export function V2EndingPage() {
                   <button
                     type="button"
                     className="v2-pager-btn primary"
-                    onClick={() => setPageIndex((i) => Math.min(pages.length - 1, i + 1))}
+                    onClick={() => {
+                      setAutoPlayKey(null);
+                      setPageIndex((i) => Math.min(pages.length - 1, i + 1));
+                    }}
                   >
                     下一页 →
                   </button>
@@ -140,9 +173,9 @@ export function V2EndingPage() {
               </div>
             )}
 
-            {atLastPage && (reviewItem ? reviewItem.kan_shan : endingNode?.kan_shan) && (
+            {atLastPage && displayKanShan && (
               <blockquote className="v2-kanshan">
-                看山：{reviewItem ? reviewItem.kan_shan : endingNode?.kan_shan}
+                看山：{displayKanShan}
               </blockquote>
             )}
           </section>

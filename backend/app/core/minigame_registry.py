@@ -41,24 +41,45 @@ class MemorySequenceGame:
     def create_challenge(self, config: dict[str, Any]) -> MiniGameChallenge:
         try:
             sequence_length = int(config.get("sequence_length", 4))
-            display_ms = int(config.get("display_ms", 1200))
+            display_ms = int(config.get("display_ms", 2200))
             attempts = int(config.get("attempts", 1))
         except (TypeError, ValueError) as exc:
             raise MiniGameValidationError("记忆序列配置必须使用整数") from exc
 
-        if not 3 <= sequence_length <= len(self._SYMBOLS):
-            raise MiniGameValidationError("sequence_length 必须在 3~6 之间")
+        raw_symbols = config.get("symbols")
+        if raw_symbols is None:
+            symbols = list(self._SYMBOLS)
+        else:
+            if not isinstance(raw_symbols, (list, tuple)):
+                raise MiniGameValidationError("symbols 必须是字符串列表")
+            symbols = []
+            seen: set[str] = set()
+            for item in raw_symbols:
+                if not isinstance(item, str):
+                    raise MiniGameValidationError("symbols 只能包含非空字符串")
+                cleaned = item.strip()
+                if not cleaned or len(cleaned) > 12:
+                    raise MiniGameValidationError("symbols 每项长度必须在 1~12 之间")
+                if cleaned in seen:
+                    raise MiniGameValidationError("symbols 不能包含重复项")
+                seen.add(cleaned)
+                symbols.append(cleaned)
+            if not 3 <= len(symbols) <= 8:
+                raise MiniGameValidationError("symbols 数量必须在 3~8 之间")
+
+        if not 3 <= sequence_length <= len(symbols):
+            raise MiniGameValidationError(f"sequence_length 必须在 3~{len(symbols)} 之间")
         if not 500 <= display_ms <= 3000:
             raise MiniGameValidationError("display_ms 必须在 500~3000 之间")
         if attempts != 1:
             raise MiniGameValidationError("首版记忆序列只允许一次提交")
 
-        sequence = secrets.SystemRandom().sample(self._SYMBOLS, sequence_length)
+        sequence = secrets.SystemRandom().sample(symbols, sequence_length)
         return MiniGameChallenge(
             challenge_payload={
                 "sequence": sequence,
                 "display_ms": display_ms,
-                "options": list(self._SYMBOLS),
+                "options": symbols,
                 "sequence_length": sequence_length,
             },
             expected_answer={"sequence": sequence},

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import hashlib
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .minigame_registry import (
@@ -39,7 +41,38 @@ class MiniGameService:
     ) -> None:
         self.registry = registry or DEFAULT_MINIGAME_REGISTRY
         self.session_ttl = session_ttl
-        self._session_locks: dict[str, asyncio.Lock] = {}
+        self._session_locks: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    @asynccontextmanager
+    async def _session_lock(self, session_id: str) -> AsyncIterator[None]:
+        lock, refs = self._session_locks.get(session_id, (None, 0))
+        if lock is None:
+            lock = asyncio.Lock()
+        self._session_locks[session_id] = (lock, refs + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            cur_lock, cur_refs = self._session_locks.get(session_id, (None, 0))
+            if cur_lock is lock:
+                if cur_refs <= 1:
+                    self._session_locks.pop(session_id, None)
+                else:
+                    self._session_locks[session_id] = (lock, cur_refs - 1)
+
+    @staticmethod
+    def _expire_if_needed(session: MiniGameSession, now: datetime) -> bool:
+        if session.status not in {"pending", "passed", "failed"}:
+            return False
+        expires_at = (
+            session.expires_at
+            if session.expires_at.tzinfo is not None
+            else session.expires_at.replace(tzinfo=timezone.utc)
+        )
+        if now >= expires_at:
+            session.status = "expired"
+            return True
+        return False
 
     @staticmethod
     def _get_node(run: StoryRun, node_id: str) -> StoryNode:
@@ -91,24 +124,54 @@ class MiniGameService:
             if failure_choice.minigame is not None:
                 raise MiniGameError("首版小游戏不允许嵌套备用小游戏", 400)
 
+            now = utc_now()
+            dirty = False
+            for existing in run.minigame_sessions.values():
+                if self._expire_if_needed(existing, now):
+                    dirty = True
+
             for existing in run.minigame_sessions.values():
                 if existing.client_request_id == request_id:
                     if existing.node_id != node_id or existing.choice_id != choice_id:
+                        if dirty:
+                            await self._persist(agent, run)
                         raise MiniGameError("client_request_id 已用于其他选择", 409)
                     if existing.status in {"pending", "passed", "failed", "committed"}:
+                        if dirty:
+                            await self._persist(agent, run)
                         return existing
+                    if dirty:
+                        await self._persist(agent, run)
                     raise MiniGameError("该小游戏请求已过期或失效，请重新开始", 409)
 
+            reuse: MiniGameSession | None = None
+            for existing in run.minigame_sessions.values():
                 if existing.node_id == node_id and existing.status in {"pending", "passed", "failed"}:
                     if existing.choice_id == choice_id:
-                        return existing
-                    existing.status = "invalidated"
+                        reuse = existing
+                    else:
+                        existing.status = "invalidated"
+                        dirty = True
+            if reuse is not None:
+                if dirty:
+                    await self._persist(agent, run)
+                return reuse
 
             try:
                 adapter = self.registry.get(config.type)
                 challenge = adapter.create_challenge(config.config)
             except (MiniGameNotFound, MiniGameValidationError) as exc:
+                if dirty:
+                    await self._persist(agent, run)
                 raise MiniGameError(str(exc), 400) from exc
+
+            display_ms_raw = challenge.challenge_payload.get("display_ms")
+            display_deadline: datetime | None = None
+            if display_ms_raw is not None:
+                try:
+                    display_deadline = now + timedelta(milliseconds=int(display_ms_raw) + 4500)
+                except (TypeError, ValueError):
+                    display_deadline = None
 
             session_id = f"mg-{uuid.uuid4().hex}"
             session = MiniGameSession(
@@ -123,7 +186,9 @@ class MiniGameService:
                 expected_answer=challenge.expected_answer,
                 failure_choice_id=config.failure_choice_id,
                 client_request_id=request_id,
-                expires_at=utc_now() + self.session_ttl,
+                display_deadline=display_deadline,
+                expires_at=now + self.session_ttl,
+                created_at=now,
             )
             run.minigame_sessions[session_id] = session
             await self._persist(agent, run)
@@ -136,8 +201,7 @@ class MiniGameService:
             changed = False
             session = self._get_session(run, session_id)
             if session.status in {"pending", "passed", "failed"}:
-                if utc_now() >= session.expires_at:
-                    session.status = "expired"
+                if self._expire_if_needed(session, utc_now()):
                     changed = True
                 elif run.tree.current_node_id != session.node_id:
                     session.status = "invalidated"
@@ -153,8 +217,7 @@ class MiniGameService:
         answer: dict[str, Any] | None,
         agent: Any,
     ) -> tuple[MiniGameSession, StoryNode | None]:
-        lock = self._session_locks.setdefault(session_id, asyncio.Lock())
-        async with lock:
+        async with self._session_lock(session_id):
             session = self._get_session(run, session_id)
             submitted_hash = _answer_fingerprint(answer) if answer is not None else None
 
@@ -178,8 +241,7 @@ class MiniGameService:
                     raise MiniGameError(f"MINIGAME_SESSION_{session.status.upper()}", 409)
 
                 if session.status == "pending":
-                    if utc_now() >= session.expires_at:
-                        session.status = "expired"
+                    if self._expire_if_needed(session, utc_now()):
                         await self._persist(agent, run)
                         raise MiniGameError("MINIGAME_SESSION_EXPIRED", 409)
                     if run.tree.current_node_id != session.node_id:
@@ -216,6 +278,9 @@ class MiniGameService:
                 elif session.status in {"passed", "failed"}:
                     if submitted_hash and session.submitted_answer_hash != submitted_hash:
                         raise MiniGameError("MINIGAME_ANSWER_CONFLICT", 409)
+                    if self._expire_if_needed(session, utc_now()):
+                        await self._persist(agent, run)
+                        raise MiniGameError("MINIGAME_SESSION_EXPIRED", 409)
                     if run.tree.current_node_id != session.node_id:
                         session.status = "invalidated"
                         await self._persist(agent, run)
