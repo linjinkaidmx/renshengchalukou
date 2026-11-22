@@ -62,6 +62,7 @@ def _resolve_speaker(
     people: list[PersonRecord],
     last_speaker: PersonRecord | None = None,
     gap_since_last_quote: str | None = None,
+    quote_text: str = "",
 ) -> PersonRecord | None:
     before_tail = before[-72:]
     after_head = after[:72]
@@ -101,6 +102,11 @@ def _resolve_speaker(
             )
             match = re.search(after_pattern, after_head)
             if match:
+                # 若当前句以句终标点结束，且后文紧接“某人说：“下一句””，则该引导语属于下一句而非当前句
+                if quote_text.endswith(("。", "！", "？", "!", "?")) and re.match(
+                    r"^\s*[：:]\s*[“「『\"]", after_head[match.end() :]
+                ):
+                    continue
                 name_start = match.start(1)
                 prefix = after_head[:name_start]
                 if not _OBJECT_PREP_RE.search(prefix):
@@ -153,16 +159,17 @@ def build_speech_segments(
             before = page_text[: match.start()]
             after = page_text[match.end() :]
             gap = page_text[last_quote_end : match.start()] if last_quote_end is not None else None
+            quote_text = _extract_quote_text(match)
             speaker = _resolve_speaker(
                 before,
                 after,
                 people,
                 last_speaker=last_speaker,
                 gap_since_last_quote=gap,
+                quote_text=quote_text,
             )
             if page_text[cursor : match.start()].strip():
                 pieces.append((page_text[cursor : match.start()].strip(), None))
-            quote_text = _extract_quote_text(match)
             if quote_text:
                 pieces.append((quote_text, speaker.person_id if speaker else None))
                 last_speaker = speaker

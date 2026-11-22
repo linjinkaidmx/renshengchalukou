@@ -1,11 +1,12 @@
 // 结局页：分页因果结局 + 看山结语 + 本局真实原帖清单 + 右侧回看轨与一键回退重选。
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative } from "../../shared/paginateNarrative";
 import { v2Api } from "../api";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
 import { VoicePlayer } from "../voice/VoicePlayer";
+import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import type { BranchHistoryItem, StoryRun } from "../types";
 
 export function V2EndingPage() {
@@ -17,6 +18,13 @@ export function V2EndingPage() {
   const [busy, setBusy] = useState(false);
   const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: runId, index: 0 });
   const [autoPlayKey, setAutoPlayKey] = useState<string | null>(null);
+  const voiceProvider = useMemo(() => createVoiceProvider(), []);
+
+  useEffect(() => {
+    return () => {
+      voiceProvider.dispose?.();
+    };
+  }, [voiceProvider]);
 
   useEffect(() => {
     Promise.all([
@@ -125,6 +133,7 @@ export function V2EndingPage() {
               kanShanText={atLastPage ? displayKanShan : null}
               playbackKey={`${pageKey}:${safePageIndex}`}
               ledger={run.ledger}
+              provider={voiceProvider}
               autoPlayOnMount={autoPlayKey === `${pageKey}:${safePageIndex}`}
               onPageComplete={pages.length > 1 ? handleAutoAdvance : undefined}
             />

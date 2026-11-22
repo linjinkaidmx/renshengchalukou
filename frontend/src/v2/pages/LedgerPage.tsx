@@ -1,16 +1,24 @@
 // 故事账本：展示三张表（人物/时间线/事件）+ 定基文主人公原型/防 OOC 红线 + 收集原帖与分支点蓝图。
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { v2Api } from "../api";
 import type { CharacterProfile, Ledger, StoryBlueprint } from "../types";
 import { NarratorVoiceSelector, VoiceSelector } from "../voice/VoiceSelector";
+import { createVoiceProvider } from "../voice/voiceProviderFactory";
 
 export function V2LedgerPage() {
   const { runId = "" } = useParams();
   const nav = useNavigate();
   const [ledger, setLedger] = useState<Ledger | null>(null);
   const [blueprint, setBlueprint] = useState<StoryBlueprint | null>(null);
+  const voiceProvider = useMemo(() => createVoiceProvider(), []);
+
+  useEffect(() => {
+    return () => {
+      voiceProvider.dispose?.();
+    };
+  }, [voiceProvider]);
 
   useEffect(() => {
     Promise.all([
@@ -128,7 +136,7 @@ export function V2LedgerPage() {
                   <b>故事旁白</b>
                   <small>未匹配到特定人物说话的叙述正文</small>
                 </div>
-                <NarratorVoiceSelector />
+                <NarratorVoiceSelector provider={voiceProvider} />
               </div>
               {(ledger.characterProfiles ?? []).map((profile) => (
                 <div className="voice-profile-row" key={profile.characterId}>
@@ -136,7 +144,12 @@ export function V2LedgerPage() {
                     <b>{profile.name}</b>
                     <small>{profile.role}</small>
                   </div>
-                  <VoiceSelector runId={runId} character={profile} onUpdated={updateVoiceProfile} />
+                  <VoiceSelector
+                    runId={runId}
+                    character={profile}
+                    provider={voiceProvider}
+                    onUpdated={updateVoiceProfile}
+                  />
                 </div>
               ))}
             </div>
