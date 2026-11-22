@@ -238,6 +238,7 @@ export function V2LandingPage() {
 
   const tablesRef = useRef<BlueprintTables>(emptyTables());
   const metaRef = useRef<GuideMeta>(emptyMeta());
+  const gapRef = useRef<Record<string, unknown> | null>(null);
   const historyRef = useRef<HistoryItem[]>([]);
   const entriesRef = useRef<Entry[]>([]);
   const idRef = useRef(0);
@@ -260,13 +261,14 @@ export function V2LandingPage() {
   const updateState = (reply: GuideChatReply) => {
     tablesRef.current = reply.tables;
     metaRef.current = reply.meta ?? emptyMeta();
+    gapRef.current = reply.narrative_gap ?? null;
     setTables(reply.tables);
     setMeta(reply.meta ?? emptyMeta());
   };
 
   const goStory = useCallback(
     async (finalTables: BlueprintTables) => {
-      const runId = await quickStartFromTables(finalTables);
+      const runId = await quickStartFromTables(finalTables, gapRef.current);
       nav(`/v2/story/${runId}`);
     },
     [nav, quickStartFromTables],

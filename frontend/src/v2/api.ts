@@ -69,10 +69,18 @@ export const v2Api = {
     }),
 
   /** 蓝图：用三表契约创建 run（下游只读三表，不读原始对话） */
-  createRunFromTables: (tables: BlueprintTables) =>
+  createRunFromTables: (
+    tables: BlueprintTables,
+    narrativeGap?: Record<string, unknown> | null,
+  ) =>
     request<{ run: StoryRun }>(`/stories`, {
       method: "POST",
-      body: JSON.stringify({ entry_mode: "guided", tables, enable_minigames: true }),
+      body: JSON.stringify({
+        entry_mode: "guided",
+        tables,
+        enable_minigames: true,
+        ...(narrativeGap ? { narrative_gap: narrativeGap } : {}),
+      }),
     }),
 
   prepareOpenings: (runId: string) =>

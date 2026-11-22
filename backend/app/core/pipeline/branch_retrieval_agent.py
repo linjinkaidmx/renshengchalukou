@@ -18,6 +18,7 @@ from app.core.pipeline._base import DynamicLLMAgent
 from app.core.pipeline.schemas import (
     BranchRetrievalDecision,
     ContinuityContext,
+    NarrativeGap,
     ProtagonistPrototype,
     RawPostItem,
 )
@@ -40,6 +41,49 @@ def _extract_tokens(text: str) -> list[str]:
         if tok not in seen:
             seen.append(tok)
     return seen
+
+
+_BRANCH_GAP_TYPES: dict[str, tuple[str, ...]] = {
+    "cost": ("代价", "失去", "后果", "房租", "被拒", "失信", "还债", "后悔", "赔"),
+    "relationship": ("关系", "父母", "家人", "朋友", "伴侣", "对象", "同事", "恋人"),
+    "turn": ("转折", "反转", "意外", "突然", "变故", "分歧", "摊牌"),
+    "info": ("真相", "发现", "得知", "查到", "原因", "秘密"),
+}
+
+
+def derive_branch_gap(
+    chosen_label: str,
+    context_before: ContinuityContext,
+    queries: list[str],
+) -> NarrativeGap:
+    """用户选择后重写叙事缺口：吃现成的 ContinuityContext，零新增 LLM 调用。"""
+    ending = context_before.phase_score >= 0.75
+    facts = "；".join(context_before.established_facts[-4:])
+    what = (context_before.current_narrative or "")[-200:].replace("\n", " ").strip()
+    source_text = f"{chosen_label} {what}"
+
+    if ending:
+        gap_type = "ending"
+        missing = "故事进入收束，缺一个能回应前面选择代价的真实落点"
+    else:
+        gap_type = "motivation"
+        for candidate, words in _BRANCH_GAP_TYPES.items():
+            if any(w in source_text for w in words):
+                gap_type = candidate
+                break
+        missing = f"刚选择「{chosen_label[:60]}」，接下来缺这件事带来的真实后果与转折"
+
+    return NarrativeGap(
+        phase="ending" if ending else "branch",
+        current_state=facts[:200],
+        what_happened=what[:200],
+        missing=missing,
+        gap_type=gap_type,  # type: ignore[arg-type]
+        retrieval_hints=[q.strip() for q in queries if q and q.strip()][:5],
+        must_have=_extract_tokens(chosen_label)[:6],
+        must_not=_extract_tokens(facts)[:6],
+        source="branch_agent",
+    )
 
 
 class BranchRetrievalAgent(DynamicLLMAgent):
@@ -244,11 +288,13 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         queries = await self.build_branch_queries(
             chosen_label, context_before, intent, is_custom=is_custom
         )
+        gap = derive_branch_gap(chosen_label, context_before, queries)
         post, _meta = await search_sequel_top1_post(
             intent,
             queries,
             exclude_content_ids=exclude_content_ids,
             fetch_count=5,
+            gap=gap,
         )
         if post is None:
             return BranchRetrievalDecision(
@@ -259,6 +305,7 @@ class BranchRetrievalAgent(DynamicLLMAgent):
                 suitability_score=0.0,
                 reason="未在知乎或素材库检索到不重复的适配原帖，启用续写 Agent 直推下段",
                 mode="llm_continuation_fallback",
+                gap=gap,
             )
 
         ok, score, reason = await self.evaluate_suitability(
@@ -280,6 +327,7 @@ class BranchRetrievalAgent(DynamicLLMAgent):
                 suitability_score=score,
                 reason=reason,
                 mode="zhihu_matched_blend",
+                gap=gap,
             )
         return BranchRetrievalDecision(
             queries=queries,
@@ -289,4 +337,5 @@ class BranchRetrievalAgent(DynamicLLMAgent):
             suitability_score=score,
             reason=reason,
             mode="llm_continuation_fallback",
+            gap=gap,
         )

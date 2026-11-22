@@ -18,7 +18,8 @@ from .llm_gateway import LLMCallError
 from .main_agent import MainAgent
 from .minigame_service import MiniGameError, MiniGameService
 from .models import Intent, StoryRun
-from .pipeline.schemas import CandidateChoiceSpec, ContinuityContext
+from .pipeline.guide_skill import derive_initial_gap
+from .pipeline.schemas import CandidateChoiceSpec, ContinuityContext, NarrativeGap
 from .pipeline.story_validator_agent import StoryValidatorAgent
 from .run_store import StoryRunStore
 
@@ -102,12 +103,22 @@ async def create_story(payload: dict[str, Any]) -> dict[str, Any]:
         intent = Intent.from_blueprint_tables(raw_tables)
     else:
         intent = Intent.from_legacy_intent(raw)
+    gap_raw = payload.get("narrative_gap")
+    gap: NarrativeGap | None = None
+    if isinstance(gap_raw, dict):
+        try:
+            gap = NarrativeGap.model_validate(gap_raw)
+        except Exception:
+            gap = None
+    if gap is None and isinstance(raw_tables, dict):
+        gap = derive_initial_gap(raw_tables)
     run = _AGENT.create_run(
         intent,
         entry_mode=str(payload.get("entry_mode") or "guided"),
         user_id=payload.get("user_id"),
         anon_token=payload.get("anon_token"),
         enable_minigames=payload.get("enable_minigames") is True,
+        narrative_gap=gap,
     )
     await _save_run(run)
     return {"run": run.public_dump()}

@@ -44,10 +44,13 @@ export function useV2Store() {
   const [error, setError] = useState<string | null>(null);
 
   /** 入口确认后直接进故事：建 run → 一次搜索 + 流式首幕，跳过三选一开头。 */
-  const quickStartFromTables = useCallback(async (tables: BlueprintTables) => {
+  const quickStartFromTables = useCallback(async (
+    tables: BlueprintTables,
+    narrativeGap?: Record<string, unknown> | null,
+  ) => {
     setBusy(true); setError(null); setProgress(null);
     try {
-      const { run: created } = await v2Api.createRunFromTables(tables);
+      const { run: created } = await v2Api.createRunFromTables(tables, narrativeGap);
       saveRunId(created.run_id);
       const { run: updated, node: first } = await v2Api.quickOpenStream(
         created.run_id,

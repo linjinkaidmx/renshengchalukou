@@ -32,6 +32,7 @@ from .models import (
     EventRecord,
     Intent,
     MiniGameConfig,
+    NarrativeGap,
     PersonRecord,
     StageKind,
     StoryNode,
@@ -157,6 +158,7 @@ class MainAgent:
         user_id: str | None = None,
         anon_token: str | None = None,
         enable_minigames: bool = False,
+        narrative_gap: NarrativeGap | None = None,
     ) -> StoryRun:
         run_id = _new_id("run")
         resolved_genre = select_genre(intent).genre_id
@@ -169,6 +171,7 @@ class MainAgent:
             anon_token=anon_token,
             title=normalized_intent.theme[:24] or "一段人生岔路口",
             intent=normalized_intent,
+            narrative_gap=narrative_gap,
             budget=budget,
             status="opening",
             enable_minigames=enable_minigames,
@@ -340,7 +343,9 @@ class MainAgent:
         self._anchor_opening(run)
 
         yield {"event": "progress", "data": {"stage": "searching", "message": "正在去找真实经历…"}}
-        fetched, top3, meta = await search_initial_top3_posts(run.intent, fetch_count=5, top_k=3)
+        fetched, top3, meta = await search_initial_top3_posts(
+            run.intent, fetch_count=5, top_k=3, gap=run.narrative_gap
+        )
         source_posts = top3 or fetched
         yield {
             "event": "progress",
@@ -437,7 +442,7 @@ class MainAgent:
         self._anchor_opening(run)
 
         fetched_posts, top3_posts, meta = await search_initial_top3_posts(
-            run.intent, fetch_count=5, top_k=3
+            run.intent, fetch_count=5, top_k=3, gap=run.narrative_gap
         )
         diag_entry: dict[str, Any] = {"stage": "initial_openings", **(meta or {})}
 
@@ -608,7 +613,8 @@ class MainAgent:
                 )
                 exclude_ids = {p.content_id for p in collected_posts if p.content_id}
                 sequel_post, sequel_meta = await search_sequel_top1_post(
-                    run.intent, queries, exclude_content_ids=exclude_ids, fetch_count=5
+                    run.intent, queries, exclude_content_ids=exclude_ids,
+                    fetch_count=5, gap=run.narrative_gap,
                 )
                 run.blueprint.sequel_queries_history.append(
                     {
@@ -954,6 +960,8 @@ class MainAgent:
             exclude_content_ids=exclude_ids,
             is_custom=is_custom,
         )
+        if decision.gap is not None:
+            run.narrative_gap = decision.gap
 
         bp_list = run.blueprint.branch_points if run.blueprint else []
         current_bp = BranchPoint.model_validate(parent_node.branch_point) if parent_node.branch_point else None

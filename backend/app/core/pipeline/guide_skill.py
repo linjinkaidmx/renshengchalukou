@@ -22,6 +22,8 @@ import json
 import re
 from typing import Any
 
+from .schemas import NarrativeGap
+
 SCHEMA_VERSION = "story-weaver.intent.v2"
 
 # 表一：向用户收集
@@ -344,6 +346,95 @@ def derive_tables(tables: dict[str, Any], *, force: bool = False) -> None:
         anch["protagonist_snapshot"] = snap
     if force or not anch["opening_fact"]:
         anch["opening_fact"] = wish[:120]
+
+
+_GAP_STOP_WORDS = {
+    "选择", "人生", "故事", "经历", "后来", "现在", "自己", "决定", "开始", "时候",
+    "一个", "什么", "怎么", "这个", "那个", "我们", "他们", "然后", "因为", "所以",
+    "想要", "觉得", "已经", "还是", "这样", "那样", "可以", "没有", "不是",
+}
+_GAP_TYPE_HINTS: dict[str, tuple[str, ...]] = {
+    "cost": ("代价", "失去", "后果", "房租", "被拒", "失信", "还债", "后悔", "赔偿", "亏"),
+    "relationship": ("关系", "父母", "家人", "朋友", "伴侣", "对象", "同事", "恋人", "吵架"),
+    "turn": ("转折", "反转", "意外", "突然", "变故", "岔路", "分歧"),
+    "info": ("真相", "发现", "得知", "查到", "原因", "秘密", "原来"),
+    "ending": ("结局", "放下", "释然", "收尾", "告别", "和解"),
+    "motivation": ("想要", "目标", "动机", "不甘", "想做", "愿望"),
+}
+
+
+def _gap_tokens(text: str, limit: int = 6) -> list[str]:
+    out: list[str] = []
+    for tok in re.findall(r"[\u4e00-\u9fa5A-Za-z0-9]{2,6}", text or ""):
+        if tok in _GAP_STOP_WORDS or tok in out:
+            continue
+        out.append(tok)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def derive_initial_gap(tables: dict[str, Any]) -> NarrativeGap:
+    """从三表顺手派生开场缺口：零新增 LLM 调用，不改三表本体。
+
+    story_engine 只在这里被读一次，用来推导"开场缺什么"；派生完成后它不再参与检索。
+    """
+    user = dict(tables.get("user_facts") or {})
+    derived = dict(tables.get("derived") or {})
+    locks = dict(tables.get("locks") or {})
+    anchored = dict(locks.get("anchored") or {})
+    immutable = dict(locks.get("immutable") or {})
+
+    engine = _clean(derived.get("story_engine"), 200)
+    opening = _clean(anchored.get("opening_fact"), 160)
+    theme = _clean(user.get("story_wish"), 160)
+
+    if engine:
+        clauses = [c for c in re.split(r"[，,；;。]|\s*(?:却|但|可是)\s*", engine) if _clean(c)]
+        missing = clauses[-1] if len(clauses) > 1 else engine
+    elif opening:
+        missing = f"{opening}之后，下一步往哪走还没有落点"
+    else:
+        missing = f"{theme[:60]}接下来缺一个真正的转折" if theme else ""
+
+    gap_source = f"{engine} {theme}"
+    gap_type = "motivation"
+    for candidate, words in _GAP_TYPE_HINTS.items():
+        if any(w in gap_source for w in words):
+            gap_type = candidate
+            break
+
+    hints = [
+        str(q).strip() for q in (derived.get("retrieval_queries") or [])
+        if isinstance(q, str) and str(q).strip()
+    ][:5]
+    if not hints and theme:
+        hints = [f"{theme[:16]} 真实经历"]
+
+    banned: list[str] = []
+    for source in (
+        user.get("avoid") or [],
+        immutable.get("user_avoid") or [],
+        derived.get("element_blacklist") or [],
+    ):
+        if not isinstance(source, list):
+            continue
+        for word in source:
+            w = _clean(str(word), 24)
+            if len(w) >= 2 and w not in banned:
+                banned.append(w)
+
+    return NarrativeGap(
+        phase="opening",
+        current_state=opening or theme[:80],
+        what_happened=opening,
+        missing=_clean(missing, 160),
+        gap_type=gap_type,  # type: ignore[arg-type]
+        retrieval_hints=hints,
+        must_have=_gap_tokens(f"{missing} {engine}"),
+        must_not=banned,
+        source="entry_skill",
+    )
 
 
 def missing_fields(tables: dict[str, Any]) -> list[str]:
@@ -749,6 +840,7 @@ async def chat_turn(
             "tables": state,
             "ask_user": None,
             "meta": state_meta,
+            "narrative_gap": derive_initial_gap(state).model_dump(mode="json"),
         }
 
     # ⑧ 有缺口 → 动态生成下一问

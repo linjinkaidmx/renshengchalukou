@@ -204,6 +204,26 @@ class StoryBlueprint(BaseModel):
         )
 
 
+class NarrativeGap(BaseModel):
+    """运行态叙事缺口：主角当前缺什么，驱动检索造词与打分。
+
+    missing 是语义核心（给 writer 与诊断看）；retrieval_hints / must_have / must_not
+    是它派生出的检索层可执行形态。开局由入口 Skill 派生，其后每步由主 Agent 重写。
+    """
+
+    phase: Literal["opening", "branch", "ending"] = "opening"
+    current_state: str = ""
+    what_happened: str = ""
+    missing: str = ""
+    gap_type: Literal["motivation", "turn", "cost", "relationship", "info", "ending"] = (
+        "motivation"
+    )
+    retrieval_hints: list[str] = Field(default_factory=list)
+    must_have: list[str] = Field(default_factory=list)
+    must_not: list[str] = Field(default_factory=list)
+    source: str = "deterministic"
+
+
 class BranchRetrievalDecision(BaseModel):
     """游玩期分支动态知乎二次检索与适配评估结果。"""
 
@@ -216,6 +236,7 @@ class BranchRetrievalDecision(BaseModel):
     mode: Literal["zhihu_matched_blend", "llm_continuation_fallback"] = (
         "llm_continuation_fallback"
     )
+    gap: NarrativeGap | None = None
 
 
 class LedgerDelta(BaseModel):

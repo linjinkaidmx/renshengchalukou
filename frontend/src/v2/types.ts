@@ -235,6 +235,8 @@ export interface GuideChatReply {
   tables: BlueprintTables;
   ask_user: GuideAskUser | null;
   meta: GuideMeta;
+  /** 入口顺手派生的开场叙事缺口，交给检索打分；旧后端缺省时为空 */
+  narrative_gap?: Record<string, unknown> | null;
 }
 
 export interface ConfirmProgressEvent {

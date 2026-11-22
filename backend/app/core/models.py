@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from .pipeline.schemas import StoryBlueprint
+from .pipeline.schemas import NarrativeGap, StoryBlueprint
 
 
 def utc_now() -> datetime:
@@ -828,6 +828,7 @@ class StoryRun(BaseModel):
     user_id: str | None = None
     anon_token: str | None = None
     intent: Intent | None = None
+    narrative_gap: NarrativeGap | None = None
     ledger: Ledger = Field(default_factory=Ledger)
     budget: BudgetPlan = Field(default_factory=BudgetPlan)
     tree: StoryTree = Field(default_factory=lambda: StoryTree(run_id=""))

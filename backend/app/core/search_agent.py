@@ -39,7 +39,7 @@ from .models import (
     SearchResult,
     StageKind,
 )
-from .pipeline.schemas import RawPostItem
+from .pipeline.schemas import NarrativeGap, RawPostItem
 
 # ---- 复用的检索常量与纯函数（与 retrieve.py 保持一致）--------------------
 
@@ -86,10 +86,66 @@ def story_signal(text: str, vote: int) -> float:
 
 
 def rank_score(text: str, vote: int, kw_hits: int, theme_bonus: float = 0.0) -> float:
-    """三维打分：关键词相关性 + 故事性 + 赞同数加权（沿用现有系数）。"""
+    """旧公式：关键词相关性 + 故事性 + 赞同数。保留作影子诊断，不再作主排序。"""
     return round(
         theme_bonus + kw_hits * 0.45 + story_signal(text, vote) * 2.0 + min(0.8, vote / 300), 3
     )
+
+
+_GAP_TYPE_SIGNALS: dict[str, tuple[str, ...]] = {
+    "motivation": ("想", "决定", "目标", "动机", "不甘", "想明白", "终于"),
+    "turn": ("转折", "突然", "没想到", "结果", "意外", "变化", "分歧"),
+    "cost": ("代价", "失去", "房租", "被拒", "失信", "还债", "后悔", "赔", "压力"),
+    "relationship": ("朋友", "家人", "父母", "对象", "同事", "吵架", "和解", "恋人"),
+    "info": ("发现", "得知", "真相", "查到", "原来", "秘密", "明白"),
+    "ending": ("后来", "最后", "如今", "现在", "放下", "释然", "结局", "告别"),
+}
+_GAP_GENERIC_TOKENS = {
+    "选择", "人生", "故事", "经历", "后来", "现在", "自己", "决定", "开始", "时候",
+    "一个", "什么", "怎么", "这样", "那样", "还是", "之后", "然后", "目前",
+}
+# 阶段 -> (缺口权重, 质量权重, 静态锚权重)。开局靠锚，推进后靠缺口。
+_GAP_WEIGHTS: dict[str, tuple[float, float, float]] = {
+    "opening": (0.50, 0.15, 0.35),
+    "branch": (0.75, 0.15, 0.10),
+    "ending": (0.85, 0.10, 0.05),
+}
+
+
+def _gap_signal_words(gap: NarrativeGap) -> list[str]:
+    words: list[str] = []
+    for group in (gap.must_have, gap.retrieval_hints):
+        for item in group:
+            for tok in re.findall(r"[\u4e00-\u9fa5A-Za-z0-9]{2,6}", str(item) or ""):
+                if tok in _GAP_GENERIC_TOKENS or tok in _STOP_TOKENS or tok in words:
+                    continue
+                words.append(tok)
+    return words
+
+
+def gap_match(text: str, gap: NarrativeGap | None) -> tuple[float, list[str]]:
+    """缺口匹配分 S_gap（0~10）：具象信号词命中 + 短语命中 + 缺口类型特征。"""
+    if gap is None or not any((gap.must_have, gap.retrieval_hints, gap.missing)):
+        return 0.0, []
+    words = _gap_signal_words(gap)
+    hits = [w for w in words if w in text]
+    score = min(6.0, len(hits) * 2.0)
+    hint_hits = sum(1 for h in gap.retrieval_hints if h and h[:6] in text)
+    score += min(2.0, hint_hits * 0.5)
+    if any(s in text for s in _GAP_TYPE_SIGNALS.get(gap.gap_type, ())):
+        score += 1.0
+    return round(min(10.0, score), 3), hits
+
+
+def hard_gate_reject(raw: dict[str, Any], gap: NarrativeGap | None) -> str | None:
+    """第五道闸门：命中 must_not（雷区/禁忌/已发生事实）直接淘汰。"""
+    if gap is None:
+        return None
+    text = f"{raw.get('title') or ''} {raw.get('content') or ''}"
+    for word in gap.must_not:
+        if len(str(word)) >= 2 and str(word) in text:
+            return f"must_not:{word}"
+    return None
 
 
 def build_queries(theme: str, world: str = "realistic") -> list[str]:
@@ -739,8 +795,12 @@ def _score_raw_candidates(
     min_chars: int = 150,
     allow_off_topic: bool = True,
     min_results: int = 0,
+    gap: NarrativeGap | None = None,
+    diagnostics: list[dict[str, Any]] | None = None,
 ) -> list[tuple[float, dict[str, Any], str, float]]:
     world = infer_world(intent)
+    phase = gap.phase if gap is not None else "opening"
+    w_gap, w_craft, w_anchor = _GAP_WEIGHTS.get(phase, _GAP_WEIGHTS["opening"])
     pack_words = " ".join(select_genre(intent).retrieval_words)
     topic_source = f"{intent.theme} {' '.join(intent.keywords)} {pack_words}".strip()
     intent_topic = infer_topic(topic_source, intent.theme)
@@ -770,6 +830,11 @@ def _score_raw_candidates(
             continue
         if len(content) < min_chars or not body_is_story(content, world):
             continue
+        reject = hard_gate_reject(raw, gap)
+        if reject:
+            if diagnostics is not None:
+                diagnostics.append({"id": cid, "rejected": reject})
+            continue
         kw_hits = sum(1 for t in tokens if t and (t in content or t in title))
         topic_words = _TOPIC_SIGNATURES.get(intent_topic or "", [])
         topic_hits = sum(1 for w in topic_words if w in content or w in title)
@@ -784,8 +849,30 @@ def _score_raw_candidates(
         else:
             bucket, bonus = scored_off, -1.5
 
-        sig = story_signal(content, int(raw.get("vote") or 0))
-        score = rank_score(content, int(raw.get("vote") or 0), kw_hits, theme_bonus=bonus)
+        vote = int(raw.get("vote") or 0)
+        sig = story_signal(content, vote)
+        legacy_score = rank_score(content, vote, kw_hits, theme_bonus=bonus)
+        if gap is not None:
+            s_gap, gap_hits = gap_match(f"{title} {content}", gap)
+            anchor = bonus + kw_hits * 0.45
+            score = round(w_gap * s_gap + w_craft * (sig * 3.0) + w_anchor * anchor, 3)
+            if s_gap >= 3.5:
+                bucket = scored_on
+            elif s_gap >= 1.5:
+                bucket = scored_mid
+            else:
+                bucket = scored_off
+            if diagnostics is not None:
+                diagnostics.append({
+                    "id": cid,
+                    "phase": phase,
+                    "gap_score": s_gap,
+                    "gap_hits": gap_hits,
+                    "legacy_score": legacy_score,
+                    "score": score,
+                })
+        else:
+            score = legacy_score
         bucket.append((score, raw, src, sig))
 
     for b in (scored_on, scored_mid, scored_off):
@@ -804,22 +891,32 @@ async def search_initial_top3_posts(
     *,
     fetch_count: int = 5,
     top_k: int = 3,
+    gap: NarrativeGap | None = None,
 ) -> tuple[list[RawPostItem], list[RawPostItem], dict[str, Any]]:
     """首次检索仅拉取最多 fetch_count(5) 篇原帖，不切片，直接筛选最贴合主题的 Top 3。"""
     world = infer_world(intent)
-    # 主题整句 + 用户提到的全部关键词（最多 5 个，提到多少写多少、不硬凑）各造一条查询。
-    # 与旧实现的区别：不再只用 keywords[0]，1 个词的信息撑不起开局检索。
+    diagnostics: list[dict[str, Any]] = []
+    # 有叙事缺口时优先用它转写的检索短语；没有则退回主题 + 关键词（旧行为）。
     seeds: list[str] = []
-    if intent.theme:
-        seeds.append(intent.theme[:16].strip())
-    for kw in intent.keywords[:5]:
-        kw = (kw or "").strip()
-        if kw and kw not in seeds:
-            seeds.append(kw)
+    if gap is not None:
+        seeds = [
+            h.strip()[:16] for h in gap.retrieval_hints[:5]
+            if isinstance(h, str) and h.strip()
+        ]
+    if not seeds:
+        if intent.theme:
+            seeds.append(intent.theme[:16].strip())
+        for kw in intent.keywords[:5]:
+            kw = (kw or "").strip()
+            if kw and kw not in seeds:
+                seeds.append(kw)
     if not seeds:
         seeds = ["人生选择"]
     suffix = "真实经历" if world in ("surreal", "horror") else "后来怎么样了"
-    queries = [f"{seed}{suffix}" for seed in seeds][:6]
+    if gap is not None and seeds:
+        queries = seeds[:6]
+    else:
+        queries = [f"{seed}{suffix}" for seed in seeds][:6]
 
     settings = get_settings()
     breakdown = {"live_cli": 0, "live_api": 0, "live_web": 0, "local_corpus": 0}
@@ -893,7 +990,8 @@ async def search_initial_top3_posts(
         )
 
     scored = _score_raw_candidates(
-        tagged[:fetch_count], intent, queries, min_chars=120, allow_off_topic=True, min_results=top_k
+        tagged[:fetch_count], intent, queries, min_chars=120, allow_off_topic=True,
+        min_results=top_k, gap=gap, diagnostics=diagnostics,
     )
 
     # 外部 5 篇经观点/故事体过滤后若不足 top_k（默认 3 篇），继续从本地语料补足有效故事帖
@@ -934,7 +1032,8 @@ async def search_initial_top3_posts(
             errors.append("local_corpus: 本地语料库无匹配帖子")
         if local_added > 0:
             scored = _score_raw_candidates(
-                tagged, intent, queries, min_chars=120, allow_off_topic=True, min_results=top_k
+                tagged, intent, queries, min_chars=120, allow_off_topic=True,
+                min_results=top_k, gap=gap, diagnostics=diagnostics,
             )
 
     fetched_items = [
@@ -960,6 +1059,8 @@ async def search_initial_top3_posts(
             ),
             "errors": errors,
             "empty_retrieval": True,
+            "gap_phase": gap.phase if gap is not None else None,
+            "scoring_shadow": diagnostics,
         }
 
     top_items = [
@@ -976,6 +1077,8 @@ async def search_initial_top3_posts(
         ),
         "errors": errors,
         "empty_retrieval": False,
+        "gap_phase": gap.phase if gap is not None else None,
+        "scoring_shadow": diagnostics,
     }
 
 
@@ -985,8 +1088,10 @@ async def search_sequel_top1_post(
     *,
     exclude_content_ids: set[str],
     fetch_count: int = 5,
+    gap: NarrativeGap | None = None,
 ) -> tuple[RawPostItem | None, dict[str, Any]]:
     """按续集搜索词检索下一阶段故事候选，严格去重并仅返回最佳 Top 1 原帖。"""
+    diagnostics: list[dict[str, Any]] = []
     clean_queries = [q.strip() for q in queries if q and q.strip()][:3]
     if not clean_queries:
         clean_queries = build_queries(intent.theme[:12] or "人生选择", infer_world(intent))[:2]
@@ -1089,6 +1194,8 @@ async def search_sequel_top1_post(
         exclude_ids=exclude_content_ids,
         min_chars=120,
         allow_off_topic=False,
+        gap=gap,
+        diagnostics=diagnostics,
     )
     if not scored:
         return None, {
@@ -1099,6 +1206,8 @@ async def search_sequel_top1_post(
                 and breakdown["live_api"] == 0
                 and breakdown["live_web"] == 0
             ),
+            "gap_phase": gap.phase if gap is not None else None,
+            "scoring_shadow": diagnostics,
         }
 
     top_score, top_raw, top_src, top_sig = scored[0]
@@ -1110,5 +1219,7 @@ async def search_sequel_top1_post(
             and breakdown["live_api"] == 0
             and breakdown["live_web"] == 0
         ),
+        "gap_phase": gap.phase if gap is not None else None,
+        "scoring_shadow": diagnostics,
     }
 
