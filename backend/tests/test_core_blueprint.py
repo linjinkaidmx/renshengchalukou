@@ -10,8 +10,12 @@
 
 from __future__ import annotations
 
+import json
+import threading
+
 import pytest
 
+from app.core import search_agent as sa
 from app.core.compose_agent import (
     _clean_choice_label,
     _critic_review,
@@ -140,6 +144,28 @@ def test_build_queries_world_modes():
     surreal = build_queries("恐怖", "surreal")
     assert any("后来" in q for q in real)
     assert any("经历" in q for q in surreal)
+    # infer_world 把 surreal 映射成 horror， horror 也必须走超现实后缀（历史 bug 回归）
+    horror = build_queries("恐怖", "horror")
+    assert any("经历" in q for q in horror)
+
+
+def test_cli_search_runs_queries_concurrently(monkeypatch):
+    """两条 query 必须真并发：用屏障强制两者同时到达，串行会超时失败。"""
+    barrier = threading.Barrier(2, timeout=5)
+
+    fake_cli = "fake-zhihu-cli"
+    monkeypatch.setattr(sa, "resolve_zhihu_cli", lambda: fake_cli)
+
+    def fake_run(cmd, **kwargs):
+        assert cmd[0] == fake_cli
+        query = cmd[cmd.index("--query") + 1]
+        barrier.wait()  # 串行执行时永远等不到第二个线程 -> BrokenBarrierError
+        payload = {"Data": {"Items": [{"ContentID": f"id-{query}", "ContentText": "我后来放弃了"}]}}
+        return type("R", (), {"stdout": json.dumps(payload)})()
+
+    monkeypatch.setattr(sa.subprocess, "run", fake_run)
+    items = sa._search_cli(["queryA", "queryB"], 5)
+    assert {it["id"] for it in items} == {"id-queryA", "id-queryB"}
 
 
 def test_theme_relevance_inference():

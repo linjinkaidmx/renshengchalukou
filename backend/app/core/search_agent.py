@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -92,8 +93,12 @@ def rank_score(text: str, vote: int, kw_hits: int, theme_bonus: float = 0.0) -> 
 
 
 def build_queries(theme: str, world: str = "realistic") -> list[str]:
-    """通用检索词模板；custom_queries 有值时优先用后者。"""
-    if world == "surreal":
+    """通用检索词模板；custom_queries 有值时优先用后者。
+
+    infer_world 会把 surreal 映射成 horror，所以两种取值都要按超现实处理，
+    否则修仙/恐怖题材永远套用现实后缀（历史 bug）。
+    """
+    if world in ("surreal", "horror"):
         suffixes = ["真实经历", "亲身经历", "离奇经历"]
     else:
         suffixes = ["后来怎么样了", "后的真实经历", "现在过得怎么样", "后悔吗"]
@@ -324,12 +329,13 @@ def _persist_live_materials(
 
 
 def _search_cli(queries: list[str], count: int) -> list[dict[str, Any]]:
-    """级别 1：知乎官方命令行工具（若本机可用）。"""
+    """级别 1：知乎官方命令行工具（若本机可用）。多条 query 并发跑，结果按 query 顺序汇总。"""
     cli = resolve_zhihu_cli()
     if not cli:
         return []
-    out: list[dict[str, Any]] = []
-    for q in queries[:4]:
+    qs = queries[:8]
+
+    def one(q: str) -> list[dict[str, Any]]:
         try:
             result = subprocess.run(
                 [cli, "search", "zhihu", "--query", q, "--count", str(count)],
@@ -337,20 +343,24 @@ def _search_cli(queries: list[str], count: int) -> list[dict[str, Any]]:
             )
             data = json.loads(result.stdout)
             items = (data.get("Data") or {}).get("Items") or []
-            for it in items:
-                out.append({
-                    "id": str(it.get("ContentID") or it.get("id") or ""),
-                    "title": str(it.get("Title") or it.get("title") or ""),
-                    "author": str(it.get("AuthorName") or it.get("author_name") or ""),
-                    "url": str(it.get("Url") or it.get("url") or ""),
-                    "content": str(it.get("ContentText") or it.get("content") or ""),
-                    "vote": int(it.get("VoteCount") or 0),
-                    "comment": int(it.get("CommentCount") or 0),
-                })
+            return [{
+                "id": str(it.get("ContentID") or it.get("id") or ""),
+                "title": str(it.get("Title") or it.get("title") or ""),
+                "author": str(it.get("AuthorName") or it.get("author_name") or ""),
+                "url": str(it.get("Url") or it.get("url") or ""),
+                "content": str(it.get("ContentText") or it.get("content") or ""),
+                "vote": int(it.get("VoteCount") or 0),
+                "comment": int(it.get("CommentCount") or 0),
+            } for it in items]
         except Exception as exc:
             logger.warning("zhihu-cli search failed for query=%r: %s", q, exc)
-            continue
-    return out
+            return []
+
+    if len(qs) <= 1:
+        return one(qs[0]) if qs else []
+    with ThreadPoolExecutor(max_workers=min(len(qs), 8)) as pool:
+        groups = list(pool.map(one, qs))
+    return [item for group in groups for item in group]
 
 
 async def _search_open_api(queries: list[str], count: int) -> list[dict[str, Any]]:
@@ -797,11 +807,19 @@ async def search_initial_top3_posts(
 ) -> tuple[list[RawPostItem], list[RawPostItem], dict[str, Any]]:
     """首次检索仅拉取最多 fetch_count(5) 篇原帖，不切片，直接筛选最贴合主题的 Top 3。"""
     world = infer_world(intent)
-    theme_kw = intent.keywords[0] if intent.keywords else intent.theme[:12]
-    theme_kw = theme_kw or "人生选择"
-    queries = build_queries(theme_kw, world)[:3]
-    if intent.theme and intent.theme[:14] not in queries[0]:
-        queries = [f"{intent.theme[:16]} 真实经历", *queries][:3]
+    # 主题整句 + 用户提到的全部关键词（最多 5 个，提到多少写多少、不硬凑）各造一条查询。
+    # 与旧实现的区别：不再只用 keywords[0]，1 个词的信息撑不起开局检索。
+    seeds: list[str] = []
+    if intent.theme:
+        seeds.append(intent.theme[:16].strip())
+    for kw in intent.keywords[:5]:
+        kw = (kw or "").strip()
+        if kw and kw not in seeds:
+            seeds.append(kw)
+    if not seeds:
+        seeds = ["人生选择"]
+    suffix = "真实经历" if world in ("surreal", "horror") else "后来怎么样了"
+    queries = [f"{seed}{suffix}" for seed in seeds][:6]
 
     settings = get_settings()
     breakdown = {"live_cli": 0, "live_api": 0, "live_web": 0, "local_corpus": 0}
@@ -810,7 +828,7 @@ async def search_initial_top3_posts(
     seen_raw: set[str] = set()
 
     if settings.enable_zhihu_cli:
-        cli_items = await asyncio.to_thread(_search_cli, queries[:2], fetch_count)
+        cli_items = await asyncio.to_thread(_search_cli, queries, fetch_count)
         for it in cli_items:
             cid = str(it.get("id") or "")
             if cid and cid not in seen_raw:
@@ -827,7 +845,7 @@ async def search_initial_top3_posts(
             )
 
     if len(tagged) < fetch_count:
-        api_items = await _search_open_api(queries[:2], fetch_count - len(tagged))
+        api_items = await _search_open_api(queries, fetch_count - len(tagged))
         api_added = 0
         for it in api_items:
             cid = str(it.get("id") or "")
@@ -850,7 +868,7 @@ async def search_initial_top3_posts(
             from .web_fallback import search_web_stories
 
             web_items = await asyncio.to_thread(
-                search_web_stories, queries[:2], fetch_count - len(tagged)
+                search_web_stories, queries, fetch_count - len(tagged)
             )
             if not web_items:
                 errors.append("live_web: 站外搜索未命中可用长文")
