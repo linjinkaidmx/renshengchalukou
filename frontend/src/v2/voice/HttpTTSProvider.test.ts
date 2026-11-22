@@ -98,4 +98,92 @@ describe("HttpTTSProvider", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(playedRates).toEqual([1, 1.5]);
   });
+
+  it("ignores stale play rejection after stop/restart and revokes cached URLs on dispose", async () => {
+    let callIdx = 0;
+    const audios: Array<{
+      paused: boolean;
+      onended: (() => void) | null;
+      rejectPlay?: (err: unknown) => void;
+    }> = [];
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      callIdx += 1;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "audio/mpeg" }),
+        blob: async () => new Blob([`audio-${callIdx}`]),
+      };
+    });
+    let blobSeq = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:tts-${++blobSeq}`);
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+
+    class FakeAudio {
+      paused = false;
+      playbackRate = 1;
+      currentTime = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private idx: number;
+      constructor() {
+        this.idx = audios.length;
+        audios.push(this);
+      }
+      play() {
+        return new Promise<void>((resolve, reject) => {
+          if (this.idx === 0) {
+            audios[0].rejectPlay = reject;
+          } else {
+            resolve();
+          }
+        });
+      }
+      pause() {
+        this.paused = true;
+      }
+    }
+
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("Audio", FakeAudio);
+
+    const provider = new HttpTTSProvider("https://tts.example.com/api");
+    const first = provider.speak({ ...segment, text: "第一段" }, "zh-warm");
+    const firstAssertion = expect(first).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(audios).toHaveLength(1));
+
+    provider.stop();
+    const second = provider.speak({ ...segment, text: "第二段" }, "zh-warm");
+    const secondAssertion = expect(second).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(audios).toHaveLength(2));
+
+    // 第一段因 pause 异步以 AbortError reject，不应破坏第二段的播放与 stop 能力。
+    audios[0].rejectPlay?.(new DOMException("aborted", "AbortError"));
+    await firstAssertion;
+
+    // 第二段依然可被 stop() 正常中止（证明 this.audio 与 currentReject 未被清理破坏）。
+    provider.stop();
+    expect(audios[1].paused).toBe(true);
+    await secondAssertion;
+
+    provider.dispose();
+    expect(revokeSpy).toHaveBeenCalledWith("blob:tts-1");
+    expect(revokeSpy).toHaveBeenCalledWith("blob:tts-2");
+  });
+
+  it("deduplicates concurrent listVoices requests", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        voices: [{ voice_id: "zh-1", name: "旁白", lang: "zh-CN" }],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const provider = new HttpTTSProvider("https://tts.example.com/api");
+    const [a, b] = await Promise.all([provider.listVoices(), provider.listVoices()]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(a).toEqual(b);
+  });
 });

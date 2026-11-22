@@ -543,3 +543,57 @@ async def test_rewind_preserves_voice_ids_and_path_history_includes_speech_segme
     xiaolin_after = next(p for p in run.ledger.persons if p.person_id == "character-xiaolin")
     assert protag_after.voice_id == "browser:protag-v1"
     assert xiaolin_after.voice_id == "browser:xiaolin-v2"
+
+
+def test_speech_segments_does_not_misattribute_possessive_or_recipient_you():
+    ledger = Ledger(
+        persons=[
+            PersonRecord(
+                person_id="p-protagonist",
+                name="林舟",
+                role="protagonist",
+                voice_id="browser:protag",
+                path_scope="shared",
+            ),
+            PersonRecord(
+                person_id="character-xiaolin",
+                name="小林",
+                role="supporting",
+                voice_id="browser:xiaolin",
+                path_scope="shared",
+            ),
+        ]
+    )
+    pages = [
+        "你的朋友叹了口气：“走吧。”你们齐声说道：“好的。”"
+        "小林替你解释道：“不是这样的。”小林给你发消息：“到了。”"
+    ]
+    segments = build_speech_segments(
+        node_id="n-you-guard",
+        pages=pages,
+        narrative="",
+        ledger=ledger,
+        path_id="root",
+    )
+    char_segments = [(seg.character_id, seg.text) for seg in segments if seg.speaker_type == "character"]
+    assert char_segments == [
+        ("character-xiaolin", "不是这样的。"),
+        ("character-xiaolin", "到了。"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_validate_minigame_authorization_handles_naive_expires_at(tmp_path):
+    run = _run()
+    store = StoryRunStore(tmp_path / "naive-dt.sqlite")
+    agent_stub = _StoryAgentStub(store)
+    service = MiniGameService()
+    session = await service.start(run, "root", "bold", "req-naive", agent_stub)
+    session.status = "passed"
+    session.result = "passed"
+    session.resolved_choice_id = "bold"
+    session.submitted_answer_hash = "hash-1"
+    session.expires_at = (utc_now() + timedelta(minutes=5)).replace(tzinfo=None)
+
+    main_agent = MainAgent(enable_prefetch=False)
+    main_agent._validate_minigame_authorization(run, run.tree.nodes["root"], "bold", session.session_id)
