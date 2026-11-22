@@ -11,8 +11,6 @@ import type {
   GuideChatReply,
   GuideMeta,
   BlueprintTables,
-  GuideDraft,
-  Intent,
   Ledger,
   MiniGameSession,
   OpeningCandidate,
@@ -52,10 +50,6 @@ export const v2Api = {
 
   listGenres: () => request<{ genres: GenreOption[] }>(`/genres`),
 
-  /** 前半段 AI 对话产出 intent 的接入点（组员代码接进来时调它或后端 /intent） */
-  submitIntent: (draft: GuideDraft) =>
-    request<{ intent: Intent }>(`/intent`, { method: "POST", body: JSON.stringify(draft) }),
-
   guideChat: (
     messages: GuideChatMessage[],
     tables?: BlueprintTables | null,
@@ -72,12 +66,6 @@ export const v2Api = {
         answers: answers ?? null,
         meta: meta ?? null,
       }),
-    }),
-
-  createRun: (draft: GuideDraft) =>
-    request<{ run: StoryRun }>(`/stories`, {
-      method: "POST",
-      body: JSON.stringify({ entry_mode: "guided", intent: draft, enable_minigames: true }),
     }),
 
   /** 蓝图：用三表契约创建 run（下游只读三表，不读原始对话） */

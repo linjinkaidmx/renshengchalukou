@@ -2,19 +2,6 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { v2Api } from "./api";
-import type { GuideDraft } from "./types";
-
-const DRAFT: GuideDraft = {
-  situation: "想裸辞又怕空窗期",
-  tone: "克制、真实",
-  takeaway: "看清方向",
-  duration_tier: "short",
-  target_minutes: 5,
-  duration_estimate: "5分钟",
-  genre: "realistic",
-  extra_keywords: ["裸辞"],
-  world: "realistic",
-};
 
 describe("v2 API 接入", () => {
   it("listGenres 从 /genres 读取可选题材规范", async () => {
@@ -27,25 +14,6 @@ describe("v2 API 接入", () => {
     const res = await v2Api.listGenres();
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v2/genres");
     expect(res.genres[0].genre_id).toBe("horror");
-    vi.unstubAllGlobals();
-  });
-
-  it("createRun 把引导草稿以 intent 字段送到 /stories（含 genre 与 target_minutes）", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ run: { run_id: "run-1", status: "opening" } }),
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    await v2Api.createRun(DRAFT);
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/api/v2/stories");
-    const body = JSON.parse(String(init.body));
-    expect(body.entry_mode).toBe("guided");
-    expect(body.intent.situation).toBe("想裸辞又怕空窗期");
-    expect(body.intent.genre).toBe("realistic");
-    expect(body.intent.target_minutes).toBe(5);
-    expect(body.enable_minigames).toBe(true);
     vi.unstubAllGlobals();
   });
 

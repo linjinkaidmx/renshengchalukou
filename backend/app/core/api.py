@@ -1,7 +1,6 @@
 """新内核 API（/api/v2）：严格对应产品架构蓝图，前后端新契约。
 
-- 前半段 AI 引导对话（入口 Agent）由组员实现，本路由只提供 intent 接入点，
-  兼容现有 onboarding 的字段（Intent.from_legacy_intent），组员代码接进来即可。
+- 前半段 AI 引导对话（入口 Agent）：/guide/chat 驱动三表收集，/stories 收三表建局。
 - 后半段：建局 -> 开局铺 N 层 -> 选择 -> 子树补层 -> 结局，全部走新内核。
 """
 
@@ -60,13 +59,6 @@ async def health() -> dict[str, Any]:
 async def get_genres() -> dict[str, Any]:
     """返回全部可选题材提示词规范（供前端展示与选择）。"""
     return {"genres": list_genres()}
-
-
-@router.post("/intent")
-async def submit_intent(payload: dict[str, Any]) -> dict[str, Any]:
-    """入口对接点：接收 AI 引导对话产出的 Intent（或现有 onboarding 字段）。"""
-    intent = Intent.from_legacy_intent(payload.get("intent") or payload)
-    return {"intent": intent.model_dump()}
 
 
 @router.post("/guide/chat")

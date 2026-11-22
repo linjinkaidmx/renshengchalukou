@@ -6,7 +6,6 @@ import type {
   BranchHistoryItem,
   BlueprintTables,
   ConfirmProgressEvent,
-  GuideDraft,
   Ledger,
   OpeningCandidate,
   StoryBlueprint,
@@ -44,48 +43,6 @@ export function useV2Store() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const create = useCallback(async (draft: GuideDraft) => {
-    setBusy(true); setError(null);
-    try {
-      const { run: created } = await v2Api.createRun(draft);
-      const { root } = await v2Api.openStory(created.run_id);
-      setRun({ ...created, status: "running" });
-      setNode(root);
-      saveRunId(created.run_id);
-      const [{ ledger: l }, { tree: t }, { blueprint: bp }, { history: h }] = await Promise.all([
-        v2Api.getLedger(created.run_id),
-        v2Api.getTree(created.run_id),
-        v2Api.getBlueprint(created.run_id).catch(() => ({ blueprint: null })),
-        v2Api.getHistory(created.run_id).catch(() => ({ history: [] as BranchHistoryItem[] })),
-      ]);
-      setLedger(l); setTree(t); setBlueprint(bp); setHistory(h);
-      return created.run_id;
-    } catch (e) {
-      setError(String((e as Error).message || e));
-      throw e;
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  const createAndPrepareOpenings = useCallback(async (draft: GuideDraft) => {
-    setBusy(true); setError(null); setProgress(null);
-    try {
-      const { run: created } = await v2Api.createRun(draft);
-      saveRunId(created.run_id);
-      const { run: updated, candidates } = await v2Api.prepareOpenings(created.run_id);
-      setRun(updated);
-      setOpeningCandidates(candidates);
-      setBlueprint(updated.blueprint ?? null);
-      return created.run_id;
-    } catch (e) {
-      setError(String((e as Error).message || e));
-      throw e;
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
   /** 入口确认后直接进故事：建 run → 一次搜索 + 流式首幕，跳过三选一开头。 */
   const quickStartFromTables = useCallback(async (tables: BlueprintTables) => {
     setBusy(true); setError(null); setProgress(null);
@@ -114,24 +71,6 @@ export function useV2Store() {
         v2Api.getHistory(created.run_id).catch(() => ({ history: [] as BranchHistoryItem[] })),
       ]);
       setLedger(l); setTree(t); setBlueprint(bp); setHistory(h);
-      return created.run_id;
-    } catch (e) {
-      setError(String((e as Error).message || e));
-      throw e;
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  const createFromTablesAndPrepareOpenings = useCallback(async (tables: BlueprintTables) => {
-    setBusy(true); setError(null); setProgress(null);
-    try {
-      const { run: created } = await v2Api.createRunFromTables(tables);
-      saveRunId(created.run_id);
-      const { run: updated, candidates } = await v2Api.prepareOpenings(created.run_id);
-      setRun(updated);
-      setOpeningCandidates(candidates);
-      setBlueprint(updated.blueprint ?? null);
       return created.run_id;
     } catch (e) {
       setError(String((e as Error).message || e));
@@ -317,10 +256,7 @@ export function useV2Store() {
     progress,
     busy,
     error,
-    create,
-    createAndPrepareOpenings,
     quickStartFromTables,
-    createFromTablesAndPrepareOpenings,
     loadOpenings,
     confirmOpening,
     choose,

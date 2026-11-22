@@ -526,17 +526,3 @@ export interface StoryRun {
   created_at: string;
   updated_at: string;
 }
-
-// 前半段 AI 引导对话（组员实现）产出的字段——这里只做接入，不实现对话
-export interface GuideDraft {
-  situation: string;
-  tone: string;
-  takeaway: string;
-  duration_tier: "short" | "medium" | "long";
-  target_minutes?: number;
-  duration_estimate?: string;
-  genre?: string;
-  extra_keywords: string[];
-  world?: WorldView;
-  protagonist_description?: string;
-}
