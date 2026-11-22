@@ -173,16 +173,7 @@ export interface GuideChatMessage {
   content: string;
 }
 
-/** 蓝图 §11 Intent：入口对话的唯一产出，恰好五字段 */
-export interface GuideIntent {
-  world: "realistic" | "surreal";
-  theme: string;
-  tone: string;
-  duration_estimate: string;
-  keywords: string[];
-}
-
-/** 字段来源与证据：走 reply.meta，不进 Intent（守住蓝图五字段边界） */
+/** 字段来源与证据：走 reply.meta，不进三表 */
 export interface GuideMeta {
   sources: Record<string, "user" | "derived">;
   evidence: Record<string, string>;
@@ -195,7 +186,7 @@ export interface GuideAskQuestion {
   description?: string;
   options: Array<{ label: string; description?: string }>;
   multiSelect?: boolean;
-  /** 答案写回 Intent 的字段名；__confirm__ 表示这是确认问题 */
+  /** 答案写回表一的字段名（story_wish/tone/time_budget）；__confirm__ 表示确认问题 */
   targetField: string;
   recap?: string;
   /** 氛围选项由 AI 现场生成（自定义题材）时前端打标 */
@@ -240,7 +231,8 @@ export interface GuideChatReply {
   ready: boolean;
   need_confirm: boolean;
   missing_fields: string[];
-  intent: GuideIntent;
+  /** PRD §6.4 三表：入口与下游的唯一契约 */
+  tables: BlueprintTables;
   ask_user: GuideAskUser | null;
   meta: GuideMeta;
 }

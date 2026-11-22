@@ -73,24 +73,36 @@ class Intent(BaseModel):
         minutes_text = f"{int(minutes)}分钟" if isinstance(minutes, int) and minutes > 0 else "medium"
 
         anchored = dict(locks.get("anchored") or {})
-        world_raw = str(derived.get("genre") or anchored.get("genre") or "realistic")
+        # 表三定死的是锚定项：优先用它判世界观，不再让开局自己猜
+        world_raw = str(anchored.get("genre") or derived.get("genre") or "realistic")
         world: WorldView = (
-            "surreal" if any(k in world_raw for k in ("奇幻", "科幻", "fantasy", "surreal", "怪谈"))
+            "surreal" if any(k in world_raw for k in ("奇幻", "科幻", "fantasy", "surreal", "怪谈", "修仙", "悬疑"))
             else "realistic"
         )
         keywords = [
             str(x) for x in (derived.get("retrieval_queries") or [])
             if isinstance(x, str) and x.strip()
-        ]
+        ][:5]
+        # 表三锚定项 → protagonist_hint，开局据此定主角，不用默认"林舟/26岁"
+        snapshot = dict(anchored.get("protagonist_snapshot") or {})
+        hint: dict[str, str] = {}
+        for key in ("name", "age", "identity", "background", "description"):
+            value = snapshot.get(key) or anchored.get(key)
+            if isinstance(value, (str, int)) and str(value).strip():
+                hint[key] = str(value).strip()
+        # 性别不向用户收集：表三给的是 unspecified 时让开局按题材自己推断
+        gender = snapshot.get("gender") or anchored.get("gender")
+        if isinstance(gender, str) and gender.strip() and gender != "unspecified":
+            hint["gender"] = gender.strip()
         return cls(
             world=world,
             theme=str(user.get("story_wish") or ""),
             tone=str(user.get("tone") or ""),
             takeaway=str(user.get("vibe") or ""),
             duration_estimate=minutes_text,
-            genre=str(derived.get("genre") or ""),
-            keywords=keywords[:8],
-            protagonist_hint={},
+            genre=str(derived.get("genre") or world_raw),
+            keywords=keywords,
+            protagonist_hint=hint,
         )
 
     @classmethod

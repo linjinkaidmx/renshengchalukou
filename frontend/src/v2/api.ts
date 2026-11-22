@@ -9,7 +9,6 @@ import type {
   GenreOption,
   GuideChatMessage,
   GuideChatReply,
-  GuideIntent,
   GuideMeta,
   BlueprintTables,
   GuideDraft,
@@ -59,7 +58,7 @@ export const v2Api = {
 
   guideChat: (
     messages: GuideChatMessage[],
-    intent?: GuideIntent | null,
+    tables?: BlueprintTables | null,
     confirmed = false,
     answers?: Record<string, string | string[]> | null,
     meta?: GuideMeta | null,
@@ -68,7 +67,7 @@ export const v2Api = {
       method: "POST",
       body: JSON.stringify({
         messages,
-        intent: intent ?? null,
+        tables: tables ?? null,
         confirmed,
         answers: answers ?? null,
         meta: meta ?? null,

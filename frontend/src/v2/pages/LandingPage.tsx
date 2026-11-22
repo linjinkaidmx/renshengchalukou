@@ -1,10 +1,15 @@
-// 首页：一个开始按钮 → AI 对话 → 对话流内联 Ask User 卡逐问 → 设定确认表 → 进故事。
-// 后端 Skill 每轮跨字段抽取：一句话可落多格；确认表 world 必确认、逐行可改。
+// 首页：一个开始按钮 → AI 对话 → 对话流内联 Ask User 卡逐问 → 三表确认 → 进故事。
+// 后端 Skill 严格三步：表一收集 → 表二推导 → 表三定死；确认表逐行可改。
 import { useCallback, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
 import { useV2Store } from "../store";
-import type { GuideAskQuestion, GuideChatReply, GuideIntent, GuideMeta } from "../types";
+import type {
+  BlueprintTables,
+  GuideAskQuestion,
+  GuideChatReply,
+  GuideMeta,
+} from "../types";
 import "../../styles/landing-guide.css";
 
 type Stage = "landing" | "chat" | "confirm";
@@ -20,20 +25,29 @@ interface Entry {
 
 type HistoryItem = { role: "user" | "assistant"; content: string };
 
-const emptyIntent = (): GuideIntent => ({
-  world: "realistic",
-  theme: "",
-  tone: "",
-  duration_estimate: "",
-  keywords: [],
+const emptyTables = (): BlueprintTables => ({
+  schema_version: "story-weaver.intent.v2",
+  user_facts: {
+    story_wish: "", tone: "",
+    time_budget: { tier: "", minutes: null, decisions: null },
+    vibe: "", avoid: [], mentioned: {},
+  },
+  derived: {
+    genre: "", story_engine: "", element_blacklist: [],
+    retrieval_queries: [], tone_directives: "", branch_budget: null,
+  },
+  locks: {
+    immutable: { narrative_person: "second_person", factual_source: "real_zhihu_only", material_gate: true, user_avoid: [] },
+    anchored: { gender: "", genre: "", era_place: "", protagonist_snapshot: {}, opening_fact: "" },
+    evolvable: ["age", "identity", "class", "background", "relationships", "circumstance"],
+  },
+  causality_ledger: [],
 });
 const emptyMeta = (): GuideMeta => ({ sources: {}, evidence: {} });
 
 /** 单张 Ask User 卡：8 选项 + 末尾自定义。回答后就地固化，不悬浮、不遮挡历史。 */
 function AskCard({
-  question,
-  preset,
-  onAnswer,
+  question, preset, onAnswer,
 }: {
   question: GuideAskQuestion;
   preset?: string;
@@ -55,153 +69,154 @@ function AskCard({
       {question.description && <div className="lg-ask-desc">{question.description}</div>}
       <div className="lg-opts">
         {options.map((o, i) => (
-          <button
-            key={o.label}
-            type="button"
+          <button key={o.label} type="button"
             className={`lg-opt ${picked === o.label ? "picked" : ""}`}
-            onClick={() => {
-              setPicked(o.label);
-              setCustom(false);
-            }}
-          >
+            onClick={() => { setPicked(o.label); setCustom(false); }}>
             <div className="lbl">
               <span className="idx">{String(i + 1).padStart(2, "0")}</span>
-              <span className="dot" />
-              {o.label}
+              <span className="dot" />{o.label}
             </div>
             {o.description && <div className="desc">{o.description}</div>}
           </button>
         ))}
-        <button
-          type="button"
+        <button type="button"
           className={`lg-opt custom ${custom ? "picked" : ""}`}
-          onClick={() => {
-            setCustom(true);
-            setPicked("");
-          }}
-        >
+          onClick={() => { setCustom(true); setPicked(""); }}>
           <div className="lbl">
-            <span className="idx">＋</span>
-            <span className="dot" />
-            自定义 · 我自己说
+            <span className="idx">＋</span><span className="dot" />自定义 · 我自己说
           </div>
           <div className="desc">都不合适？点这里自己写，一句话说多项也行</div>
           {custom && (
-            <input
-              className="lg-custom-input"
-              autoFocus
-              value={picked}
+            <input className="lg-custom-input" autoFocus value={picked}
               placeholder="例如：修仙爽文，一路打脸，二十分钟"
               onChange={(e) => setPicked(e.target.value)}
-              onClick={(e) => e.stopPropagation()}
-            />
+              onClick={(e) => e.stopPropagation()} />
           )}
         </button>
       </div>
       <div className="lg-actions">
         <span className="hint">选项只是快捷入口，自由输入始终可用</span>
-        <button
-          type="button"
-          className="lg-ok"
-          disabled={!picked.trim()}
-          onClick={() => onAnswer(picked.trim())}
-        >
-          确定
-        </button>
+        <button type="button" className="lg-ok" disabled={!picked.trim()}
+          onClick={() => onAnswer(picked.trim())}>确定</button>
       </div>
     </div>
   );
 }
 
-/** 设定确认表：world 必确认，逐行可改 */
-function ReviewTable({
-  intent,
-  meta,
-  onEdit,
-  onConfirm,
-  busy,
+/** 三表确认：表一可改，表二表三只读展示（改表一会自动重推） */
+function ReviewTables({
+  tables, meta, onEdit, onConfirm, busy,
 }: {
-  intent: GuideIntent;
+  tables: BlueprintTables;
   meta: GuideMeta;
   onEdit: (field: string) => void;
   onConfirm: () => void;
   busy: boolean;
 }) {
-  const src = (field: string) => {
-    if (field === "world") {
-      return meta.sources.world === "user" ? (
-        <span className="lg-src me">你确认的</span>
-      ) : (
-        <span className="lg-src must">我推的 · 请确认</span>
-      );
+  const u = tables.user_facts;
+  const d = tables.derived;
+  const a = tables.locks.anchored;
+  const src = (field: string, derived = false) => {
+    if (derived || meta.sources[field] === "derived") {
+      return <span className="lg-src ai">我推理的</span>;
     }
-    return meta.sources[field] === "user" ? (
-      <span className="lg-src me">你告诉我的</span>
-    ) : (
-      <span className="lg-src ai">我推理的</span>
-    );
+    return meta.sources[field] === "user"
+      ? <span className="lg-src me">你告诉我的</span>
+      : <span className="lg-src ai">我推理的</span>;
   };
-  const worldValue =
-    intent.world === "surreal" ? "超现实（surreal）" : "现实（realistic）";
+  const worldValue = String(a.genre || d.genre || "现实向");
+  const eraPlace = String(a.era_place || "当代");
+  const budget = u.time_budget ?? { tier: "", minutes: null, decisions: null };
 
   return (
     <div className="lg-review">
       <div className="lg-review-head">
-        <span className="lg-badge">Intent</span>
+        <span className="lg-badge">三表契约</span>
         <h2>故事设定确认表</h2>
-        <span className="sub">共 5 项 · 蓝图字段</span>
+        <span className="sub">表一你填 · 表二我推 · 表三定死</span>
       </div>
+
+      <div className="lg-table-group">表一 · 你告诉我的</div>
       <table className="lg-table">
         <tbody>
           <tr>
-            <th>world<small>世界观</small></th>
-            <td>
-              <span className="val">{worldValue}</span>
-              {src("world")}
-              <button className="lg-edit" onClick={() => onEdit("world")}>改</button>
-              {meta.evidence.world && <div className="desc">{meta.evidence.world}</div>}
-            </td>
-          </tr>
-          <tr>
-            <th>theme<small>故事题材</small></th>
-            <td>
-              <span className="val">{intent.theme}</span>
-              {src("theme")}
-              <button className="lg-edit" onClick={() => onEdit("theme")}>改</button>
-            </td>
+            <th>story_wish<small>故事题材</small></th>
+            <td><span className="val">{u.story_wish}</span>{src("story_wish")}
+              <button className="lg-edit" onClick={() => onEdit("story_wish")}>改</button></td>
           </tr>
           <tr>
             <th>tone<small>故事氛围</small></th>
-            <td>
-              <span className="val">{intent.tone}</span>
-              {src("tone")}
-              <button className="lg-edit" onClick={() => onEdit("tone")}>改</button>
-            </td>
+            <td><span className="val">{u.tone}</span>{src("tone")}
+              <button className="lg-edit" onClick={() => onEdit("tone")}>改</button></td>
           </tr>
           <tr>
-            <th>duration_estimate<small>阅读时长</small></th>
-            <td>
-              <span className="val">{intent.duration_estimate}</span>
-              {src("duration_estimate")}
-              <button className="lg-edit" onClick={() => onEdit("duration_estimate")}>改</button>
-            </td>
+            <th>time_budget<small>阅读时长</small></th>
+            <td><span className="val">{budget.minutes ?? budget.tier} 分钟</span>{src("time_budget")}
+              <button className="lg-edit" onClick={() => onEdit("time_budget")}>改</button></td>
+          </tr>
+          {(u.avoid ?? []).length > 0 && (
+            <tr>
+              <th>avoid<small>你的雷区</small></th>
+              <td><span className="val">{(u.avoid ?? []).join("、")}</span>
+                <span className="lg-src me">你告诉我的</span></td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+
+      <div className="lg-table-group">表二 · 我从你的话里推导</div>
+      <table className="lg-table">
+        <tbody>
+          <tr>
+            <th>genre<small>题材分类</small></th>
+            <td><span className="val">{d.genre || "未定"}</span>{src("genre", true)}</td>
           </tr>
           <tr>
-            <th>keywords<small>检索方向</small></th>
-            <td>
-              <span className="lg-kw">
-                {(intent.keywords ?? []).map((k) => <span key={k}>{k}</span>)}
-              </span>
-              {src("keywords")}
-              <button className="lg-edit" onClick={() => onEdit("keywords")}>改</button>
-            </td>
+            <th>story_engine<small>故事发动机</small></th>
+            <td><span className="val">{d.story_engine || "未定"}</span>{src("story_engine", true)}</td>
+          </tr>
+          <tr>
+            <th>retrieval_queries<small>检索方向</small></th>
+            <td><span className="lg-kw">{(d.retrieval_queries ?? []).map((k) => <span key={k}>{k}</span>)}</span>
+              {src("retrieval_queries")}
+              <button className="lg-edit" onClick={() => onEdit("retrieval_queries")}>改</button></td>
+          </tr>
+          <tr>
+            <th>branch_budget<small>分支预算</small></th>
+            <td><span className="val">{d.branch_budget ?? "按时长折算"} 个分叉</span></td>
           </tr>
         </tbody>
       </table>
+
+      <div className="lg-table-group">表三 · 写开头前定死</div>
+      <table className="lg-table">
+        <tbody>
+          <tr>
+            <th>anchored.genre<small>世界观</small></th>
+            <td><span className="val">{worldValue}</span>{src("world")}
+              <button className="lg-edit" onClick={() => onEdit("world")}>改</button>
+              <div className="desc">按题材定死的本格/变革，不对请点「改」</div></td>
+          </tr>
+          <tr>
+            <th>era_place<small>时代地点</small></th>
+            <td><span className="val">{eraPlace}</span></td>
+          </tr>
+          <tr>
+            <th>immutable<small>铁律</small></th>
+            <td><span className="val">第二人称「你」 · 只用真实素材 · 素材门禁</span></td>
+          </tr>
+          <tr>
+            <th>evolvable<small>可演化</small></th>
+            <td><span className="val">{(tables.locks.evolvable ?? []).join(" / ")}</span>
+              <div className="desc">这些会变，但每次变化必须有因果铺垫</div></td>
+          </tr>
+        </tbody>
+      </table>
+
       <div className="lg-review-foot">
         <span className="tip">
-          这张表就是最后交给故事生成器的设定。<br />
-          世界观是我按你的描述推的，请确认；不对就点「改」。其他行也可改。
+          这三张表就是最后交给故事生成器的设定。<br />
+          表二是我推的、表三是按题材定死的；改表一会连带重算，其余保留。
         </span>
         <button className="lg-confirm" onClick={onConfirm} disabled={busy}>
           确认，准备开始 →
@@ -213,18 +228,18 @@ function ReviewTable({
 
 export function V2LandingPage() {
   const nav = useNavigate();
-  const { quickStartFromIntent, busy, error, progress } = useV2Store();
+  const { quickStartFromTables, busy, error, progress } = useV2Store();
 
   const [stage, setStage] = useState<Stage>("landing");
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [intent, setIntent] = useState<GuideIntent>(emptyIntent());
+  const [tables, setTables] = useState<BlueprintTables>(emptyTables());
   const [meta, setMeta] = useState<GuideMeta>(emptyMeta());
   const [editEntries, setEditEntries] = useState<Entry[]>([]);
 
-  const entriesRef = useRef<Entry[]>([]);
-  const intentRef = useRef<GuideIntent>(emptyIntent());
+  const tablesRef = useRef<BlueprintTables>(emptyTables());
   const metaRef = useRef<GuideMeta>(emptyMeta());
   const historyRef = useRef<HistoryItem[]>([]);
+  const entriesRef = useRef<Entry[]>([]);
   const idRef = useRef(0);
   const cardResolvers = useRef<Record<number, (value: string) => void>>({});
   const editResolvers = useRef<Record<number, (value: string) => void>>({});
@@ -243,18 +258,18 @@ export function V2LandingPage() {
     setEntries(next);
   };
   const updateState = (reply: GuideChatReply) => {
-    intentRef.current = reply.intent;
+    tablesRef.current = reply.tables;
     metaRef.current = reply.meta ?? emptyMeta();
-    setIntent(reply.intent);
+    setTables(reply.tables);
     setMeta(reply.meta ?? emptyMeta());
   };
 
   const goStory = useCallback(
-    async (finalIntent: GuideIntent) => {
-      const runId = await quickStartFromIntent(finalIntent);
+    async (finalTables: BlueprintTables) => {
+      const runId = await quickStartFromTables(finalTables);
       nav(`/v2/story/${runId}`);
     },
-    [nav, quickStartFromIntent],
+    [nav, quickStartFromTables],
   );
 
   /** 跑一轮：调 Skill → 出 AI 话 → 有卡片就等用户点 → 答案回传下一轮 */
@@ -264,7 +279,7 @@ export function V2LandingPage() {
       try {
         const res = await v2Api.guideChat(
           history,
-          intentRef.current,
+          tablesRef.current,
           confirmed,
           answers ?? null,
           metaRef.current,
@@ -279,9 +294,7 @@ export function V2LandingPage() {
           return await new Promise<GuideChatReply | null>((resolve) => {
             const q = res.ask_user!.questions[0];
             const cardId = pushEntry({
-              kind: "ask",
-              question: q,
-              requestId: res.ask_user!.requestId,
+              kind: "ask", question: q, requestId: res.ask_user!.requestId,
             });
             const isConfirm = q.targetField === "__confirm__";
             cardResolvers.current[cardId] = (value: string) => {
@@ -320,14 +333,14 @@ export function V2LandingPage() {
     void runTurn();
   };
 
-  /** 确认表逐行改：不直接改前端表，回传 Skill 让它重算依赖后重发确认 */
+  /** 确认表逐行改：回传 Skill 重算依赖后重发确认 */
   const editField = (field: string) => {
     const makeQuestion = (): GuideAskQuestion => {
-      if (field === "theme") {
+      if (field === "story_wish") {
         return {
           header: "故事题材", question: "想换成什么题材？",
-          description: "改题材会重算世界观、氛围和检索方向，时长保留。",
-          targetField: "theme", options: [],
+          description: "改题材会重算表二推导和表三锚定，时长保留。",
+          targetField: "story_wish", options: [],
         };
       }
       if (field === "tone") {
@@ -337,11 +350,11 @@ export function V2LandingPage() {
           targetField: "tone", options: [],
         };
       }
-      if (field === "duration_estimate") {
+      if (field === "time_budget") {
         return {
           header: "阅读时长", question: "想改成多久？",
           description: "例如 10 分钟、二十分钟。",
-          targetField: "duration_estimate", options: [],
+          targetField: "time_budget", options: [],
         };
       }
       if (field === "world") {
@@ -350,15 +363,15 @@ export function V2LandingPage() {
           description: "现实=本格人生；超现实=穿越、重生、系统这类设定。",
           targetField: "world",
           options: [
-            { label: "realistic", description: "现实世界 · 本格" },
-            { label: "surreal", description: "超现实世界 · 变革" },
+            { label: "现实向", description: "现实世界 · 本格" },
+            { label: "fantasy", description: "超现实世界 · 变革" },
           ],
         };
       }
       return {
-        header: "检索方向", question: "想换成哪些关键词？",
-        description: "用逗号隔开，最多 3 个。",
-        targetField: "keywords", options: [],
+        header: "检索方向", question: "想换成哪些检索方向？",
+        description: "用逗号隔开，最多 5 个。",
+        targetField: "retrieval_queries", options: [],
       };
     };
 
@@ -375,13 +388,12 @@ export function V2LandingPage() {
       const answers: Record<string, string> = { [field]: value };
       const res = await v2Api.guideChat(
         historyRef.current,
-        intentRef.current,
+        tablesRef.current,
         false,
         answers,
         metaRef.current,
       );
       updateState(res);
-      // 改上游后可能还要补问（如换题材要重选氛围）→ 回对话流继续
       if (res.ask_user?.questions?.length && !res.need_confirm) {
         setEditEntries([]);
         setStage("chat");
@@ -429,15 +441,15 @@ export function V2LandingPage() {
             <div className="mini" />
             <div>
               <div className="t">人生岔路口 · 故事向导</div>
-              <div className="s">最后确认一下</div>
+              <div className="s">最后确认一下三张表</div>
             </div>
             <div className="lg-step">信息确认</div>
           </div>
-          <ReviewTable
-            intent={intent}
+          <ReviewTables
+            tables={tables}
             meta={meta}
             onEdit={editField}
-            onConfirm={() => void goStory(intent)}
+            onConfirm={() => void goStory(tables)}
             busy={busy}
           />
           {busy && <div className="lg-busy">{progress?.message || "正在准备故事…"}</div>}
@@ -455,10 +467,7 @@ export function V2LandingPage() {
                       </div>
                     </div>
                   ) : (
-                    <AskCard
-                      question={e.question!}
-                      onAnswer={(v) => editResolvers.current[e.id]?.(v)}
-                    />
+                    <AskCard question={e.question!} onAnswer={(v) => editResolvers.current[e.id]?.(v)} />
                   )}
                 </div>
               </div>
@@ -478,7 +487,7 @@ export function V2LandingPage() {
             <div className="t">人生岔路口 · 故事向导</div>
             <div className="s">正在了解你想要的剧情</div>
           </div>
-          <div className="lg-step">正在收集</div>
+          <div className="lg-step">正在收集 · 表一</div>
         </div>
         <div className="lg-log">
           {entries.map((e) => (
@@ -503,10 +512,7 @@ export function V2LandingPage() {
                         </div>
                       </div>
                     ) : (
-                      <AskCard
-                        question={e.question!}
-                        onAnswer={(v) => cardResolvers.current[e.id]?.(v)}
-                      />
+                      <AskCard question={e.question!} onAnswer={(v) => cardResolvers.current[e.id]?.(v)} />
                     )}
                   </div>
                 </>

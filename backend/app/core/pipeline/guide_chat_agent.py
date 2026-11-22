@@ -1,8 +1,8 @@
 """多轮聊天引导 Agent（GuideChatAgent）：Skill 驱动的薄封装。
 
-真正的引导逻辑在 pipeline/guide_skill.py（跨字段抽取方案）：
-每轮一次 LLM 抽取所有能落的字段、证据闸门、依赖重算、缺口驱动追问、
-题材联动问法，确认表核对后交付蓝图 5 字段 Intent。
+真正的引导逻辑在 pipeline/guide_skill.py（PRD §6.4 三表契约）：
+表一收集用户事实 → 表二推导检索方向与故事约束 → 表三定死锁与锚定，
+跨字段抽取、缺口驱动追问、题材联动问法、确认表核对后交付三表。
 本类只负责注入 LLMGateway。
 """
 
@@ -21,7 +21,7 @@ class GuideChatAgent(DynamicLLMAgent):
     async def chat_turn(
         self,
         messages: list[dict[str, str]],
-        intent: dict[str, Any] | None = None,
+        tables: dict[str, Any] | None = None,
         *,
         confirmed: bool = False,
         answers: dict[str, Any] | None = None,
@@ -29,5 +29,5 @@ class GuideChatAgent(DynamicLLMAgent):
     ) -> dict[str, Any]:
         llm: LLMGateway = self.llm
         return await guide_skill.chat_turn(
-            llm, messages, intent, confirmed=confirmed, answers=answers, meta=meta
+            llm, messages, tables, confirmed=confirmed, answers=answers, meta=meta
         )

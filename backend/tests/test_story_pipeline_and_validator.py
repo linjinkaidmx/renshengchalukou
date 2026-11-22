@@ -858,42 +858,51 @@ async def test_api_v2_guide_chat_multiturn_collection(
     app.include_router(core_api.router)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-        # 第 1 轮：AI 开场，只问蓝图三项必填（theme / tone / duration_estimate）
+        # 第 1 轮：AI 开场，只问表一三项必填（story_wish / tone / time_budget）
         r1 = await client.post("/api/v2/guide/chat", json={"messages": []})
         assert r1.status_code == 200
         d1 = r1.json()
         assert d1["ready"] is False
-        assert d1["missing_fields"] == ["theme", "tone", "duration_estimate"]
-        assert set(d1["intent"]) == {"world", "theme", "tone", "duration_estimate", "keywords"}
-        assert d1["ask_user"]["questions"][0]["targetField"] == "theme"
+        assert d1["missing_fields"] == ["story_wish", "tone", "time_budget"]
+        assert set(d1["tables"]) == {"schema_version", "user_facts", "derived", "locks", "causality_ledger"}
+        assert "intent" not in d1  # 五字段 Intent 已从入口删除
+        assert d1["tables"]["schema_version"] == "story-weaver.intent.v2"
+        assert d1["ask_user"]["questions"][0]["targetField"] == "story_wish"
         assert len(d1["ask_user"]["questions"][0]["options"]) == 8  # 题材八项
         assert d1["meta"]["sources"] is not None
 
-        # 第 2 轮：用户一句话把三项都说完 → 一次收齐，不再逐项追问
+        # 第 2 轮：用户一句话把三项都说完 → 一次收齐表一，不再逐项追问
         msgs2 = [
             {"role": "user", "content": "修仙爽文，一路打脸，二十分钟"},
         ]
         r2 = await client.post(
             "/api/v2/guide/chat",
-            json={"messages": msgs2, "intent": d1["intent"], "meta": d1["meta"]},
+            json={"messages": msgs2, "tables": d1["tables"], "meta": d1["meta"]},
         )
         assert r2.status_code == 200
         d2 = r2.json()
         assert d2["missing_fields"] == []
         assert d2["need_confirm"] is True
         assert d2["ready"] is False  # 未确认前不算完成
-        assert d2["intent"]["theme"] and d2["intent"]["tone"]
-        assert d2["intent"]["duration_estimate"] == "20分钟"
-        assert d2["intent"]["keywords"]  # 检索方向由主题与基调推导
-        assert d2["meta"]["sources"]["duration_estimate"] == "user"
+        t2 = d2["tables"]
+        assert t2["user_facts"]["story_wish"] and t2["user_facts"]["tone"]
+        assert t2["user_facts"]["time_budget"]["minutes"] == 20
+        # 表二：从表一推导出的检索方向与故事发动机
+        assert t2["derived"]["retrieval_queries"]
+        assert t2["derived"]["story_engine"]
+        # 表三：写开头前定死的锚定项
+        assert t2["locks"]["anchored"]["genre"]
+        assert t2["locks"]["anchored"]["era_place"]
+        assert t2["locks"]["immutable"]["narrative_person"] == "second_person"
+        assert d2["meta"]["sources"]["time_budget"] == "user"
 
-        # 第 3 轮：用户确认 → ready，五字段 Intent 作为唯一契约交给下游
+        # 第 3 轮：用户确认 → ready，三表作为唯一契约交给下游
         msgs3 = [*msgs2, {"role": "user", "content": "确认"}]
         r3 = await client.post(
             "/api/v2/guide/chat",
             json={
                 "messages": msgs3,
-                "intent": d2["intent"],
+                "tables": d2["tables"],
                 "meta": d2["meta"],
                 "confirmed": True,
                 "answers": {"__confirm__": "确认，开始"},
@@ -902,13 +911,14 @@ async def test_api_v2_guide_chat_multiturn_collection(
         assert r3.status_code == 200
         d3 = r3.json()
         assert d3["ready"] is True
-        assert set(d3["intent"]) == {"world", "theme", "tone", "duration_estimate", "keywords"}
+        assert set(d3["tables"]) == {"schema_version", "user_facts", "derived", "locks", "causality_ledger"}
 
-        # 蓝图五字段 Intent 可被下游 /stories 直接吃下
+        # 三表可被下游 /stories 的 from_blueprint_tables 直接吃下
         from app.core.models import Intent
-        intent = Intent.from_legacy_intent(d3["intent"])
-        assert intent.theme == d3["intent"]["theme"]
+        intent = Intent.from_blueprint_tables(d3["tables"])
+        assert "修仙" in intent.theme
         assert intent.duration_estimate == "20分钟"
+        assert intent.world == "surreal"  # 表三锚定项 fantasy → 超现实
 
 
 @pytest.mark.asyncio

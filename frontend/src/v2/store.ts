@@ -7,7 +7,6 @@ import type {
   BlueprintTables,
   ConfirmProgressEvent,
   GuideDraft,
-  GuideIntent,
   Ledger,
   OpeningCandidate,
   StoryBlueprint,
@@ -88,10 +87,10 @@ export function useV2Store() {
   }, []);
 
   /** 入口确认后直接进故事：建 run → 一次搜索 + 流式首幕，跳过三选一开头。 */
-  const quickStartFromIntent = useCallback(async (intent: GuideIntent) => {
+  const quickStartFromTables = useCallback(async (tables: BlueprintTables) => {
     setBusy(true); setError(null); setProgress(null);
     try {
-      const { run: created } = await v2Api.createRun(intent as unknown as GuideDraft);
+      const { run: created } = await v2Api.createRunFromTables(tables);
       saveRunId(created.run_id);
       const { run: updated, node: first } = await v2Api.quickOpenStream(
         created.run_id,
@@ -320,7 +319,7 @@ export function useV2Store() {
     error,
     create,
     createAndPrepareOpenings,
-    quickStartFromIntent,
+    quickStartFromTables,
     createFromTablesAndPrepareOpenings,
     loadOpenings,
     confirmOpening,

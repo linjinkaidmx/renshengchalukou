@@ -71,29 +71,32 @@ async def submit_intent(payload: dict[str, Any]) -> dict[str, Any]:
 
 @router.post("/guide/chat")
 async def guide_chat(payload: dict[str, Any]) -> dict[str, Any]:
-    """入口对话（Skill 驱动）：跨字段抽取 → 证据闸门 → 依赖重算 → 缺口追问 → 确认交付。
+    """入口对话（Skill 驱动）：表一收集 → 表二推导 → 表三定死 → 缺口追问 → 确认交付。
 
-    请求：{messages, intent?, confirmed?, answers?, meta?}
-      - intent：蓝图五字段草稿，由前端回传增量维护；首次不传则为空。
-      - answers：AskUser 卡片答案，按 targetField 键控（theme/tone/duration_estimate/__confirm__）。
-      - meta：字段来源与证据（reply.meta 原样回传），不进 Intent。
+    请求：{messages, tables?, confirmed?, answers?, meta?}
+      - tables：PRD §6.4 三表草稿（user_facts/derived/locks），前端回传增量维护；首次不传则为空。
+      - answers：AskUser 卡片答案，按 targetField 键控（story_wish/tone/time_budget/__confirm__）。
+      - meta：字段来源与证据（reply.meta 原样回传），不进三表。
+    兼容：仍接受 intent 字段作为三表别名（旧前端）。
     响应契约见 pipeline/guide_skill.py：
-      {reply, ready, need_confirm, missing_fields, intent, ask_user, meta}
+      {reply, ready, need_confirm, missing_fields, tables, ask_user, meta}
     """
     messages = payload.get("messages") or []
-    draft = payload.get("intent")
+    tables = payload.get("tables")
+    if tables is None:
+        tables = payload.get("intent")  # 向后兼容：旧前端把三表塞在 intent 字段
     answers = payload.get("answers")
     meta = payload.get("meta")
     if not isinstance(messages, list):
         raise HTTPException(status_code=400, detail="INVALID_GUIDE_MESSAGES")
-    if draft is not None and not isinstance(draft, dict):
-        raise HTTPException(status_code=400, detail="INVALID_GUIDE_INTENT")
+    if tables is not None and not isinstance(tables, dict):
+        raise HTTPException(status_code=400, detail="INVALID_GUIDE_TABLES")
     if answers is not None and not isinstance(answers, dict):
         raise HTTPException(status_code=400, detail="INVALID_GUIDE_ANSWERS")
     if meta is not None and not isinstance(meta, dict):
         raise HTTPException(status_code=400, detail="INVALID_GUIDE_META")
     return await _AGENT.guide_chat_agent.chat_turn(
-        messages, draft, confirmed=bool(payload.get("confirmed")),
+        messages, tables, confirmed=bool(payload.get("confirmed")),
         answers=answers, meta=meta,
     )
 
