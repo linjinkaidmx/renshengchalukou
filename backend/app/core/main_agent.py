@@ -88,6 +88,7 @@ class MainAgent:
         max_sequel_rounds: int = DEFAULT_MAX_SEQUEL_ROUNDS,
         enable_prefetch: bool | None = None,
         on_run_mutated: Callable[[StoryRun], Any] | None = None,
+        image_gen=None,
     ) -> None:
         self.llm = llm
         self.max_sequel_rounds = max(1, max_sequel_rounds)
@@ -117,6 +118,9 @@ class MainAgent:
         self._prefetch_semaphore = asyncio.Semaphore(_PREFETCH_CONCURRENCY)
         # run_id -> 异步写锁，序列化选择、回退与后台预生成写树/落盘
         self._run_locks: dict[str, asyncio.Lock] = {}
+        # 生图器（可选，注入 StoryAssetGenerator；未配置则跳过节点配图）
+        self._image_gen = image_gen
+        self._node_assets: dict[str, dict] = {}   # node_id -> {background, portraits}
 
     def run_lock(self, run_id: str) -> asyncio.Lock:
         lock = self._run_locks.get(run_id)
@@ -892,6 +896,8 @@ class MainAgent:
             )
             if not path_has_minigame:
                 self._attach_demo_minigame_gate(child)
+        # 生图：节点生成后异步出背景 + 出场角色立绘（不阻塞叙事返回）
+        self._schedule_image(run, child)
         return child, decision
 
     @staticmethod
@@ -924,6 +930,84 @@ class MainAgent:
             },
             failure_choice_id=fallback.choice_id,
         )
+
+    # ---------------- 生图：节点分层资产（可选，注入 image_gen 才启用） ----------------
+
+    def _schedule_image(self, run: StoryRun, node: StoryNode) -> None:
+        """异步生成节点背景 + 出场角色立绘（含表情差分），不阻塞叙事返回。"""
+        if self._image_gen is None or node.is_ending:
+            return
+        profiles = self._collect_portrait_profiles(run, node)
+        asyncio.create_task(self._gen_node_assets(node.node_id, profiles, node.narrative, run))
+
+    def _collect_portrait_profiles(self, run: StoryRun, node: StoryNode) -> list:
+        """收集出场角色：主角（账本 protagonist 的 AppearanceProfile）+ 配角（CharacterCard 的 appearance_hints）。"""
+        from image_assets.entry import CharacterProfile
+        profiles = []
+        for p in run.ledger.persons:
+            if p.role and PersonRecord.normalized_role(p.role) == "protagonist":
+                profiles.append(CharacterProfile(
+                    character_id=p.person_id,
+                    name=p.name or "主角",
+                    gender=p.gender or "不指定",
+                    appearance=self._appearance_to_text(p.appearance),
+                ))
+                break
+        for card in (node.character_cards or []):
+            appearance = "，".join(card.appearance_hints) if card.appearance_hints else "普通外貌"
+            profiles.append(CharacterProfile(
+                character_id=card.character_id or f"char-{card.name}",
+                name=card.name,
+                gender="不指定",
+                appearance=appearance,
+            ))
+        return profiles
+
+    @staticmethod
+    def _appearance_to_text(profile) -> str:
+        """把 AppearanceProfile 拼成一段用于生图 prompt 的外貌描述。"""
+        parts = []
+        for f in ("gender", "age_range", "hairstyle", "clothing", "body_type"):
+            v = getattr(profile, f, None)
+            if v:
+                parts.append(str(v))
+        df = getattr(profile, "distinctive_features", None)
+        if df:
+            parts.extend(str(x) for x in df)
+        return "，".join(parts) or "普通外貌"
+
+    async def _gen_node_assets(self, node_id: str, profiles, narrative: str, run: StoryRun) -> None:
+        try:
+            scene_desc = await self._extract_scene(narrative, run)
+            bg = await self._image_gen.ensure_scene(node_id, scene_desc)
+            # 每个角色 idle + speaking 两个表情（前端按 speech_segments 的 character_id 切换）
+            portraits = []
+            for p in profiles:
+                idle = await self._image_gen.ensure_portrait(p, "idle")
+                speaking = await self._image_gen.ensure_portrait(p, "speaking")
+                portraits.append(idle)
+                portraits.append(speaking)
+            self._node_assets[node_id] = {"background": bg, "portraits": portraits}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[image] 节点生图失败 node=%s: %s", node_id, exc)
+
+    async def _extract_scene(self, narrative: str, run: StoryRun) -> str:
+        """用 LLM 从正文精准提取场景（复用 llm 网关）；降级用正文开头。"""
+        try:
+            if self.llm and self.llm.is_live:
+                scene = await self.llm.chat_text(
+                    "你是场景提取器。从这段故事里提取一个用于生成背景图的场景描述（地点+时间+氛围，15字内，只输出描述本身）：",
+                    narrative[:200], temperature=0.3, max_tokens=50,
+                )
+                if scene and scene.strip():
+                    return scene.strip()[:30]
+        except Exception:
+            pass
+        return narrative[:80].strip() or (run.intent.theme if run.intent else "生活场景")
+
+    def get_node_assets(self, node_id: str) -> dict | None:
+        """取节点的分层资产（背景 + 立绘）；生图尚未完成时返回 None。"""
+        return self._node_assets.get(node_id)
 
     @staticmethod
     def _invalidate_minigame_sessions(

@@ -36,6 +36,20 @@ class LayeredAsset:
     # 注意：text 不在资产里，由前端从 node.narrative 渲染
 
 
+# 构图规范：固化半身/朝向/留白/光照，保证立绘能稳定叠在背景上
+PORTRAIT_STYLE = "半身立绘，正面朝向，居中留边，统一正面光，画布比例固定，角色占画面主体，纯色背景"
+
+# 表情差分：同一角色不同状态（图生图，用基准立绘做参考图保持脸一致）
+EXPRESSIONS = {
+    "idle": "表情平静自然",
+    "speaking": "表情专注，正在说话",
+    "happy": "表情微笑开心",
+    "sad": "表情忧伤低落",
+    "serious": "表情严肃认真",
+    "surprised": "表情惊讶",
+}
+
+
 class StoryAssetGenerator:
     def __init__(self, service: AssetService, style_version: int = 1):
         self.service = service
@@ -47,20 +61,34 @@ class StoryAssetGenerator:
     def _scene_key(self, anchor_id: str) -> str:
         return f"scene:{anchor_id}:v{self.style_version}"
 
-    async def ensure_portrait(self, profile: CharacterProfile) -> Portrait:
-        key = self._portrait_key(profile.character_id)
-        req = GenRequest(
-            prompt=f"半身立绘，{profile.appearance}，正面朝向，居中留边，光照统一，纯色背景",
-            aspect="3:4",
-            transparent=True,          # 立绘需要透明底
-            key=key,
-        )
+    async def ensure_portrait(self, profile: CharacterProfile, expression: str = "idle") -> Portrait:
+        """生成角色立绘；expression 非 idle 时用图生图做表情差分，保持脸一致"""
+        expr = expression if expression in EXPRESSIONS else "idle"
+
+        if expr == "idle":
+            # 基准立绘：文生图
+            key = self._portrait_key(profile.character_id)
+            req = GenRequest(
+                prompt=f"{PORTRAIT_STYLE}，{profile.appearance}",
+                aspect="3:4", transparent=True, key=key,
+            )
+        else:
+            # 表情差分：先确保基准立绘，再用它做参考图图生图（保持同一张脸）
+            base = await self.ensure_portrait(profile, "idle")
+            base_path = base.url.lstrip("/")   # /public/assets/x.png -> public/assets/x.png
+            key = f"char:{profile.character_id}:{expr}:v{self.style_version}"
+            req = GenRequest(
+                prompt=f"同一个角色，{profile.appearance}，表情改为{EXPRESSIONS[expr]}，保持长相、发型、服装完全不变",
+                aspect="3:4", transparent=True, key=key,
+                image=base_path,   # 参考图，图生图保持一致性
+            )
+
         result, _ = await self.service.ensure(key, req)
         return Portrait(
             character_id=profile.character_id,
             url=result.image_url,
             slot="right",
-            state="idle",
+            state=expr,
         )
 
     async def ensure_scene(self, anchor_id: str, scene_desc: str) -> dict:
