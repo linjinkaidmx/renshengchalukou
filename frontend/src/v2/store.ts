@@ -7,6 +7,7 @@ import type {
   BlueprintTables,
   ConfirmProgressEvent,
   GuideDraft,
+  GuideIntent,
   Ledger,
   OpeningCandidate,
   StoryBlueprint,
@@ -77,6 +78,43 @@ export function useV2Store() {
       setRun(updated);
       setOpeningCandidates(candidates);
       setBlueprint(updated.blueprint ?? null);
+      return created.run_id;
+    } catch (e) {
+      setError(String((e as Error).message || e));
+      throw e;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  /** 入口确认后直接进故事：建 run → 一次搜索 + 流式首幕，跳过三选一开头。 */
+  const quickStartFromIntent = useCallback(async (intent: GuideIntent) => {
+    setBusy(true); setError(null); setProgress(null);
+    try {
+      const { run: created } = await v2Api.createRun(intent as unknown as GuideDraft);
+      saveRunId(created.run_id);
+      const { run: updated, node: first } = await v2Api.quickOpenStream(
+        created.run_id,
+        (ev) => {
+          if (ev.event === "progress") {
+            const d = ev.data as { stage?: string; progress?: number; message?: string };
+            setProgress({
+              stage: String(d.stage ?? "working"),
+              progress: Number(d.progress ?? 0),
+              message: String(d.message ?? ""),
+            } as ConfirmProgressEvent);
+          }
+        },
+      );
+      setRun(updated);
+      setNode(first);
+      const [{ ledger: l }, { tree: t }, { blueprint: bp }, { history: h }] = await Promise.all([
+        v2Api.getLedger(created.run_id),
+        v2Api.getTree(created.run_id),
+        v2Api.getBlueprint(created.run_id).catch(() => ({ blueprint: null })),
+        v2Api.getHistory(created.run_id).catch(() => ({ history: [] as BranchHistoryItem[] })),
+      ]);
+      setLedger(l); setTree(t); setBlueprint(bp); setHistory(h);
       return created.run_id;
     } catch (e) {
       setError(String((e as Error).message || e));
@@ -282,6 +320,7 @@ export function useV2Store() {
     error,
     create,
     createAndPrepareOpenings,
+    quickStartFromIntent,
     createFromTablesAndPrepareOpenings,
     loadOpenings,
     confirmOpening,

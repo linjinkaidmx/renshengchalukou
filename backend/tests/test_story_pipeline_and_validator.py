@@ -858,56 +858,57 @@ async def test_api_v2_guide_chat_multiturn_collection(
     app.include_router(core_api.router)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-        # 第 1 轮：AI 开场，只问三项必填（story_wish / tone / time_budget）
+        # 第 1 轮：AI 开场，只问蓝图三项必填（theme / tone / duration_estimate）
         r1 = await client.post("/api/v2/guide/chat", json={"messages": []})
         assert r1.status_code == 200
         d1 = r1.json()
         assert d1["ready"] is False
-        assert d1["missing_fields"] == ["story_wish", "tone", "time_budget"]
-        assert d1["ask_user"] and d1["ask_user"]["requestId"] == "guide-story_wish"
-        assert d1["tables"]["schema_version"] == "story-weaver.intent.v2"
+        assert d1["missing_fields"] == ["theme", "tone", "duration_estimate"]
+        assert set(d1["intent"]) == {"world", "theme", "tone", "duration_estimate", "keywords"}
+        assert d1["ask_user"]["questions"][0]["targetField"] == "theme"
+        assert len(d1["ask_user"]["questions"][0]["options"]) == 8  # 题材八项
+        assert d1["meta"]["sources"] is not None
 
-        # 第 2 轮：用户说主题 → 写表一，追问基调（仍只问必填项）
+        # 第 2 轮：用户一句话把三项都说完 → 一次收齐，不再逐项追问
         msgs2 = [
-            {"role": "user", "content": "我想体验搬进老屋后半夜总听见楼上弹珠声"},
+            {"role": "user", "content": "修仙爽文，一路打脸，二十分钟"},
         ]
-        r2 = await client.post("/api/v2/guide/chat", json={"messages": msgs2, "tables": d1["tables"]})
+        r2 = await client.post(
+            "/api/v2/guide/chat",
+            json={"messages": msgs2, "intent": d1["intent"], "meta": d1["meta"]},
+        )
         assert r2.status_code == 200
         d2 = r2.json()
-        assert "弹珠声" in d2["tables"]["user_facts"]["story_wish"]
-        assert d2["ready"] is False
-        assert "tone" in d2["missing_fields"]
-        assert d2["ask_user"]["requestId"] == "guide-tone"
+        assert d2["missing_fields"] == []
+        assert d2["need_confirm"] is True
+        assert d2["ready"] is False  # 未确认前不算完成
+        assert d2["intent"]["theme"] and d2["intent"]["tone"]
+        assert d2["intent"]["duration_estimate"] == "20分钟"
+        assert d2["intent"]["keywords"]  # 检索方向由主题与基调推导
+        assert d2["meta"]["sources"]["duration_estimate"] == "user"
 
-        # 第 3 轮：用户说基调 + 时长 → 三项齐备，进入复述确认，不直接开搜
-        msgs3 = [
-            *msgs2,
-            {"role": "user", "content": "恐怖惊悚克制一点，体验10分钟"},
-        ]
-        r3 = await client.post("/api/v2/guide/chat", json={"messages": msgs3, "tables": d2["tables"]})
+        # 第 3 轮：用户确认 → ready，五字段 Intent 作为唯一契约交给下游
+        msgs3 = [*msgs2, {"role": "user", "content": "确认"}]
+        r3 = await client.post(
+            "/api/v2/guide/chat",
+            json={
+                "messages": msgs3,
+                "intent": d2["intent"],
+                "meta": d2["meta"],
+                "confirmed": True,
+                "answers": {"__confirm__": "确认，开始"},
+            },
+        )
         assert r3.status_code == 200
         d3 = r3.json()
-        assert d3["missing_fields"] == []
-        assert d3["ask_user"] is None
-        assert d3["need_confirm"] is True
-        assert d3["ready"] is False  # 未确认前不算完成
-        assert d3["tables"]["user_facts"]["time_budget"]["minutes"] == 10
-        assert d3["tables"]["derived"]["retrieval_queries"]  # 检索词由表二推导
+        assert d3["ready"] is True
+        assert set(d3["intent"]) == {"world", "theme", "tone", "duration_estimate", "keywords"}
 
-        # 第 4 轮：用户确认 → ready，三表作为唯一契约交给下游
-        msgs4 = [*msgs3, {"role": "user", "content": "确认"}]
-        r4 = await client.post(
-            "/api/v2/guide/chat",
-            json={"messages": msgs4, "tables": d3["tables"], "confirmed": True},
-        )
-        assert r4.status_code == 200
-        d4 = r4.json()
-        assert d4["ready"] is True
-
+        # 蓝图五字段 Intent 可被下游 /stories 直接吃下
         from app.core.models import Intent
-        intent = Intent.from_blueprint_tables(d4["tables"])
-        assert "弹珠声" in intent.theme
-        assert intent.duration_estimate == "10分钟"
+        intent = Intent.from_legacy_intent(d3["intent"])
+        assert intent.theme == d3["intent"]["theme"]
+        assert intent.duration_estimate == "20分钟"
 
 
 @pytest.mark.asyncio

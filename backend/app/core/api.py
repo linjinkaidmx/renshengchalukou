@@ -71,19 +71,30 @@ async def submit_intent(payload: dict[str, Any]) -> dict[str, Any]:
 
 @router.post("/guide/chat")
 async def guide_chat(payload: dict[str, Any]) -> dict[str, Any]:
-    """入口多轮聊天引导（Skill 驱动）：三句话 → 三表契约 → 复述确认。
+    """入口对话（Skill 驱动）：跨字段抽取 → 证据闸门 → 依赖重算 → 缺口追问 → 确认交付。
 
-    请求：{messages, tables?, confirmed?}；tables 由前端回传以便增量维护，
-    首次不传则由 Skill 初始化空三表。响应契约见 pipeline/guide_skill.py。
+    请求：{messages, intent?, confirmed?, answers?, meta?}
+      - intent：蓝图五字段草稿，由前端回传增量维护；首次不传则为空。
+      - answers：AskUser 卡片答案，按 targetField 键控（theme/tone/duration_estimate/__confirm__）。
+      - meta：字段来源与证据（reply.meta 原样回传），不进 Intent。
+    响应契约见 pipeline/guide_skill.py：
+      {reply, ready, need_confirm, missing_fields, intent, ask_user, meta}
     """
     messages = payload.get("messages") or []
-    tables = payload.get("tables")
+    draft = payload.get("intent")
+    answers = payload.get("answers")
+    meta = payload.get("meta")
     if not isinstance(messages, list):
         raise HTTPException(status_code=400, detail="INVALID_GUIDE_MESSAGES")
-    if tables is not None and not isinstance(tables, dict):
-        raise HTTPException(status_code=400, detail="INVALID_GUIDE_TABLES")
+    if draft is not None and not isinstance(draft, dict):
+        raise HTTPException(status_code=400, detail="INVALID_GUIDE_INTENT")
+    if answers is not None and not isinstance(answers, dict):
+        raise HTTPException(status_code=400, detail="INVALID_GUIDE_ANSWERS")
+    if meta is not None and not isinstance(meta, dict):
+        raise HTTPException(status_code=400, detail="INVALID_GUIDE_META")
     return await _AGENT.guide_chat_agent.chat_turn(
-        messages, tables, confirmed=bool(payload.get("confirmed"))
+        messages, draft, confirmed=bool(payload.get("confirmed")),
+        answers=answers, meta=meta,
     )
 
 
@@ -105,6 +116,35 @@ async def create_story(payload: dict[str, Any]) -> dict[str, Any]:
     )
     await _save_run(run)
     return {"run": run.public_dump()}
+
+
+@router.post("/stories/{run_id}/quick-open/stream")
+async def quick_open_stream(run_id: str) -> StreamingResponse:
+    """快速进故事：交互确认后只搜一次 + 一次流式生成首幕正文与选项，跳过完整流水线。"""
+    from ..config import get_settings
+
+    run = _get_run(run_id)
+    if run.intent is None:
+        raise HTTPException(status_code=400, detail="INTENT_MISSING")
+    settings = get_settings()
+    if not settings.fast_open:
+        raise HTTPException(status_code=409, detail="FAST_OPEN_DISABLED")
+
+    async def event_stream() -> AsyncIterator[str]:
+        try:
+            async for ev in _AGENT.quick_open_stream(run):
+                payload = json.dumps(ev.get("data") or {}, ensure_ascii=False)
+                yield f"event: {ev.get('event', 'progress')}\ndata: {payload}\n\n"
+        except Exception as exc:  # noqa: BLE001
+            from .llm_gateway import LLMCallError
+
+            code = exc.status_code if isinstance(exc, LLMCallError) else 500
+            msg = exc.message if isinstance(exc, LLMCallError) else str(exc)
+            yield f"event: error\ndata: {json.dumps({'code': code, 'message': msg}, ensure_ascii=False)}\n\n"
+        finally:
+            await _save_run(run)
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @router.post("/stories/{run_id}/opening")

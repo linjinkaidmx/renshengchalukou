@@ -264,6 +264,171 @@ class MainAgent:
             return "男"
         return "不指定"
 
+    # ---------------- 快速通道：交互确认后 搜一次 + 一次流式生成首幕 ----------------
+    # 旧流程（prepare_openings -> confirm_opening_stream）保留在下方，FAST_OPEN=false 可切回。
+    # 快速通道刻意只做两件事：搜一次真实素材、一次 LLM 直接写首幕正文 + 3 个选项，
+    # 跳过完整性循环、改写/润色/校验/账本等装饰性 Agent，换来秒级首屏和稳定不 502。
+
+    _CHOICE_SPLIT = "<<<CHOICES>>>"
+
+    def _build_quick_open_prompt(self, run: StoryRun, posts: list[RawPostItem]) -> tuple[str, str]:
+        """拼快速开局的 system/user：风格锚 + 真实素材摘要 + 严格输出格式。"""
+        assert run.intent is not None
+        pack = select_genre(run.intent)
+        intent = run.intent
+        system = (
+            f"{pack.persona}\n{pack.voice}\n"
+            + "写作铁律：" + "；".join(pack.craft_rules[:4]) + "。\n"
+            + "严格按以下格式输出，不要多余解释：\n"
+            + "1. 先用第二人称「你」写故事首幕正文，约500~700字，分3~5个自然段，每段之间空一行。\n"
+            + "2. 正文写完后，另起一行只写分隔符 " + self._CHOICE_SPLIT + "（不要带任何其它字符）。\n"
+            + "3. 分隔符之后写恰好 3 个分支选项，每行一个，格式：`标签｜一句话提示`，"
+            + "标签6~12字，提示是该选择会把故事带向何方。三个选项要方向分明、有张力。\n"
+            + "禁止使用这些套话：" + "、".join(pack.all_banned()[:8]) + "。"
+        )
+        lines = [
+            f"故事主题：{intent.theme}",
+            f"情感基调：{intent.tone}",
+            f"世界观：{'超现实' if intent.world == 'surreal' else '现实'}",
+        ]
+        if intent.keywords:
+            lines.append("关键词：" + "、".join(intent.keywords[:8]))
+        if intent.protagonist_hint:
+            hint = intent.protagonist_hint
+            bits = [f"{k}={v}" for k, v in hint.items() if v and k in ("name", "gender", "age", "identity", "description")]
+            if bits:
+                lines.append("主角设定：" + "，".join(bits))
+        lines.append("\n以下是从知乎筛出的真实经历素材（只借鉴事实细节与处境，不要照抄原文）：")
+        for i, p in enumerate(posts, 1):
+            excerpt = (p.content_text or "")[:520].replace("\r", " ").replace("\n", " ")
+            lines.append(f"\n【素材{i}】《{p.title}》 {excerpt}")
+        return system, "\n".join(lines)
+
+    def _parse_quick_open_text(self, text: str) -> tuple[str, list[dict[str, str]]]:
+        """把流式文本按分隔符拆成正文 + 选项。"""
+        raw = (text or "").strip()
+        if self._CHOICE_SPLIT in raw:
+            body, tail = raw.split(self._CHOICE_SPLIT, 1)
+        else:
+            body, tail = raw, ""
+        choices: list[dict[str, str]] = []
+        for line in tail.splitlines():
+            line = line.strip().lstrip("-*0123456789.、 ").strip()
+            if not line:
+                continue
+            label, _, hint = line.partition("｜")
+            if not hint:
+                label, _, hint = line.partition("|")
+            label = label.strip() or "继续"
+            choices.append({
+                "label": label[:24],
+                "hint": hint.strip()[:80] or f"沿着「{label[:10]}」走下去",
+            })
+            if len(choices) >= 3:
+                break
+        if len(choices) < 3:
+            fallbacks = ["先 coping 眼前的处境", "做一个没有被期待的选择", "把真相摊开", "转身离开", "留下来对质"]
+            for fb in fallbacks:
+                if len(choices) >= 3:
+                    break
+                choices.append({"label": fb, "hint": f"沿着「{fb}」走下去"})
+        return body.strip(), choices[:3]
+
+    async def quick_open_stream(self, run: StoryRun) -> AsyncIterator[dict[str, Any]]:
+        """快速开局：搜一次 -> 一次流式生成首幕正文 + 3 选项 -> 建根节点进 running。"""
+        assert run.intent is not None
+        self._anchor_opening(run)
+
+        yield {"event": "progress", "data": {"stage": "searching", "message": "正在去找真实经历…"}}
+        fetched, top3, meta = await search_initial_top3_posts(run.intent, fetch_count=5, top_k=3)
+        source_posts = top3 or fetched
+        yield {
+            "event": "progress",
+            "data": {
+                "stage": "materials_ready",
+                "message": f"找到 {len(source_posts)} 篇真实经历，开始落笔…",
+                "detail": {"breakdown": (meta or {}).get("breakdown")},
+            },
+        }
+
+        system, user = self._build_quick_open_prompt(run, source_posts)
+        full: list[str] = []
+        async for chunk in self.llm.stream_text(system, user, max_tokens=2400, temperature=0.85):
+            if not chunk:
+                continue
+            full.append(chunk)
+            # 分隔符之后的内容（选项）不流给正文区，边生成边只吐正文
+            buf = "".join(full)
+            body = buf.split(self._CHOICE_SPLIT, 1)[0]
+            if body:
+                yield {"event": "delta", "data": {"text": chunk if self._CHOICE_SPLIT not in buf else ""}}
+
+        body_text, parsed_choices = self._parse_quick_open_text("".join(full))
+        if not body_text:
+            raise RuntimeError("快速开局未生成正文")
+
+        pack = select_genre(run.intent)
+        pages = self._ensure_paginated_pages(
+            body_text, pack=pack,
+            pages_range=run.budget.pages_per_node, page_chars=run.budget.page_chars,
+            theme=run.intent.theme, step_index=0,
+        )
+        narrative = "\n\n".join(pages)
+        anchor = run.ledger.anchor
+        choices = [
+            Choice(
+                choice_id=_new_id("c"),
+                label=c["label"],
+                hint=c["hint"],
+                source_id=(source_posts[i].content_id if i < len(source_posts) and source_posts[i].content_id else ""),
+            )
+            for i, c in enumerate(parsed_choices)
+        ]
+        node = StoryNode(
+            node_id=_new_id("node"),
+            run_id=run.run_id,
+            parent_id=None,
+            depth=0,
+            path_id="root",
+            narrative=narrative,
+            pages=pages,
+            genre=pack.genre_id,
+            kan_shan=_de_ai(
+                f"这是围绕「{run.intent.theme[:20]}」的第一道岔路口，先看清手里现有的筹码再选。", pack
+            ),
+            choices=choices,
+            source_ids=[p.content_id for p in source_posts if p.content_id],
+            narrative_source_post_id=(source_posts[0].content_id if source_posts and source_posts[0].content_id else None),
+            stage_kind="intro",
+            phase_score=run.budget.phase_for_depth(0),
+            is_ending=False,
+        )
+        async with self.run_lock(run.run_id):
+            run.tree.root_id = node.node_id
+            run.tree.current_node_id = node.node_id
+            run.tree.add(node)
+            if run.ledger.persons:
+                protagonist = next(
+                    (p for p in run.ledger.persons if PersonRecord.normalized_role(p.role) == "protagonist"),
+                    None,
+                )
+                if protagonist is not None and not protagonist.first_seen_node:
+                    protagonist.first_seen_node = node.node_id
+            self._mark_entered_node(run, node.node_id)
+            run.status = "running"
+            run.updated_at = utc_now()
+            await self._persist_run(run)
+        self.schedule_lookahead(run, node)
+
+        view = self.node_view(run, node.node_id)
+        view["choices"] = [c.model_dump(mode="json") for c in choices]
+        yield {"event": "done", "data": {
+            "progress": 100,
+            "run": run.public_dump(),
+            "node": view,
+            "choices": [c.model_dump(mode="json") for c in choices],
+        }}
+
     # ---------------- 阶段 2：首次搜 5 篇 -> Top 3 -> 3 个开头 ----------------
 
     async def prepare_openings(self, run: StoryRun) -> list[OpeningCandidate]:

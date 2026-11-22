@@ -1,13 +1,18 @@
-"""引导对话 Skill（蓝图 PRD v2.0 FR-1~FR-4）。
+"""入口对话 Skill（按蓝图 §11 + 跨字段抽取方案实现）。
 
-职责：以真实 LLM 会话与用户聊三句必填（story_wish / tone / time_budget），
-增量维护蓝图 §6.4 的三表契约（user_facts / derived / locks / causality_ledger），
-按需通过 ask_user 工具发问（卡片由 Skill 决定时机与内容），收尾前复述请用户确认。
+唯一产出：蓝图 Intent 五字段 —— world / theme / tone / duration_estimate / keywords。
+不产出 user_facts / derived / locks / causality_ledger（那是 PRD 与旧实现的结构，非蓝图）。
 
-设计要点：
-- 只问三项必填，不追问身份 / 身世 / 性格；性别等锚定项由 AI 写开头前定死。
-- 三表是入口与下游的唯一契约；下游通过 Intent.from_blueprint_tables 消费。
-- Skill 是规则 + 提示词，LLM 负责自然语言理解；无 LLM 时有确定性兜底。
+核心机制：
+  1) 每轮一次 LLM 调用，扫用户这句话里所有能落的字段（IntentPatch），不只看当前问题；
+  2) 证据闸门：用户字段的 evidence 必须能在用户原话里找到，否则丢弃，防幻觉；
+  3) source 追踪：user / derived 记在 reply.meta 里，不进 Intent，确认表据此标"你告诉的/我推的"；
+  4) 依赖重算：theme → world / tone选项 / keywords；theme+tone → keywords；改上游清下游；
+  5) 缺口驱动：能抽到、能推出来的都不再问，只问必填中仍空的第一项；
+  6) 题材驱动问法：8 题材 + 按题材查表的氛围问法，自定义题材调 LLM 现场生成氛围。
+
+ask_user 仍用 WorkBuddy AskUserQuestion 协议；自定义卡由前端追加。
+无 LLM 时用确定性规则兜底，保证离线可跑。
 """
 
 from __future__ import annotations
@@ -17,346 +22,555 @@ import json
 import re
 from typing import Any
 
-from app.core.llm_gateway import LLMGateway
+# 蓝图 §11 五字段，顺序即交付顺序
+INTENT_FIELDS = ("world", "theme", "tone", "duration_estimate", "keywords")
+REQUIRED_FIELDS = ("theme", "tone", "duration_estimate")
+DERIVED_FIELDS = ("world", "keywords")
 
-SCHEMA_VERSION = "story-weaver.intent.v2"
+# ---------------- 题材与氛围表（与前端原型一致） ----------------
 
-# 蓝图 §6.1 必问三项，顺序即追问顺序
-REQUIRED_FIELDS = ("story_wish", "tone", "time_budget")
+THEMES: list[dict[str, str]] = [
+    {"label": "职场浮沉", "description": "升职、跳槽、创业、办公室政治"},
+    {"label": "家庭羁绊", "description": "父母、手足、代际冲突"},
+    {"label": "都市生存", "description": "租房、攒钱、大城市扎根"},
+    {"label": "青春成长", "description": "考试、升学、友情、第一道岔路"},
+    {"label": "婚恋现实", "description": "相亲、彩礼、柴米油盐"},
+    {"label": "恋爱", "description": "相遇、心动、暗恋、复合"},
+    {"label": "修仙", "description": "入门、打脸、升级、宗门大比"},
+    {"label": "恐怖悬疑", "description": "怪谈、密室、连环案、反转"},
+]
 
-# 蓝图 §6.3 永不变项（系统铁律）
-IMMUTABLE_LOCKS: dict[str, Any] = {
-    "narrative_person": "second_person",
-    "factual_source": "real_zhihu_only",
-    "material_gate": True,
-    "user_avoid": [],
+TONE_BY_THEME: dict[str, dict[str, Any]] = {
+    "职场浮沉": {"ask": "这段职场路，你想要什么味道？", "list": ["逆袭", "憋屈", "写实", "温情", "黑色幽默", "高压", "释然", "狗血"]},
+    "家庭羁绊": {"ask": "这个家，你想怎么写他们的故事？", "list": ["温情", "窒息", "和解", "遗憾", "爆笑", "平淡", "催泪", "荒诞"]},
+    "都市生存": {"ask": "在这座城市，你想要什么基调？", "list": ["孤独", "小确幸", "焦虑", "烟火气", "荒诞", "逆袭", "治愈", "现实"]},
+    "青春成长": {"ask": "这段青春，你想要什么滋味？", "list": ["热血", "遗憾", "甜蜜", "迷茫", "搞笑", "残酷", "逆袭", "怅然"]},
+    "婚恋现实": {"ask": "这段关系，你想要什么走向？", "list": ["甜蜜", "一地鸡毛", "遗憾", "搞笑", "压抑", "相守", "反转", "释然"]},
+    "恋爱": {"ask": "这段感情，你想要什么味道？", "list": ["平淡", "甜蜜", "爱而不得", "虐心", "欢喜冤家", "暗恋", "破镜重圆", "遗憾收场"]},
+    "修仙": {"ask": "这一路，你想怎么爽？", "list": ["爽文打脸", "热血升级", "苟道求生", "师徒情", "宗门争斗", "轻松搞笑", "黑暗流", "无敌流"]},
+    "恐怖悬疑": {"ask": "你想要的惊吓是哪一种？", "list": ["细思极恐", "惊悚刺激", "解谜烧脑", "规则怪谈", "心理压迫", "血腥", "反转再反转", "克苏鲁"]},
+}
+TONE_FALLBACK: dict[str, Any] = {
+    "ask": "你想要什么味道？",
+    "list": ["热血", "虐心", "治愈", "荒诞", "压抑", "反转", "平淡", "爽快"],
 }
 
-# 用户雷区关键词 → avoid 记录
-_AVOID_MARKERS = ("不要", "不想", "别", "绝不", "拒绝", "反感", "最怕", "避雷")
-_TIME_MIN_RE = re.compile(r"(\d{1,2})\s*(?:分钟|min)")
-_TONE_WORDS = (
-    "温暖", "压抑", "克制", "痛快", "怅然", "治愈", "爽", "温柔", "冷峻",
-    "真实", "留白", "燃", "轻松", "沉", "荒诞", "黑色幽默", "细腻", "平静",
+# 超现实信号（含口语化表达，避免"倒回填报志愿那天"被误判为现实）
+_SURREAL_MARKERS = (
+    "穿越", "重生", "系统", "异世界", "修仙", "修真", "魔法", "科幻", "未来", "赛博",
+    "超能力", "梦境", "轮回", "平行世界", "架空", "末世", "末日", "机甲", "妖", "鬼",
+    "怪谈", "克苏鲁", "超现实", "穿越到", "穿到", "回到过去", "倒回", "重来一次",
+    "重新高考", "重回", "梦里", "异能", "僵尸", "吸血鬼", "无限流", "副本",
 )
 
+_TIME_RE = re.compile(r"(\d{1,2})\s*(?:分钟|分|min)", re.I)
+_CN_NUM = {"十": 10, "十五": 15, "二十": 20, "三十": 30, "五": 5, "半": 30, "一": 1}
+_STOP_WORDS = {
+    "我想", "体验", "一个", "关于", "故事", "希望", "那种", "这段", "经历", "想要",
+    "有一", "什么样", "大概", "就是", "普通", "人生", "选择", "什么", "可以", "来点",
+}
 
-def empty_tables() -> dict[str, Any]:
-    """蓝图 §6.4 的空三表结构。"""
+# 题材 → 检索方向兜底词（无 LLM 时用，不切碎词）
+_KEYWORD_BY_THEME: dict[str, list[str]] = {
+    "职场浮沉": ["职场转型", "办公室政治"],
+    "家庭羁绊": ["家庭关系", "代际冲突"],
+    "都市生存": ["大城市生活", "租房攒钱"],
+    "青春成长": ["青春选择", "升学友情"],
+    "婚恋现实": ["婚恋现实", "相亲彩礼"],
+    "恋爱": ["恋爱经历", "心动错过"],
+    "修仙": ["修仙升级", "逆袭打脸"],
+    "恐怖悬疑": ["悬疑经历", "怪谈推理"],
+}
+
+_USER_FIELDS = ("theme", "tone", "duration_estimate")
+
+
+# ---------------- 基础工具 ----------------
+
+def empty_intent() -> dict[str, Any]:
+    """蓝图 §11 空 Intent：恰好五字段，不多不少。"""
     return {
-        "schema_version": SCHEMA_VERSION,
-        "user_facts": {
-            "story_wish": "",
-            "tone": "",
-            "time_budget": {"tier": "", "minutes": None, "decisions": None},
-            "vibe": "",
-            "avoid": [],
-            "mentioned": {},
-        },
-        "derived": {
-            "genre": "",
-            "story_engine": "",
-            "element_blacklist": [],
-            "retrieval_queries": [],
-            "tone_directives": "",
-            "branch_budget": None,
-        },
-        "locks": {
-            "immutable": copy.deepcopy(IMMUTABLE_LOCKS),
-            "anchored": {
-                "gender": "",
-                "genre": "",
-                "era_place": "",
-                "protagonist_snapshot": {},
-                "opening_fact": "",
-            },
-            "evolvable": ["age", "identity", "class", "background", "relationships", "circumstance"],
-        },
-        "causality_ledger": [],
+        "world": "realistic",
+        "theme": "",
+        "tone": "",
+        "duration_estimate": "",
+        "keywords": [],
     }
 
 
-def _clean(value: Any, limit: int = 500) -> str:
+def empty_meta() -> dict[str, Any]:
+    """字段来源与证据，走 reply.meta，不进 Intent。"""
+    return {"sources": {}, "evidence": {}}
+
+
+def _clean(value: Any, limit: int = 400) -> str:
     if not isinstance(value, str):
         return ""
     return re.sub(r"\s+", " ", value).strip()[:limit]
 
 
-def _meaningful_wish(value: Any) -> bool:
-    """复用 skill 的判定口径：入口指令 / 寒暄 / 无信息回答不算故事愿望。"""
-    text = _clean(value)
-    if not text:
-        return False
-    if any(marker in text for marker in ("开始游戏", "开始体验", "开始吧", "请先了解", "第一个问题")):
-        return False
-    if text in {"你好", "您好", "在吗", "嗨", "哈喽", "hi", "hello", "hey"}:
-        return False
-    return len(re.sub(r"[\W_]+", "", text)) >= 2
+def _norm(text: str) -> str:
+    """证据比对用：去空白与常见标点。"""
+    return re.sub(r"[\s，。、！？；：,.!?;:『』「」\"'()（）]", "", _clean(text))
 
 
-def _parse_time_budget(text: str) -> dict[str, Any]:
-    """口语 → time_budget：1 分钟 ≈ 1 个抉择回合（蓝图 §6.4 的 minutes/decisions）。"""
-    match = _TIME_MIN_RE.search(text.lower())
-    minutes: int | None = None
-    if match:
-        minutes = max(3, min(30, int(match.group(1))))
-    elif any(w in text for w in ("短篇", "五分钟", "快节奏")):
-        minutes = 5
-    elif any(w in text for w in ("长篇", "二十分钟", "半小时")):
-        minutes = 20 if "二十" in text or "20" in text else 30
-    elif "十分钟" in text or "10分钟" in text or "十分钟" in text:
-        minutes = 10
-    if minutes is None:
-        return {"tier": "", "minutes": None, "decisions": None}
-    tier = "short" if minutes <= 6 else ("long" if minutes >= 18 else "medium")
-    return {"tier": tier, "minutes": minutes, "decisions": max(3, min(20, round(minutes)))}
+def validate_intent(raw: Any) -> dict[str, Any]:
+    """不盲信前端回传：逐字段校验，非法值回退空。"""
+    intent = empty_intent()
+    if not isinstance(raw, dict):
+        return intent
+    world = _clean(raw.get("world"), 20).lower()
+    if world in ("realistic", "surreal"):
+        intent["world"] = world
+    intent["theme"] = _clean(raw.get("theme"), 400)
+    intent["tone"] = _clean(raw.get("tone"), 200)
+    intent["duration_estimate"] = _clean(raw.get("duration_estimate"), 40)
+    kws = raw.get("keywords")
+    if isinstance(kws, list):
+        intent["keywords"] = [_clean(k, 40) for k in kws if _clean(k, 40)][:3]
+    return intent
 
 
-def _extract_avoid(text: str) -> list[str]:
-    found: list[str] = []
-    for marker in _AVOID_MARKERS:
-        idx = text.find(marker)
-        if idx < 0:
-            continue
-        chunk = text[idx + len(marker):].strip("，。！？,.;；:： ")
-        if chunk:
-            found.append(_clean(chunk, 80))
-    return found[:5]
+def validate_meta(raw: Any) -> dict[str, Any]:
+    meta = empty_meta()
+    if not isinstance(raw, dict):
+        return meta
+    if isinstance(raw.get("sources"), dict):
+        meta["sources"] = {k: v for k, v in raw["sources"].items() if v in ("user", "derived")}
+    if isinstance(raw.get("evidence"), dict):
+        meta["evidence"] = {k: _clean(v, 200) for k, v in raw["evidence"].items() if _clean(v, 200)}
+    return meta
 
 
-def apply_user_text(tables: dict[str, Any], text: str) -> None:
-    """把用户一句话归并进表一（只写用户真实提供的字段）。"""
-    raw = _clean(text, 1200)
+def _parse_duration(text: str) -> str:
+    raw = _clean(text, 40)
     if not raw:
-        return
-    user = tables["user_facts"]
-
-    if not user["story_wish"] and _meaningful_wish(raw):
-        # 只有还没主题时才整句记为愿望；后续回合不覆盖
-        user["story_wish"] = raw
-
-    if not user["tone"]:
-        hit = next((w for w in _TONE_WORDS if w in raw), "")
-        if hit:
-            user["tone"] = _clean(raw, 240)
-
-    budget = user["time_budget"]
-    if not budget.get("minutes"):
-        parsed = _parse_time_budget(raw)
-        if parsed.get("minutes"):
-            user["time_budget"] = parsed
-
-    avoid = user["avoid"]
-    for item in _extract_avoid(raw):
-        if item not in avoid:
-            avoid.append(item)
-    tables["locks"]["immutable"]["user_avoid"] = list(avoid)
-
-
-def missing_fields(tables: dict[str, Any]) -> list[str]:
-    user = tables["user_facts"]
-    missing: list[str] = []
-    if not _meaningful_wish(user.get("story_wish")):
-        missing.append("story_wish")
-    if not _clean(user.get("tone")):
-        missing.append("tone")
-    if not (user.get("time_budget") or {}).get("minutes"):
-        missing.append("time_budget")
-    return missing
-
-
-def derive_tables(tables: dict[str, Any]) -> None:
-    """从表一推导表二 + 定死表三锚定项（用户不填，AI 推导）。"""
-    user = tables["user_facts"]
-    derived = tables["derived"]
-    derived["genre"] = derived.get("genre") or "realistic"
-    derived["story_engine"] = derived.get("story_engine") or (
-        f"主角面对「{_clean(user.get('story_wish'), 80) or '一个人生岔口'}」，"
-        "需要在真实代价之间做出选择"
-    )
-    derived["element_blacklist"] = list(dict.fromkeys([
-        *derived.get("element_blacklist", []),
-        *(user.get("avoid") or []),
-    ]))[:8]
-    derived["tone_directives"] = derived.get("tone_directives") or (
-        f"基调：{_clean(user.get('tone'), 120) or '克制、真实'}；第二人称叙述，不煽情不编造。"
-    )
-    budget = user.get("time_budget") or {}
-    derived["branch_budget"] = derived.get("branch_budget") or budget.get("decisions") or 8
-    if not derived.get("retrieval_queries"):
-        wish = _clean(user.get("story_wish"), 80)
-        tokens = re.findall(r"[\u4e00-\u9fa5A-Za-z0-9]{2,6}", wish)
-        stop = {"我想", "体验", "一个", "关于", "故事", "希望", "那种", "这段", "经历"}
-        picked = [t for t in tokens if t not in stop][:4]
-        derived["retrieval_queries"] = [wish] + picked[:3] if wish else picked[:3]
-
-    # 表三锚定：性别不向用户收集，由 AI 写开头前定死；此处只记录题材与快照来源
-    anchors = tables["locks"]["anchored"]
-    anchors["genre"] = derived["genre"]
-    if not anchors["protagonist_snapshot"] and user.get("mentioned"):
-        anchors["protagonist_snapshot"] = dict(user["mentioned"])
-
-
-# 三个必填项的 ask_user 卡片（header / question / options）；由 Skill 决定何时调用
-ASK_CARDS: dict[str, dict[str, Any]] = {
-    "story_wish": {
-        "header": "故事方向",
-        "question": "你想经历一个什么样的故事？直接说一句就好。",
-        "options": [
-            {"label": "职场转型与裸辞", "description": "辞职、空窗期、转行试错与职场博弈"},
-            {"label": "感情与亲密关系", "description": "暗恋、暧昧拉扯、异地或分手复合"},
-            {"label": "家庭与亲情和解", "description": "代际沟通、返乡或留在大城市的拉扯"},
-            {"label": "创业与副业开店", "description": "合伙、现金流压力与市场试探"},
-        ],
-    },
-    "tone": {
-        "header": "故事基调",
-        "question": "想要什么感觉？这决定整套写作基调。",
-        "options": [
-            {"label": "克制、真实、留一点怅然", "description": "白描日常，情绪留在字缝里"},
-            {"label": "温暖治愈，慢慢来", "description": "温和、释然、有人情味"},
-            {"label": "爽一点，要有翻盘", "description": "逆袭、打脸、痛快收尾"},
-            {"label": "带点危险的张力", "description": "悬疑、压抑、细思极恐"},
-        ],
-    },
-    "time_budget": {
-        "header": "体验时长",
-        "question": "想体验多长时间？每回合 5~6 页，约 1 分钟 1 个抉择回合。",
-        "options": [
-            {"label": "5 分钟", "description": "约 5 个抉择回合，快节奏"},
-            {"label": "10 分钟", "description": "约 10 个回合，完整起承转合"},
-            {"label": "15 分钟", "description": "约 15 个回合，多轮伏笔铺陈"},
-            {"label": "20 分钟", "description": "约 20 个回合，长跨度命运线"},
-        ],
-    },
-}
-
-_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
-    "story_wish": ("故事方向", "主题", "处境", "想经历", "subject", "theme"),
-    "tone": ("故事基调", "基调", "感受", "感觉", "tone"),
-    "time_budget": ("体验时长", "时长", "多长", "time", "duration"),
-}
-
-
-def normalize_answer(field: str, value: Any) -> str:
-    """把卡片选项 label / 自由输入归一成写表文本。"""
-    if isinstance(value, list):
-        value = value[0] if value else ""
-    text = _clean(value, 1200)
-    if not text:
         return ""
-    if field == "time_budget":
-        return text
-    if field == "tone":
-        return text
-    return text
+    m = _TIME_RE.search(raw.lower())
+    if m:
+        return f"{max(3, min(180, int(m.group(1))))}分钟"
+    # 长词优先，否则"三十分钟"会被"十分钟"子串先匹配成 10 分钟
+    for word, num in sorted(_CN_NUM.items(), key=lambda kv: -len(kv[0])):
+        if f"{word}分钟" in raw or f"{word}分" in raw:
+            return f"{num}分钟"
+    return raw
 
+
+def infer_world(theme: str) -> str:
+    text = _clean(theme)
+    return "surreal" if any(m in text for m in _SURREAL_MARKERS) else "realistic"
+
+
+def _rule_keywords(theme: str, tone: str) -> list[str]:
+    picked: list[str] = []
+    for name, words in _KEYWORD_BY_THEME.items():
+        if name in _clean(theme):
+            picked.extend(words)
+            break
+    if not picked:
+        tokens = re.findall(r"[\u4e00-\u9fa5A-Za-z0-9]{2,6}", _clean(theme))
+        picked = [t for t in tokens if t not in _STOP_WORDS][:2]
+    if not picked:
+        picked = [_clean(theme)[:12] or "人生选择"]
+    tone_hint = _clean(tone, 8)
+    if tone_hint and tone_hint not in picked and len(picked) < 3:
+        picked.append(tone_hint)
+    if len(picked) < 3:
+        picked.append("命运岔路")
+    return picked[:3]
+
+
+def recompute(intent: dict[str, Any], *, force_world: bool = False, force_kw: bool = False) -> None:
+    """依赖推导：world 依赖 theme；keywords 依赖 theme + tone。"""
+    if force_world or intent.get("world") in (None, "", "realistic"):
+        intent["world"] = infer_world(intent.get("theme", ""))
+    if force_kw or not intent.get("keywords"):
+        intent["keywords"] = _rule_keywords(intent.get("theme", ""), intent.get("tone", ""))
+
+
+def missing_fields(intent: dict[str, Any]) -> list[str]:
+    return [f for f in REQUIRED_FIELDS if not _clean(intent.get(f))]
+
+
+# ---------------- 证据闸门 + 合并 ----------------
+
+def _evidence_ok(evidence: str, user_says: str) -> bool:
+    e, u = _norm(evidence), _norm(user_says)
+    return bool(e) and bool(u) and (e in u or u in e)
+
+
+def _accept_user_field(
+    intent: dict[str, Any],
+    meta: dict[str, Any],
+    field: str,
+    value: Any,
+    evidence: str,
+    user_says: str,
+) -> bool:
+    """只接受有原话依据的用户字段。证据不合格直接丢弃。"""
+    if field not in _USER_FIELDS:
+        return False
+    text = _clean(value)
+    if not text or not _evidence_ok(evidence, user_says):
+        return False
+    intent[field] = _parse_duration(text) if field == "duration_estimate" else text[:400]
+    meta["sources"][field] = "user"
+    meta["evidence"][field] = _clean(evidence, 200)
+    return True
+
+
+def _accept_keywords(intent: dict[str, Any], meta: dict[str, Any], value: Any) -> bool:
+    if not isinstance(value, list):
+        return False
+    kws = [_clean(k, 40) for k in value if _clean(k, 40)][:3]
+    if not kws:
+        return False
+    intent["keywords"] = kws
+    meta["sources"]["keywords"] = "derived"
+    meta["evidence"]["keywords"] = "由主题与基调语义推导"
+    return True
+
+
+# ---------------- LLM 一次抽取全字段 ----------------
+
+_EXTRACT_SYSTEM = """你是《人生岔路口》的入口信息抽取 Skill。只输出 JSON，不要解释。
+
+任务：从用户这句话里抽取所有能填进「故事意图表」的字段，不做追问、不决定提问时机。
+
+可填字段只有三个用户字段：
+- theme：故事题材/主题方向（如"修仙爽文""回到2009年重新高考""职场转型"）
+- tone：情感基调（如"爽文打脸""克制真实""温暖""细思极恐"）
+- duration_estimate：预计体验时长，归一成"N分钟"
+
+输出格式：
+{"fields":{"theme":{"value":"...","evidence":"用户原话片段"},...},"keywords":["检索方向1","检索方向2","检索方向3"]}
+
+硬约束：
+1. fields 只填用户明确说出的字段；用户没说的字段不要出现在输出里；
+2. evidence 必须是用户这句话里真实出现的片段，不得改写、不得脑补；
+3. keywords 最多 3 条，每条是能拿去知乎搜索的方向词（如"宗门杂役逆袭"），不要切成"九十年代"这种碎词；
+4. 一句话给了多个字段就一次全填，不要只填一个；
+5. 世界观不要在 fields 里输出，那由规则推导。"""
+
+
+async def extract_patch(llm: Any, draft: dict[str, Any], user_says: str, missing: list[str]) -> dict[str, Any]:
+    """一次调用：抽出用户这句话里所有能落的字段 + 语义关键词。失败返回空 patch。"""
+    empty: dict[str, Any] = {"fields": {}, "keywords": []}
+    if not user_says or llm is None:
+        return empty
+    try:
+        data = await llm.chat_json(
+            system=_EXTRACT_SYSTEM,
+            user=json.dumps(
+                {
+                    "draft": {k: draft.get(k) for k in INTENT_FIELDS},
+                    "user_says": user_says,
+                    "still_missing": missing,
+                    "known_themes": [t["label"] for t in THEMES],
+                },
+                ensure_ascii=False,
+            ),
+            temperature=0.2,
+            max_tokens=700,
+        )
+    except Exception:  # noqa: BLE001 - LLM 失败一律回退规则，不打断对话
+        return empty
+    if not isinstance(data, dict):
+        return empty
+    out = copy.deepcopy(empty)
+    fields = data.get("fields")
+    if isinstance(fields, dict):
+        for f in _USER_FIELDS:
+            item = fields.get(f)
+            if isinstance(item, dict):
+                out["fields"][f] = {
+                    "value": item.get("value", ""),
+                    "evidence": item.get("evidence", ""),
+                }
+            elif isinstance(item, str):
+                out["fields"][f] = {"value": item, "evidence": item}
+    kws = data.get("keywords")
+    if isinstance(kws, list):
+        out["keywords"] = [k for k in kws if isinstance(k, str)][:3]
+    return out
+
+
+def apply_rule_fallback(
+    intent: dict[str, Any], meta: dict[str, Any], user_says: str
+) -> set[str]:
+    """无 LLM / 抽取失败时的确定性兜底：整句记 theme，扫基调与时长线索。
+
+    返回本轮实际写入的字段集合——调用方必须把它计入 accepted，
+    否则会被"改上游清下游"逻辑误当成旧值清掉。
+    """
+    written: set[str] = set()
+    raw = _clean(user_says)
+    if not raw:
+        return written
+    if not intent.get("theme"):
+        intent["theme"] = raw[:400]
+        meta["sources"]["theme"] = "user"
+        meta["evidence"]["theme"] = raw[:80]
+        written.add("theme")
+    if not intent.get("tone"):
+        for w in ("克制", "温暖", "治愈", "爽", "痛快", "怅然", "压抑", "真实", "荒诞", "燃",
+                  "甜", "虐", "遗憾", "窒息", "热血", "惊悚", "烧脑", "狗血", "搞笑"):
+            if w in raw:
+                intent["tone"] = raw[:200]
+                meta["sources"]["tone"] = "user"
+                meta["evidence"]["tone"] = w
+                written.add("tone")
+                break
+    if not intent.get("duration_estimate"):
+        parsed = _parse_duration(raw)
+        if parsed and parsed != raw:  # 真的解析出时长，而不是整句兜底
+            intent["duration_estimate"] = parsed
+            meta["sources"]["duration_estimate"] = "user"
+            meta["evidence"]["duration_estimate"] = raw[:40]
+            written.add("duration_estimate")
+    return written
+
+
+# ---------------- ask_user 问题生成 ----------------
+
+def _question(
+    field: str, header: str, question: str, options: list[dict[str, str]], desc: str = ""
+) -> dict[str, Any]:
+    return {
+        "header": header,
+        "question": question,
+        "description": desc,
+        "options": copy.deepcopy(options),
+        "multiSelect": False,
+        "targetField": field,
+    }
+
+
+def theme_question() -> dict[str, Any]:
+    return _question(
+        "theme", "故事题材", "你想读一个什么样的故事？", THEMES,
+        "选一个最对你胃口的题材，也可以自己写——天马行空更好。",
+    )
+
+
+def tone_question(theme: str, ai_options: list[str] | None = None) -> dict[str, Any]:
+    hit = next((k for k in TONE_BY_THEME if k in _clean(theme)), None)
+    cfg = TONE_BY_THEME.get(hit) if hit else None
+    if ai_options:
+        return _question(
+            "tone", "故事氛围", f"「{_clean(theme, 30)}」你想要什么味道？",
+            [{"label": x, "description": ""} for x in ai_options[:8]],
+            "按你写的题材现场配的 8 个氛围，也可以自己写。",
+        )
+    if cfg:
+        return _question(
+            "tone", "故事氛围", str(cfg["ask"]),
+            [{"label": x, "description": ""} for x in cfg["list"]],
+            "这道跟着你刚选的题材来，选一个味道，也可以自己写。",
+        )
+    return _question(
+        "tone", "故事氛围", str(TONE_FALLBACK["ask"]),
+        [{"label": x, "description": ""} for x in TONE_FALLBACK["list"]],
+        "先给你几个通用味道，也可以自己写。",
+    )
+
+
+def duration_question() -> dict[str, Any]:
+    return _question(
+        "duration_estimate", "阅读时长", "你打算花多久读完这个故事？",
+        [
+            {"label": "10 分钟", "description": "短小精悍，一口气读完"},
+            {"label": "20 分钟", "description": "有起承转合，分支更丰富"},
+            {"label": "30 分钟以上", "description": "沉浸长篇，多线展开"},
+        ],
+        "时长决定故事体量：分支多少、情节铺多长。",
+    )
+
+
+async def ai_tone_options(llm: Any, theme: str) -> list[str]:
+    """自定义题材：调一次 LLM 现场配 8 个氛围；失败回退通用表。"""
+    if llm is None or not _clean(theme):
+        return list(TONE_FALLBACK["list"])
+    try:
+        data = await llm.chat_json(
+            system=(
+                "你是互动叙事的氛围设计师。用户给了一个自定义故事题材，"
+                "请配 8 个贴合这个题材的氛围选项。只输出 JSON：{\"options\":[\"...\"]}。"
+                "每个选项 2~5 个字，彼此区分明显，不要解释。"
+            ),
+            user=f"题材：{_clean(theme, 200)}",
+            temperature=0.7,
+            max_tokens=300,
+        )
+        if isinstance(data, dict):
+            opts = [_clean(x, 12) for x in data.get("options", []) if _clean(x, 12)]
+            if len(opts) >= 4:
+                return opts[:8]
+    except Exception:  # noqa: BLE001
+        pass
+    return list(TONE_FALLBACK["list"])
+
+
+def confirm_ask(intent: dict[str, Any], meta: dict[str, Any], turn: int) -> dict[str, Any]:
+    """确认表：world 作为必确认项，用户可逐行改。"""
+    world_cn = "超现实" if intent.get("world") == "surreal" else "现实"
+    recap = (
+        f"我记下的：题材「{_clean(intent.get('theme'), 60) or '未定'}」，"
+        f"氛围「{_clean(intent.get('tone'), 40) or '未定'}」，"
+        f"时长「{_clean(intent.get('duration_estimate'), 20) or '未定'}」，"
+        f"世界观「{world_cn}」（我按你说的推的，请你确认），"
+        f"检索方向「{'、'.join(intent.get('keywords') or []) or '未定'}」。"
+    )
+    return {
+        "requestId": f"guide-confirm-{turn}",
+        "questions": [{
+            "header": "确认设定",
+            "question": recap + " 就按这个来找开头吗？",
+            "description": "世界观是我推的，如果不对请点「改」换成你想要的。",
+            "options": [
+                {"label": "确认，开始", "description": "设定没问题，直接去找真实开头"},
+                {"label": "改一下", "description": "点名要改的那项，其余保留"},
+            ],
+            "multiSelect": False,
+            "targetField": "__confirm__",
+            "recap": recap,
+        }],
+    }
+
+
+# ---------------- 主执行流 ----------------
 
 async def chat_turn(
-    llm: LLMGateway,
+    llm: Any,
     messages: list[dict[str, str]],
-    tables: dict[str, Any] | None = None,
+    intent: dict[str, Any] | None = None,
     *,
     confirmed: bool = False,
+    answers: dict[str, Any] | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Skill 的一次执行：理解本轮话 → 写表 → 判断缺项 → 决定 ask_user → 复述确认。
+    """一次执行：抽取 → 证据闸门 → 合并 → 依赖重算 → 缺口 → 追问/确认/交付。"""
+    state = validate_intent(intent)
+    state_meta = validate_meta(meta)
 
-    返回契约：
-    {
-      "reply": str, "ready": bool, "need_confirm": bool,
-      "missing_fields": [...], "ask_user": {...} | None,
-      "tables": {...}, "schema_version": str
-    }
-    """
-    state = copy.deepcopy(tables) if isinstance(tables, dict) and tables else empty_tables()
-    if state.get("schema_version") != SCHEMA_VERSION:
-        state = empty_tables()
+    # 本轮用户原话 + 弹窗答案（两项都算用户输入，都可触发跨字段抽取）
     user_texts = [
         _clean(m.get("content"))
         for m in (messages or [])
         if m.get("role") == "user" and _clean(m.get("content"))
     ]
+    latest = user_texts[-1] if user_texts else ""
+    answer_values = [v for v in (answers or {}).values() if isinstance(v, str) and _clean(v)]
+    answer_text = " ".join(answer_values)
+    user_says = " ".join(x for x in (latest, answer_text) if x)
 
-    # 1) LLM 理解：把本轮用户话抽成三项字段（仅抽取，不决定问什么）
-    llm_patch: dict[str, Any] = {}
-    if llm.is_live and user_texts:
-        latest = user_texts[-1]
-        system = (
-            "你是《人生岔路口》引导 Skill 的字段抽取器。只做信息抽取，不决定提问。"
-            "严格输出 JSON，键只能是 story_wish / tone / time_budget / avoid，"
-            "没有明确证据的键留空字符串或空数组。不要把'开始游戏'类指令写进 story_wish。"
-        )
-        payload = {
-            "已知三表": {
-                "story_wish": state["user_facts"].get("story_wish"),
-                "tone": state["user_facts"].get("tone"),
-                "time_budget": state["user_facts"].get("time_budget"),
-            },
-            "用户本轮": latest,
-        }
-        try:
-            out = await llm.chat_json(system, json.dumps(payload, ensure_ascii=False), max_tokens=500)
-            if isinstance(out, dict):
-                llm_patch = out
-        except Exception:  # noqa: BLE001 - 抽取失败走确定性兜底
-            llm_patch = {}
+    old_theme = _clean(state.get("theme"))
+    old_tone = _clean(state.get("tone"))
 
-    # 2) 写表：LLM 抽取结果与确定性规则合并（规则优先，避免模型幻觉覆盖用户原话）
-    for text in user_texts:
-        apply_user_text(state, text)
-    if isinstance(llm_patch, dict):
-        uf = state["user_facts"]
-        if not uf.get("story_wish") and _meaningful_wish(llm_patch.get("story_wish")):
-            uf["story_wish"] = _clean(llm_patch["story_wish"], 1200)
-        if not uf.get("tone") and _clean(llm_patch.get("tone")):
-            uf["tone"] = _clean(llm_patch["tone"], 240)
-        if not (uf.get("time_budget") or {}).get("minutes"):
-            parsed = _parse_time_budget(json.dumps(llm_patch.get("time_budget"), ensure_ascii=False))
-            if parsed.get("minutes"):
-                uf["time_budget"] = parsed
-        for item in llm_patch.get("avoid") or []:
-            text = _clean(item, 80)
-            if text and text not in uf["avoid"]:
-                uf["avoid"].append(text)
-        state["locks"]["immutable"]["user_avoid"] = list(uf["avoid"])
+    # ① 一次 LLM 抽取全字段（无 LLM / 失败由规则兜底）
+    patch = await extract_patch(llm, state, user_says, missing_fields(state))
+    accepted: dict[str, str] = {}
+    for field, item in patch.get("fields", {}).items():
+        if _accept_user_field(
+            state, state_meta, field, item.get("value"), item.get("evidence"), user_says
+        ):
+            accepted[field] = "llm"
 
-    # 3) 缺项判定 → 决定 ask_user 卡片（Skill 决定时机与内容）
+    # ② 弹窗/确认表答案按 targetField 写入
+    # 用户字段仍走证据闸门；world/keywords 是确认表里的明确点选，按白名单直接采信。
+    for field, value in (answers or {}).items():
+        if field == "__confirm__":
+            continue
+        text = value[0] if isinstance(value, list) and value else value
+        if field in _USER_FIELDS:
+            if _accept_user_field(state, state_meta, field, text, str(text), user_says):
+                accepted[field] = "answer"
+        elif field == "world":
+            world = _clean(text, 20).lower()
+            if world in ("realistic", "surreal"):
+                state["world"] = world
+                state_meta["sources"]["world"] = "user"
+                state_meta["evidence"]["world"] = "用户在确认表点选"
+        elif field == "keywords":
+            raw_kws = text if isinstance(text, str) else ""
+            kws = [_clean(k, 40) for k in re.split(r"[,，、\s]+", raw_kws) if _clean(k, 40)][:3]
+            if kws:
+                state["keywords"] = kws
+                state_meta["sources"]["keywords"] = "user"
+                state_meta["evidence"]["keywords"] = "用户在确认表填写"
+
+    # ③ 规则兜底：没有任何字段被接受时，用确定性规则从这句话里捞。
+    # 写入的字段计入 accepted，避免下一步"改上游清下游"把它们当旧值清掉。
+    if not accepted and user_says and not str(answer_text).startswith("确认"):
+        for field in apply_rule_fallback(state, state_meta, user_says):
+            accepted[field] = "fallback"
+
+    # ④ 语义关键词（LLM 给的优先；否则规则推导，见 ⑤）
+    kw_taken = _accept_keywords(state, state_meta, patch.get("keywords"))
+
+    # ⑤ 依赖重算：上游变了清下游；本轮同时给了下游则不清
+    theme_changed = _clean(state.get("theme")) != old_theme
+    tone_changed = _clean(state.get("tone")) != old_tone
+    if theme_changed and "tone" not in accepted:
+        state["tone"] = ""
+        state_meta["sources"].pop("tone", None)
+        state_meta["evidence"].pop("tone", None)
+    # 本轮已拿到 LLM 语义关键词时不再用规则覆盖；没有时（如改上游、LLM 未给）
+    # 才强制重推，避免旧主题/旧基调的关键词赖着不走。
+    recompute(
+        state,
+        force_world=theme_changed,
+        force_kw=not kw_taken,
+    )
+    if not state_meta["sources"].get("world"):
+        state_meta["sources"]["world"] = "derived"
+        state_meta["evidence"]["world"] = "由题材语义推导，请在确认表核对"
+
     missing = missing_fields(state)
-    ask_user: dict[str, Any] | None = None
-    if missing:
-        card = ASK_CARDS[missing[0]]
-        ask_user = copy.deepcopy(card)
-        ask_user["requestId"] = f"guide-{missing[0]}"
-    else:
-        derive_tables(state)
+    turn = len(messages or [])
 
-    # 4) 收尾：复述请用户确认；确认后才 ready
-    user = state["user_facts"]
-    wish = _clean(user.get("story_wish"), 80) or "（未写明主题）"
-    tone = _clean(user.get("tone"), 60) or "克制、真实"
-    minutes = (user.get("time_budget") or {}).get("minutes") or 10
-    if missing:
-        label = missing[0]
-        guides = {
-            "story_wish": "先定方向：你想走进一段什么样的人生？",
-            "tone": "方向记下了。希望读起来是什么感觉？",
-            "time_budget": "很好，最后定一下想玩多大体量。",
+    # ⑥ 交付：五项齐 + 用户确认
+    if not missing and confirmed:
+        return {
+            "reply": "好，方向定了。正在为你找真实开头…",
+            "ready": True,
+            "need_confirm": False,
+            "missing_fields": [],
+            "intent": state,
+            "ask_user": None,
+            "meta": state_meta,
         }
-        reply = guides[label]
-    elif not confirmed:
-        reply = (
-            f"我记下的三件事：主题「{wish}」，基调「{tone}」，时长约 {minutes} 分钟"
-            f"（约 {minutes} 个抉择回合）。确认无误的话，我就去找三篇真实开头给你挑。"
-        )
-    else:
-        reply = "好，三件事定了。正在为你寻找真实开头…"
 
+    # ⑦ 有缺口 → 动态生成下一问（按题材联动问法）
+    if missing:
+        field = missing[0]
+        if field == "theme":
+            q = theme_question()
+        elif field == "tone":
+            theme_text = _clean(state.get("theme"))
+            known = any(k in theme_text for k in TONE_BY_THEME)
+            ai_opts = await ai_tone_options(llm, theme_text) if not known else None
+            q = tone_question(theme_text, ai_opts)
+            q["aiGenerated"] = not known
+        else:
+            q = duration_question()
+        return {
+            "reply": "先花半分钟，把三件事定下来。" if len(missing) == 3 else "还差一点，就差这些了。",
+            "ready": False,
+            "need_confirm": False,
+            "missing_fields": missing,
+            "intent": state,
+            "ask_user": {"requestId": f"guide-collect-{turn}", "questions": [q]},
+            "meta": state_meta,
+        }
+
+    # ⑧ 齐了但未确认 → 确认表
     return {
-        "reply": reply,
-        "ready": bool(not missing and confirmed),
-        "need_confirm": bool(not missing and not confirmed),
-        "missing_fields": missing,
-        "ask_user": ask_user,
-        "tables": state,
-        "schema_version": SCHEMA_VERSION,
+        "reply": "五项都齐了，跟你核对一下。",
+        "ready": False,
+        "need_confirm": True,
+        "missing_fields": [],
+        "intent": state,
+        "ask_user": confirm_ask(state, state_meta, turn),
+        "meta": state_meta,
     }

@@ -9,6 +9,8 @@ import type {
   GenreOption,
   GuideChatMessage,
   GuideChatReply,
+  GuideIntent,
+  GuideMeta,
   BlueprintTables,
   GuideDraft,
   Intent,
@@ -57,12 +59,20 @@ export const v2Api = {
 
   guideChat: (
     messages: GuideChatMessage[],
-    tables?: BlueprintTables | null,
+    intent?: GuideIntent | null,
     confirmed = false,
+    answers?: Record<string, string | string[]> | null,
+    meta?: GuideMeta | null,
   ) =>
     request<GuideChatReply>(`/guide/chat`, {
       method: "POST",
-      body: JSON.stringify({ messages, tables: tables ?? null, confirmed }),
+      body: JSON.stringify({
+        messages,
+        intent: intent ?? null,
+        confirmed,
+        answers: answers ?? null,
+        meta: meta ?? null,
+      }),
     }),
 
   createRun: (draft: GuideDraft) =>
@@ -133,6 +143,45 @@ export const v2Api = {
 
     if (!finalResult) {
       throw new Error("确认开局 SSE 流提前结束，未收到 done 结果");
+    }
+    return finalResult;
+  },
+
+  quickOpenStream: async (
+    runId: string,
+    onEvent?: (ev: { event: string; data: Record<string, unknown> }) => void,
+  ): Promise<{ run: StoryRun; node: StoryNode; choices: unknown[] }> => {
+    const resp = await fetch(`${BASE}/stories/${encodeURIComponent(runId)}/quick-open/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    });
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      const msg = data?.detail || data?.message || `HTTP ${resp.status}`;
+      throw new Error(String(msg));
+    }
+    if (!resp.body) {
+      throw new Error("浏览器未提供 SSE response body");
+    }
+    let finalResult: { run: StoryRun; node: StoryNode; choices: unknown[] } | null = null;
+    await readSseStream(
+      resp.body,
+      (eventName, parsed) => {
+        onEvent?.({ event: eventName, data: parsed as Record<string, unknown> });
+        if (eventName === "done") {
+          finalResult = {
+            run: parsed.run as StoryRun,
+            node: parsed.node as StoryNode,
+            choices: (parsed.choices as unknown[]) ?? [],
+          };
+        } else if (eventName === "error") {
+          throw new Error(String(parsed.message || "快速开局失败"));
+        }
+      },
+      "progress",
+    );
+    if (!finalResult) {
+      throw new Error("快速开局 SSE 流提前结束，未收到 done 结果");
     }
     return finalResult;
   },

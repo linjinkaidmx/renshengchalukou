@@ -173,12 +173,39 @@ export interface GuideChatMessage {
   content: string;
 }
 
-/** Ask User 卡片：由引导 Skill 在对话中按需发出，选项内嵌在 AI 消息气泡里 */
-export interface GuideAskUser {
-  requestId: string;
+/** 蓝图 §11 Intent：入口对话的唯一产出，恰好五字段 */
+export interface GuideIntent {
+  world: "realistic" | "surreal";
+  theme: string;
+  tone: string;
+  duration_estimate: string;
+  keywords: string[];
+}
+
+/** 字段来源与证据：走 reply.meta，不进 Intent（守住蓝图五字段边界） */
+export interface GuideMeta {
+  sources: Record<string, "user" | "derived">;
+  evidence: Record<string, string>;
+}
+
+/** Ask User 问题：由 Skill 按缺口与题材动态生成 */
+export interface GuideAskQuestion {
   header: string;
   question: string;
+  description?: string;
   options: Array<{ label: string; description?: string }>;
+  multiSelect?: boolean;
+  /** 答案写回 Intent 的字段名；__confirm__ 表示这是确认问题 */
+  targetField: string;
+  recap?: string;
+  /** 氛围选项由 AI 现场生成（自定义题材）时前端打标 */
+  aiGenerated?: boolean;
+}
+
+/** Ask User 卡片：一次一问，渲染在对话流末尾，不悬浮不遮挡 */
+export interface GuideAskUser {
+  requestId: string;
+  questions: GuideAskQuestion[];
 }
 
 /** 蓝图 §6.4 三表契约（入口与下游唯一契约） */
@@ -213,9 +240,9 @@ export interface GuideChatReply {
   ready: boolean;
   need_confirm: boolean;
   missing_fields: string[];
+  intent: GuideIntent;
   ask_user: GuideAskUser | null;
-  tables: BlueprintTables;
-  schema_version: string;
+  meta: GuideMeta;
 }
 
 export interface ConfirmProgressEvent {

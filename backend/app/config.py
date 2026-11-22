@@ -59,6 +59,9 @@ class EngineSettings(BaseModel):
     llm_disable_thinking: bool = True
     llm_min_tokens_when_thinking: int = 2048
     strict_llm: bool = True
+    # 快速进故事：交互确认后只搜一次 + 一次生成首幕，跳过完整性循环与各装饰性 Agent。
+    # 设 false 可切回旧的完整流水线（选开头 -> 完整性循环 -> 改写润色 -> 校验）。
+    fast_open: bool = True
 
     # 引擎默认策略参数
     initial_retrieve_count: int = 12
@@ -140,6 +143,7 @@ def get_settings() -> EngineSettings:
         not in ("0", "false", "no"),
         llm_min_tokens_when_thinking=int(os.getenv("LLM_MIN_TOKENS_WHEN_THINKING", "2048")),
         strict_llm=os.getenv("STRICT_LLM", "true").strip().lower() not in ("0", "false", "no"),
+        fast_open=os.getenv("FAST_OPEN", "true").strip().lower() not in ("0", "false", "no"),
         initial_retrieve_count=int(os.getenv("INITIAL_RETRIEVE_COUNT", "12")),
         dynamic_refetch_count=int(os.getenv("DYNAMIC_REFETCH_COUNT", "6")),
         max_dynamic_refetches=int(os.getenv("MAX_DYNAMIC_REFETCHES", "4")),
