@@ -571,7 +571,7 @@ async def test_api_v2_three_openings_sse_confirm_and_full_playthrough(
         bp_data = bp_resp.json()["blueprint"]
         assert bp_data["selected_opening_id"] == chosen_opening
         assert bp_data["protagonist_prototype"]["ooc_redlines"]
-        assert len(bp_data["branch_points"]) == 5
+        assert len(bp_data["branch_points"]) == 4
 
         # 5. 走完所有分支点直到结局
         steps = 0
@@ -587,7 +587,7 @@ async def test_api_v2_three_openings_sse_confirm_and_full_playthrough(
             if not cur_node["is_ending"]:
                 assert cur_node["validation_report"]["passed"] is True
 
-        assert steps == 5
+        assert steps == 4
         assert cur_node["is_ending"] is True
         run_detail = (await client.get(f"/api/v2/stories/{run_id}")).json()["run"]
         assert run_detail["status"] == "completed"

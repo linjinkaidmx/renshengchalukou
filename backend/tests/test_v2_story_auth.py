@@ -165,7 +165,7 @@ async def test_five_choices_completion_restart_and_branch_revisit(app, monkeypat
             count += 1
             current = resp.json()["node"]
 
-        assert count == 5
+        assert count == 4
         assert current["is_ending"]
         detail = await client.get(f"/api/v2/stories/{rid}")
         assert detail.status_code == 200
@@ -173,12 +173,12 @@ async def test_five_choices_completion_restart_and_branch_revisit(app, monkeypat
         assert detail.json()["run"]["sources"]
         assert (await client.get(f"/api/v2/stories/{rid}/tree")).status_code == 200
         history = (await client.get(f"/api/v2/stories/{rid}/history")).json()["history"]
-        assert len(history) == 6
+        assert len(history) == 5
 
         # A new store instance, not the in-memory cache, must recover the finished run.
         restored = StoryRunStore(core_api._RUNS.db_path).get(rid)
         assert restored is not None and restored.status == "completed"
-        assert len(restored.tree.path_to(restored.tree.current_node_id)) == 6
+        assert len(restored.tree.path_to(restored.tree.current_node_id)) == 5
         assert restored.sources
         assert restored.tree.nodes[root_id].source_refs
 

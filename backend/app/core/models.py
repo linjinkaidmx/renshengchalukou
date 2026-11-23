@@ -482,9 +482,20 @@ class Ledger(BaseModel):
 # 体量规划（时长 → 体量 → 起承转合 → 结局判定）
 # ---------------------------------------------------------------------------
 
-ROUNDS_PER_MINUTE = 1.0     # 产品口径：选 10 分钟 ≈ 10 个抉择回合
-MIN_ROUNDS, MAX_ROUNDS = 3, 30
+MIN_ROUNDS, MAX_ROUNDS = 3, 12
 TIER_MINUTES = {"short": 5, "medium": 10, "long": 20}
+
+
+def rounds_for_minutes(minutes: int) -> int:
+    """体验时长 → 抉择回合数（不含结局章）。产品口径：短=4 回合（共 5 幕）、
+    中=7 回合（共 8 幕）、长=11 回合（共 12 幕）；自定义分钟数分段落档。"""
+    if minutes <= 6:
+        return 4
+    if minutes <= 12:
+        return 7
+    if minutes <= 16:
+        return 9
+    return 11
 
 
 def _split_stage_quota(rounds: int) -> dict[str, int]:
@@ -541,8 +552,7 @@ class BudgetPlan(BaseModel):
     @classmethod
     def from_duration(cls, duration: str) -> "BudgetPlan":
         minutes = max(1, parse_minutes(duration))
-        rounds = int(round(minutes * ROUNDS_PER_MINUTE))
-        rounds = max(MIN_ROUNDS, min(MAX_ROUNDS, rounds))
+        rounds = max(MIN_ROUNDS, min(MAX_ROUNDS, rounds_for_minutes(minutes)))
         pages = (5, 6)
         page_chars = (150, 220)
         return cls(
@@ -566,6 +576,21 @@ class BudgetPlan(BaseModel):
             if depth < cursor:
                 return kind  # type: ignore[return-value]
         return "climax"
+
+    def structure_role_for_depth(self, depth: int) -> str:
+        """全局反转调度（确定性规则，反转硬性 ≤2 次）：
+        - 首幕（depth 0）：hook 强钩子
+        - 中段约 60% 处：twist 全局唯一一次反转
+        - 结局章：长局（≥9 回合）double_twist 二次反转，否则 settle 收束
+        - 其余章节：build 蓄力埋线
+        """
+        if depth <= 0:
+            return "hook"
+        if depth >= self.target_nodes:
+            return "double_twist" if self.target_nodes >= 9 else "settle"
+        if depth > 1 and depth == round(self.target_nodes * 0.6):
+            return "twist"
+        return "build"
 
     def phase_for_depth(self, depth: int) -> float:
         target = max(1, self.target_nodes)

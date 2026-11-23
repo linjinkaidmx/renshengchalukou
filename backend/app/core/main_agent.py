@@ -887,6 +887,8 @@ class MainAgent:
                 context_before=ctx,
                 pages_per_node=run.budget.pages_per_node,
                 page_chars=run.budget.page_chars,
+                foreshadow_slice=run.ledger.foreshadow_snapshot(child_path),
+                structure_role=run.budget.structure_role_for_depth(next_depth),
             )
             pages = self._ensure_paginated_pages(
                 "\n\n".join(pages),
@@ -989,6 +991,7 @@ class MainAgent:
                 continuity_guard_note=continuity_guard_note,
                 gap=run.narrative_gap,
                 foreshadow_slice=run.ledger.foreshadow_snapshot(child_path),
+                structure_role=run.budget.structure_role_for_depth(next_depth),
             )
         )
         pages = self._ensure_paginated_pages(
@@ -2077,6 +2080,9 @@ class MainAgent:
             if cur_node is not None
             else ContinuityContext(genre=pack.genre_id)
         )
+        depth = (cur_node.depth + 1) if cur_node is not None else 0
+        parent_path = cur_node.path_id if cur_node is not None else "root"
+        ending_path = f"{parent_path}/ending"
         pages, narrative = await self.continuation_agent.write_final_ending(
             chosen_label="顺着当前的局面迈向收束",
             prototype=prototype,
@@ -2084,11 +2090,10 @@ class MainAgent:
             context_before=ctx,
             pages_per_node=run.budget.pages_per_node,
             page_chars=run.budget.page_chars,
+            foreshadow_slice=run.ledger.foreshadow_snapshot(ending_path),
+            structure_role=run.budget.structure_role_for_depth(depth),
         )
-        depth = (cur_node.depth + 1) if cur_node is not None else 0
-        parent_path = cur_node.path_id if cur_node is not None else "root"
         ending_id = _new_id("node")
-        ending_path = f"{parent_path}/ending"
         ending_source_post_id = cur_node.narrative_source_post_id if cur_node is not None else None
         ending_cards = await self.appearance_agent.extract_character_cards(
             narrative,

@@ -71,6 +71,39 @@ _DYNAMIC_NEXT_BP_TRIGGERS: dict[str, list[tuple[str, str]]] = {
     ],
 }
 
+# 全局结构使命（主 Agent 按 BudgetPlan.structure_role_for_depth 派发，反转硬性 ≤2 次）
+_STRUCTURE_PROMPTS: dict[str, str] = {
+    "hook": (
+        "\n【本章结构使命·开局强钩子】第一句直接落在事件、异常或反常对话上，"
+        "严禁任何背景铺垫式开场（「那是个普通的下午」「认识三年了」式开头一律禁止）；"
+        "前 100 字内必须出现至少一个让读者想往下看的钩子：反常细节、一句没说完的话、"
+        "不该出现的东西、或与当前局面冲突的举动。\n"
+    ),
+    "build": (
+        "\n【本章结构使命·蓄力】正常推进剧情：埋新伏笔或加深已有线索，"
+        "让表象往读者预期的方向再压实一层，不要在本章强行翻案。\n"
+    ),
+    "twist": (
+        "\n【本章结构使命·反转（全篇唯一一次中段反转）】本章必须完成一次反转："
+        "必须回收【未回收伏笔】中的一根来支撑反转，禁止凭空翻案；"
+        "翻的是『解读』不是『事实』——已确证事实不能推翻，但要给出让前文旧细节全部产生新含义的真相。"
+        "写法：先让读者以为的方向再坐实一层，然后翻，翻完后旧细节要能重新读通。\n"
+    ),
+    "double_twist": (
+        "\n【本章结构使命·结局二次反转】大结局章：先按读者预期的方向收出第一层真相，"
+        "再翻出第二层更深的真相（同样必须能在前文伏笔中找到依据，已确证事实只能重新解读、不能推翻），"
+        "最后落地到情感收束，不悬置。\n"
+    ),
+    "settle": (
+        "\n【本章结构使命·收束】回收所有未回收伏笔，把当年抉择的因果写清楚，"
+        "落地到情感结局；不再引入新反转、不开新线。\n"
+    ),
+}
+
+
+def structure_prompt_block(role: str) -> str:
+    return _STRUCTURE_PROMPTS.get(role, _STRUCTURE_PROMPTS["build"])
+
 
 class ContinuationWriterAgent(DynamicLLMAgent):
     """分支选项生成 + 续写至下一分支点 + 逻辑校验集成 Agent。"""
@@ -263,6 +296,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         continuity_guard_note: str = "",
         gap: Any | None = None,
         foreshadow_slice: dict[str, list[str]] | None = None,
+        structure_role: str = "build",
     ) -> tuple[list[str], str, str, BranchPoint, list[Choice], ValidationReport]:
         """根据玩家选择续写 5~6 页正文直至下一分支点，并产出经过逻辑校验的新 3 个选项。"""
         pack = select_genre(intent)
@@ -318,7 +352,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"- 第{e.step_index}步「{e.chosen_action}」：{e.narrative_excerpt[:100]}"
                 for e in context_before.past_events[-5:]
             ) or "开局刚做第一个选择"
-            facts_line = "；".join(context_before.established_facts[-5:]) or "暂无"
+            facts_line = "；".join(context_before.established_facts[-12:]) or "暂无"
             # 衔接禁令（吸收旧链路）：只给停在哪，严禁复述场景天气道具动作，不许"你想起"倒叙
             continuity_ban = (
                 "\n【衔接铁律】上一段只给『停在哪』：换新时间点、新事、新对话往前推；"
@@ -336,6 +370,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"\n【未回收伏笔（本章择机呼应/回收）】{fs_open}\n"
                 if fs_open else ""
             )
+            structure_block = structure_prompt_block(structure_role)
             user_prompt = (
                 f"固定主角原型（全程严禁 OOC）：{prototype.name}，{prototype.gender}，{prototype.age}，{prototype.identity}\n"
                 f"性格特征：{'、'.join(prototype.personality_traits)}｜决策风格：{prototype.decision_style}\n"
@@ -345,6 +380,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"已确证事实：{facts_line}\n"
                 f"{fs_block}"
                 f"{gap_block}"
+                f"{structure_block}"
                 f"上一段停在：{context_before.current_narrative[-360:]}\n"
                 f"{continuity_ban}"
                 f"【玩家刚刚{'自由输入自定义' if is_custom_choice else '真实做出的'}选择】：{chosen_label}\n"
@@ -418,6 +454,8 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         context_before: ContinuityContext,
         pages_per_node: tuple[int, int] = (5, 6),
         page_chars: tuple[int, int] = (150, 220),
+        foreshadow_slice: dict[str, list[str]] | None = None,
+        structure_role: str = "settle",
     ) -> tuple[list[str], str]:
         """走完全部分支点后，写出因果收束大结局。"""
         pack = select_genre(intent)
@@ -434,13 +472,23 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"- 第{e.step_index}步 选择「{e.chosen_action}」：{e.narrative_excerpt[:100]}"
                 for e in context_before.past_events
             )
+            fs = foreshadow_slice or {}
+            fs_open = "；".join((fs.get("open") or [])[:8])
+            fs_block = (
+                f"\n【必须回收的伏笔（结局前逐一交代，不许留悬案）】{fs_open}\n"
+                if fs_open else ""
+            )
+            facts_line = "；".join(context_before.established_facts[-12:]) or "暂无"
             user_prompt = (
                 f"固定主角：{prototype.name}，{prototype.gender}，{prototype.age}，{prototype.identity}\n"
                 f"主题：{intent.theme}｜题材：{pack.label}\n"
                 f"一路走过的全部真实选择：\n{trail}\n"
+                f"已确证事实（结局只能重新解读，不能推翻）：{facts_line}\n"
+                f"{fs_block}"
                 f"- 最终决定：{chosen_label}\n\n"
                 f"请严格写满 {pages_per_node[0]}~{pages_per_node[1]} 页因果大结局，写清当年那些抉择如何把主角带到今天，"
                 "以 `---PAGE---` 分页。"
+                + structure_prompt_block(structure_role)
             )
             raw_text = await self.llm.chat_text(
                 system, user_prompt, temperature=pack.temperature, max_tokens=4000,

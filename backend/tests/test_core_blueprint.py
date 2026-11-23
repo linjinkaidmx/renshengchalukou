@@ -227,8 +227,8 @@ async def test_full_run_via_main_agent(monkeypatch):
 def test_budget_minutes_and_stage_for_depth():
     ten = BudgetPlan.from_duration("10分钟")
     assert ten.target_minutes == 10
-    assert ten.target_nodes == 10
-    assert ten.ending_node_min == 11
+    assert ten.target_nodes == 7          # 中档：7 回合 + 结局 = 共 8 幕
+    assert ten.ending_node_min == 8
     assert ten.pages_per_node == (5, 6)
     assert ten.page_chars == (150, 220)
 
@@ -237,16 +237,66 @@ def test_budget_minutes_and_stage_for_depth():
     assert "development" in stages
     assert "turn" in stages
     assert stages[-1] == "climax"
-    assert ten.stage_for_depth(10) == "ending"
+    assert ten.stage_for_depth(7) == "ending"
     assert ten.phase_for_depth(0) == 0.1
-    assert ten.phase_for_depth(10) == 0.9
 
     five = BudgetPlan.from_duration("5分钟")
     twenty = BudgetPlan.from_duration("20min")
-    assert five.target_nodes == 5
-    assert twenty.target_nodes == 20
-    assert BudgetPlan.from_duration("1分钟").target_nodes == 3
-    assert BudgetPlan.from_duration("99分钟").target_nodes == 30
+    assert five.target_nodes == 4         # 短档：4 回合 + 结局 = 共 5 幕
+    assert twenty.target_nodes == 11      # 长档：11 回合 + 结局 = 共 12 幕
+    assert BudgetPlan.from_duration("1分钟").target_nodes == 4
+    assert BudgetPlan.from_duration("15分钟").target_nodes == 9
+    assert BudgetPlan.from_duration("99分钟").target_nodes == 11
+
+
+def test_budget_structure_role_scheduling():
+    """全局反转调度：hook 首幕 / twist 唯一一次中段反转 / 结局按局长二选一。"""
+    from app.core.models import rounds_for_minutes
+
+    assert rounds_for_minutes(6) == 4
+    assert rounds_for_minutes(12) == 7
+    assert rounds_for_minutes(16) == 9
+    assert rounds_for_minutes(17) == 11
+
+    short = BudgetPlan.from_duration("short")     # 4 回合
+    roles_short = [short.structure_role_for_depth(d) for d in range(short.target_nodes + 1)]
+    assert roles_short[0] == "hook"
+    assert roles_short.count("twist") == 1
+    assert roles_short[-1] == "settle"            # 短局结局不做二次反转
+    assert "double_twist" not in roles_short
+
+    long = BudgetPlan.from_duration("long")       # 11 回合
+    roles_long = [long.structure_role_for_depth(d) for d in range(long.target_nodes + 1)]
+    assert roles_long[0] == "hook"
+    assert roles_long.count("twist") == 1         # 中段全篇唯一一次
+    assert roles_long[-1] == "double_twist"       # 长局结局允许二次反转
+    # 反转硬性 ≤2 次
+    assert roles_long.count("twist") + roles_long.count("double_twist") == 2
+
+    medium = BudgetPlan.from_duration("medium")   # 7 回合
+    roles_med = [medium.structure_role_for_depth(d) for d in range(medium.target_nodes + 1)]
+    assert roles_med.count("twist") == 1 and roles_med[-1] == "settle"
+    assert all(r in ("hook", "build", "twist", "settle") for r in roles_med)
+
+
+def test_structure_prompt_blocks_and_opening_hook_rules():
+    """首幕开场铁律注入 + 结构使命提示块生成。"""
+    from app.core.pipeline.continuation_agent import structure_prompt_block
+    from app.core.pipeline.story_compose_agent import StoryComposeAgent
+
+    agent = StoryComposeAgent()
+    intent = Intent(theme="裸辞后的选择", tone="冷静", genre="realistic")
+    system, user = agent._build_opening_prompt(intent, None, [])
+    assert "首幕开场铁律" in system
+    assert "前 100 字" in system
+    assert "背景铺垫式开场" in system
+    assert "结果前置" in system  # 四种钩子模式之一
+
+    assert "未回收伏笔" in structure_prompt_block("twist")
+    assert "解读" in structure_prompt_block("twist")
+    assert "二次反转" in structure_prompt_block("double_twist")
+    assert "回收所有未回收伏笔" in structure_prompt_block("settle")
+    assert structure_prompt_block("whatever") == structure_prompt_block("build")
 
 
 def test_genre_selection_and_ask_taxonomy_alignment():
@@ -358,7 +408,7 @@ def test_split_pages_formats_and_cliche_stripping():
 
 
 @pytest.mark.asyncio
-async def test_ten_minute_horror_run_takes_exactly_ten_choices(monkeypatch):
+async def test_ten_minute_horror_run_takes_seven_choices(monkeypatch):
     monkeypatch.setenv("STRICT_LLM", "false")
     monkeypatch.setenv("ENABLE_ZHIHU_CLI", "false")
     monkeypatch.setenv("ENABLE_WEB_FALLBACK", "false")
@@ -374,7 +424,7 @@ async def test_ten_minute_horror_run_takes_exactly_ten_choices(monkeypatch):
         world="realistic",
     )
     run = agent.create_run(intent)
-    assert run.budget.target_nodes == 10
+    assert run.budget.target_nodes == 7
     assert run.intent is not None and run.intent.genre == "horror"
 
     cur = await agent.open_story(run)
@@ -391,12 +441,12 @@ async def test_ten_minute_horror_run_takes_exactly_ten_choices(monkeypatch):
         assert 5 <= len(cur.pages) <= 6
         assert "裸辞" not in cur.narrative
 
-    assert clicks == 10
+    assert clicks == 7
     assert run.status == "completed"
     assert cur.is_ending is True
     assert cur.choices == []
-    assert cur.depth == 10
-    assert len(run.tree.path_to(cur.node_id)) == 11
+    assert cur.depth == 7
+    assert len(run.tree.path_to(cur.node_id)) == 8
     assert run.ending_text == cur.narrative
 
 
@@ -450,7 +500,7 @@ async def test_api_v2_genres_and_paginated_flow(monkeypatch):
         )
         assert create_resp.status_code == 200
         run_id = create_resp.json()["run"]["run_id"]
-        assert create_resp.json()["run"]["budget"]["target_nodes"] == 5
+        assert create_resp.json()["run"]["budget"]["target_nodes"] == 4
 
         open_resp = await client.post(f"/api/v2/stories/{run_id}/opening")
         assert open_resp.status_code == 200
@@ -460,7 +510,7 @@ async def test_api_v2_genres_and_paginated_flow(monkeypatch):
         assert len(cur_node["choices"]) == 3
 
         last_payload = {}
-        for _ in range(5):
+        for _ in range(4):
             resp = await client.post(
                 f"/api/v2/stories/{run_id}/nodes/{cur_node['node_id']}/choose",
                 json={"choice_id": cur_node["choices"][0]["choice_id"]},
