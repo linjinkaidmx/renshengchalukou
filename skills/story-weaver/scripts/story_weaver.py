@@ -3,7 +3,7 @@
 """Story Weaver: deterministic helpers for preset intent, source gates, consistency and branch trees.
 
 Python standard library only. This script does not generate narrative prose; the Agent uses
-references/prompts.md for LLM tasks and this script for validation and state transitions.
+the live pipeline prompts and this script for validation and state transitions.
 """
 from __future__ import annotations
 

@@ -1,31 +1,18 @@
 # 《人生岔路口》文档索引
 
-本项目文档按现行模块与历史归档集中整理于仓库内，便于克隆或部署 `renshengchalukou-main/` 时自包含查阅。
+本目录只保留与当前 v2 主线一致的现行文档。描述旧 V1 / V4.2 契约、已删除前端组件或一次性开发交接的文档已清理，避免与现行架构冲突。
 
-## 一、现行协作与模块文档（`docs/`）
+## 现行文档（`docs/`）
 
-- [团队分工与交付要求.md](团队分工与交付要求.md)：赛事方向、团队角色分工与交付规范
-- [CNB协作与派活约定.md](CNB协作与派活约定.md)：CNB Issue 模板、分支命名与 PR 门禁约定
-- [Ask_User_工具_实现架构.md](Ask_User_工具_实现架构.md)：前端 `AskUserQuestion` 交互组件与调用架构（[diagrams/](diagrams/) 含架构图）
-- [搜索Agent架构_现行版.md](搜索Agent架构_现行版.md)：当前主线搜索 Agent 架构——三个调用时机、四层降级、运行态叙事缺口与缺口驱动打分（PR #51 之后）
+- [搜索Agent架构_现行版.md](搜索Agent架构_现行版.md)：当前主线搜索 Agent 架构——三个调用时机、四层降级、运行态叙事缺口与缺口驱动打分（PR #51 之后）。**查架构以此为准。**
+- [V1_主流程修复验收_20261123.md](V1_主流程修复验收_20261123.md)：当前 main 存档归属权限与知乎溯源主链的修复验收记录。
+- [团队分工与交付要求.md](团队分工与交付要求.md)：赛事分工与交付背景。
 
-## 二、历史 v1 / v4.2 契约归档（`docs/archive/v1-spec/`）
+## 其他说明入口
 
-> 注：以下文档记录了 v1 引擎与定稿版 v4.2 契约，现由主线 v2（`/api/v2/*`）并行替代，保留供兼容性与演进参考。
+- 运行方式、目录结构、CI 门禁与常见问题见仓库根 [README.md](../README.md)。
+- 前端 v2 主线见 [frontend/README.md](../frontend/README.md)。
+- 独立离线 Demo 见 [rensheng-demo/README.md](../rensheng-demo/README.md)。
+- 知乎候选素材清单见 [data/zhihu_stories_catalog.md](../data/zhihu_stories_catalog.md)。
 
-- [api-spec.md](archive/v1-spec/api-spec.md)：v1 `/api/v1` 接口契约定稿版（v4.2）
-- [business-flow.md](archive/v1-spec/business-flow.md)：高自由度核心业务流程图与模块边界
-- [engine-architecture.md](archive/v1-spec/engine-architecture.md)：v1 Multi-Agent 切片叙事与前瞻选择树引擎架构设计
-
-## 三、Story Weaver Skill 自包含参考文档（`skills/story-weaver/references/`）
-
-> 为保证 `skills/story-weaver/` 可独立打包运行，以下参考文件保留在 Skill 目录内：
-
-- [SKILL.md](../skills/story-weaver/SKILL.md)：Story Weaver Skill 入口规范
-- [retrieval-pipeline.md](../skills/story-weaver/references/retrieval-pipeline.md)：Skill 检索流水线说明
-- [data-models.md](../skills/story-weaver/references/data-models.md)：三表与故事树数据契约
-- [consistency-rules.md](../skills/story-weaver/references/consistency-rules.md)：一致性校验规则
-- [source-provenance-and-authorization.md](../skills/story-weaver/references/source-provenance-and-authorization.md)：来源溯源与授权原则
-- [prompts.md](../skills/story-weaver/references/prompts.md)：Skill 提示词模板
-- [api-compatibility.md](../skills/story-weaver/references/api-compatibility.md)：接口兼容性说明
-- [v3-execution-rules.md](../skills/story-weaver/references/v3-execution-rules.md) & [v3-compliance-matrix.md](../skills/story-weaver/references/v3-compliance-matrix.md)：v3 执行细则与合规矩阵
+> `skills/story-weaver/` 目录保留 `scripts/`、`templates/`、`tests/` 与数据文件——这些是 CI 与后端站外兜底真实加载的可执行代码，与文档无关；旧 Skill 规范文档已移除，不再维护。

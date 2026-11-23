@@ -19,7 +19,7 @@ renshengchalukou-main/
 ├── skills/
 │   └── story-weaver/ # 独立可打包运行的 Story Weaver Python Skill（纯标准库，自带单测）
 ├── data/            # 仓库内知乎真实素材库（zhihu_stories_clean.json、sources/、raw/、zhihu_stories_catalog.md）
-├── docs/            # 项目文档、协作约定、技术报告与历史归档（索引见 docs/README.md）
+├── docs/            # 现行文档：搜索 Agent 架构、修复验收、团队分工（索引见 docs/README.md）
 ├── design/          # 设计稿 / logo / 演示截图素材
 ├── .cnb.yml         # CNB CI 门禁流水线配置
 └── README.md        # 本文件
@@ -128,7 +128,7 @@ cd backend
 
 ### 3. `skills/story-weaver/` · Story Weaver Python Skill
 
-仓库内保留完整 `SKILL.md`、`scripts/`（纯 Python 标准库实现，零第三方依赖）、`references/`、`templates/`、`tests/` 与合成测试夹具，可独立打包运行，与后端主线解耦维护。
+仓库内保留 `scripts/`（纯 Python 标准库实现，零第三方依赖）、`templates/`、`tests/` 与合成测试夹具，由 CI 与后端站外兜底真实加载；旧版 Skill 规范文档（V3 / V4.2）已清理，不再维护，入口引导以 `backend/app/core/pipeline/guide_skill.py` 的现行三表契约为准。
 
 ---
 
@@ -164,8 +164,7 @@ cd rensheng-demo && npm test && cd ..
 
 ## Issue 派活
 
-队长把任务拆成 issue 派下来，组员在 issue 下认领、由队长指派处理人。提 issue 的标题/正文模板、标签约定、分支命名见 **[docs/CNB协作与派活约定.md](docs/CNB协作与派活约定.md)**。  
-PR 正文里写 `关联 #<issue号>` 可自动关联任务卡。
+队长把任务拆成 issue 派下来，组员在 issue 下认领、由队长指派处理人。PR 正文里写 `关联 #<issue号>` 可自动关联任务卡；分支从 `main` 切出，发 PR 后等 `.cnb.yml` 门禁全绿再合并。
 
 ## 日常工作流
 
@@ -204,7 +203,7 @@ git push -u origin feature/你的名字-功能名
 ## 相关链接
 
 - 文档总览：[docs/README.md](docs/README.md)
-- 协作约定：[docs/CNB协作与派活约定.md](docs/CNB协作与派活约定.md)（issue 模板、标签、分支、CI 门禁）
+- 搜索 Agent 现行架构：[docs/搜索Agent架构_现行版.md](docs/搜索Agent架构_现行版.md)
 - 前端详情：[frontend/README.md](frontend/README.md)
 - 知一 2.0（存量作品）仓库：https://cnb.cool/buchiyali/heikesong
 - 黑客松官网：知乎搜索「知乎黑客松 S3」
