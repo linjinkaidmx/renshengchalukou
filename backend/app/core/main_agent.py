@@ -34,6 +34,7 @@ from .models import (
     MiniGameConfig,
     NarrativeGap,
     PersonRecord,
+    SourceDigest,
     StageKind,
     StoryNode,
     StoryRun,
@@ -67,7 +68,11 @@ from .pipeline import (
     TimelineEventRecord,
     TurningPointCatcherAgent,
 )
-from .search_agent import search_initial_top3_posts, search_sequel_top1_post
+from .search_agent import (
+    search_initial_top3_posts,
+    search_opening_package,
+    search_sequel_top1_post,
+)
 
 logger = logging.getLogger("app.core.main")
 
@@ -160,6 +165,7 @@ class MainAgent:
         anon_token: str | None = None,
         enable_minigames: bool = False,
         narrative_gap: NarrativeGap | None = None,
+        blueprint_tables: dict[str, Any] | None = None,
     ) -> StoryRun:
         run_id = _new_id("run")
         resolved_genre = select_genre(intent).genre_id
@@ -173,6 +179,7 @@ class MainAgent:
             title=normalized_intent.theme[:24] or "一段人生岔路口",
             intent=normalized_intent,
             narrative_gap=narrative_gap,
+            blueprint_tables=blueprint_tables,
             budget=budget,
             status="opening",
             enable_minigames=enable_minigames,
@@ -275,8 +282,13 @@ class MainAgent:
 
     _CHOICE_SPLIT = "<<<CHOICES>>>"
 
-    def _build_quick_open_prompt(self, run: StoryRun, posts: list[RawPostItem]) -> tuple[str, str]:
-        """拼快速开局的 system/user：风格锚 + 真实素材摘要 + 严格输出格式。"""
+    def _build_quick_open_prompt(
+        self,
+        run: StoryRun,
+        posts: list[RawPostItem],
+        digest: SourceDigest | None = None,
+    ) -> tuple[str, str]:
+        """拼快速开局的 system/user：风格锚 + Top1 拆分稿 + 严格输出格式。"""
         assert run.intent is not None
         pack = select_genre(run.intent)
         intent = run.intent
@@ -302,10 +314,24 @@ class MainAgent:
             bits = [f"{k}={v}" for k, v in hint.items() if v and k in ("name", "gender", "age", "identity", "description")]
             if bits:
                 lines.append("主角设定：" + "，".join(bits))
-        lines.append("\n以下是从知乎筛出的真实经历素材（只借鉴事实细节与处境，不要照抄原文）：")
-        for i, p in enumerate(posts, 1):
-            excerpt = (p.content_text or "")[:520].replace("\r", " ").replace("\n", " ")
-            lines.append(f"\n【素材{i}】《{p.title}》 {excerpt}")
+        if digest is not None:
+            lines.append("\n以下是搜索 Agent 对唯一 Top1 原帖的拆分稿。优先据此创作，不要照抄原文：")
+            lines.append(f"【一句话梗概】{digest.summary}")
+            lines.append(f"【段落大纲】{digest.outline}")
+            lines.append(f"【人物表】{digest.characters}")
+            lines.append(f"【时间线与转折因果】{digest.timeline}")
+            lines.append(f"【可改写素材点】{digest.rewrite_points}")
+            if digest.quote_anchors:
+                anchors = "；".join(
+                    f"第{a.paragraph_index}段：{a.quote[:80]}" for a in digest.quote_anchors[:4] if a.quote
+                )
+                if anchors:
+                    lines.append(f"【可引用原文细节】{anchors}")
+        else:
+            lines.append("\n以下是从知乎筛出的真实经历素材（只借鉴事实细节与处境，不要照抄原文）：")
+            for i, p in enumerate(posts, 1):
+                excerpt = (p.content_text or "")[:520].replace("\r", " ").replace("\n", " ")
+                lines.append(f"\n【素材{i}】《{p.title}》 {excerpt}")
         return system, "\n".join(lines)
 
     def _parse_quick_open_text(self, text: str) -> tuple[str, list[dict[str, str]]]:
@@ -344,20 +370,29 @@ class MainAgent:
         self._anchor_opening(run)
 
         yield {"event": "progress", "data": {"stage": "searching", "message": "正在去找真实经历…"}}
-        fetched, top3, meta = await search_initial_top3_posts(
-            run.intent, fetch_count=5, top_k=3, gap=run.narrative_gap
+        package = await search_opening_package(
+            run.intent,
+            fetch_count=5,
+            top_k=3,
+            gap=run.narrative_gap,
+            blueprint_tables=run.blueprint_tables,
         )
-        source_posts = top3 or fetched
+        run.opening_search = package
+        source_posts = [package.top1] if package.top1 is not None else []
         yield {
             "event": "progress",
             "data": {
                 "stage": "materials_ready",
-                "message": f"找到 {len(source_posts)} 篇真实经历，开始落笔…",
-                "detail": {"breakdown": (meta or {}).get("breakdown")},
+                "message": f"选定 {len(source_posts)} 篇真实经历并拆分完成，开始落笔…",
+                "detail": {
+                    "breakdown": (package.meta or {}).get("breakdown"),
+                    "digest_mode": package.meta.get("digest_mode"),
+                    "backup_count": package.meta.get("backup_count"),
+                },
             },
         }
 
-        system, user = self._build_quick_open_prompt(run, source_posts)
+        system, user = self._build_quick_open_prompt(run, source_posts, digest=package.digest)
         full: list[str] = []
         async for chunk in self.llm.stream_text(system, user, max_tokens=2400, temperature=0.85):
             if not chunk:
@@ -381,14 +416,15 @@ class MainAgent:
         )
         narrative = "\n\n".join(pages)
         anchor = run.ledger.anchor
+        top1_id = package.top1.content_id if package.top1 is not None and package.top1.content_id else ""
         choices = [
             Choice(
                 choice_id=_new_id("c"),
                 label=c["label"],
                 hint=c["hint"],
-                source_id=(source_posts[i].content_id if i < len(source_posts) and source_posts[i].content_id else ""),
+                source_id=top1_id,
             )
-            for i, c in enumerate(parsed_choices)
+            for c in parsed_choices
         ]
         node = StoryNode(
             node_id=_new_id("node"),

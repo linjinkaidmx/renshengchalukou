@@ -162,6 +162,7 @@ async def create_story(payload: dict[str, Any], actor: Actor = Depends(get_actor
         anon_token=actor.anon_token,
         enable_minigames=payload.get("enable_minigames") is True,
         narrative_gap=gap,
+        blueprint_tables=raw_tables if isinstance(raw_tables, dict) else None,
     )
     await _save_run(run)
     return {"run": run.public_dump()}

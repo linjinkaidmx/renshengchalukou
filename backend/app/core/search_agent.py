@@ -35,8 +35,11 @@ from .models import (
     HeadSlice,
     Intent,
     MaterialPack,
+    OpeningSearchPackage,
+    QuoteAnchor,
     RetrievalDirective,
     SearchResult,
+    SourceDigest,
     StageKind,
 )
 from .pipeline.schemas import NarrativeGap, RawPostItem
@@ -1080,6 +1083,262 @@ async def search_initial_top3_posts(
         "gap_phase": gap.phase if gap is not None else None,
         "scoring_shadow": diagnostics,
     }
+
+
+# ---- 开局新产物：Top1 原文 + 叙述式拆分 + 备用池 ---------------------------
+
+def _digest_value(value: Any) -> str:
+    """把三表投影里可能出现的 str/list/dict 统一成给提示词用的叙述文本。"""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            text = _digest_value(item)
+            if text:
+                parts.append(text)
+        return "；".join(parts)
+    if isinstance(value, dict):
+        parts = []
+        for key, item in value.items():
+            text = _digest_value(item)
+            if text:
+                parts.append(f"{key}={text}")
+        return "；".join(parts)
+    return str(value).strip()
+
+
+def _project_blueprint_for_search(
+    intent: Intent,
+    gap: NarrativeGap | None,
+    tables: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """把入口三表压成搜索层投影。
+
+    实际生产里 StoryRun 保存入口三表；旧存档没有该字段时，用 Intent 与 NarrativeGap
+    反推同一份投影，保证搜索 Agent 仍能统筹「想要什么 / 怎么讲 / 不能碰什么」。
+    """
+    source = tables if isinstance(tables, dict) else {}
+    user = dict(source.get("user_facts") or {})
+    derived = dict(source.get("derived") or {})
+    locks = dict(source.get("locks") or {})
+    gap_data = gap.model_dump(mode="json") if gap is not None else {}
+    return {
+        "story_wish": _digest_value(user.get("story_wish")) or intent.theme,
+        "tone": _digest_value(user.get("tone")) or intent.tone,
+        "vibe": _digest_value(user.get("vibe")) or intent.takeaway,
+        "time_budget": _digest_value(user.get("time_budget")) or intent.duration_estimate,
+        "avoid": _digest_value(user.get("avoid")),
+        "mentioned": _digest_value(user.get("mentioned")),
+        "genre": _digest_value(derived.get("genre")) or intent.genre,
+        "story_engine": _digest_value(derived.get("story_engine")),
+        "element_blacklist": _digest_value(derived.get("element_blacklist")),
+        "retrieval_queries": (
+            _digest_value(derived.get("retrieval_queries"))
+            or "、".join(intent.keywords)
+        ),
+        "tone_directives": _digest_value(derived.get("tone_directives")),
+        "immutable": _digest_value(locks.get("immutable")),
+        "anchored": _digest_value(locks.get("anchored")),
+        "evolvable": _digest_value(locks.get("evolvable")),
+        "gap": gap_data,
+    }
+
+
+def _rule_based_source_digest(post: RawPostItem, *, gap: NarrativeGap | None = None) -> SourceDigest:
+    """无 LLM 或 LLM 失败时的确定性拆分兜底，保证搜索 Agent 始终有结构化产物。"""
+    content = post.content_text or ""
+    paras = [p.strip() for p in _split_paragraphs(content) if p.strip()]
+    if not paras:
+        paras = [content.strip()] if content.strip() else []
+    first = paras[0] if paras else ""
+    mids = paras[1:7] if len(paras) > 1 else paras[:4]
+    title = post.title or "这篇经历"
+
+    summary = f"《{title}》以第一人称讲述：{first[:110]}" if first else f"《{title}》原文过短，暂无可拆分内容。"
+    if gap is not None and gap.missing:
+        summary += f" 当前缺口聚焦「{gap.missing}」。"
+
+    outline = "；".join(f"第{i}段：{p[:70]}" for i, p in enumerate(mids[:6], 1))
+    outline = outline or "原文没有清晰的中段发展，只有一句总起。"
+
+    role_words = [
+        "我", "她", "他", "老板", "同事", "朋友", "父母", "父亲", "母亲",
+        "爸爸", "妈妈", "老师", "同学", "医生", "警察", "前任", "房东", "室友",
+    ]
+    found_roles = [w for w in role_words if w in content][:10]
+    if found_roles:
+        characters = (
+            "叙述者为「我」；原文中可辨识的人物/身份包括："
+            + "、".join(found_roles)
+            + "。人物关系与诉求建议结合下方原文锚点继续辨认。"
+        )
+    else:
+        characters = "原文以第一人称叙述为主，没有稳定人名；拼接时以「我」和对方角色承担冲突即可。"
+
+    timeline = " → ".join(p[:36] for p in mids[:5]) or "原文事件推进过短，暂无明确时间线。"
+    rewrite_points = "；".join(f"可改写动作{i}：{p[:50]}" for i, p in enumerate(mids[:4], 1))
+    rewrite_points = rewrite_points or "原文太短，暂未提取出可直接改写的动作，建议直接围绕处境生成选项。"
+
+    quote_paras = mids[:3] or paras[:3]
+    anchors = [
+        QuoteAnchor(paragraph_index=i, quote=p[:120], why="原文关键细节")
+        for i, p in enumerate(quote_paras, 1)
+        if p
+    ]
+    return SourceDigest(
+        summary=summary,
+        outline=outline,
+        characters=characters,
+        timeline=timeline,
+        rewrite_points=rewrite_points,
+        quote_anchors=anchors,
+        mode="rule_based",
+    )
+
+
+async def build_source_digest(
+    post: RawPostItem,
+    *,
+    intent: Intent,
+    gap: NarrativeGap | None = None,
+    blueprint_tables: dict[str, Any] | None = None,
+    llm: Any | None = None,
+) -> SourceDigest:
+    """在搜索 Agent 内对 Top1 原文做一次叙述式拆分；不改写原文、不写故事。"""
+    context = _project_blueprint_for_search(intent, gap, blueprint_tables)
+    paras = [p.strip() for p in _split_paragraphs(post.content_text or "") if p.strip()]
+
+    if llm is None:
+        try:
+            from .llm_gateway import LLMGateway
+
+            llm = LLMGateway()
+        except Exception as exc:  # pragma: no cover - 只在依赖缺失时触发
+            logger.warning("build_source_digest 无法初始化 LLMGateway: %s", exc)
+            llm = None
+
+    if llm is not None and getattr(llm, "is_live", False) and callable(getattr(llm, "chat_json", None)):
+        system = (
+            "你是真实经历素材的拆解助手，不是写手。只输出一个严格合法的 JSON 对象，不要 Markdown，"
+            "不要解释。字段 summary / outline / characters / timeline / rewrite_points 必须是叙述文本字符串；"
+            "quote_anchors 是最多 4 个对象的数组，每个对象含 paragraph_index / quote / why。"
+            "只基于给定原文提取，不要补造事实，不要把原文洗成第二人称故事。"
+        )
+        user = "\n\n".join([
+            "【三表在搜索层的投影】",
+            "\n".join(f"{k}：{_digest_value(v)}" for k, v in context.items() if k != "gap"),
+            "【当前叙事缺口】",
+            _digest_value(context.get("gap")) or "无",
+            "【待拆分原帖】",
+            f"标题：{post.title}",
+            f"作者：{post.author_name or '未知'}",
+            f"正文（节选）：{(post.content_text or '')[:8000]}",
+        ])
+        try:
+            data = await llm.chat_json(
+                system,
+                user,
+                temperature=0.35,
+                max_tokens=2600,
+                required_keys=(
+                    "summary", "outline", "characters", "timeline", "rewrite_points"
+                ),
+            )
+            if isinstance(data, dict):
+                fallback = _rule_based_source_digest(post, gap=gap)
+                anchors: list[QuoteAnchor] = []
+                raw_anchors = data.get("quote_anchors") or []
+                if isinstance(raw_anchors, list):
+                    max_idx = max(0, len(paras) - 1)
+                    for item in raw_anchors[:4]:
+                        if not isinstance(item, dict):
+                            continue
+                        try:
+                            idx = int(item.get("paragraph_index") or 0)
+                        except (TypeError, ValueError):
+                            idx = 0
+                        quote = _digest_value(item.get("quote"))[:240]
+                        if not quote:
+                            continue
+                        anchors.append(QuoteAnchor(
+                            paragraph_index=min(max(idx, 0), max_idx),
+                            quote=quote,
+                            why=_digest_value(item.get("why"))[:80],
+                        ))
+                return SourceDigest(
+                    summary=_digest_value(data.get("summary")) or fallback.summary,
+                    outline=_digest_value(data.get("outline")) or fallback.outline,
+                    characters=_digest_value(data.get("characters")) or fallback.characters,
+                    timeline=_digest_value(data.get("timeline")) or fallback.timeline,
+                    rewrite_points=_digest_value(data.get("rewrite_points")) or fallback.rewrite_points,
+                    quote_anchors=anchors or fallback.quote_anchors,
+                    mode="llm",
+                )
+        except Exception as exc:
+            logger.warning("build_source_digest LLM 拆分失败，回退规则拆分: %s", exc)
+
+    return _rule_based_source_digest(post, gap=gap)
+
+
+async def search_opening_package(
+    intent: Intent,
+    *,
+    gap: NarrativeGap | None = None,
+    fetch_count: int = 5,
+    top_k: int = 3,
+    blueprint_tables: dict[str, Any] | None = None,
+    llm: Any | None = None,
+) -> OpeningSearchPackage:
+    """开局检索新主入口：搜 5 篇 → 缺口打分 → 留 Top1 → 拆分 → 余下进备用池。"""
+    fetched, top3, base_meta = await search_initial_top3_posts(
+        intent, fetch_count=fetch_count, top_k=top_k, gap=gap
+    )
+
+    if top3:
+        top1 = top3[0]
+        unscored_fallback = False
+    elif fetched:
+        top1 = fetched[0]
+        unscored_fallback = True
+    else:
+        top1 = None
+        unscored_fallback = False
+
+    digest = (
+        await build_source_digest(
+            top1,
+            intent=intent,
+            gap=gap,
+            blueprint_tables=blueprint_tables,
+            llm=llm,
+        )
+        if top1 is not None
+        else None
+    )
+
+    used_ids: set[str] = {top1.content_id} if top1 is not None and top1.content_id else set()
+    backup: list[RawPostItem] = []
+    for item in [*top3[1:], *fetched]:
+        cid = item.content_id
+        if cid and cid in used_ids:
+            continue
+        if cid:
+            used_ids.add(cid)
+        backup.append(item)
+        if len(backup) >= 4:
+            break
+
+    meta = {
+        **base_meta,
+        "top1_content_id": top1.content_id if top1 is not None else "",
+        "backup_count": len(backup),
+        "digest_mode": digest.mode if digest is not None else None,
+        "unscored_fallback": unscored_fallback,
+    }
+    return OpeningSearchPackage(top1=top1, digest=digest, backup=backup, meta=meta)
 
 
 async def search_sequel_top1_post(

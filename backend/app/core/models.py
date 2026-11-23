@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from .pipeline.schemas import NarrativeGap, StoryBlueprint
+from .pipeline.schemas import NarrativeGap, RawPostItem, StoryBlueprint
 
 
 def utc_now() -> datetime:
@@ -606,6 +606,38 @@ class SearchResult(BaseModel):
         return [m.head for m in self.materials if m.head is not None]
 
 
+class QuoteAnchor(BaseModel):
+    """拆分时标出的原文锚点：只取少量，用来保住原帖质感，不替代全文。"""
+
+    paragraph_index: int = 0
+    quote: str = ""
+    why: str = ""
+
+
+class SourceDigest(BaseModel):
+    """搜索 Agent 对 Top1 原文的叙述式拆分稿。
+
+    字段块固定，内容是叙述文本；不是严格逐字段抽取，也不是故事正文。
+    """
+
+    summary: str = ""
+    outline: str = ""
+    characters: str = ""
+    timeline: str = ""
+    rewrite_points: str = ""
+    quote_anchors: list[QuoteAnchor] = Field(default_factory=list)
+    mode: Literal["llm", "rule_based"] = "rule_based"
+
+
+class OpeningSearchPackage(BaseModel):
+    """开局检索新回传：Top1 原文 + 拆分稿 + 备用 4 篇 + 诊断。"""
+
+    top1: RawPostItem | None = None
+    digest: SourceDigest | None = None
+    backup: list[RawPostItem] = Field(default_factory=list)
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
 # ---------------------------------------------------------------------------
 # 拼接 Agent：调用上下文与故事节点（蓝图 §8）
 # ---------------------------------------------------------------------------
@@ -831,6 +863,8 @@ class StoryRun(BaseModel):
     anon_token: str | None = None
     intent: Intent | None = None
     narrative_gap: NarrativeGap | None = None
+    blueprint_tables: dict[str, Any] | None = None
+    opening_search: OpeningSearchPackage | None = None
     ledger: Ledger = Field(default_factory=Ledger)
     budget: BudgetPlan = Field(default_factory=BudgetPlan)
     tree: StoryTree = Field(default_factory=lambda: StoryTree(run_id=""))
@@ -854,4 +888,7 @@ class StoryRun(BaseModel):
             bp.pop("pending_branch_posts", None)
         # 小游戏答案、会话状态和幂等信息只允许通过专用 session 接口读取。
         data.pop("minigame_sessions", None)
+        # 搜索包含备用原文全文，属于内部运行态，不进对外响应。
+        data.pop("opening_search", None)
+        data.pop("blueprint_tables", None)
         return data
