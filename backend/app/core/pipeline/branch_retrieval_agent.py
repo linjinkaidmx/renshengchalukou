@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from app.core.models import Intent
 from app.core.pipeline._base import DynamicLLMAgent
@@ -283,12 +283,16 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         *,
         exclude_content_ids: set[str],
         is_custom: bool = False,
+        gap_override: Any | None = None,
     ) -> BranchRetrievalDecision:
         """执行「上文+分支梗概造词 -> 站内/素材库搜 Top1 -> 适配评估 -> 给出融合或回退决策」。"""
         queries = await self.build_branch_queries(
             chosen_label, context_before, intent, is_custom=is_custom
         )
-        gap = derive_branch_gap(chosen_label, context_before, queries)
+        # 主 Agent 读故事后派生的本选项缺口优先；否则规则派生
+        gap = gap_override if gap_override is not None else derive_branch_gap(chosen_label, context_before, queries)
+        if gap is not None and not getattr(gap, "retrieval_hints", None):
+            gap.retrieval_hints = [q.strip() for q in queries if q and q.strip()][:5]
         post, _meta = await search_sequel_top1_post(
             intent,
             queries,

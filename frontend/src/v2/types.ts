@@ -452,7 +452,6 @@ export interface StoryNode {
   pages?: string[];
   speech_segments?: SpeechSegment[];
   genre?: string;
-  kan_shan: string;
   choices: Choice[];
   source_ids: string[];
   source_refs?: StorySourceRef[];
@@ -504,7 +503,6 @@ export interface BranchHistoryItem {
   narrative: string;
   pages: string[];
   speech_segments?: SpeechSegment[];
-  kan_shan: string;
   choices: Choice[];
   next_chosen_label: string;
   next_choice_id: string;

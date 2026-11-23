@@ -16,23 +16,11 @@ import threading
 import pytest
 
 from app.core import search_agent as sa
-from app.core.compose_agent import (
-    _clean_choice_label,
-    _critic_review,
-    _diversify,
-    _knowledge_fallback,
-    _phase_window,
-    _to_second_person,
-    compose_step,
-)
+from app.core.compose_agent import _to_second_person
 from app.core.main_agent import MainAgent
 from app.core.models import (
-    BodySlice,
     BudgetPlan,
-    CompositionDirective,
-    IdentityAnchor,
     Intent,
-    MaterialPack,
     RetrievalDirective,
     StoryNode,
     StoryRun,
@@ -199,47 +187,9 @@ async def test_search_returns_materials_with_capsules(monkeypatch):
 
 # --------------------------------------------------------------- 拼接 Agent
 
-def test_choice_label_cleanup():
-    assert _clean_choice_label("我对公司以及领导、工作环境的判断就来自大量面试") == "我对公司以及领导"
-    assert _clean_choice_label("1. 先稳住局面") == "先稳住局面"
-
 
 def test_second_person_conversion():
     assert _to_second_person("我以为你们会来，我也没办法") == "你以为你们会来，你也没办法"
-
-
-def test_critic_rejects_premature_slice():
-    body = BodySlice(slice_id="s1", source_post_id="p1", cause_action="直接步入婚姻", phase_score=0.9)
-    ok, rejected = _critic_review([("bold", body)], set(), phase=0.1)
-    assert ok is False and "s1" in rejected
-
-
-def test_knowledge_fallback_provides_bodies():
-    bodies = _knowledge_fallback(set(), 0.3)
-    assert len(bodies) >= 3
-    assert all(b.source_kind == "agent_knowledge" for b in bodies)
-
-
-@pytest.mark.asyncio
-async def test_compose_yields_second_person_and_choices(monkeypatch):
-    monkeypatch.setenv("STRICT_LLM", "false")
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
-    monkeypatch.setenv("ARK_API_KEY", "")
-    anchor = IdentityAnchor(protagonist_name="林舟", person="second", world="realistic")
-    material = MaterialPack(
-        content_id="p1", title="裸辞经历", content_text="我后来找到了工作",
-        bodies=[BodySlice(slice_id="s1", source_post_id="p1", cause_action="接受外地工作",
-                          turning_point="新城市重新开始", vivid_details="我投递简历，房租压力很大")],
-    )
-    directive = CompositionDirective(
-        run_id="r", node_id="n1", intent=Intent(theme="裸辞", tone="克制"),
-        ledger_slice={"anchor": anchor.model_dump(), "facts": [], "timeline": []},
-        budget_slice={}, materials=[material], phase_score=0.4,
-    )
-    node, used = await compose_step(directive)
-    assert "你" in node.narrative
-    assert len(node.choices) >= 1
-    assert all(c.search_hint for c in node.choices)
 
 
 # --------------------------------------------------------------- 端到端
@@ -363,7 +313,7 @@ def test_split_pages_formats_and_cliche_stripping():
     from app.core.compose_agent import _parse_model_output
     from app.core.genre_prompts import HORROR
 
-    # 1. 标准 ---PAGE--- 分隔符 + 违禁套话剔除
+    # 1. 标准 ---PAGE--- 分隔符 + 违禁套话剔除；模型按旧习惯补的 KANSHAN 段要被整体剥掉
     raw1 = (
         "第一页：深夜门外响起两声轻敲，阴风阵阵，你停在原地。\n"
         "---PAGE---\n"
@@ -381,17 +331,17 @@ def test_split_pages_formats_and_cliche_stripping():
         "屏住呼吸退回屋里反锁\n"
         "去找楼下保安调取监控"
     )
-    pages1, ntext1, kan1, labels1 = _parse_model_output(raw1, "路还长", pack=HORROR)
+    pages1, ntext1, labels1 = _parse_model_output(raw1, pack=HORROR)
     assert len(pages1) == 5
     assert ntext1 == "\n\n".join(pages1)
     assert "阴风阵阵" not in ntext1
     assert "空气仿佛凝固" not in ntext1
-    assert "阴风阵阵" not in kan1
+    assert "看山" not in ntext1 and "别急着去拧门锁" not in ntext1
     assert len(labels1) == 3
 
     # 2. 「第1页」标题格式切分
     raw2 = "\n".join(f"第{i}页\n一楼楼梯间传来一阵脚步声（片段{i}），你顺着线索走进楼梯间查看情况。" for i in range(1, 7))
-    pages2, ntext2, _, _ = _parse_model_output(raw2, "路还长", pack=HORROR)
+    pages2, ntext2, _ = _parse_model_output(raw2, pack=HORROR)
     assert 5 <= len(pages2) <= 6
     assert not pages2[0].startswith("第1页")
     assert "第1页" not in pages2[0]
@@ -402,82 +352,9 @@ def test_split_pages_formats_and_cliche_stripping():
         f"第{i}段发生了一件细思有些不对劲的小事，你仔细检查门框、水表和信箱里的旧收据，发现时间跟物业说的不一致。" * 2
         for i in range(1, 8)
     )
-    pages3, ntext3, _, _ = _parse_model_output(long_paras, "路还长", pack=HORROR)
+    pages3, ntext3, _ = _parse_model_output(long_paras, pack=HORROR)
     assert 5 <= len(pages3) <= 6
     assert ntext3 == "\n\n".join(pages3)
-
-
-@pytest.mark.asyncio
-async def test_compose_step_uses_genre_prompt_with_mock_llm():
-    from app.core import compose_agent
-    from app.core.genre_prompts import HORROR
-
-    captured: list[dict] = []
-
-    class FakeGateway:
-        is_live = True
-
-        async def chat_text(self, system: str, user: str, *, temperature: float = 0.85, max_tokens: int = 2600):
-            captured.append({"system": system, "user": user, "temperature": temperature, "max_tokens": max_tokens})
-            return (
-                "第一页：深夜两点半，楼上又滚过两声弹珠。\n---PAGE---\n"
-                "第二页：物业群里说顶楼空了两年，你站在阳台上抬头看。\n---PAGE---\n"
-                "第三页：衣柜深处散出一股湿木头味，门缝自己开了两指。\n---PAGE---\n"
-                "第四页：手机收到一条未署名短信，问你为什么还没睡。\n---PAGE---\n"
-                "第五页：防盗门外轻轻响了三下，你的手搭上了门把手。\n"
-                "---KANSHAN---\n"
-                "门外要是真有人，就不会只敲这三下。\n"
-                "---CHOICES---\n"
-                "伸手拧开门锁看看走廊\n"
-                "屏住呼吸退回屋里反锁\n"
-                "去楼下保安室查看监控"
-            )
-
-    orig_llm = compose_agent._llm
-    compose_agent._llm = lambda: FakeGateway()
-    try:
-        anchor = IdentityAnchor(protagonist_name="林舟", person="second", world="realistic")
-        material = MaterialPack(
-            content_id="h1",
-            title="老屋深夜异响",
-            content_text="我半夜听见楼上有弹珠声",
-            bodies=[BodySlice(
-                slice_id="h1-b1",
-                source_post_id="h1",
-                cause_action="去楼上敲门确认",
-                turning_point="门上贴着两年前的封条",
-                vivid_details="半夜两点半楼上总是响起弹珠声，去问物业才知道顶楼早搬空了",
-            )],
-        )
-        directive = CompositionDirective(
-            run_id="r-horror",
-            node_id="n1",
-            intent=Intent(theme="老屋怪谈", tone="恐怖、惊悚"),
-            ledger_slice={"anchor": anchor.model_dump(), "facts": [], "timeline": []},
-            budget_slice={},
-            materials=[material],
-            step_index=2,
-            stage_kind="development",
-            phase_score=0.3,
-            genre="horror",
-            total_rounds=10,
-            pages_per_node=(5, 6),
-            page_chars=(150, 220),
-        )
-        node, _ = await compose_step(directive)
-    finally:
-        compose_agent._llm = orig_llm
-
-    assert len(captured) == 1
-    assert captured[0]["temperature"] == HORROR.temperature
-    assert "中式恐怖" in captured[0]["system"]
-    assert "不对劲阶梯" in captured[0]["system"]
-    assert "【全篇节奏】" in captured[0]["user"]
-    assert node.genre == "horror"
-    assert len(node.pages) == 5
-    assert node.narrative == "\n\n".join(node.pages)
-    assert len(node.choices) == 3
-    assert node.choices[0].label == "伸手拧开门锁看看走廊"
 
 
 @pytest.mark.asyncio

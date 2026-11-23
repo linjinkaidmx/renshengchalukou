@@ -50,7 +50,6 @@ class GenrePack:
     ending_beats: tuple[str, ...]    # 结局回合的节拍
     stage_notes: dict[str, str]      # 起承转合在本题材里的写法
     choice_axes: tuple[ChoiceAxis, ChoiceAxis, ChoiceAxis]
-    kanshan_voice: str               # 看山旁白口吻
     ending_rules: str                # 结局写法
     banned: tuple[str, ...] = ()     # 题材专属违禁套话
     temperature: float = 0.85
@@ -118,7 +117,6 @@ REALISTIC = GenrePack(
         ChoiceAxis("steady", "求稳", "保住现状、边做边看"),
         ChoiceAxis("twist", "转向", "换条路、换城市、换个活法"),
     ),
-    kanshan_voice="像一个经历过很多事的老朋友，在你身边说一句大实话，接地气，不说教。",
     ending_rules="写出「因为当时在那几个岔路口那样选了，后来才过成今天这样」，落到具体工位、房间、余额、饭桌对话上。",
     banned=("迎来了人生的转折", "人生就是这样"),
     temperature=0.85,
@@ -180,7 +178,6 @@ ROMANCE = GenrePack(
         ChoiceAxis("steady", "守住", "保持距离、先观察、把心意藏好"),
         ChoiceAxis("twist", "抽身", "转身离开、成全对方、把注意力放回自己的人生"),
     ),
-    kanshan_voice="像一个懂感情的朋友，轻声点破你没说出口的心事，温柔但不腻。",
     ending_rules="写出这段感情因为那几个选择而走向的真实样子；无论在一起与否，都要温柔、诚实、有余温。",
     banned=("邪魅一笑", "霸道总裁", "心漏跳了一拍", "宠溺", "眼里只有你", "小鹿乱撞", "四目相对的瞬间"),
     temperature=0.9,
@@ -242,7 +239,6 @@ HEALING = GenrePack(
         ChoiceAxis("steady", "陪着", "先不说破，用行动陪在身边"),
         ChoiceAxis("twist", "放下", "接受现状，把力气用在新的生活上"),
     ),
-    kanshan_voice="像一个温柔的老朋友，拍拍你的肩膀说一句暖心但不矫情的话。",
     ending_rules="写出人与人之间因为那几次选择而重新连接或好好告别的样子，温暖、坦然、有生活气。",
     banned=("温暖的阳光洒在", "岁月静好", "眼眶湿润了", "心里暖暖的"),
     temperature=0.85,
@@ -304,7 +300,6 @@ ANGST = GenrePack(
         ChoiceAxis("steady", "妥协", "退一步，换一个大家都能活下去的局面"),
         ChoiceAxis("twist", "放手", "放下执念，转身走向另一种人生"),
     ),
-    kanshan_voice="像一个陪你熬过夜的朋友，不劝你想开，只说一句懂你的话。",
     ending_rules="写出选择留下的真实痕迹，不强行圆满，也不刻意悲惨；重点是人如何带着它继续生活。",
     banned=("心如刀割", "泪流满面", "痛彻心扉", "撕心裂肺", "心碎了一地"),
     temperature=0.85,
@@ -365,7 +360,6 @@ UPLIFT = GenrePack(
         ChoiceAxis("steady", "蛰伏", "先忍下来，暗中积蓄实力和证据"),
         ChoiceAxis("twist", "借力", "找盟友、换赛道，从侧面破局"),
     ),
-    kanshan_voice="像一个替你憋着劲的兄弟，说一句提气又清醒的话。",
     ending_rules="写出翻盘的痛快与清醒：因为那几个选择，主角真正站了起来；也写清楚这一路的代价。",
     banned=("龙王", "战神", "众人倒吸一口凉气", "全场寂静", "嘴角勾起一抹弧度"),
     temperature=0.9,
@@ -426,7 +420,6 @@ SUSPENSE = GenrePack(
         ChoiceAxis("steady", "按兵不动", "先收集信息，暗中观察"),
         ChoiceAxis("twist", "试探", "设个局，或从另一个人身上找突破口"),
     ),
-    kanshan_voice="像一个在旁边帮你理线索的朋友，点出一个容易忽略的疑点，不剧透。",
     ending_rules="必须回收前文的关键线索，让真相合理且出人意料；写清楚那几个选择如何决定了主角看到的真相。",
     banned=("真相只有一个", "一切都说得通了", "细思极恐"),
     temperature=0.8,
@@ -490,7 +483,6 @@ HORROR = GenrePack(
         ChoiceAxis("steady", "躲开", "装作没发现，先保住自己"),
         ChoiceAxis("twist", "查清", "找人、找资料、从源头摸底"),
     ),
-    kanshan_voice="像一个半夜陪你聊天的朋友，压低声音说一句让人更睡不着的话。",
     ending_rules="写出主角因那几个选择而得到的结局，但必须保留一个无法解释的细节，让恐惧延续到故事之外。",
     banned=("一股寒意从脚底直冲天灵盖", "鸡皮疙瘩起了一身", "吓得魂飞魄散", "阴风阵阵", "恐怖如斯"),
     temperature=0.9,
@@ -551,7 +543,6 @@ FANTASY = GenrePack(
         ChoiceAxis("steady", "守规", "按规矩来，先不碰未知"),
         ChoiceAxis("twist", "另辟", "绕开规则，用普通人的办法破局"),
     ),
-    kanshan_voice="像一个见多识广的旅伴，用一句话把奇幻拉回人间。",
     ending_rules="写出超现实经历最终如何改变了主角真实的人生，设定闭环，情感落地。",
     banned=("命运之轮", "宇宙的意志", "古老的力量苏醒"),
     temperature=0.9,
@@ -740,18 +731,14 @@ def build_system_prompt(
 第 1 页正文
 ---PAGE---
 第 2 页正文
-……（共 {lo}~{hi} 页）
----KANSHAN---
-一句 50~85 字的看山结语。口吻：{pack.kanshan_voice}"""
+……（共 {lo}~{hi} 页）"""
     elif not include_choices:
         fmt = f"""
 【输出格式（严禁 JSON、严禁 Markdown 标题、严禁写「第X页」字样，不要输出选项）】
 第 1 页正文
 ---PAGE---
 第 2 页正文
-……（共 {lo}~{hi} 页，最后一页停在要做决定的一刻）
----KANSHAN---
-一句 35~60 字的看山旁白。口吻：{pack.kanshan_voice}"""
+……（共 {lo}~{hi} 页，最后一页停在要做决定的一刻）"""
     else:
         axes = "\n".join(
             f"  第 {i + 1} 行 = {a.name}（{a.desc}）" for i, a in enumerate(pack.choice_axes)
@@ -762,8 +749,6 @@ def build_system_prompt(
 ---PAGE---
 第 2 页正文
 ……（共 {lo}~{hi} 页，最后一页停在要做决定的一刻）
----KANSHAN---
-一句 35~60 字的看山旁白。口吻：{pack.kanshan_voice}
 ---CHOICES---
 3 行「此刻你能做的选择」，每行 10~22 字，以动作动词开头（去/把/先/干脆/直接/换/找/谈/留/接/拒/跟/回 等），不编号、不解释、不以「你」开头：
 {axes}

@@ -153,8 +153,9 @@ async def create_story(payload: dict[str, Any], actor: Actor = Depends(get_actor
             gap = NarrativeGap.model_validate(gap_raw)
         except Exception:
             gap = None
+    # 主链路：三表先交主 Agent。缺口精判挪进开局流、与搜索并行，建 run 用规则兜底立即返回。
     if gap is None and isinstance(raw_tables, dict):
-        gap = derive_initial_gap(raw_tables)
+        gap = derive_initial_gap(raw_tables)  # 规则兜底；LLM 精判在 quick_open_stream 内补做
     run = _AGENT.create_run(
         intent,
         entry_mode=str(payload.get("entry_mode") or "guided"),

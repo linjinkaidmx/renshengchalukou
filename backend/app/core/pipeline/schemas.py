@@ -224,6 +224,21 @@ class NarrativeGap(BaseModel):
     source: str = "deterministic"
 
 
+class ComposeDecision(BaseModel):
+    """拼接 Agent 写前决策：判断拆分稿契合度，决定用哪些、弃哪些、缺口怎么补。
+
+    拆分稿是参考素材不是剧本：契合就润色拼接，不契合就抽部分事件自行创作补足。
+    """
+
+    strategy: Literal["blend", "extract", "original"] = "blend"
+    fit_score: float = 0.0
+    use_points: list[str] = Field(default_factory=list)
+    drop_points: list[str] = Field(default_factory=list)
+    fill_plan: str = ""
+    foreshadow_seed: list[str] = Field(default_factory=list)
+    reason: str = ""
+
+
 class BranchRetrievalDecision(BaseModel):
     """游玩期分支动态知乎二次检索与适配评估结果。"""
 
@@ -237,6 +252,7 @@ class BranchRetrievalDecision(BaseModel):
         "llm_continuation_fallback"
     )
     gap: NarrativeGap | None = None
+    digest: Any | None = None  # SourceDigest：命中帖的拆分稿，供拼接 Agent 写整章
 
 
 class LedgerDelta(BaseModel):

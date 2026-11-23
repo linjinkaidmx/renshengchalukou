@@ -1,14 +1,13 @@
-"""主 Agent 中枢：唯一持有全局状态，调度新一代 Multi-Agent 故事生成与校验流水线。
+"""主 Agent 中枢：唯一持有全局状态，只调度、不执笔。
 
-核心流程：
-1. MainAgent 记录用户期望主题、题材基调、时长 -> 折算目标分支数 (BudgetPlan)
-2. 首次检索仅拉取 5 篇原帖（不直接切片）-> 筛选 Top 3 -> 各生成 1 个开头 -> 展示给读者挑选【定基文】
-3. 故事收集循环：每入选 1 篇原帖就调用 Catch 转折点子 Agent (estimate) + 完整性判断 Tool；
-   若转折点数（数字）或叙事完整性（Agent）未达标 -> 续集搜索词生成 Agent 补搜不重复 Top 1 续集（带熔断）
-4. 主人公原型抽取子 Agent（定基文）-> 改写子 Agent（严守原型防 OOC）-> 语言润色子 Agent（对齐题材基调）
-   -> Catch 转折点子 Agent（extract 精抽有序分支点三要素）
-5. 互动游玩循环：每到分支点生成 3 个选项 -> 故事时间线与上下文逻辑校验子 Agent 把关修复 -> 读者抉择
-   -> 续写子 Agent 承接选择续写至下一分支点 -> 直到全部分支经历完毕收束因果大结局
+现行主链路：
+1. 入口三表 -> GapAgent 用一次 LLM 填「当前缺什么」(NarrativeGap)
+2. 搜索 Agent 上网搜真实原帖、打分选 Top1、拆成叙述式拆分稿 (SourceDigest)
+3. 主 Agent 把拆分稿转交拼接 Agent (StoryComposeAgent) 写首幕、定收束、出 2~3 选项
+4. 主 Agent 落库并展示给用户；用户读本节时后台为每分支重新搜+拆+写整章（预生成）
+5. 用户选定 -> 主 Agent 取预生成的对应整章展示 -> 循环到结局
+主 Agent 自己不搜、不写正文：写故事在 StoryComposeAgent / ContinuationWriterAgent。
+下方 prepare_openings / confirm_opening_stream 是旧「三开头定基文」链路，FAST_OPEN=false 时可切回。
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from typing import Any, AsyncIterator, Callable
 from .appearance_agent import AppearanceAgent
 from .character_registry import CharacterRegistry
 from .compose_agent import _de_ai, _split_pages
+from .pipeline.story_compose_agent import StoryComposeAgent
 from .genre_prompts import select_genre
 from .llm_gateway import LLMGateway, normalize_narrative_paragraphs
 from .models import (
@@ -34,7 +34,6 @@ from .models import (
     MiniGameConfig,
     NarrativeGap,
     PersonRecord,
-    SourceDigest,
     StageKind,
     StoryNode,
     StoryRun,
@@ -45,10 +44,12 @@ from .models import (
 from .speech_segments import build_speech_segments
 from .source_trace import source_card, unverified_source
 from .pipeline import (
+    BranchGapAgent,
     BranchPoint,
     BranchRetrievalAgent,
     BranchRetrievalDecision,
     CandidateChoiceSpec,
+    GapAgent,
     ContinuityContext,
     ContinuationWriterAgent,
     GuideChatAgent,
@@ -69,8 +70,9 @@ from .pipeline import (
     TurningPointCatcherAgent,
 )
 from .search_agent import (
+    assemble_opening_package,
+    build_source_digest,
     search_initial_top3_posts,
-    search_opening_package,
     search_sequel_top1_post,
 )
 
@@ -115,13 +117,19 @@ class MainAgent:
         self.polish_agent = PolishAgent(llm)
         self.validator_agent = StoryValidatorAgent(llm)
         self.continuation_agent = ContinuationWriterAgent(llm, validator=self.validator_agent)
+        self.compose_agent = StoryComposeAgent(llm)
         self.branch_retrieval_agent = BranchRetrievalAgent(llm)
+        self.branch_gap_agent = BranchGapAgent(llm)
+        # GapAgent 是普通类（llm 不动态解析），主 Agent 未注入时显式给一个实时网关
+        self.gap_agent = GapAgent(llm if llm is not None else LLMGateway())
         self.ledger_updater = LedgerUpdaterAgent(llm)
         self.guide_chat_agent = GuideChatAgent(llm)
         self.appearance_agent = AppearanceAgent(llm)
 
         # (run_id, parent_node_id, choice_id) -> 后台 N=1 预生成任务
         self._prefetch_tasks: dict[tuple[str, str, str], asyncio.Task[StoryNode]] = {}
+        # 缺口派生协调任务：先读故事派生每选项缺口，再创建各分支预生成 worker
+        self._prefetch_orchestrators: list[asyncio.Task[None]] = []
         self._prefetch_semaphore = asyncio.Semaphore(_PREFETCH_CONCURRENCY)
         # run_id -> 异步写锁，序列化选择、回退与后台预生成写树/落盘
         self._run_locks: dict[str, asyncio.Lock] = {}
@@ -186,6 +194,12 @@ class MainAgent:
         )
         run.tree = StoryTree(run_id=run_id, depth_limit=_TREE_WINDOW)
         return run
+
+    async def derive_gap(self, blueprint_tables: dict[str, Any] | None) -> NarrativeGap | None:
+        """主 Agent 用缺口 Agent 读三表填「当前缺什么」；无三表或全空时返回 None。"""
+        if not isinstance(blueprint_tables, dict) or not blueprint_tables:
+            return None
+        return await self.gap_agent.derive_gap(blueprint_tables)
 
     def set_intent(self, run: StoryRun, intent: Intent) -> None:
         resolved_genre = select_genre(intent).genre_id
@@ -275,115 +289,52 @@ class MainAgent:
             return "男"
         return "不指定"
 
-    # ---------------- 快速通道：交互确认后 搜一次 + 一次流式生成首幕 ----------------
-    # 旧流程（prepare_openings -> confirm_opening_stream）保留在下方，FAST_OPEN=false 可切回。
-    # 快速通道刻意只做两件事：搜一次真实素材、一次 LLM 直接写首幕正文 + 3 个选项，
-    # 跳过完整性循环、改写/润色/校验/账本等装饰性 Agent，换来秒级首屏和稳定不 502。
-
-    _CHOICE_SPLIT = "<<<CHOICES>>>"
-
-    def _build_quick_open_prompt(
-        self,
-        run: StoryRun,
-        posts: list[RawPostItem],
-        digest: SourceDigest | None = None,
-    ) -> tuple[str, str]:
-        """拼快速开局的 system/user：风格锚 + Top1 拆分稿 + 严格输出格式。"""
-        assert run.intent is not None
-        pack = select_genre(run.intent)
-        intent = run.intent
-        system = (
-            f"{pack.persona}\n{pack.voice}\n"
-            + "写作铁律：" + "；".join(pack.craft_rules[:4]) + "。\n"
-            + "严格按以下格式输出，不要多余解释：\n"
-            + "1. 先用第二人称「你」写故事首幕正文，约500~700字，分3~5个自然段，每段之间空一行。\n"
-            + "2. 正文写完后，另起一行只写分隔符 " + self._CHOICE_SPLIT + "（不要带任何其它字符）。\n"
-            + "3. 分隔符之后写恰好 3 个分支选项，每行一个，格式：`标签｜一句话提示`，"
-            + "标签6~12字，提示是该选择会把故事带向何方。三个选项要方向分明、有张力。\n"
-            + "禁止使用这些套话：" + "、".join(pack.all_banned()[:8]) + "。"
-        )
-        lines = [
-            f"故事主题：{intent.theme}",
-            f"情感基调：{intent.tone}",
-            f"世界观：{'超现实' if intent.world == 'surreal' else '现实'}",
-        ]
-        if intent.keywords:
-            lines.append("关键词：" + "、".join(intent.keywords[:8]))
-        if intent.protagonist_hint:
-            hint = intent.protagonist_hint
-            bits = [f"{k}={v}" for k, v in hint.items() if v and k in ("name", "gender", "age", "identity", "description")]
-            if bits:
-                lines.append("主角设定：" + "，".join(bits))
-        if digest is not None:
-            lines.append("\n以下是搜索 Agent 对唯一 Top1 原帖的拆分稿。优先据此创作，不要照抄原文：")
-            lines.append(f"【一句话梗概】{digest.summary}")
-            lines.append(f"【段落大纲】{digest.outline}")
-            lines.append(f"【人物表】{digest.characters}")
-            lines.append(f"【时间线与转折因果】{digest.timeline}")
-            lines.append(f"【可改写素材点】{digest.rewrite_points}")
-            if digest.quote_anchors:
-                anchors = "；".join(
-                    f"第{a.paragraph_index}段：{a.quote[:80]}" for a in digest.quote_anchors[:4] if a.quote
-                )
-                if anchors:
-                    lines.append(f"【可引用原文细节】{anchors}")
-        else:
-            lines.append("\n以下是从知乎筛出的真实经历素材（只借鉴事实细节与处境，不要照抄原文）：")
-            for i, p in enumerate(posts, 1):
-                excerpt = (p.content_text or "")[:520].replace("\r", " ").replace("\n", " ")
-                lines.append(f"\n【素材{i}】《{p.title}》 {excerpt}")
-        return system, "\n".join(lines)
-
-    def _parse_quick_open_text(self, text: str) -> tuple[str, list[dict[str, str]]]:
-        """把流式文本按分隔符拆成正文 + 选项。"""
-        raw = (text or "").strip()
-        if self._CHOICE_SPLIT in raw:
-            body, tail = raw.split(self._CHOICE_SPLIT, 1)
-        else:
-            body, tail = raw, ""
-        choices: list[dict[str, str]] = []
-        for line in tail.splitlines():
-            line = line.strip().lstrip("-*0123456789.、 ").strip()
-            if not line:
-                continue
-            label, _, hint = line.partition("｜")
-            if not hint:
-                label, _, hint = line.partition("|")
-            label = label.strip() or "继续"
-            choices.append({
-                "label": label[:24],
-                "hint": hint.strip()[:80] or f"沿着「{label[:10]}」走下去",
-            })
-            if len(choices) >= 3:
-                break
-        if len(choices) < 3:
-            fallbacks = ["先 coping 眼前的处境", "做一个没有被期待的选择", "把真相摊开", "转身离开", "留下来对质"]
-            for fb in fallbacks:
-                if len(choices) >= 3:
-                    break
-                choices.append({"label": fb, "hint": f"沿着「{fb}」走下去"})
-        return body.strip(), choices[:3]
+    # ---------------- 快速开局：搜一次 -> 拼接 Agent 写首幕 -> 建根节点 ----------------
+    # 写故事、定收束、出选项由 StoryComposeAgent 负责；主 Agent 只调度与落库。
 
     async def quick_open_stream(self, run: StoryRun) -> AsyncIterator[dict[str, Any]]:
-        """快速开局：搜一次 -> 一次流式生成首幕正文 + 3 选项 -> 建根节点进 running。"""
+        """快速开局：缺口精判与检索并行 -> 精读拆分 -> 拼接 Agent 写首幕 -> 建根节点进 running。"""
         assert run.intent is not None
         self._anchor_opening(run)
 
-        yield {"event": "progress", "data": {"stage": "searching", "message": "正在去找真实经历…"}}
-        package = await search_opening_package(
+        # 缺口精判与搜索同时跑：建 run 用的是规则兜底缺口，这里补一次 LLM 判断，打分前收结果。
+        gap_task: asyncio.Task | None = None
+        if run.blueprint_tables and (
+            run.narrative_gap is None or run.narrative_gap.source != "main_agent_llm"
+        ):
+            gap_task = asyncio.create_task(self.gap_agent.derive_gap(run.blueprint_tables))
+
+        yield {"event": "progress", "data": {"stage": "searching", "message": "正在锁定与你处境相似的真实经历…"}}
+        fetched, top3, meta = await search_initial_top3_posts(
             run.intent,
             fetch_count=5,
             top_k=3,
             gap=run.narrative_gap,
-            blueprint_tables=run.blueprint_tables,
+            gap_task=gap_task,
         )
+        resolved_gap = meta.pop("resolved_gap", None)
+        if isinstance(resolved_gap, NarrativeGap):
+            run.narrative_gap = resolved_gap
+        top1 = top3[0] if top3 else (fetched[0] if fetched else None)
+
+        digest = None
+        if top1 is not None:
+            title = (top1.title or "真实经历").strip()[:24]
+            yield {"event": "progress", "data": {"stage": "digesting", "message": f"已选定《{title}》，正在精读拆分…"}}
+            digest = await build_source_digest(
+                top1,
+                intent=run.intent,
+                gap=run.narrative_gap,
+                blueprint_tables=run.blueprint_tables,
+            )
+        package = assemble_opening_package(fetched, top3, meta, digest=digest)
         run.opening_search = package
         source_posts = [package.top1] if package.top1 is not None else []
         yield {
             "event": "progress",
             "data": {
                 "stage": "materials_ready",
-                "message": f"选定 {len(source_posts)} 篇真实经历并拆分完成，开始落笔…",
+                "message": "素材就位，正在判断怎么用、然后落笔…",
                 "detail": {
                     "breakdown": (package.meta or {}).get("breakdown"),
                     "digest_mode": package.meta.get("digest_mode"),
@@ -392,21 +343,26 @@ class MainAgent:
             },
         }
 
-        system, user = self._build_quick_open_prompt(run, source_posts, digest=package.digest)
-        full: list[str] = []
-        async for chunk in self.llm.stream_text(system, user, max_tokens=2400, temperature=0.85):
-            if not chunk:
-                continue
-            full.append(chunk)
-            # 分隔符之后的内容（选项）不流给正文区，边生成边只吐正文
-            buf = "".join(full)
-            body = buf.split(self._CHOICE_SPLIT, 1)[0]
-            if body:
-                yield {"event": "delta", "data": {"text": chunk if self._CHOICE_SPLIT not in buf else ""}}
+        # 主 Agent 只调度：把「信息包（主题/基调/缺口/账本/伏笔）+ 拆分稿」转交拼接 Agent。
+        # 第一幕从 0 开始，没有历史账本可喂；anchor/主角设定已由 intent 承载。
+        ledger_slice = run.ledger.modal_slice("shared")
+        composed: dict[str, Any] | None = None
+        async for ev in self.compose_agent.compose_opening_stream(
+            run.intent,
+            package.digest,
+            source_posts,
+            gap=run.narrative_gap,
+            ledger_slice=ledger_slice,
+        ):
+            if ev.get("event") == "delta":
+                yield {"event": "delta", "data": {"text": ev.get("text") or ""}}
+            elif ev.get("event") == "composed":
+                composed = ev
 
-        body_text, parsed_choices = self._parse_quick_open_text("".join(full))
-        if not body_text:
-            raise RuntimeError("快速开局未生成正文")
+        if composed is None:
+            raise RuntimeError("拼接 Agent 未返回首幕成稿")
+        body_text: str = composed["body"]
+        parsed_choices: list[dict[str, str]] = composed["choices"]
 
         pack = select_genre(run.intent)
         pages = self._ensure_paginated_pages(
@@ -415,7 +371,6 @@ class MainAgent:
             theme=run.intent.theme, step_index=0,
         )
         narrative = "\n\n".join(pages)
-        anchor = run.ledger.anchor
         top1_id = package.top1.content_id if package.top1 is not None and package.top1.content_id else ""
         choices = [
             Choice(
@@ -435,9 +390,6 @@ class MainAgent:
             narrative=narrative,
             pages=pages,
             genre=pack.genre_id,
-            kan_shan=_de_ai(
-                f"这是围绕「{run.intent.theme[:20]}」的第一道岔路口，先看清手里现有的筹码再选。", pack
-            ),
             choices=choices,
             source_ids=[p.content_id for p in source_posts if p.content_id],
             source_refs=[source_card(p) for p in source_posts if p.content_id],
@@ -457,6 +409,10 @@ class MainAgent:
                 )
                 if protagonist is not None and not protagonist.first_seen_node:
                     protagonist.first_seen_node = node.node_id
+            # 拼接 Agent 回传的伏笔种子落账，供后续章节呼应
+            run.ledger.apply_foreshadow_delta(
+                composed.get("foreshadow_delta"), node.node_id, node.path_id
+            )
             self._mark_entered_node(run, node.node_id)
             run.status = "running"
             run.updated_at = utc_now()
@@ -759,10 +715,6 @@ class MainAgent:
             step_index=0,
         )
         narrative = "\n\n".join(pages)
-        kan_shan = _de_ai(
-            f"这是围绕「{run.intent.theme[:20]}」的第一道岔路口，先看清手里现有的筹码再选。",
-            pack,
-        )
 
         init_context = ContinuityContext(
             protagonist_summary=f"{prototype.name}，{prototype.gender}，{prototype.age}，{prototype.identity}。{prototype.background}",
@@ -821,7 +773,6 @@ class MainAgent:
             narrative=narrative,
             pages=pages,
             genre=pack.genre_id,
-            kan_shan=kan_shan,
             choices=choices,
             source_ids=[p.content_id for p in collected_posts if p.content_id],
             source_refs=[source_card(p) for p in collected_posts if p.content_id],
@@ -898,6 +849,7 @@ class MainAgent:
         chosen_label: str,
         is_custom: bool = False,
         prefetched: bool = False,
+        branch_gap: Any | None = None,
     ) -> tuple[StoryNode, BranchRetrievalDecision | None]:
         """无副作用构造子节点（严禁在预生成阶段修改 run.ledger / run.blueprint / current_node_id）。"""
         assert run.intent is not None
@@ -928,7 +880,7 @@ class MainAgent:
                 )
 
         if expected_ending:
-            pages, narrative, kan_shan = await self.continuation_agent.write_final_ending(
+            pages, narrative = await self.continuation_agent.write_final_ending(
                 chosen_label=chosen_label,
                 prototype=prototype,
                 intent=run.intent,
@@ -973,7 +925,6 @@ class MainAgent:
                 narrative=narrative,
                 pages=pages,
                 genre=pack.genre_id,
-                kan_shan=kan_shan,
                 choices=[],
                 source_ids=list(parent_node.source_ids),
                 narrative_source_post_id=ending_source_post_id,
@@ -998,15 +949,29 @@ class MainAgent:
             run.intent,
             exclude_content_ids=exclude_ids,
             is_custom=is_custom,
+            gap_override=branch_gap,
         )
-        if decision.gap is not None:
+        if branch_gap is not None:
+            # 主 Agent 读故事后派生的本选项专属缺口，优先级最高
+            run.narrative_gap = branch_gap
+        elif decision.gap is not None:
             run.narrative_gap = decision.gap
+
+        # 命中真实原帖后先在搜索层拆分，拼续章时只吃拆分稿，不喂整篇原文。
+        if decision.matched and decision.post is not None:
+            decision.digest = await build_source_digest(
+                decision.post,
+                intent=run.intent,
+                gap=decision.gap or run.narrative_gap,
+                blueprint_tables=run.blueprint_tables,
+                llm=self.llm,
+            )
 
         bp_list = run.blueprint.branch_points if run.blueprint else []
         current_bp = BranchPoint.model_validate(parent_node.branch_point) if parent_node.branch_point else None
         next_planned_bp = bp_list[next_depth] if next_depth < len(bp_list) else None
 
-        pages, narrative, kan_shan, next_bp, next_choices, val_report = (
+        pages, narrative, next_bp, next_choices, val_report = (
             await self.continuation_agent.continue_to_next_branch(
                 chosen_label=chosen_label,
                 current_branch_point=current_bp,
@@ -1019,8 +984,11 @@ class MainAgent:
                 pages_per_node=run.budget.pages_per_node,
                 page_chars=run.budget.page_chars,
                 branch_material=decision.post if decision.matched else None,
+                source_digest=decision.digest if decision.matched else None,
                 is_custom_choice=is_custom,
                 continuity_guard_note=continuity_guard_note,
+                gap=run.narrative_gap,
+                foreshadow_slice=run.ledger.foreshadow_snapshot(child_path),
             )
         )
         pages = self._ensure_paginated_pages(
@@ -1083,7 +1051,6 @@ class MainAgent:
             narrative=narrative,
             pages=pages,
             genre=pack.genre_id,
-            kan_shan=kan_shan,
             choices=next_choices,
             source_ids=node_sources,
             source_refs=[source_card(decision.post)] if decision.matched and decision.post else [],
@@ -1262,61 +1229,98 @@ class MainAgent:
         if loop.is_closed():
             return
 
-        for choice in parent_node.choices:
-            if self._find_cached_child(run, parent_node.node_id, choice.choice_id) is not None:
-                continue
-            key = (run.run_id, parent_node.node_id, choice.choice_id)
-            existing_task = self._prefetch_tasks.get(key)
-            if existing_task is not None and not existing_task.done():
-                continue
+        # 待预生成的选项（还没缓存子节点的才需要）
+        pending = [
+            ch for ch in parent_node.choices
+            if self._find_cached_child(run, parent_node.node_id, ch.choice_id) is None
+            and not (
+                (existing := self._prefetch_tasks.get((run.run_id, parent_node.node_id, ch.choice_id)))
+                is not None and not existing.done()
+            )
+        ]
+        if not pending:
+            return
 
-            async def _worker(ch: Choice = choice) -> StoryNode:
-                async with self._prefetch_semaphore:
-                    child, decision = await self._build_child_node(
-                        run,
-                        parent_node,
-                        choice_id=ch.choice_id,
-                        chosen_label=ch.label,
-                        is_custom=False,
-                        prefetched=True,
-                    )
-                    async with self.run_lock(run.run_id):
-                        if (
-                            run.status == "running"
-                            and run.tree.current_node_id == parent_node.node_id
-                            and self._find_cached_child(run, parent_node.node_id, ch.choice_id) is None
-                        ):
-                            run.tree.add(child)
+        async def _derive_gaps() -> dict[str, Any]:
+            """主 Agent 读回这一章，用一次 LLM 为每个选项派生缺口。"""
+            try:
+                return await self.branch_gap_agent.derive_for_choices(
+                    narrative=parent_node.narrative,
+                    choices=[{"choice_id": ch.choice_id, "label": ch.label, "hint": ch.hint}
+                             for ch in pending],
+                    intent=run.intent,  # type: ignore[arg-type]
+                )
+            except Exception as exc:  # noqa: BLE001 - 派生失败不阻断预生成
+                logger.warning("分支缺口派生失败，各分支用规则兜底: %s", exc)
+                return {}
+
+        gaps_task = asyncio.create_task(_derive_gaps())
+
+        async def _orchestrate() -> None:
+            gaps = await gaps_task
+            for choice in pending:
+                key = (run.run_id, parent_node.node_id, choice.choice_id)
+                if self._find_cached_child(run, parent_node.node_id, choice.choice_id) is not None:
+                    continue
+
+                async def _worker(ch: Choice = choice) -> StoryNode:
+                    async with self._prefetch_semaphore:
+                        child, decision = await self._build_child_node(
+                            run,
+                            parent_node,
+                            choice_id=ch.choice_id,
+                            chosen_label=ch.label,
+                            is_custom=False,
+                            prefetched=True,
+                            branch_gap=gaps.get(ch.choice_id),
+                        )
+                        async with self.run_lock(run.run_id):
                             if (
-                                decision is not None
-                                and decision.matched
-                                and decision.post is not None
-                                and run.blueprint is not None
+                                run.status == "running"
+                                and run.tree.current_node_id == parent_node.node_id
+                                and self._find_cached_child(run, parent_node.node_id, ch.choice_id) is None
                             ):
-                                run.blueprint.pending_branch_posts[child.node_id] = decision.post
-                            run.updated_at = utc_now()
-                            await self._persist_run(run)
-                    return child
+                                run.tree.add(child)
+                                if (
+                                    decision is not None
+                                    and decision.matched
+                                    and decision.post is not None
+                                    and run.blueprint is not None
+                                ):
+                                    run.blueprint.pending_branch_posts[child.node_id] = decision.post
+                                run.updated_at = utc_now()
+                                await self._persist_run(run)
+                        return child
 
-            task = asyncio.create_task(_worker())
-            self._prefetch_tasks[key] = task
+                task = asyncio.create_task(_worker())
+                self._prefetch_tasks[key] = task
 
-            def _cleanup(t: asyncio.Task[StoryNode], k: tuple[str, str, str] = key) -> None:
-                if self._prefetch_tasks.get(k) is t:
-                    self._prefetch_tasks.pop(k, None)
-                if not t.cancelled():
-                    exc = t.exception()
-                    if exc is not None:
-                        logger.debug("N=1 后台预生成任务异常（不影响主流程）: %s", exc)
+                def _cleanup(t: asyncio.Task[StoryNode], k: tuple[str, str, str] = key) -> None:
+                    if self._prefetch_tasks.get(k) is t:
+                        self._prefetch_tasks.pop(k, None)
+                    if not t.cancelled():
+                        exc = t.exception()
+                        if exc is not None:
+                            logger.debug("N=1 后台预生成任务异常（不影响主流程）: %s", exc)
 
-            task.add_done_callback(_cleanup)
+                task.add_done_callback(_cleanup)
+
+        orch = asyncio.create_task(_orchestrate())
+        orch.add_done_callback(lambda t: self._prefetch_orchestrators.remove(t) if t in self._prefetch_orchestrators else None)
+        self._prefetch_orchestrators.append(orch)
 
     async def await_prefetch(self, run_id: str, node_id: str) -> list[StoryNode]:
         """等待指定父节点下全部后台预生成完成（供测试与可观测检查使用）。"""
+        # 先等缺口派生协调任务跑完，它才会创建各分支 worker
+        orchs = [t for t in list(self._prefetch_orchestrators) if not t.done()]
+        if orchs:
+            await asyncio.gather(*orchs, return_exceptions=True)
+        # 协调任务可能刚创建 worker；让出一次事件循环再收集未完成任务
+        await asyncio.sleep(0)
         matching = [
             task
             for (r_id, p_id, _c_id), task in list(self._prefetch_tasks.items())
-            if r_id == run_id and p_id == node_id and not task.done()
+            if r_id == run_id and p_id == node_id
         ]
         if not matching:
             return []
@@ -1696,7 +1700,6 @@ class MainAgent:
                     "narrative": node.narrative,
                     "pages": list(node.pages),
                     "speech_segments": [seg.model_dump(mode="json") for seg in node.speech_segments],
-                    "kan_shan": node.kan_shan,
                     "choices": [c.model_dump() for c in node.choices],
                     "next_chosen_label": next_node.chosen_from_label if next_node else "",
                     "next_choice_id": next_node.choice_id_from if next_node else "",
@@ -1919,6 +1922,9 @@ class MainAgent:
         """将当前已进入节点的账本增量与配角卡片写回三表（时间线与人物写回幂等解耦）。"""
         already_written = any(t.node_id == node.node_id for t in run.ledger.timeline)
         path = node.path_id
+        # 伏笔落账：拼接/续写 Agent 回传的新埋与回收，只在首次写回时处理，保证幂等
+        if not already_written and node.foreshadow_delta:
+            run.ledger.apply_foreshadow_delta(node.foreshadow_delta, node.node_id, path)
         if not already_written:
             seq = len([
                 t for t in run.ledger.timeline
@@ -2071,7 +2077,7 @@ class MainAgent:
             if cur_node is not None
             else ContinuityContext(genre=pack.genre_id)
         )
-        pages, narrative, kan_shan = await self.continuation_agent.write_final_ending(
+        pages, narrative = await self.continuation_agent.write_final_ending(
             chosen_label="顺着当前的局面迈向收束",
             prototype=prototype,
             intent=run.intent,
@@ -2101,7 +2107,6 @@ class MainAgent:
             narrative=narrative,
             pages=pages,
             genre=pack.genre_id,
-            kan_shan=kan_shan,
             choices=[],
             source_ids=self._collected_source_ids(run),
             narrative_source_post_id=ending_source_post_id,

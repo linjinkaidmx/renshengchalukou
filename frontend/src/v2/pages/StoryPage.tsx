@@ -171,7 +171,6 @@ export function V2StoryPage() {
   const totalRounds = run?.budget?.target_nodes ?? 10;
   const genreId = node?.genre || run?.intent?.genre || "realistic";
   const genreLabel = labelOf(genreId);
-  const displayKanshan = reviewItem ? reviewItem.kan_shan : node?.kan_shan;
   const displayChoices = reviewItem ? reviewItem.choices : (node?.choices ?? []);
   const displaySpeechSegments = reviewItem ? reviewItem.speech_segments : node?.speech_segments;
   const reservedFailureChoiceIds = new Set(
@@ -389,7 +388,6 @@ export function V2StoryPage() {
             pageIndex={safePageIndex}
             pageCount={pages.length}
             fallbackText={currentPageText}
-            kanShanText={atLastPage ? displayKanshan : null}
             playbackKey={`${activeKey}:${safePageIndex}`}
             ledger={ledger}
             provider={voiceProvider}
@@ -444,8 +442,6 @@ export function V2StoryPage() {
 
           {(atLastPage || reviewItem) && (
             <>
-              {displayKanshan && <blockquote className="v2-kanshan">看山：{displayKanshan}</blockquote>}
-
               {!reviewItem && (
                 <div className="v2-sources">
                   {(node.source_refs ?? []).some((ref) => ref.origin_kind === "zhihu_post" && ref.url) ? (

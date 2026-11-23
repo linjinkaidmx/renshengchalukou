@@ -23,7 +23,7 @@ from app.core.compose_agent import (
     _to_second_person,
 )
 from app.core.genre_prompts import GenrePack, build_system_prompt, select_genre, stage_guidance
-from app.core.models import Choice, Intent, TensionType
+from app.core.models import Choice, Intent, SourceDigest, TensionType
 from app.core.pipeline._base import DynamicLLMAgent
 from app.core.pipeline.schemas import (
     BranchPoint,
@@ -139,9 +139,10 @@ class ContinuationWriterAgent(DynamicLLMAgent):
             f"- 背景是什么：{branch_point.background}\n"
             f"- 什么情况下做出选择：{branch_point.decision_trigger}\n"
             f"{fb_block}\n"
-            f"请生成 3 个紧贴此刻处境、互不雷同且完全符合前文时间线逻辑的选择（分别对应以下三种张力轴）：\n{axes_desc}\n"
+            f"请生成 2 到 3 个紧贴此刻处境、互不雷同且完全符合前文时间线逻辑的选择："
+            f"此刻若只有一个明显分岔就给 2 个，有多个方向就给 3 个，由你按剧情决定。可选张力轴：\n{axes_desc}\n"
             "要求：每条 label 12~28 字，以具体动作动词开头，绝不剧透结局，绝不重复前文已经发生过的动作，绝不违背主角性格。\n"
-            '严格输出 JSON：{"choices":[{"choice_id":"c1","tension":"bold","label":"...","hint":"8~18字后果暗示"},{"choice_id":"c2","tension":"steady","label":"...","hint":"..."},{"choice_id":"c3","tension":"twist","label":"...","hint":"..."}]}'
+            '严格输出 JSON：{"choices":[{"choice_id":"c1","tension":"bold","label":"...","hint":"8~18字后果暗示"},{"choice_id":"c2","tension":"steady","label":"...","hint":"..."}]}（需要第 3 个时再加 c3）'
         )
         data = await self.llm.chat_json(
             "你是《人生岔路口》的分支抉择设计师，生成的选项必须严谨衔接前文时间线且贴合主角人设。",
@@ -188,8 +189,8 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 pack=pack,
                 context=context,
             )
-            if len(specs) < 3:
-                raise LLMCallError("ContinuationWriterAgent 未能从 LLM 生成足够 3 个分支选项")
+            if len(specs) < 2:
+                raise LLMCallError("ContinuationWriterAgent 未能从 LLM 生成足够 2 个分支选项")
         else:
             specs = self._build_heuristic_choices(
                 branch_point=branch_point,
@@ -216,7 +217,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 context=context,
                 conflict_feedback=fb,
             )
-            if len(regenerated) == 3:
+            if len(regenerated) == len(current_specs):
                 bad_ids = {i.choice_id for i in report.issues if i.severity == "critical"}
                 merged: list[CandidateChoiceSpec] = []
                 for idx, old in enumerate(current_specs):
@@ -257,8 +258,11 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         pages_per_node: tuple[int, int] = (5, 6),
         page_chars: tuple[int, int] = (150, 220),
         branch_material: RawPostItem | None = None,
+        source_digest: SourceDigest | None = None,
         is_custom_choice: bool = False,
         continuity_guard_note: str = "",
+        gap: Any | None = None,
+        foreshadow_slice: dict[str, list[str]] | None = None,
     ) -> tuple[list[str], str, str, BranchPoint, list[Choice], ValidationReport]:
         """根据玩家选择续写 5~6 页正文直至下一分支点，并产出经过逻辑校验的新 3 个选项。"""
         pack = select_genre(intent)
@@ -280,13 +284,31 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 if next_planned_bp
                 else "当前已进入玩家自主推动的新支线，请严格顺着玩家刚做的选择继续写。"
             )
-            material_block = (
-                f"\n【动态补充检索到的真实知乎原帖素材（请将核心细节以第二人称与主角原型「{prototype.name}」自然融合，不要照抄第一人称「我」）】：\n"
-                f"标题：《{branch_material.title}》（作者：{branch_material.author_name or '匿名'}）\n"
-                f"正文参考：{branch_material.content_text[:1100]}\n"
-                if branch_material is not None
-                else "\n【动态检索结果】：未找到高匹配新原帖，请直接以续写 Agent 结合原型与因果账本推演下段剧情。\n"
-            )
+            if source_digest is not None:
+                # 拼接 Agent 消费搜索 Agent 的拆分稿：只喂大纲/人物/因果/可改写点与少量原文锚点，不喂整篇原文。
+                anchor_text = "；".join(
+                    f"第{a.paragraph_index}段：{a.quote[:80]}"
+                    for a in source_digest.quote_anchors[:4] if a.quote
+                )
+                title = branch_material.title if branch_material is not None else "真实经历"
+                material_block = (
+                    f"\n【本分支真实原帖的拆分稿（据此融入主角原型「{prototype.name}」续写，不要照抄原文）】：\n"
+                    f"来源：《{title}》\n"
+                    f"【梗概】{source_digest.summary}\n"
+                    f"【段落大纲】{source_digest.outline}\n"
+                    f"【人物】{source_digest.characters}\n"
+                    f"【时间线与因果】{source_digest.timeline}\n"
+                    f"【可改写素材点】{source_digest.rewrite_points}\n"
+                    + (f"【可引用原文细节】{anchor_text}\n" if anchor_text else "")
+                )
+            elif branch_material is not None:
+                material_block = (
+                    f"\n【动态补充检索到的真实知乎原帖素材（请将核心细节以第二人称与主角原型「{prototype.name}」自然融合，不要照抄第一人称「我」）】：\n"
+                    f"标题：《{branch_material.title}》（作者：{branch_material.author_name or '匿名'}）\n"
+                    f"正文参考：{branch_material.content_text[:1100]}\n"
+                )
+            else:
+                material_block = "\n【动态检索结果】：未找到高匹配新原帖，请直接以续写 Agent 结合原型与因果账本推演下段剧情。\n"
             guard_block = (
                 f"\n【时间线与防吃书红线提醒】：{continuity_guard_note}\n"
                 if continuity_guard_note
@@ -297,6 +319,23 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 for e in context_before.past_events[-5:]
             ) or "开局刚做第一个选择"
             facts_line = "；".join(context_before.established_facts[-5:]) or "暂无"
+            # 衔接禁令（吸收旧链路）：只给停在哪，严禁复述场景天气道具动作，不许"你想起"倒叙
+            continuity_ban = (
+                "\n【衔接铁律】上一段只给『停在哪』：换新时间点、新事、新对话往前推；"
+                "严禁把已写过的场景/天气/道具/动作重描一遍，严禁用『你想起』把镜头倒回往事。"
+                "伏笔要有因果铺垫，后期回收必须呼应前期埋下的东西。\n"
+            )
+            gap_block = (
+                f"\n【本分支缺口（主 Agent 读故事后判定，供检索与续写参考）】{gap.missing}\n"
+                if gap is not None and getattr(gap, "missing", "")
+                else ""
+            )
+            fs = foreshadow_slice or {}
+            fs_open = "；".join((fs.get("open") or [])[:6])
+            fs_block = (
+                f"\n【未回收伏笔（本章择机呼应/回收）】{fs_open}\n"
+                if fs_open else ""
+            )
             user_prompt = (
                 f"固定主角原型（全程严禁 OOC）：{prototype.name}，{prototype.gender}，{prototype.age}，{prototype.identity}\n"
                 f"性格特征：{'、'.join(prototype.personality_traits)}｜决策风格：{prototype.decision_style}\n"
@@ -304,29 +343,32 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"{pacing}\n"
                 f"已发生时间线：\n{history_lines}\n"
                 f"已确证事实：{facts_line}\n"
+                f"{fs_block}"
+                f"{gap_block}"
                 f"上一段停在：{context_before.current_narrative[-360:]}\n"
+                f"{continuity_ban}"
                 f"【玩家刚刚{'自由输入自定义' if is_custom_choice else '真实做出的'}选择】：{chosen_label}\n"
                 f"{guard_block}"
                 f"{material_block}"
                 f"{plan_hint}\n\n"
                 f"请严格写满 {lo}~{hi} 页（每页 {page_chars[0]}~{page_chars[1]} 字），"
                 "先写出玩家选择后的直接行动与真实代价，再推向下一个必须拍板的岔路口并悬停，禁止提前替主角做下一步决定。"
-                "以 `---PAGE---` 分页，末尾附 `---KANSHAN---` 旁白。"
+                "以 `---PAGE---` 分页。"
             )
             raw_text = await self.llm.chat_text(
-                system, user_prompt, temperature=pack.temperature, max_tokens=3800
+                system, user_prompt, temperature=pack.temperature, max_tokens=3800,
+                disable_thinking=True,
             )
             if not raw_text or len(raw_text.strip()) < 160:
                 raise LLMCallError("ContinuationWriterAgent 未能从 LLM 获取有效续写正文")
-            pages, narrative, kan_shan, _ = _parse_model_output(
+            pages, narrative, _ = _parse_model_output(
                 raw_text,
-                "路还长，慢慢走。",
                 pack=pack,
                 pages_range=pages_per_node,
                 page_chars=page_chars,
             )
         else:
-            pages, narrative, kan_shan = self._heuristic_continue_pages(
+            pages, narrative = self._heuristic_continue_pages(
                 chosen_label=chosen_label,
                 next_planned_bp=next_planned_bp,
                 prototype=prototype,
@@ -365,7 +407,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
             context=updated_context,
             step_index=step_index + 1,
         )
-        return pages, narrative, kan_shan, next_bp, choices, val_report
+        return pages, narrative, next_bp, choices, val_report
 
     async def write_final_ending(
         self,
@@ -376,7 +418,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         context_before: ContinuityContext,
         pages_per_node: tuple[int, int] = (5, 6),
         page_chars: tuple[int, int] = (150, 220),
-    ) -> tuple[list[str], str, str]:
+    ) -> tuple[list[str], str]:
         """走完全部分支点后，写出因果收束大结局。"""
         pack = select_genre(intent)
         if self.llm.strict_required:
@@ -398,21 +440,21 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"一路走过的全部真实选择：\n{trail}\n"
                 f"- 最终决定：{chosen_label}\n\n"
                 f"请严格写满 {pages_per_node[0]}~{pages_per_node[1]} 页因果大结局，写清当年那些抉择如何把主角带到今天，"
-                "以 `---PAGE---` 分页，末附 `---KANSHAN---` 结语。"
+                "以 `---PAGE---` 分页。"
             )
             raw_text = await self.llm.chat_text(
-                system, user_prompt, temperature=pack.temperature, max_tokens=4000
+                system, user_prompt, temperature=pack.temperature, max_tokens=4000,
+                disable_thinking=True,
             )
             if not raw_text or len(raw_text.strip()) < 160:
                 raise LLMCallError("ContinuationWriterAgent 未能从 LLM 获取有效大结局")
-            pages, narrative, kan_shan, _ = _parse_model_output(
+            pages, narrative, _ = _parse_model_output(
                 raw_text,
-                "这一程走完，每一步选择都长进了往后的日子里。",
                 pack=pack,
                 pages_range=pages_per_node,
                 page_chars=page_chars,
             )
-            return pages, narrative, kan_shan
+            return pages, narrative
 
         cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
         raw_pages = [p.format(name=prototype.name) for p in cfg["ending_pages"]]
@@ -421,8 +463,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         pages = _split_pages("\n---PAGE---\n".join(raw_pages), pages_per_node, page_chars)
         pages = [normalize_narrative_paragraphs(_de_ai(p, pack)) for p in pages if p.strip()]
         narrative = "\n\n".join(pages)
-        kan = _de_ai(cfg.get("kanshan_ending") or "这一趟亲手走出来的路，每一步都算数。", pack)
-        return pages, narrative, kan
+        return pages, narrative
 
     def _heuristic_continue_pages(
         self,
@@ -437,7 +478,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         page_chars: tuple[int, int],
         branch_material: RawPostItem | None = None,
         continuity_guard_note: str = "",
-    ) -> tuple[list[str], str, str]:
+    ) -> tuple[list[str], str]:
         cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
         openers: list[str] = cfg["openers"]
         hooks: list[str] = cfg["hooks"]
@@ -481,8 +522,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         pages = _split_pages(raw_body, pages_per_node, page_chars)
         pages = [normalize_narrative_paragraphs(_de_ai(p, pack)) for p in pages if p.strip()]
         narrative = "\n\n".join(pages)
-        kan = _de_ai(cfg.get("kanshan_step") or "这一步迈出去，下一个岔路口也跟着显形了。", pack)
-        return pages, narrative, kan
+        return pages, narrative
 
     async def _build_next_branch_point(
         self,

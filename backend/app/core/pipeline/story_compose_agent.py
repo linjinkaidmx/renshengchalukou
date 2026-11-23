@@ -1,0 +1,321 @@
+"""拼接 Agent（主链路唯一执笔方）：消费拆分稿写故事、定收束、出选项。
+
+职责边界（严格）：
+- 只写故事：把 SourceDigest 叙述式拆分稿 + 主 Agent 信息包（主题/基调/缺口/
+  因果账本/伏笔/上文）拼成完整的第二人称正文；
+- 写前先做一次契合度决策：契合就润色拼接，不契合就抽部分事件自行创作补足；
+- 自己决定在哪收束、放选择节点，按剧情给 2 或 3 个方向分明的选项（自定义不做）；
+- 回传伏笔增量（新埋/已回收），由主 Agent 落账；
+- 不检索、不改因果账本、不改 NarrativeGap、不建 StoryNode、不落盘——属主 Agent。
+
+主链路：搜索拆分稿 + 主 Agent 信息包 -> 本 Agent（决策 -> 执笔）-> 回传主 Agent。
+"""
+
+from __future__ import annotations
+
+from typing import Any, AsyncIterator
+
+from ..compose_agent import _de_ai
+from ..genre_prompts import select_genre
+from ..llm_gateway import LLMGateway
+from ..models import Intent, SourceDigest
+from ._base import DynamicLLMAgent
+from .schemas import ComposeDecision
+
+_CHOICE_SPLIT = "<<<CHOICES>>>"
+_FS_SPLIT = "<<<FORESHADOW>>>"
+
+_FALLBACK_CHOICES = [
+    ("先 cope 眼前的处境", "把眼前的处境先稳住"),
+    ("做一个没有被期待的选择", "走一条别人没料到的路"),
+    ("把真相摊开", "让藏着的那一面见光"),
+    ("转身离开", "不再回头地走开"),
+]
+
+_DECIDE_SYSTEM = (
+    "你是互动叙事的『素材适配导演』，不是写手、不是检索员。"
+    "判断搜来的真实经历拆分稿，与用户想要的主题/基调/当前缺口是否契合，"
+    "决定这一章用哪些事件、弃哪些、缺口怎么补、埋什么伏笔。"
+    "只输出严格合法 JSON，不要 Markdown、不要解释。"
+)
+
+
+def _digest_text(digest: SourceDigest | None, posts: list[Any]) -> str:
+    if digest is not None:
+        parts = [
+            f"【梗概】{digest.summary}",
+            f"【段落大纲】{digest.outline}",
+            f"【人物】{digest.characters}",
+            f"【时间线与转折因果】{digest.timeline}",
+            f"【可改写素材点】{digest.rewrite_points}",
+        ]
+        anchors = "；".join(
+            f"第{a.paragraph_index}段：{a.quote[:80]}" for a in digest.quote_anchors[:4] if a.quote
+        )
+        if anchors:
+            parts.append(f"【可引用原文细节】{anchors}")
+        return "\n".join(p for p in parts if p and not p.endswith("】"))
+    lines = []
+    for i, p in enumerate(posts, 1):
+        excerpt = (getattr(p, "content_text", "") or "")[:520].replace("\r", " ").replace("\n", " ")
+        lines.append(f"【素材{i}】《{getattr(p, 'title', '')}》 {excerpt}")
+    return "\n".join(lines) or "（本次检索没有可用素材，请完全依靠信息包自行创作）"
+
+
+class StoryComposeAgent(DynamicLLMAgent):
+    """拼接 Agent：写前决策 -> 写整章正文 + 2~3 个选项 -> 回传伏笔种子。"""
+
+    role_name = "StoryComposeAgent"
+
+    def __init__(self, llm: LLMGateway | None = None) -> None:
+        super().__init__(llm)
+
+    # ---- 写前决策：拆分稿是参考，不是剧本 ----------------------------------
+
+    async def decide(
+        self,
+        intent: Intent,
+        digest: SourceDigest | None,
+        posts: list[Any],
+        gap: Any | None = None,
+        ledger_slice: dict[str, Any] | None = None,
+    ) -> ComposeDecision:
+        """判断拆分稿契合度：契合就润色，不契合就抽部分事件自行创作。"""
+        fallback = ComposeDecision(
+            strategy="blend" if digest is not None else "original",
+            fit_score=0.6 if digest is not None else 0.0,
+            reason="LLM 未给出决策，按默认策略处理",
+        )
+        if self.llm is None or not getattr(self.llm, "is_live", False):
+            return fallback
+        ls = ledger_slice or {}
+        facts = "；".join((ls.get("facts") or [])[:4])
+        open_fs = "；".join((ls.get("foreshadows") or {}).get("open") or [])[:200]
+        prompt = (
+            f"主题：{intent.theme}\n基调：{intent.tone}\n世界观：{intent.world}\n"
+            f"当前缺口：{getattr(gap, 'missing', '') or '（开局，尚未形成缺口）'}\n"
+            f"已坐实事实：{facts or '（开局，无）'}\n"
+            f"尚未回收的伏笔：{open_fs or '（无）'}\n\n"
+            f"真实经历拆分稿：\n{_digest_text(digest, posts)}\n\n"
+            "请输出 JSON，字段：\n"
+            "- strategy：blend（很契合，润色拼接即可）/ extract（部分契合，取部分事件其余自创）/"
+            " original（不契合，只用信息包自行创作）之一\n"
+            "- fit_score：0~1 的契合度\n"
+            "- use_points：要用的素材点（数组，最多 4 条短句）\n"
+            "- drop_points：要弃掉的素材点（数组，最多 3 条短句）\n"
+            "- fill_plan：缺口/不契合处怎么自行补足（1~2 句）\n"
+            "- foreshadow_seed：本章要埋下的伏笔（数组，最多 2 条短句；无则空数组）\n"
+            "- reason：一句话说明为什么这么决定\n"
+            "注意：基调、时长不是缺口；素材与用户想要的冲突时以用户为准，不要用冲突素材。"
+        )
+        try:
+            data = await self.llm.chat_json(
+                _DECIDE_SYSTEM, prompt, temperature=0.3, max_tokens=700,
+                required_keys=("strategy",),
+            )
+        except Exception as exc:  # noqa: BLE001 - LLM 失败按默认策略
+            fallback.reason = f"决策 LLM 失败，按默认策略：{str(exc)[:80]}"
+            return fallback
+        if not isinstance(data, dict):
+            return fallback
+        strategy = data.get("strategy")
+        if strategy not in ("blend", "extract", "original"):
+            strategy = fallback.strategy
+        def arr(key: str, n: int) -> list[str]:
+            raw = data.get(key) or []
+            return [x.strip()[:60] for x in raw if isinstance(x, str) and x.strip()][:n]
+        try:
+            score = float(data.get("fit_score", fallback.fit_score))
+        except (TypeError, ValueError):
+            score = fallback.fit_score
+        return ComposeDecision(
+            strategy=strategy,  # type: ignore[arg-type]
+            fit_score=max(0.0, min(1.0, score)),
+            use_points=arr("use_points", 4),
+            drop_points=arr("drop_points", 3),
+            fill_plan=str(data.get("fill_plan") or "")[:200],
+            foreshadow_seed=arr("foreshadow_seed", 2),
+            reason=str(data.get("reason") or "")[:160],
+        )
+
+    # ---- 提示词构造：完整题材规范 + 账本喂料 + 衔接禁令 ----------------------
+
+    def _build_opening_prompt(
+        self,
+        intent: Intent,
+        digest: SourceDigest | None,
+        posts: list[Any],
+        gap: Any | None = None,
+        decision: ComposeDecision | None = None,
+        ledger_slice: dict[str, Any] | None = None,
+    ) -> tuple[str, str]:
+        pack = select_genre(intent)
+        # 完整题材规范（吸收旧链路 build_system_prompt 的 persona/voice/全部铁律/禁用词）
+        rules = "；".join(pack.craft_rules)
+        banned = "、".join(pack.all_banned()[:12])
+        system = (
+            f"{pack.persona}\n题材：{pack.label}\n【文风】{pack.voice}\n"
+            f"【题材写作铁律】{rules}\n"
+            + "【通用铁律】全程第二人称「你」；身份贴合主角档案，不抄原帖答主身份；"
+            "写具体场景、动作、对白，不写空洞概括；"
+            "严禁复述已写过的场景天气道具动作，回忆最多一句带过立刻回当下；"
+            "到岔路口就悬停，不替主角做下一步决定；伏笔要有呼应，别埋无法收回的悬案。\n"
+            + f"禁止套话：{banned}。\n"
+            + "严格按以下格式输出，不要多余解释：\n"
+            + "1. 先写首幕正文，约 500~700 字，分 3~5 个自然段，每段之间空一行，"
+            + "把故事推进到一个必须拍板的岔路口就停住。\n"
+            + "2. 正文写完后另起一行只写分隔符 " + _CHOICE_SPLIT + "。\n"
+            + "3. 分隔符之后写 2 到 3 个分支选项（只有一个明显分岔时给 2 个，多个方向时给 3 个），"
+            + "每行 `标签｜一句话提示`。标签必须是玩家能做的具体动作（6~12 字，以动词开头），"
+            + "绝对不能写 bold/steady/twist 这类张力词或英文。选项必须方向分明、通向不同后果："
+            + "一个偏激进冒险、一个偏稳妥守成、一个偏转向破局，但标签本身要写成具体动作。\n"
+            + "4. 最后另起一行只写分隔符 " + _FS_SPLIT + "，下面每行写本章伏笔："
+            + "`埋｜一句话悬念` 或 `收｜某伏笔的回收交代`；没有就留空。"
+        )
+        lines = [
+            f"故事主题：{intent.theme}",
+            f"情感基调：{intent.tone}",
+            f"世界观：{'超现实' if intent.world == 'surreal' else '现实'}",
+        ]
+        if intent.keywords:
+            lines.append("关键词：" + "、".join(intent.keywords[:8]))
+        if intent.protagonist_hint:
+            bits = [
+                f"{k}={v}" for k, v in intent.protagonist_hint.items()
+                if v and k in ("name", "gender", "age", "identity", "description")
+            ]
+            if bits:
+                lines.append("主角设定：" + "，".join(bits))
+        if gap is not None and str(getattr(gap, "missing", "") or "").strip():
+            lines.append(f"当前缺口（开场要往这里推）：{gap.missing}")
+        ls = ledger_slice or {}
+        facts = "；".join((ls.get("facts") or [])[:6])
+        timeline = "；".join((ls.get("timeline") or [])[:4])
+        fs = ls.get("foreshadows") or {}
+        open_fs = "；".join((fs.get("open") or [])[:5])
+        if facts:
+            lines.append(f"【已坐实事实（别推翻）】{facts}")
+        if timeline:
+            lines.append(f"【时间线】{timeline}")
+        if open_fs:
+            lines.append(f"【未回收的伏笔（本章要交代）】{open_fs}")
+        if decision is not None:
+            lines.append(
+                f"\n【写前决策】策略={decision.strategy}（契合度 {decision.fit_score:.2f}）"
+                f"｜理由：{decision.reason}"
+            )
+            if decision.use_points:
+                lines.append("要用的素材：" + "；".join(decision.use_points))
+            if decision.drop_points:
+                lines.append("要弃掉的素材：" + "；".join(decision.drop_points))
+            if decision.fill_plan:
+                lines.append(f"缺口怎么补：{decision.fill_plan}")
+            if decision.foreshadow_seed:
+                lines.append("本章可埋伏笔：" + "；".join(decision.foreshadow_seed))
+        lines.append("\n以下是搜索 Agent 对真实经历的拆分稿——它是参考素材，不是剧本：")
+        lines.append(_digest_text(digest, posts))
+        lines.append(
+            "\n按上面的写前决策处理素材：契合就润色拼接，不契合就只取契合的事件自行改写补足。"
+            "以用户主题/基调/缺口为准，不要用与用户雷区冲突的素材。"
+        )
+        return system, "\n".join(lines)
+
+    def parse_composed(
+        self, text: str
+    ) -> tuple[str, list[dict[str, str]], str, dict[str, Any]]:
+        """把输出切成正文 + 2~3 个分化选项 + 收束旁白 + 伏笔增量。"""
+        raw = (text or "").strip()
+        body, tail = raw.split(_CHOICE_SPLIT, 1) if _CHOICE_SPLIT in raw else (raw, "")
+        foreshadow_delta: dict[str, Any] = {"planted": [], "resolved": []}
+        if _FS_SPLIT in tail:
+            tail, fs_tail = tail.split(_FS_SPLIT, 1)
+            for line in fs_tail.splitlines():
+                line = line.strip().lstrip("-*0123456789.、 ").strip()
+                if "｜" not in line and "|" not in line:
+                    continue
+                if "｜" in line:
+                    kind, _, hook = line.partition("｜")
+                else:
+                    kind, _, hook = line.partition("|")
+                hook = hook.strip()[:120]
+                if not hook:
+                    continue
+                key = "planted" if kind.strip() == "埋" else ("resolved" if kind.strip() == "收" else "")
+                if key:
+                    foreshadow_delta[key].append(hook)
+
+        choices: list[dict[str, str]] = []
+        for line in tail.splitlines():
+            line = line.strip().lstrip("-*0123456789.、 ").strip()
+            if not line:
+                continue
+            label, sep, hint = line.partition("｜")
+            if not sep:
+                label, sep, hint = line.partition("|")
+            label = label.strip()
+            if not label or not hint.strip():
+                continue
+            # 模型偶尔把张力轴词写成 label（bold/steady/twist），用 hint 的动作句兜底
+            if label.lower() in ("bold", "steady", "twist", "激进", "稳妥", "转向"):
+                hint_text = hint.strip()
+                cut = min(len(hint_text), 12)
+                for punct in ("，", "。", "；", "、", " "):
+                    if punct in hint_text[:cut]:
+                        cut = hint_text.index(punct)
+                        break
+                label = hint_text[:cut].strip()[:12] or "往前走一步"
+            choices.append({
+                "label": label[:24],
+                "hint": hint.strip()[:80] or f"沿着「{label[:10]}」走下去",
+            })
+            if len(choices) >= 3:
+                break
+        # 少于 2 个才用分化兜底补齐；已有 2~3 个不再硬凑，由拼接 Agent 自己定
+        for label, hint in _FALLBACK_CHOICES:
+            if len(choices) >= 2:
+                break
+            if any(c["label"] == label for c in choices):
+                continue
+            choices.append({"label": label, "hint": hint})
+        body = body.strip()
+        return body, choices[:3], foreshadow_delta
+
+    async def compose_opening_stream(
+        self,
+        intent: Intent,
+        digest: SourceDigest | None,
+        posts: list[Any],
+        gap: Any | None = None,
+        ledger_slice: dict[str, Any] | None = None,
+        *,
+        max_tokens: int = 2600,
+        temperature: float = 0.85,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """流式写首幕：先出写前决策，再边生成边吐正文 delta，最后吐 composed。"""
+        decision = await self.decide(intent, digest, posts, gap, ledger_slice)
+        yield {"event": "decision", "decision": decision.model_dump(mode="json")}
+
+        system, user = self._build_opening_prompt(intent, digest, posts, gap, decision, ledger_slice)
+        full: list[str] = []
+        async for chunk in self.llm.stream_text(system, user, max_tokens=max_tokens, temperature=temperature):
+            if not chunk:
+                continue
+            full.append(chunk)
+            buf = "".join(full)
+            body = buf.split(_CHOICE_SPLIT, 1)[0]
+            if body:
+                yield {"event": "delta", "text": chunk if _CHOICE_SPLIT not in buf else ""}
+
+        body_text, choices, fs_delta = self.parse_composed("".join(full))
+        if not body_text:
+            raise RuntimeError("拼接 Agent 未生成正文")
+        # 模型没显式列伏笔时，用决策阶段的伏笔种子作为新埋伏笔
+        if not fs_delta["planted"] and decision.foreshadow_seed:
+            fs_delta["planted"] = decision.foreshadow_seed[:2]
+        yield {
+            "event": "composed",
+            "body": body_text,
+            "choices": choices,
+            "foreshadow_delta": fs_delta,
+            "decision": decision.model_dump(mode="json"),
+        }

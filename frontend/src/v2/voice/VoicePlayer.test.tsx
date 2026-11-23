@@ -133,7 +133,6 @@ describe("VoicePlayer", () => {
         pageIndex={0}
         pageCount={3}
         fallbackText="只是第一页的较短正文。"
-        kanShanText="先看清眼前这一步。"
         playbackKey="n1:0"
         provider={provider}
       />,
@@ -172,7 +171,6 @@ describe("VoicePlayer", () => {
         segments={characterSegment}
         pageIndex={0}
         fallbackText="雨落了下来。"
-        kanShanText="记住这一刻。"
         playbackKey="n1:0"
         ledger={{
           characterProfiles: [{ characterId: "character-1", name: "小林", voiceId: "browser:v1" }],
@@ -190,7 +188,6 @@ describe("VoicePlayer", () => {
         segments={characterSegment}
         pageIndex={0}
         fallbackText="雨落了下来。"
-        kanShanText="记住这一刻。"
         playbackKey="n1:0"
         ledger={{
           characterProfiles: [{ characterId: "character-1", name: "小林", voiceId: "browser:v1" }],

@@ -24,7 +24,9 @@ from .schemas import (
 )
 
 if TYPE_CHECKING:
+    from .branch_gap_agent import BranchGapAgent
     from .branch_retrieval_agent import BranchRetrievalAgent
+    from .gap_agent import GapAgent
     from .completeness_tool import StoryCompletenessTool
     from .continuation_agent import ContinuationWriterAgent
     from .guide_chat_agent import GuideChatAgent
@@ -34,10 +36,13 @@ if TYPE_CHECKING:
     from .protagonist_agent import ProtagonistExtractorAgent
     from .rewrite_agent import RewriteAgent
     from .sequel_query_agent import SequelQueryAgent
+    from .story_compose_agent import StoryComposeAgent
     from .story_validator_agent import StoryValidatorAgent
     from .turning_point_agent import TurningPointCatcherAgent
 
 _LAZY_MAP: dict[str, tuple[str, str]] = {
+    "GapAgent": (".gap_agent", "GapAgent"),
+    "BranchGapAgent": (".branch_gap_agent", "BranchGapAgent"),
     "OpeningSelectorAgent": (".opening_candidates", "OpeningSelectorAgent"),
     "generate_three_openings": (".opening_candidates", "generate_three_openings"),
     "TurningPointCatcherAgent": (".turning_point_agent", "TurningPointCatcherAgent"),
@@ -48,6 +53,7 @@ _LAZY_MAP: dict[str, tuple[str, str]] = {
     "PolishAgent": (".polish_agent", "PolishAgent"),
     "StoryValidatorAgent": (".story_validator_agent", "StoryValidatorAgent"),
     "ContinuationWriterAgent": (".continuation_agent", "ContinuationWriterAgent"),
+    "StoryComposeAgent": (".story_compose_agent", "StoryComposeAgent"),
     "BranchRetrievalAgent": (".branch_retrieval_agent", "BranchRetrievalAgent"),
     "LedgerUpdaterAgent": (".ledger_updater", "LedgerUpdaterAgent"),
     "GuideChatAgent": (".guide_chat_agent", "GuideChatAgent"),
@@ -83,6 +89,8 @@ __all__ = [
     "LedgerDelta",
     "ConflictType",
     "TensionType",
+    "GapAgent",
+    "BranchGapAgent",
     "OpeningSelectorAgent",
     "generate_three_openings",
     "TurningPointCatcherAgent",
@@ -93,6 +101,7 @@ __all__ = [
     "PolishAgent",
     "StoryValidatorAgent",
     "ContinuationWriterAgent",
+    "StoryComposeAgent",
     "BranchRetrievalAgent",
     "LedgerUpdaterAgent",
     "GuideChatAgent",

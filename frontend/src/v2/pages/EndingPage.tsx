@@ -54,7 +54,6 @@ export function V2EndingPage() {
   const currentText = rawPageText || "（结局生成中）";
   const atLastPage = safePageIndex >= Math.max(0, pages.length - 1);
   const displaySpeechSegments = reviewItem ? reviewItem.speech_segments : endingNode?.speech_segments;
-  const displayKanShan = reviewItem ? reviewItem.kan_shan : endingNode?.kan_shan;
 
   const handleAutoAdvance = () => {
     if (safePageIndex >= pages.length - 1) return;
@@ -130,7 +129,6 @@ export function V2EndingPage() {
               pageIndex={safePageIndex}
               pageCount={pages.length}
               fallbackText={rawPageText}
-              kanShanText={atLastPage ? displayKanShan : null}
               playbackKey={`${pageKey}:${safePageIndex}`}
               ledger={run.ledger}
               provider={voiceProvider}
@@ -180,12 +178,6 @@ export function V2EndingPage() {
                   <span className="v2-page-status">{reviewItem ? "本幕末页" : "全篇完"}</span>
                 )}
               </div>
-            )}
-
-            {atLastPage && displayKanShan && (
-              <blockquote className="v2-kanshan">
-                看山：{displayKanShan}
-              </blockquote>
             )}
           </section>
           <section className="v2-card">

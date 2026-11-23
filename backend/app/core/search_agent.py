@@ -388,20 +388,27 @@ def _persist_live_materials(
 
 
 def _search_cli(queries: list[str], count: int) -> list[dict[str, Any]]:
-    """级别 1：知乎官方命令行工具（若本机可用）。多条 query 并发跑，结果按 query 顺序汇总。"""
+    """级别 1：知乎官方命令行工具（若本机可用）。多条 query 并发跑，结果按 query 顺序汇总。
+
+    知乎搜索配额按自然日计（默认 10 次/日），用尽时返回 Code=30002；
+    此时自动退「全网搜索」（同样返回知乎回答/长文，配额独立计），只跑前 3 个词以省额度。
+    """
     cli = resolve_zhihu_cli()
     if not cli:
         return []
     qs = queries[:8]
+    quota_dead = {"zhihu": False}
 
-    def one(q: str) -> list[dict[str, Any]]:
+    def one(q: str, mode: str = "zhihu") -> list[dict[str, Any]]:
         try:
             result = subprocess.run(
-                [cli, "search", "zhihu", "--query", q, "--count", str(count)],
+                [cli, "search", mode, "--query", q, "--count", str(count)],
                 capture_output=True, text=True, encoding="utf-8", timeout=60,
             )
             data = json.loads(result.stdout)
             items = (data.get("Data") or {}).get("Items") or []
+            if not items and data.get("Code") == 30002:
+                quota_dead[mode] = True
             return [{
                 "id": str(it.get("ContentID") or it.get("id") or ""),
                 "title": str(it.get("Title") or it.get("title") or ""),
@@ -419,7 +426,13 @@ def _search_cli(queries: list[str], count: int) -> list[dict[str, Any]]:
         return one(qs[0]) if qs else []
     with ThreadPoolExecutor(max_workers=min(len(qs), 8)) as pool:
         groups = list(pool.map(one, qs))
-    return [item for group in groups for item in group]
+    merged = [item for group in groups for item in group]
+    if not merged and quota_dead["zhihu"]:
+        logger.warning("zhihu-cli 知乎搜索配额用尽(30002)，退全网搜索（消耗 global 配额）")
+        with ThreadPoolExecutor(max_workers=min(3, len(qs))) as pool:
+            groups = list(pool.map(lambda q: one(q, "global"), qs[:3]))
+        merged = [item for group in groups for item in group]
+    return merged
 
 
 async def _search_open_api(queries: list[str], count: int) -> list[dict[str, Any]]:
@@ -895,8 +908,13 @@ async def search_initial_top3_posts(
     fetch_count: int = 5,
     top_k: int = 3,
     gap: NarrativeGap | None = None,
+    gap_task: "asyncio.Task[NarrativeGap] | None" = None,
 ) -> tuple[list[RawPostItem], list[RawPostItem], dict[str, Any]]:
-    """首次检索仅拉取最多 fetch_count(5) 篇原帖，不切片，直接筛选最贴合主题的 Top 3。"""
+    """首次检索仅拉取最多 fetch_count(5) 篇原帖，不切片，直接筛选最贴合主题的 Top 3。
+
+    `gap_task`：与检索并行执行的缺口精判任务（LLM）。检索照常先跑，打分前等它出结果；
+    超时或失败则沿用传入的规则缺口。
+    """
     world = infer_world(intent)
     diagnostics: list[dict[str, Any]] = []
     # 有叙事缺口时优先用它转写的检索短语；没有则退回主题 + 关键词（旧行为）。
@@ -967,11 +985,16 @@ async def search_initial_top3_posts(
         try:
             from .web_fallback import search_web_stories
 
-            web_items = await asyncio.to_thread(
-                search_web_stories, queries, fetch_count - len(tagged)
+            web_items = await asyncio.wait_for(
+                asyncio.to_thread(search_web_stories, queries, fetch_count - len(tagged)),
+                timeout=10.0,
             )
             if not web_items:
                 errors.append("live_web: 站外搜索未命中可用长文")
+        except asyncio.TimeoutError:
+            logger.warning("web_fallback initial search timeout (10s)")
+            errors.append("live_web: 站外搜索超时(10s)")
+            web_items = []
         except Exception as exc:
             logger.warning("web_fallback initial search failed: %s", exc)
             errors.append(f"live_web: {exc}")
@@ -991,6 +1014,15 @@ async def search_initial_top3_posts(
         await asyncio.to_thread(
             _persist_live_materials, tagged, queries=queries, theme=intent.theme
         )
+
+    # 缺口精判与检索并行：打分前收结果；超时或失败沿用规则缺口。
+    if gap_task is not None:
+        try:
+            llm_gap = await asyncio.wait_for(gap_task, timeout=30.0)
+            if llm_gap is not None:
+                gap = llm_gap
+        except Exception as exc:  # noqa: BLE001 - 缺口精判失败不阻断检索
+            logger.warning("开局缺口精判未就绪，沿用规则缺口: %s", exc)
 
     scored = _score_raw_candidates(
         tagged[:fetch_count], intent, queries, min_chars=120, allow_off_topic=True,
@@ -1063,6 +1095,7 @@ async def search_initial_top3_posts(
             "errors": errors,
             "empty_retrieval": True,
             "gap_phase": gap.phase if gap is not None else None,
+            "resolved_gap": gap,
             "scoring_shadow": diagnostics,
         }
 
@@ -1081,6 +1114,7 @@ async def search_initial_top3_posts(
         "errors": errors,
         "empty_retrieval": False,
         "gap_phase": gap.phase if gap is not None else None,
+        "resolved_gap": gap,
         "scoring_shadow": diagnostics,
     }
 
@@ -1223,8 +1257,11 @@ async def build_source_digest(
     if llm is not None and getattr(llm, "is_live", False) and callable(getattr(llm, "chat_json", None)):
         system = (
             "你是真实经历素材的拆解助手，不是写手。只输出一个严格合法的 JSON 对象，不要 Markdown，"
-            "不要解释。字段 summary / outline / characters / timeline / rewrite_points 必须是叙述文本字符串；"
-            "quote_anchors 是最多 4 个对象的数组，每个对象含 paragraph_index / quote / why。"
+            "不要解释。字段要求（保持精炼，控制篇幅）："
+            "summary 一句话梗概（≤40字）；outline 段落大纲，每段一行「序号. 谁做了什么」（共3~5行）；"
+            "characters 人物与关系（≤80字）；timeline 时间线与转折因果（≤80字）；"
+            "rewrite_points 可改写素材点（≤80字）。"
+            "quote_anchors 是最多 3 个对象的数组，每个对象含 paragraph_index / quote / why，quote 截取原文原句（≤60字）。"
             "只基于给定原文提取，不要补造事实，不要把原文洗成第二人称故事。"
         )
         user = "\n\n".join([
@@ -1242,7 +1279,7 @@ async def build_source_digest(
                 system,
                 user,
                 temperature=0.35,
-                max_tokens=2600,
+                max_tokens=1200,
                 required_keys=(
                     "summary", "outline", "characters", "timeline", "rewrite_points"
                 ),
@@ -1283,20 +1320,15 @@ async def build_source_digest(
     return _rule_based_source_digest(post, gap=gap)
 
 
-async def search_opening_package(
-    intent: Intent,
+def assemble_opening_package(
+    fetched: list[RawPostItem],
+    top3: list[RawPostItem],
+    base_meta: dict[str, Any],
     *,
-    gap: NarrativeGap | None = None,
-    fetch_count: int = 5,
-    top_k: int = 3,
-    blueprint_tables: dict[str, Any] | None = None,
-    llm: Any | None = None,
+    digest: SourceDigest | None,
+    top_k_limit: int = 4,
 ) -> OpeningSearchPackage:
-    """开局检索新主入口：搜 5 篇 → 缺口打分 → 留 Top1 → 拆分 → 余下进备用池。"""
-    fetched, top3, base_meta = await search_initial_top3_posts(
-        intent, fetch_count=fetch_count, top_k=top_k, gap=gap
-    )
-
+    """由「候选 + Top3 + 拆分稿」组装开局检索包；供 search_opening_package 与分步调用共用。"""
     if top3:
         top1 = top3[0]
         unscored_fallback = False
@@ -1307,18 +1339,6 @@ async def search_opening_package(
         top1 = None
         unscored_fallback = False
 
-    digest = (
-        await build_source_digest(
-            top1,
-            intent=intent,
-            gap=gap,
-            blueprint_tables=blueprint_tables,
-            llm=llm,
-        )
-        if top1 is not None
-        else None
-    )
-
     used_ids: set[str] = {top1.content_id} if top1 is not None and top1.content_id else set()
     backup: list[RawPostItem] = []
     for item in [*top3[1:], *fetched]:
@@ -1328,7 +1348,7 @@ async def search_opening_package(
         if cid:
             used_ids.add(cid)
         backup.append(item)
-        if len(backup) >= 4:
+        if len(backup) >= top_k_limit:
             break
 
     meta = {
@@ -1339,6 +1359,49 @@ async def search_opening_package(
         "unscored_fallback": unscored_fallback,
     }
     return OpeningSearchPackage(top1=top1, digest=digest, backup=backup, meta=meta)
+
+
+async def search_opening_package(
+    intent: Intent,
+    *,
+    gap: NarrativeGap | None = None,
+    fetch_count: int = 5,
+    top_k: int = 3,
+    blueprint_tables: dict[str, Any] | None = None,
+    llm: Any | None = None,
+    gap_task: "asyncio.Task[NarrativeGap] | None" = None,
+) -> OpeningSearchPackage:
+    """开局检索新主入口：搜 5 篇 → 缺口打分 → 留 Top1 → 拆分 → 余下进备用池。
+
+    `gap_task` 与检索并行：打分用精判缺口，拆分沿用同一缺口。
+    """
+    fetched, top3, base_meta = await search_initial_top3_posts(
+        intent, fetch_count=fetch_count, top_k=top_k, gap=gap, gap_task=gap_task
+    )
+    resolved_gap = base_meta.pop("resolved_gap", None)
+    if not isinstance(resolved_gap, NarrativeGap):
+        resolved_gap = gap
+
+    if top3:
+        top1 = top3[0]
+    elif fetched:
+        top1 = fetched[0]
+    else:
+        top1 = None
+
+    digest = (
+        await build_source_digest(
+            top1,
+            intent=intent,
+            gap=resolved_gap,
+            blueprint_tables=blueprint_tables,
+            llm=llm,
+        )
+        if top1 is not None
+        else None
+    )
+
+    return assemble_opening_package(fetched, top3, base_meta, digest=digest)
 
 
 async def search_sequel_top1_post(
@@ -1384,9 +1447,13 @@ async def search_sequel_top1_post(
         try:
             from .web_fallback import search_web_stories
 
-            web_items = await asyncio.to_thread(
-                search_web_stories, clean_queries, fetch_count - len(tagged)
+            web_items = await asyncio.wait_for(
+                asyncio.to_thread(search_web_stories, clean_queries, fetch_count - len(tagged)),
+                timeout=10.0,
             )
+        except asyncio.TimeoutError:
+            logger.warning("web_fallback sequel search timeout (10s)")
+            web_items = []
         except Exception:
             web_items = []
         web_added = 0

@@ -300,6 +300,21 @@ class EventRecord(BaseModel):
     removed_tags: list[str] = Field(default_factory=list)
 
 
+class ForeshadowRecord(BaseModel):
+    """伏笔登记：拼接 Agent 写章回传，主 Agent 落账。前期埋、后期必须收。"""
+
+    foreshadow_id: str
+    hook: str                              # 埋下的悬念/未解之物（一句话）
+    planted_at: str = ""                   # 埋下的节点 id
+    resolved_at: str = ""                  # 回收的节点 id；空＝尚未回收
+    payoff: str = ""                       # 回收时的交代（一句话）
+    path_scope: str = "shared"
+
+    @property
+    def is_open(self) -> bool:
+        return not bool(self.resolved_at)
+
+
 class IdentityAnchor(BaseModel):
     """身份锚（开局浇死的承重墙）：写进提示词，不参与选片、不设门禁。"""
 
@@ -322,6 +337,7 @@ class Ledger(BaseModel):
     timeline: list[TimelineRecord] = Field(default_factory=list)
     events: list[EventRecord] = Field(default_factory=list)
     causality: list[str] = Field(default_factory=list)  # "因A故X变Y" 明文账
+    foreshadows: list[ForeshadowRecord] = Field(default_factory=list)  # 伏笔：前期埋后期收
 
     @staticmethod
     def scope_matches(scope: str, path_id: str) -> bool:
@@ -400,6 +416,49 @@ class Ledger(BaseModel):
         )
         return [f"{t.seq}. {t.description}" for t in rows[-limit:]]
 
+    def foreshadow_snapshot(self, path_id: str = "shared", limit: int = 8) -> dict[str, list[str]]:
+        """喂给拼接 Agent 的伏笔切片：未回收的必须收，已回收的别重复埋。"""
+        visible = [f for f in self.foreshadows if self.scope_matches(f.path_scope, path_id)]
+        return {
+            "open": [f.hook for f in visible if f.is_open][-limit:],
+            "closed": [f.hook for f in visible if not f.is_open][-limit:],
+        }
+
+    def apply_foreshadow_delta(
+        self, delta: dict[str, Any] | None, node_id: str, path_id: str = "shared"
+    ) -> None:
+        """把拼接 Agent 回传的伏笔增量落账：新埋 + 回收。"""
+        if not isinstance(delta, dict):
+            return
+        planted = delta.get("planted") or []
+        resolved = delta.get("resolved") or []
+        for i, hook in enumerate(planted):
+            if not isinstance(hook, str) or not hook.strip():
+                continue
+            text = " ".join(hook.split())[:120]
+            if any(f.hook == text and f.is_open for f in self.foreshadows):
+                continue
+            self.foreshadows.append(ForeshadowRecord(
+                foreshadow_id=f"fs-{len(self.foreshadows) + 1}",
+                hook=text, planted_at=node_id, path_scope=path_id,
+            ))
+        for i, item in enumerate(resolved):
+            if isinstance(item, str):
+                hook, payoff = item, ""
+            elif isinstance(item, dict):
+                hook, payoff = item.get("hook") or "", item.get("payoff") or ""
+            else:
+                continue
+            if not isinstance(hook, str) or not hook.strip():
+                continue
+            text = " ".join(hook.split())[:120]
+            for f in self.foreshadows:
+                if f.hook == text or (text and text in f.hook) or (f.hook and f.hook in text):
+                    if f.is_open:
+                        f.resolved_at = node_id
+                        f.payoff = " ".join(str(payoff).split())[:120]
+                    break
+
     def modal_slice(self, path_id: str = "shared") -> dict[str, Any]:
         """一次喂给拼接 Agent 的账本切片（提醒，不是门禁）。"""
         return {
@@ -408,6 +467,7 @@ class Ledger(BaseModel):
             "timeline": self.timeline_snapshot(path_id),
             "facts": self.fact_snapshot(path_id),
             "causality": self.causality[-6:],
+            "foreshadows": self.foreshadow_snapshot(path_id),
         }
 
     def used_source_ids(self, path_id: str = "shared") -> set[str]:
@@ -756,7 +816,6 @@ class StoryNode(BaseModel):
     pages: list[str] = Field(default_factory=list)  # 本回合分页正文（5~6 页，每页约一屏）
     speech_segments: list[SpeechSegment] = Field(default_factory=list)  # V3：逐段说话人结构
     genre: str = ""                       # 本回合使用的题材 pack
-    kan_shan: str = ""                    # 看山旁白
     choices: list[Choice] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
     # Per-scene source cards; legacy source_ids remain for world-state/retrieval exclusion.
@@ -779,6 +838,7 @@ class StoryNode(BaseModel):
     branch_retrieval: dict[str, Any] | None = None
     prefetched: bool = False
     ledger_delta: dict[str, Any] | None = None
+    foreshadow_delta: dict[str, Any] | None = None  # 本章新埋/已收伏笔，由主 Agent 落账
     created_at: datetime = Field(default_factory=utc_now)
 
 

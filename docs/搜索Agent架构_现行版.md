@@ -108,10 +108,11 @@ CLI 并发改造后最坏耗时从 N×60 秒压到单条 60 秒。
 
 三个时机的缺口从哪来：
 
-1. **开局**：`guide_skill.derive_initial_gap(tables)` (`:377`) 从三表规则派生，**零新增模型调用**；
-   `story_engine` 只在这里被读一次用于推导「开场缺什么」，派生后不再参与检索；
+1. **开局**：三表先交主 Agent，`GapAgent.derive_gap(tables)`（主链路第一步）用**一次 LLM 判断**
+   「当前缺什么」，产出 `NarrativeGap`（`source=main_agent_llm`）；LLM 不可用或返回不完整时
+   回退 `guide_skill.derive_initial_gap(tables)` 规则派生（`source=entry_skill`）。
+   `/stories` 建 run 时若前端没传 gap，就走这条：先 LLM、后规则兜底。
    雷区（表一 `avoid` + `immutable.user_avoid` + 表二 `element_blacklist`）合并去重进 `must_not`。
-   `/stories` 建 run 时若前端没传，会从三表兜底派生。
 2. **用户选择后**：`BranchRetrievalAgent.derive_branch_gap()` (`:54`) 吃现成的 `ContinuityContext`
    （当前叙事、已确立事实、过去选择、阶段分），`phase_score ≥ 0.75` 自动切 `ending` 型缺口，写回 run。
 3. **结局前**：由 `ending` 型缺口驱动，去找能回应代价的真实素材。
@@ -120,10 +121,10 @@ CLI 并发改造后最坏耗时从 N×60 秒压到单条 60 秒。
 
 ## 五、不变的四条底线
 
-1. 开局检索的造词、过滤、打分、分桶仍零大模型；唯一的 LLM 调用发生在 Top1 确定后的叙述式拆分。
+1. 检索的造词、过滤、打分、分桶仍零大模型；LLM 只用在两处：建 run 前 GapAgent 判断缺口、Top1 确定后的叙述式拆分。
 2. 四层降级顺序固定；实时源全空时靠本地语料兜底。
-3. 主链路只向写手交 Top1 拆分稿与原文锚点；原文全文留底，备用 4 篇只在拼接 Agent 判定素材不够时启用。
-4. 拆分不写故事、不出选项；生成首幕/续写的大模型调用属于下游 Agent。
+3. 主链路只向拼接 Agent 交拆分稿与原文锚点；原文全文留底，备用 4 篇留作后续分支素材。
+4. 拆分不写故事、不出选项；写首幕在 `StoryComposeAgent`，写续章/结局在 `ContinuationWriterAgent`。
 
 ---
 

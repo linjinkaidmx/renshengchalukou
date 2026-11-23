@@ -1,48 +1,18 @@
-"""拼接 Agent（蓝图 §8）：无状态工具，读素材包写叙事、造分支。
+"""拼接链路的公共文本工具：模型输出解析、分页、去 AI 味、第一人称转第二人称。
 
-对外一个角色，对内四角色接力（复用现有 verify 过的工艺）：
-  ① 切片师：原文 -> 开头钩 + 转折片（本内核的切片在搜索 Agent 侧完成，这里消费胶囊）
-  ② 选片导演：四步漏斗挑 Top3（水位窗口 / 前置互斥 / 可达性 / 三向分化）
-  ③ 审查员：三尺复审（防早熟 / 防吃书 / 防雷同），不过驳回重选
-  ④ 执笔：第二人称"你"、去 AI 味黑名单、70% 原帖细节
-
-关键差异（相对旧实现）：
-- 账本只当地基：身份锚浇死 + 写前喂料 + 写后复核；**不做选片阶段的硬门禁**。
-- 三道兜底：知识分叉 / 平稳过渡 / 死胡同回溯（保证故事一定讲得完）。
+现行主链路的执笔方是 pipeline/story_compose_agent.py（写首幕）与
+pipeline/continuation_agent.py（写续章/结局），两者共用本模块的解析与分页工具。
+旧的 compose_step 四角色接力已删除，不再有「选片/审查/执笔」内联链路。
 """
 
 from __future__ import annotations
 
-import logging
 import re
 from typing import Any
 
-from ..config import get_settings
-from .genre_prompts import (
-    BASE_BANNED,
-    GenrePack,
-    PromptKind,
-    build_system_prompt,
-    get_pack,
-    select_genre,
-    stage_guidance,
-)
-from .models import (
-    BodySlice,
-    Choice,
-    CompositionDirective,
-    HeadSlice,
-    IdentityAnchor,
-    MaterialPack,
-    PersonRecord,
-    StoryNode,
-    TensionType,
-)
+from .genre_prompts import BASE_BANNED, GenrePack
 
-logger = logging.getLogger("app.core.compose")
-
-# 执笔提示词已拆到 genre_prompts.py：按题材（言情/恐怖/悬疑/治愈/虐心/逆袭/奇幻/现实）
-# 各一整套写作规范，再叠加通用铁律 + 分页节拍 + 输出格式。
+# 执笔提示词已拆到 genre_prompts.py：按题材各一整套写作规范 + 通用铁律 + 分页节拍。
 _AI_CLICHE = list(BASE_BANNED)
 
 
@@ -57,25 +27,10 @@ _LEADING_PAGE_HEADING = re.compile(
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[。！？!?])[”’」』】》）]*")
 
 
-def _split_story_and_kanshan(raw: str, default: str) -> tuple[str, str]:
-    # 模型偶尔把分隔符写成 "--- KANSHAN ---" 或全角破折号，必须模糊匹配
+def _strip_kanshan(raw: str) -> str:
+    """模型偶尔仍会按旧习惯补一段 KANSHAN 旁白（历史提示词残留），直接切掉不展示。"""
     parts = _SEP_KANSHAN.split(raw, maxsplit=1)
-    if len(parts) == 2:
-        lines = [ln.strip(" -—") for ln in parts[1].strip().splitlines() if ln.strip(" -—")]
-        return parts[0].strip(), (lines[0] if lines else default)
-    return raw.strip(), default
-
-
-def _fallback_kanshan(body: str) -> str:
-    """模型没给旁白时，用正文最后一句兜底（不能每段都回同一句话术）。"""
-    sents = [s.strip() for s in re.split(r"(?<=[。！？!?])", body or "") if s.strip()]
-    if sents:
-        last = sents[-1].strip("。！？")
-        if 10 <= len(last) <= 60:
-            return last
-        if len(last) > 60:
-            return last[-56:]
-    return "路还长，慢慢走。"
+    return parts[0].strip() if len(parts) == 2 else raw.strip()
 
 
 def _sanitize_choice(line: str) -> str:
@@ -219,19 +174,18 @@ def _split_pages(
 
 def _parse_model_output(
     raw: str,
-    default_kanshan: str,
     *,
     pack: GenrePack | None = None,
     pages_range: tuple[int, int] = (5, 6),
     page_chars: tuple[int, int] = (150, 220),
-) -> tuple[list[str], str, str, list[str]]:
-    """把执笔输出拆成 (分页列表, 完整正文, 看山旁白, 选项文案)。缺段时安全降级。"""
+) -> tuple[list[str], str, list[str]]:
+    """把执笔输出拆成 (分页列表, 完整正文, 选项文案)。缺段时安全降级。"""
     text = (raw or "").replace("**", "")   # 模型常给分隔符加粗体，先脱掉再切
     choice_block = ""
     parts = _SEP_CHOICES.split(text, maxsplit=1)
     if len(parts) == 2:
         text, choice_block = parts[0], parts[1]
-    body, kan = _split_story_and_kanshan(text, default_kanshan)
+    body = _strip_kanshan(text)
 
     raw_pages = _split_pages(body, pages_range, page_chars)
     pages = [_normalize_paragraphs(_de_ai(p, pack)) for p in raw_pages]
@@ -241,10 +195,6 @@ def _parse_model_output(
         pages = [fallback_body] if fallback_body else []
     narrative = "\n\n".join(pages)
 
-    kan = _de_ai(_SEP_PAGE.sub("", kan).strip(), pack)
-    if not kan or kan == default_kanshan:
-        kan = _fallback_kanshan(narrative)
-
     labels: list[str] = []
     for line in choice_block.splitlines():
         label = _sanitize_choice(line)
@@ -252,7 +202,7 @@ def _parse_model_output(
             labels.append(label)
         if len(labels) >= 3:
             break
-    return pages, narrative, kan, labels
+    return pages, narrative, labels
 
 
 def _de_ai(text: str, pack: GenrePack | None = None) -> str:
@@ -272,118 +222,7 @@ def _normalize_paragraphs(text: str) -> str:
     return "\n\n".join(lines)
 
 
-def _anchor_prompt(anchor: IdentityAnchor) -> str:
-    return (
-        f"主角：{anchor.protagonist_name or '（未定，你按素材定一个并全程不变）'}，"
-        f"性别{anchor.gender or '未定'}，{anchor.age or '年龄未定'}，"
-        f"身世{anchor.background or '未定'}，身份{anchor.identity or '未定'}。\n"
-        f"世界观：{'现实本格' if anchor.world == 'realistic' else '超现实变革'}。"
-        f"全程第二人称「你」。只用真实素材，不编造。\n"
-        + (f"用户雷区（绝不可碰）：{'、'.join(anchor.user_avoid)}。\n" if anchor.user_avoid else "")
-    )
-
-
-def _ledger_prompt(ledger_slice: dict[str, Any]) -> str:
-    """账本切片 = 写前喂料（提醒），不是选片门禁。"""
-    anchor = ledger_slice.get("anchor") or {}
-    parts = ["【已坐实的事实（写这段前先读，别推翻）】"]
-    persons = ledger_slice.get("persons") or []
-    person_notes: list[str] = []
-    for p in persons:
-        if not isinstance(p, dict):
-            continue
-        name = str(p.get("name") or "").strip()
-        role = str(p.get("role") or "").strip()
-        if not name or role == "主角":
-            continue
-        desc_parts = [x for x in (p.get("identity"), "、".join(p.get("traits") or [])) if x]
-        person_notes.append(f"- 人物 {name}（{role or '配角'}）" + (f"：{'，'.join(desc_parts)}" if desc_parts else ""))
-    if person_notes:
-        parts.append("【已出场人物（人设与关系别写串）】")
-        parts.extend(person_notes[:6])
-    for fact in ledger_slice.get("facts") or []:
-        parts.append(f"- {fact}")
-    for t in ledger_slice.get("timeline") or []:
-        parts.append(f"- 时间线 {t}")
-    if ledger_slice.get("causality"):
-        parts.append("【因果账本（变化必须有铺垫）】")
-        for c in ledger_slice["causality"]:
-            parts.append(f"- {c}")
-    if anchor.get("person") == "second":
-        parts.append("【人称铁律】第二人称「你」，全程不变。")
-    return "\n".join(parts) if len(parts) > 1 else ""
-
-
 # ---- 四步漏斗选片（复用 cognition/tools.py 的确定性逻辑）-------------------
-
-def _phase_window(slice_: BodySlice, phase: float) -> bool:
-    """P1 水位窗口：不能从早期直接跳到高潮。"""
-    return slice_.phase_score <= phase + 0.25
-
-
-def _preconditions_ok(slice_: BodySlice, active_tags: set[str]) -> bool:
-    """P2 前置/互斥校验：防穿帮。"""
-    if any(tag not in active_tags for tag in slice_.preconditions):
-        return False
-    return not any(tag in active_tags for tag in slice_.incompatible_tags)
-
-
-def _diversify(
-    candidates: list[BodySlice],
-    exclude_ids: set[str],
-    k: int = 3,
-    *,
-    target_phase: float | None = None,
-) -> list[tuple[TensionType, BodySlice]]:
-    """P4 三向分化：按目标水位就近取片，故意挑激进/求稳/转向三种，保证选项有张力。"""
-    pool = [c for c in candidates if c.slice_id not in exclude_ids]
-    if target_phase is not None:
-        pool.sort(key=lambda c: (abs(c.phase_score - target_phase), c.phase_score))
-    else:
-        pool.sort(key=lambda c: c.phase_score)
-    if not pool:
-        return []
-    tones: list[TensionType] = ["bold", "steady", "twist"]
-    picked: list[tuple[TensionType, BodySlice]] = []
-    # 先按「不同帖子」各取一条，让三个选项真的指向三种可能
-    seen_src: set[str] = set()
-    for c in pool:
-        if len(picked) >= k:
-            break
-        if c.source_post_id in seen_src:
-            continue
-        seen_src.add(c.source_post_id)
-        picked.append((tones[len(picked) % len(tones)], c))
-    # 帖子数不够才允许同帖再取
-    if len(picked) < k:
-        used_ids = {s.slice_id for _, s in picked}
-        for c in pool:
-            if len(picked) >= k:
-                break
-            if c.slice_id in used_ids:
-                continue
-            picked.append((tones[len(picked) % len(tones)], c))
-    return picked
-
-
-def _critic_review(
-    picked: list[tuple[TensionType, BodySlice]], active_tags: set[str], phase: float
-) -> tuple[bool, set[str]]:
-    """审查员三尺：防早熟 / 防吃书 / 防雷同。返回 (是否通过, 被驳回的 slice_id)。"""
-    rejected: set[str] = set()
-    if phase < 0.28:
-        for _, s in picked:
-            if s.phase_score >= 0.68:
-                rejected.add(s.slice_id)  # 防早熟跳步
-    texts = [s.cause_action for _, s in picked]
-    for i, s in enumerate(picked):
-        if not s[1].cause_action.strip():
-            rejected.add(s[1].slice_id)
-        if any(j != i and texts[i] and texts[i] == texts[j] for j in range(len(texts))):
-            rejected.add(s[1].slice_id)  # 防选项雷同
-        if not _preconditions_ok(s[1], active_tags):
-            rejected.add(s[1].slice_id)  # 防吃书/穿帮
-    return (len(rejected) == 0, rejected)
 
 
 # 张力话术池：素材里的原句是「别人的经历叙述」，多数不能直接当选项。
@@ -559,41 +398,10 @@ _GENRE_ACTION_POOLS: dict[str, dict[str, list[str]]] = {
     },
 }
 
-# 只有以这些动词/意图开头的句子，才像「你能做的动作」，可以直接当选项
-_ACTION_HEADS = (
-    "去", "把", "接受", "拒绝", "辞", "留下", "找", "告诉", "放弃", "坚持",
-    "试", "先", "干脆", "不再", "直接", "换", "回", "搬", "签", "谈", "跟",
-    "向", "给", "接", "拒", "离", "留", "开始", "停下", "等", "硬", "赌",
-)
-
 # 明显是原文残句的开头，不能当选项
 _BAD_LABEL_HEAD = re.compile(
     r"^(但|这|那|我|你|他|她|就|第|如|所|因|而且|所以|如果|虽然|因为|于是)"
 )
-
-
-def _looks_like_action(text: str) -> bool:
-    """判断一段文本能不能当「你要做的动作」。"""
-    t = (text or "").strip()
-    if len(t) < 5 or len(t) > 24:
-        return False
-    if _BAD_LABEL_HEAD.match(t):
-        return False
-    # 不能带符号残片
-    if any(ch in t for ch in ("…", "・", "·", "\"", "“", "”", "（", "）", "(")):
-        return False
-    return t.startswith(_ACTION_HEADS)
-
-
-def _clean_choice_label(text: str, fallback: str = "继续把眼前这件事做完") -> str:
-    """选项文案清理：取第一句、去句首语气词/编号，截到一句完整的话。"""
-    t = (text or "").strip()
-    t = re.sub(r"^[0-9一二三四五六七八九十、.．\s]+", "", t)
-    # 取第一个句末标点前的片段（含顿号，长句常在顿号处截断）
-    first = re.split(r"[。！？!?；;，,、]", t, maxsplit=1)[0].strip()
-    if len(first) < 4:
-        first = t[:24].strip()
-    return (first[:26] or fallback)
 
 
 def _to_second_person(text: str) -> str:
@@ -620,170 +428,7 @@ def _best_excerpt(text: str, limit: int = 160) -> str:
     return "".join(picked)
 
 
-def _make_choice(
-    idx: int,
-    tension: TensionType,
-    slice_: BodySlice,
-    seed: int = 0,
-    pack: GenrePack | None = None,
-) -> Choice:
-    """造一个选项：优先用素材里的动作描述，残句则回退到对应题材的张力话术。"""
-    raw = _clean_choice_label(slice_.cause_action or "")
-    if _looks_like_action(raw):
-        label = raw
-    else:
-        genre_pool = _GENRE_ACTION_POOLS.get(pack.genre_id, _ACTION_POOL) if pack else _ACTION_POOL
-        pool = genre_pool.get(tension) or genre_pool.get("steady") or _ACTION_POOL["steady"]
-        label = pool[(seed + idx) % len(pool)]
-
-    hint = _clean_choice_label(slice_.turning_point or "")
-    if not _looks_like_action(hint):
-        hint = ""
-    return Choice(
-        choice_id=f"c{idx + 1}",
-        label=label,
-        hint=hint[:30],
-        tension=tension,
-        search_hint=slice_.search_hint or f"{label} 真实经历",
-        source_id=slice_.source_post_id,
-    )
-
-
-def _knowledge_fallback(
-    existing: set[str], phase: float, pack: GenrePack | None = None
-) -> list[BodySlice]:
-    """兜底 1：知识分叉——真实帖凑不够时 AI 用常识补一条合理分支（贴合当前题材）。"""
-    if pack is not None and pack.genre_id in _GENRE_ACTION_POOLS:
-        pool = _GENRE_ACTION_POOLS[pack.genre_id]
-        templates = [
-            (pool["bold"][0], "事情立刻往前推了一步，也把你推到了更紧要的局面里"),
-            (pool["steady"][0], "你先稳住了眼前的局面，但暗处的压力并没有散去"),
-            (pool["twist"][0], "换了个切入点后，原本卡住的地方露出了新的线索"),
-        ]
-    else:
-        templates = [
-            ("硬着头皮把眼前这件事做完，先稳住局面", "局面虽没好转，但你摸清了里面的门道"),
-            ("找信得过的人摊开聊一次，重新盘算", "对方的一句话让你换了个角度看问题"),
-            ("干脆停一停，把节奏交还给自己", "空下来之后，真正想要的东西反而清楚了"),
-        ]
-    out: list[BodySlice] = []
-    for i, (action, turn) in enumerate(templates):
-        sid = f"kb-{phase:.2f}-{i}"
-        if sid in existing:
-            continue
-        out.append(BodySlice(
-            slice_id=sid,
-            source_post_id="",
-            cause_action=action,
-            turning_point=turn,
-            vivid_details="",
-            source_kind="agent_knowledge",
-            search_hint=f"{action} 真实经历",
-        ))
-    return out
-
-
 # ---- 执笔（真 LLM + 降级启发式）------------------------------------------
-
-def _llm() -> Any:
-    from app.core.llm_gateway import LLMGateway
-    return LLMGateway()
-
-
-def _resolve_pack(directive: CompositionDirective) -> GenrePack:
-    return get_pack(directive.genre) if directive.genre else select_genre(directive.intent)
-
-
-async def _write_narrative(
-    directive: CompositionDirective,
-    slices: list[BodySlice],
-    pack: GenrePack,
-    system: str,
-    is_ending: bool = False,
-    head: HeadSlice | None = None,
-) -> str:
-    """写正文：真 LLM 优先，无密钥时走高保真分题材分页启发式（本机可实测）。"""
-    gateway = _llm()
-    anchor = directive.ledger_slice.get("anchor") or IdentityAnchor()
-    if isinstance(anchor, dict):
-        anchor = IdentityAnchor(**anchor)
-
-    material_blocks: list[str] = []
-    if directive.is_opening and head and (head.raw_excerpt or head.opening_scene):
-        material_blocks.append(f"【开局参考原文】\n{head.raw_excerpt or head.opening_scene}")
-    if slices:
-        primary = slices[0]
-        material_blocks.append(
-            f"【主素材（贴着写，保留事件与细节）】\n"
-            f"事件：{primary.cause_action}\n"
-            f"转折：{primary.turning_point}\n"
-            f"原文细节：{primary.vivid_details}"
-        )
-        extras = [s for s in slices[1:3] if s.source_kind == "zhihu" and s.vivid_details]
-        if extras:
-            extra_lines = [
-                f"- 片段{idx + 1}：{ex.vivid_details}" for idx, ex in enumerate(extras)
-            ]
-            material_blocks.append(
-                "【补充真实细节素材（可化用细节/支线，不抄答主身份）】\n" + "\n".join(extra_lines)
-            )
-    material_text = "\n\n".join(material_blocks)
-
-    # 全篇节奏定位
-    pacing = stage_guidance(
-        pack, directive.stage_kind, directive.step_index, directive.total_rounds, is_ending=is_ending
-    )
-
-    # 衔接：只给上一段「停在哪」，明确禁止重述写过的场面
-    continuity = ""
-    if directive.previous_tail:
-        continuity = (
-            "\n\n【上一段停在这里（衔接用，严禁复述）】\n"
-            f"……{directive.previous_tail}\n"
-        )
-        if directive.previous_choice:
-            continuity += f"（读者刚才选的是：{directive.previous_choice}）\n"
-        continuity += (
-            "要求：从上一段停下的那一刻往前推进——换新的时间点、新的事、新的对话。"
-            "不许再把上一段写过的场景、天气、道具、动作重新描一遍，也不许用"
-            "「你想起」把镜头倒回去重讲一遍往事。"
-        )
-
-    lo, hi = directive.pages_per_node
-    c_lo, c_hi = directive.page_chars
-    takeaway_line = f"｜读者想带走：{directive.intent.takeaway}" if directive.intent.takeaway else ""
-    material_section = (
-        f"【知乎真实素材（贴着写，保留细节）】\n{material_text}"
-        if material_text
-        else "【当前无外部素材，请结合主角档案与前文由 LLM 直接预测并推进接下来的故事】"
-    )
-    user = (
-        f"{_anchor_prompt(anchor)}\n\n{_ledger_prompt(directive.ledger_slice)}\n\n"
-        f"{pacing}\n\n"
-        f"{material_section}"
-        f"{continuity}\n\n"
-        f"题材：{pack.label}｜基调：{directive.intent.tone or pack.tone_hint}{takeaway_line}。\n"
-        f"请严格按 system 中的「{pack.label}」规范与 {lo}~{hi} 页（每页 {c_lo}~{c_hi} 字）分页格式开始写。"
-    )
-    if gateway.is_live:
-        try:
-            out = await gateway.chat_text(
-                system,
-                user,
-                temperature=pack.temperature,
-                max_tokens=4200 if is_ending else 3800,
-            )
-            if out and out.strip():
-                return out
-            logger.warning("[compose] LLM 返回空文本，降级启发式")
-        except Exception as exc:  # noqa: BLE001
-            if getattr(gateway, "strict_required", False) and not material_text:
-                raise
-            logger.warning("[compose] LLM 执笔失败，降级启发式：%s", exc)
-    elif getattr(gateway, "strict_required", False) and not material_text:
-        gateway.ensure_live()
-    # 降级：分题材分页启发式正文（第二人称、贴素材、去 AI 味）
-    return _heuristic_narrative(directive, slices, pack, is_ending, head=head)
 
 
 _GENRE_HEURISTIC_SCENES: dict[str, dict[str, Any]] = {
@@ -807,8 +452,6 @@ _GENRE_HEURISTIC_SCENES: dict[str, dict[str, Any]] = {
             "昨晚和老朋友在路边摊坐到十点，对方问起要是有机会重选会不会换条路。你夹起最后一筷子菜笑了笑，说当年手里的牌就只有那么多，走到今天已经不算亏。",
             "回到出租屋时桌上那杯凉白开还剩半杯，账户里的余额不算宽裕，但每笔去向都心里有数。窗外有人喊着收快递，你把明天的备忘录勾掉一项，关灯休息。",
         ],
-        "kanshan_step": "账算清了，路也就摆在眼前了，下一步看你往哪边迈。",
-        "kanshan_ending": "没有标准答案的人生里，你亲手走出来的这一趟，每一步都算数。",
     },
     "romance": {
         "openers": [
@@ -830,8 +473,6 @@ _GENRE_HEURISTIC_SCENES: dict[str, dict[str, Any]] = {
             "刚才他在厨房问你晚饭想吃清汤还是红烧，语气自然得像认识了一辈子。「顺便帮我把阳台那盆绿萝端进来，」他探出头说，「今晚风大。」",
             "你起身走过去，顺手把靠在门框上的旧围巾挂好。很多年前在那个岔路口悬着的心跳，如今变成了桌上一碗温热的汤和随时有人应答的日常。",
         ],
-        "kanshan_step": "嘴上说得越轻描淡写，心里往往越在意，这一步你打算往前还是往后退？",
-        "kanshan_ending": "所有弯路和试探到最后都成了见证，还好你们没有在最关键的那一步松手。",
     },
     "healing": {
         "openers": [
@@ -853,8 +494,6 @@ _GENRE_HEURISTIC_SCENES: dict[str, dict[str, Any]] = {
             "母亲刚才发来一条十秒钟的语音，说院子里的金桔今年结得特别密，等你有空回来摘。「不忙的话下周末带点回来煮茶喝。」她的声音听起来比前两年踏实多了。",
             "你回了个「好」，顺手给茶壶续上热水。杯口腾起一缕淡淡的热气，日子慢了下来，但每一步都踩在实处。",
         ],
-        "kanshan_step": "心里的结往往不是想通的，是在某个平常瞬间慢慢松开的。",
-        "kanshan_ending": "生活照旧有琐碎和遗憾，但你已经学会把温柔留给自己，也留给在乎的人。",
     },
     "angst": {
         "openers": [
@@ -876,8 +515,6 @@ _GENRE_HEURISTIC_SCENES: dict[str, dict[str, Any]] = {
             "前几天老友发来消息，说偶遇了那个人，现在过得还算安稳。你盯着屏幕停了几秒，最后只回了一句：「挺好的，那就放心了。」",
             "合上手机时外头飘起细雨，你顺手把车窗摇上去留出一条窄缝。伤口没有完全长平，但你已经学会带着这点重量继续往前走了。",
         ],
-        "kanshan_step": "真正的两难从来不是对与错，而是两条路都要割掉你身上的一块肉。",
-        "kanshan_ending": "有些失去换不回补偿，人能做的只是认下自己的选择，然后带着伤疤继续生活。",
     },
     "uplift": {
         "openers": [
@@ -899,8 +536,6 @@ _GENRE_HEURISTIC_SCENES: dict[str, dict[str, Any]] = {
             "散场时有个年轻后辈追出来递名片，紧张得手心冒汗，像极了当初站在会议室门口的你。你接过来仔细看了一遍名字，告诉他：「先把数据做扎实，别怕跟人谈条件。」",
             "走出会场迎面吹来清爽的晚风，手机里刚弹出新项目回款到账的提示。你把西装搭在手臂上往地铁站走，这一局赢得痛快，也赢得干干净净。",
         ],
-        "kanshan_step": "让人憋屈的人最怕你真有底牌且敢掀桌，现在筹码在你手里。",
-        "kanshan_ending": "翻盘不是为了炫耀，是为了从此以后把决定权牢牢抓回自己手里。",
     },
     "suspense": {
         "openers": [
@@ -922,8 +557,6 @@ _GENRE_HEURISTIC_SCENES: dict[str, dict[str, Any]] = {
             "临走前，负责跟进这件事的警官拍了拍你的肩膀：「如果不是你当时在那个关键节点多留了个心眼，这案子差点就按意外结了。」",
             "你拎起包走下台阶，把那枚一直带在身上的备用钥匙丢进了街角的回收箱。有些门关上之后，最好一辈子都不要再打开。",
         ],
-        "kanshan_step": "每个看似巧合的细节背后，往往都有人在替时间打补丁。",
-        "kanshan_ending": "真相水落石出的时候，最让人回味无穷的往往不是凶手是谁，而是每个人当时为什么要那样选。",
     },
     "horror": {
         "openers": [
@@ -945,8 +578,6 @@ _GENRE_HEURISTIC_SCENES: dict[str, dict[str, Any]] = {
             "直到昨天整理行李箱最内侧的暗袋时，你从里面抖出一张皱巴巴的小纸条——上面用淡得几乎看不清的圆珠笔写着一个门牌号，字迹和你自己平时一模一样。",
             "你盯着那张纸条看了五秒钟，阳台外面刚好吹过一阵夜风，把客厅的门轻轻带关了一半。走廊灯没有立刻亮起来。",
         ],
-        "kanshan_step": "别急着开门，先想清楚门外那个东西为什么知道你的作息。",
-        "kanshan_ending": "你活下来了，但有些事情好像并没有随着搬家彻底画上句号。",
     },
     "fantasy": {
         "openers": [
@@ -968,234 +599,9 @@ _GENRE_HEURISTIC_SCENES: dict[str, dict[str, Any]] = {
             "前几天路过那家路口的小报亭时，老板冲你点了点头，递过来一份当天的晚报。「这周天气不错，」他说，「以后尽量别再按那个楼层了。」",
             "你接过报纸道了声谢，汇入人行道绿灯闪烁的人群里。世界还是那个普通的现实世界，只是你比大多数人多知道了一点它的脾气。",
         ],
-        "kanshan_step": "超现实能力从来不是免死金牌，它更像一张利息极高的信用卡。",
-        "kanshan_ending": "奇观褪去以后，真正撑住你的还是你在普通日子里守住的那条底线。",
     },
 }
 
 
-def _heuristic_narrative(
-    directive: CompositionDirective,
-    slices: list[BodySlice],
-    pack: GenrePack,
-    is_ending: bool,
-    head: HeadSlice | None = None,
-) -> str:
-    """无 LLM 密钥时的分题材分页降级模板：保证严格 5~6 页、贴素材、无 AI 味套话。"""
-    anchor = directive.ledger_slice.get("anchor") or {}
-    name = anchor.get("protagonist_name") if isinstance(anchor, dict) else anchor.protagonist_name
-    name = name or "你"
-    cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
-    lo = max(1, directive.pages_per_node[0])
-
-    if is_ending:
-        raw_pages = [p.format(name=name) for p in cfg["ending_pages"]]
-        while len(raw_pages) < lo:
-            raw_pages.insert(-1, "那天以后日子照旧往前走，那些曾经让你夜里睡不着的顾虑，也一项项有了着落。")
-        pages = raw_pages[:lo]
-        kan = cfg["kanshan_ending"]
-        return "\n---PAGE---\n".join(pages) + f"\n---KANSHAN---\n{kan}"
-
-    primary = slices[0] if slices else None
-    secondary = slices[1] if len(slices) > 1 else None
-    action = _clean_choice_label(primary.cause_action) if primary else ""
-    turn = _clean_choice_label(primary.turning_point) if primary else ""
-
-    head_excerpt = (
-        _best_excerpt(head.raw_excerpt or head.opening_scene, 180)
-        if directive.is_opening and head and (head.raw_excerpt or head.opening_scene)
-        else ""
-    )
-    detail1 = _best_excerpt(primary.vivid_details, 180) if primary and primary.vivid_details else ""
-    detail2 = _best_excerpt(secondary.vivid_details, 160) if secondary and secondary.vivid_details else ""
-
-    openers: list[str] = cfg["openers"]
-    opener = openers[directive.step_index % len(openers)]
-    if directive.previous_choice:
-        opener = f"你选了「{directive.previous_choice}」。\n\n{opener}"
-
-    p2 = head_excerpt or detail1 or cfg["middle"]
-    if head_excerpt and detail1:
-        p3 = detail1
-    elif detail2:
-        p3 = detail2
-    elif _looks_like_action(action):
-        p3 = f"事情很快推到这一步，你不得不考虑要不要直接{action}。身边的人给了完全不同的提醒，让你越发摸不准哪条路代价更小。"
-    else:
-        p3 = cfg["middle"]
-
-    if _looks_like_action(turn):
-        p4 = f"眼看着局面又起了一层变化，下一步可能就是{turn}。你把零碎的线索和手头能动用的东西在心里过了一遍，没敢掉以轻心。"
-    else:
-        p4 = "到了下午局面又起了一层新波澜，原本以为已经按住的那头突然冒出新的岔子。你在原地停了几秒，把退路重新算了一遍。"
-
-    hooks: list[str] = cfg["hooks"]
-    p5 = hooks[directive.step_index % len(hooks)]
-
-    pages = [opener, p2, p3, p4, p5]
-    while len(pages) < lo:
-        pages.insert(-1, "你又多问了两句确认细节，对方没直接把话说死，只留给你一个更紧迫的期限。")
-    pages = pages[:lo]
-    return "\n---PAGE---\n".join(pages) + f"\n---KANSHAN---\n{cfg['kanshan_step']}"
-
-
 # ---- 主入口 ---------------------------------------------------------------
 
-async def compose_step(
-    directive: CompositionDirective,
-) -> tuple[StoryNode, list[BodySlice]]:
-    """拼一个故事节点：四角色接力 + 账本喂料 + 题材提示词 + 分页解析。返回 (节点, 本步用掉的切片)。"""
-    pack = _resolve_pack(directive)
-    bodies = [b for m in directive.materials for b in m.bodies]
-    active_tags: set[str] = set()
-    for ledger in directive.ledger_slice.get("facts") or []:
-        active_tags.add(str(ledger)[:8])
-    used_ids = {b.slice_id for b in (m.bodies[0] for m in directive.materials if m.bodies)}
-
-    # ②③ 选片导演 + 审查员（四步漏斗 + 三尺复审，不过则换候选重选）
-    eligible = [
-        b for b in bodies
-        if _phase_window(b, directive.phase_score) and b.source_kind == "zhihu"
-    ]
-    # 水位窗口太紧会导致「一个都选不出」直接掉到兜底模板。
-    # 放宽一档：宁可用稍稍靠后的真实片段，也不要用模板凑数（真实感优先）。
-    if len(eligible) < 3:
-        eligible = [
-            b for b in bodies
-            if b.source_kind == "zhihu" and b.phase_score <= directive.phase_score + 0.55
-        ]
-    # 注意：不再无脑放宽到「全部切片」——同话题素材耗尽时，
-    # 用题材知识分叉兜底，也好过把考研帖/裸辞帖塞进恐怖/言情里串味。
-    picked = _diversify(eligible, set(), k=3, target_phase=directive.phase_score)
-    ok, rejected = _critic_review(picked, active_tags, directive.phase_score)
-    if not ok:
-        fallback_pool = [b for b in eligible if b.slice_id not in rejected]
-        picked = _diversify(fallback_pool, rejected, k=3, target_phase=directive.phase_score)
-
-    # 兜底 1：知识分叉——真实帖不够 3 个选项时用贴合题材的常识补齐
-    if len(picked) < 3:
-        picked.extend(
-            ("steady", b) for b in _knowledge_fallback(used_ids, directive.phase_score, pack=pack)
-        )
-        picked = picked[:3]
-
-    # 兜底 2：平稳过渡项——连兜底都没有时给一条，保证流程不断
-    if not picked:
-        picked = [("steady", _knowledge_fallback(set(), directive.phase_score, pack=pack)[0])]
-
-    # ④ 执笔：题材提示词 + 账本喂料 + 5~6 页连载节拍
-    kind: PromptKind = (
-        "ending" if directive.is_ending else ("opening" if directive.is_opening else "step")
-    )
-    system = build_system_prompt(
-        pack, kind, pages=directive.pages_per_node, page_chars=directive.page_chars
-    )
-    head = (
-        next((m.head for m in directive.materials if m.head is not None), None)
-        if directive.is_opening
-        else None
-    )
-    feed_slices = [s for _, s in picked]
-    raw_output = await _write_narrative(
-        directive, feed_slices, pack, system, directive.is_ending, head=head
-    )
-    pages, ntext, kan_shan, llm_labels = _parse_model_output(
-        raw_output,
-        "路还长，慢慢走。",
-        pack=pack,
-        pages_range=directive.pages_per_node,
-        page_chars=directive.page_chars,
-    )
-
-    # 选项：优先用执笔同时给出的三行动作（贴着本段剧情），不够再用素材/题材动作池补
-    choices = [
-        _make_choice(i, tone, s, seed=directive.step_index * 3, pack=pack)
-        for i, (tone, s) in enumerate(picked[:3])
-    ]
-    for i, label in enumerate(llm_labels[: len(choices)]):
-        choices[i].label = label
-        choices[i].search_hint = choices[i].search_hint or f"{label} 真实经历"
-
-    validation_report_dict: dict[str, Any] | None = None
-    if not directive.is_ending and choices:
-        from .pipeline.schemas import CandidateChoiceSpec, ContinuityContext, TimelineEventRecord
-        from .pipeline.story_validator_agent import StoryValidatorAgent
-
-        anchor_raw = directive.ledger_slice.get("anchor") or {}
-        if isinstance(anchor_raw, dict):
-            proto_desc = (
-                f"{anchor_raw.get('protagonist_name') or '主角'}，"
-                f"{anchor_raw.get('gender') or ''}，"
-                f"{anchor_raw.get('age') or ''}，"
-                f"{anchor_raw.get('background') or ''}"
-            )
-        else:
-            proto_desc = str(anchor_raw)
-        past_events = [
-            TimelineEventRecord(
-                seq=idx + 1,
-                step_index=idx,
-                chosen_action=directive.previous_choice if idx == 0 and directive.previous_choice else "",
-                narrative_excerpt=str(t_line),
-            )
-            for idx, t_line in enumerate(directive.ledger_slice.get("timeline") or [])
-        ]
-        ctx = ContinuityContext(
-            protagonist_summary=proto_desc,
-            world=str(directive.intent.world),
-            genre=pack.genre_id,
-            step_index=directive.step_index,
-            total_stages=directive.total_rounds,
-            phase_score=directive.phase_score,
-            active_tags=active_tags,
-            past_events=past_events,
-            past_choices=[directive.previous_choice] if directive.previous_choice else [],
-            current_narrative=ntext,
-            established_facts=[str(f) for f in (directive.ledger_slice.get("facts") or [])],
-        )
-        specs = [
-            CandidateChoiceSpec(
-                choice_id=ch.choice_id,
-                label=ch.label,
-                hint=ch.hint,
-                tension=ch.tension,
-            )
-            for ch in choices
-        ]
-        repaired_specs, val_rep = await StoryValidatorAgent().audit_and_repair_choices(ctx, specs)
-        for idx, sp in enumerate(repaired_specs[: len(choices)]):
-            choices[idx].label = sp.label
-            choices[idx].hint = sp.hint
-        validation_report_dict = val_rep.model_dump(mode="json")
-
-    # 仅记录主素材及有实际细节喂料的素材 ID（最多 2 篇），避免单回合吃光小众题材本地池
-    used_sources: list[str] = []
-    for idx, (_, s) in enumerate(picked):
-        sid = s.source_post_id
-        if not sid or sid in used_sources:
-            continue
-        if idx == 0 or s.vivid_details:
-            used_sources.append(sid)
-        if len(used_sources) >= 2:
-            break
-    if not used_sources:
-        used_sources = list(dict.fromkeys(s.source_post_id for _, s in picked if s.source_post_id))
-
-    node = StoryNode(
-        node_id=directive.node_id,
-        run_id=directive.run_id,
-        parent_id=None,
-        depth=0,
-        path_id="shared",
-        narrative=ntext,
-        pages=pages,
-        genre=pack.genre_id,
-        kan_shan=kan_shan,
-        choices=choices if not directive.is_ending else [],
-        source_ids=used_sources,
-        stage_kind=directive.stage_kind,
-        phase_score=directive.phase_score,
-        is_ending=directive.is_ending,
-        validation_report=validation_report_dict,
-    )
-    return node, [s for _, s in picked]

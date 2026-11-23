@@ -218,9 +218,14 @@ class LLMGateway:
         max_tokens: int,
         json_mode: bool = False,
         stream: bool = False,
+        disable_thinking: bool = False,
     ) -> dict[str, Any]:
         mode = self._current_thinking_mode if self.settings.llm_disable_thinking else None
-        if self._model_is_thinking:
+        if disable_thinking:
+            # 调用方显式要求关闭思考（正文写作类调用）：推理不吃预算，正文拿满 max_tokens
+            mode = "thinking_obj"
+            eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking)
+        elif self._model_is_thinking:
             eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking, 8192)
         elif mode is not None:
             eff_max_tokens = max_tokens
@@ -268,6 +273,7 @@ class LLMGateway:
         temperature: float,
         max_tokens: int,
         json_mode: bool = False,
+        disable_thinking: bool = False,
     ) -> dict[str, Any] | None:
         url = f"{self.settings.active_llm_base_url}/chat/completions"
         headers = {
@@ -280,6 +286,7 @@ class LLMGateway:
             temperature=temperature,
             max_tokens=max_tokens,
             json_mode=json_mode,
+            disable_thinking=disable_thinking,
         )
         timeout = httpx.Timeout(
             connect=15.0,
@@ -339,6 +346,7 @@ class LLMGateway:
         *,
         temperature: float = 0.75,
         max_tokens: int = 1600,
+        disable_thinking: bool = False,
     ) -> str | None:
         if not self.is_live:
             if self.settings.strict_llm:
@@ -355,6 +363,7 @@ class LLMGateway:
                 temperature=temperature,
                 max_tokens=cur_max_tokens,
                 json_mode=False,
+                disable_thinking=disable_thinking,
             )
             if not isinstance(data, dict):
                 cur_max_tokens = self._expanded_retry_tokens(cur_max_tokens)

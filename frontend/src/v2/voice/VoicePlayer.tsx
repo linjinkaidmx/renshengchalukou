@@ -14,7 +14,6 @@ interface VoicePlayerProps {
   pageIndex: number;
   pageCount?: number;
   fallbackText: string;
-  kanShanText?: string | null;
   playbackKey: string;
   ledger?: Ledger | null;
   provider?: VoiceProvider;
@@ -60,7 +59,6 @@ export function VoicePlayer({
   pageIndex,
   pageCount,
   fallbackText,
-  kanShanText,
   playbackKey,
   ledger,
   provider: injectedProvider,
@@ -122,22 +120,8 @@ export function VoicePlayer({
             }]
           : [];
 
-    const cleanKanShan = (kanShanText ?? "").trim();
-    if (cleanKanShan) {
-      return [
-        ...base,
-        {
-          segment_id: playbackKey + ":kanshan",
-          page_index: pageIndex,
-          order: base.length + 1,
-          speaker_type: "narrator" as const,
-          character_id: null,
-          text: `看山说：${cleanKanShan}`,
-        },
-      ];
-    }
     return base;
-  }, [segments, pageIndex, pageCount, fallbackText, kanShanText, playbackKey]);
+  }, [segments, pageIndex, pageCount, fallbackText, playbackKey]);
 
   const getNarratorVoiceId = useCallback(() => {
     const saved = readStoredString(DEFAULT_NARRATOR_PREF_KEY)?.trim();

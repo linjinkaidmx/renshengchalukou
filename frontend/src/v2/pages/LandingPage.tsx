@@ -291,7 +291,15 @@ export function V2LandingPage() {
         pushEntry({ kind: "ai", text: res.reply });
         historyRef.current = [...history, { role: "assistant", content: res.reply }];
 
-        if (res.ready) return res;
+        if (res.ready) {
+          // 后端已确认三表定稿：直接建局进故事，不再等用户二次操作
+          try {
+            await goStory(res.tables);
+          } catch (e) {
+            pushEntry({ kind: "error", text: `建局失败：${String((e as Error).message || e)}` });
+          }
+          return res;
+        }
 
         if (res.ask_user?.questions?.length) {
           return await new Promise<GuideChatReply | null>((resolve) => {
@@ -328,7 +336,7 @@ export function V2LandingPage() {
         return null;
       }
     },
-    [],
+    [goStory],
   );
 
   const start = () => {
@@ -541,6 +549,8 @@ export function V2LandingPage() {
               )}
             </div>
           ))}
+          {busy && <div className="lg-busy">{progress?.message || "正在准备故事…"}</div>}
+          {error && <div className="lg-error">{error}</div>}
         </div>
       </div>
     </main>
