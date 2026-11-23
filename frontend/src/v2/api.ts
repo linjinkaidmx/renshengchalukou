@@ -35,6 +35,7 @@ export class StreamPipelineError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(BASE + path, {
     ...init,
+    credentials: "include",
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
   });
   const data = await resp.json().catch(() => ({}));
@@ -47,6 +48,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const v2Api = {
   health: () => request<{ status: string; kernel: string; mode: string }>(`/health`),
+
+  authMe: () => request<{
+    authenticated: boolean;
+    auth_mode: string;
+    mock_login_available: boolean;
+    user: { id: string; nickname: string; auth_source: string } | null;
+  }>(`/auth/me`),
+
+  mockLogin: (nickname: string) =>
+    request<{ user: { id: string; nickname: string }; claimed_runs_count: number }>(
+      `/auth/mock-login`, { method: "POST", body: JSON.stringify({ nickname }) },
+    ),
+
+  logout: () => request<{ logged_out: boolean }>(`/auth/logout`, { method: "POST" }),
+
 
   listGenres: () => request<{ genres: GenreOption[] }>(`/genres`),
 
@@ -104,6 +120,7 @@ export const v2Api = {
       `${BASE}/stories/${encodeURIComponent(runId)}/openings/${encodeURIComponent(openingId)}/confirm/stream`,
       {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       },
     );
@@ -148,6 +165,7 @@ export const v2Api = {
   ): Promise<{ run: StoryRun; node: StoryNode; choices: unknown[] }> => {
     const resp = await fetch(`${BASE}/stories/${encodeURIComponent(runId)}/quick-open/stream`, {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     });
     if (!resp.ok) {

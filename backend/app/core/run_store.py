@@ -222,6 +222,77 @@ class StoryRunStore:
             runs.sort(key=lambda r: r.updated_at, reverse=True)
             return runs
 
+    def list_owned_runs(
+        self, *, user_id: str | None = None, anon_token: str | None = None, limit: int = 100
+    ) -> list[StoryRun]:
+        """Filter by owner in SQLite before applying LIMIT (never list everyone)."""
+        if not user_id and not anon_token:
+            return []
+        where = "user_id = ?" if user_id else "user_id IS NULL AND anon_token = ?"
+        owner = user_id or anon_token
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    f"SELECT run_id, version, payload_json FROM story_runs "
+                    f"WHERE {where} ORDER BY updated_at DESC LIMIT ?",
+                    (owner, max(1, limit)),
+                ).fetchall()
+            finally:
+                conn.close()
+            runs = []
+            for row in rows:
+                run = self._cache.get(row["run_id"])
+                # A cached object can have changed between a background mutation
+                # and its next persisted snapshot; never expose a different owner.
+                if run is None or (user_id and run.user_id != user_id) or (
+                    not user_id and (run.user_id is not None or run.anon_token != anon_token)
+                ):
+                    run = StoryRun.model_validate_json(row["payload_json"])
+                    run.version = max(run.version, int(row["version"] or 0))
+                self._put_cache_locked(run)
+                runs.append(run)
+            return sorted(runs, key=lambda item: item.updated_at, reverse=True)
+
+    def claim_anon_runs(self, anon_token: str, user_id: str) -> int:
+        """Transfer only matching guest runs to the newly authenticated user."""
+        if not anon_token or not user_id:
+            return 0
+        with self._lock:
+            conn = self._connect()
+            claimed = 0
+            try:
+                with conn:
+                    rows = conn.execute(
+                        "SELECT run_id, version, payload_json FROM story_runs "
+                        "WHERE anon_token = ? AND user_id IS NULL",
+                        (anon_token,),
+                    ).fetchall()
+                    for row in rows:
+                        run = StoryRun.model_validate_json(row["payload_json"])
+                        run.user_id = user_id
+                        run.anon_token = None
+                        run.version = int(row["version"]) + 1
+                        updated = conn.execute(
+                            "UPDATE story_runs SET user_id=?, anon_token=NULL, version=?, "
+                            "payload_json=? WHERE run_id=? AND version=? AND user_id IS NULL "
+                            "AND anon_token=?",
+                            (user_id, run.version, run.model_dump_json(), run.run_id,
+                             int(row["version"]), anon_token),
+                        )
+                        if updated.rowcount:
+                            cached = self._cache.get(run.run_id)
+                            if cached is not None:
+                                cached.user_id = user_id
+                                cached.anon_token = None
+                                cached.version = run.version
+                                run = cached
+                            self._put_cache_locked(run)
+                            claimed += 1
+            finally:
+                conn.close()
+            return claimed
+
     def delete(self, run_id: str) -> bool:
         with self._lock:
             self._cache.pop(run_id, None)

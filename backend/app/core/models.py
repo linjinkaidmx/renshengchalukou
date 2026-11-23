@@ -727,6 +727,8 @@ class StoryNode(BaseModel):
     kan_shan: str = ""                    # 看山旁白
     choices: list[Choice] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
+    # Per-scene source cards; legacy source_ids remain for world-state/retrieval exclusion.
+    source_refs: list[dict[str, Any]] = Field(default_factory=list)
     narrative_source_post_id: str | None = None
     narrative_source_slice_id: str | None = None
     stage_kind: StageKind = "development"

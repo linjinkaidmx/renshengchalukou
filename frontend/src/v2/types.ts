@@ -431,6 +431,17 @@ export interface SpeechSegment {
   text: string;
 }
 
+export interface StorySourceRef {
+  source_id: string;
+  title?: string;
+  author_name?: string;
+  url?: string;
+  retrieval_source?: string;
+  origin_kind?: "zhihu_post" | "ai_prediction" | "unverified";
+  node_id?: string;
+  role?: string;
+}
+
 export interface StoryNode {
   node_id: string;
   run_id: string;
@@ -444,6 +455,7 @@ export interface StoryNode {
   kan_shan: string;
   choices: Choice[];
   source_ids: string[];
+  source_refs?: StorySourceRef[];
   narrative_source_post_id?: string | null;
   narrative_source_slice_id?: string | null;
   character_cards?: CharacterCard[];
@@ -516,15 +528,7 @@ export interface StoryRun {
     nodes: Record<string, StoryNode>;
   };
   ending_text: string;
-  sources: Array<{
-    source_id: string;
-    node_id: string;
-    title?: string;
-    author_name?: string;
-    url?: string;
-    role?: string;
-    retrieval_source?: string;
-  }>;
+  sources: StorySourceRef[];
   created_at: string;
   updated_at: string;
 }

@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
+import { StoryAccountPanel } from "../components/StoryAccountPanel";
 import { useV2Store } from "../store";
 import type {
   BlueprintTables,
@@ -430,6 +431,7 @@ export function V2LandingPage() {
           </p>
           <button className="lg-start" onClick={start}>开始</button>
           <div className="lg-hint">点击开始，与向导聊几句</div>
+          <StoryAccountPanel />
         </section>
       </main>
     );

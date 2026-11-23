@@ -42,6 +42,7 @@ from .models import (
     utc_now,
 )
 from .speech_segments import build_speech_segments
+from .source_trace import source_card, unverified_source
 from .pipeline import (
     BranchPoint,
     BranchRetrievalAgent,
@@ -403,6 +404,7 @@ class MainAgent:
             ),
             choices=choices,
             source_ids=[p.content_id for p in source_posts if p.content_id],
+            source_refs=[source_card(p) for p in source_posts if p.content_id],
             narrative_source_post_id=(source_posts[0].content_id if source_posts and source_posts[0].content_id else None),
             stage_kind="intro",
             phase_score=run.budget.phase_for_depth(0),
@@ -786,6 +788,7 @@ class MainAgent:
             kan_shan=kan_shan,
             choices=choices,
             source_ids=[p.content_id for p in collected_posts if p.content_id],
+            source_refs=[source_card(p) for p in collected_posts if p.content_id],
             narrative_source_post_id=root_source_post_id,
             character_cards=root_cards,
             stage_kind="intro",
@@ -1024,7 +1027,7 @@ class MainAgent:
         child_source_post_id = (
             decision.post.content_id
             if (decision.matched and decision.post and decision.post.content_id)
-            else parent_node.narrative_source_post_id
+            else None
         )
         child_cards = await self.appearance_agent.extract_character_cards(
             narrative,
@@ -1047,6 +1050,7 @@ class MainAgent:
             kan_shan=kan_shan,
             choices=next_choices,
             source_ids=node_sources,
+            source_refs=[source_card(decision.post)] if decision.matched and decision.post else [],
             narrative_source_post_id=child_source_post_id,
             character_cards=child_cards,
             stage_kind=run.budget.stage_for_depth(next_depth),
@@ -2079,65 +2083,50 @@ class MainAgent:
         return ending.narrative
 
     def collect_sources(self, run: StoryRun) -> list[dict[str, Any]]:
-        """汇总本局真实原帖溯源清单（含定基文、续集原帖及游玩期分支动态补搜原帖）。"""
-        seen: set[str] = set()
+        """Return attributable sources on the played path, marking AI and unknown items."""
         out: list[dict[str, Any]] = []
-        if run.blueprint and run.blueprint.collected_posts:
+        seen: set[str] = set()
+        active_path = [
+            run.tree.nodes[nid]
+            for nid in run.tree.path_to(run.tree.current_node_id)
+            if nid in run.tree.nodes
+        ]
+
+        def add(card: dict[str, Any], node_id: str, role: str) -> None:
+            sid = str(card.get("source_id") or "")
+            if not sid or sid in seen:
+                return
+            seen.add(sid)
+            out.append({**card, "node_id": node_id, "role": role})
+
+        if run.blueprint:
             base_id = run.blueprint.base_post.content_id if run.blueprint.base_post else ""
             for idx, post in enumerate(run.blueprint.collected_posts):
-                sid = post.content_id
-                if not sid or sid in seen:
-                    continue
-                seen.add(sid)
-                is_ai_pred = post.retrieval_source in ("llm_generated", "llm_heuristic_fallback")
-                role_label = (
+                card = source_card(post)
+                role = (
                     "AI 预测开篇"
-                    if is_ai_pred
-                    else ("定基文" if sid == base_id or idx == 0 else f"续集 {idx}")
+                    if card["origin_kind"] == "ai_prediction"
+                    else ("定基文" if post.content_id == base_id or idx == 0 else f"续集 {idx}")
                 )
-                out.append(
-                    {
-                        "source_id": sid,
-                        "node_id": run.tree.root_id or "blueprint",
-                        "title": post.title,
-                        "author_name": post.author_name,
-                        "url": post.url,
-                        "role": role_label,
-                        "retrieval_source": post.retrieval_source,
-                    }
-                )
-        if run.blueprint and run.blueprint.branch_fetched_posts:
+                add(card, run.tree.root_id or "blueprint", role)
             for post in run.blueprint.branch_fetched_posts:
-                sid = post.content_id
-                if not sid or sid in seen:
-                    continue
-                seen.add(sid)
-                matched_node_id = next(
-                    (
-                        n.node_id
-                        for n in run.tree.nodes.values()
-                        if sid in n.source_ids and run.tree.frozen.get(n.node_id) != "frozen"
-                    ),
-                    run.tree.current_node_id or "branch",
+                matched = next(
+                    (n for n in active_path if post.content_id in n.source_ids),
+                    None,
                 )
-                out.append(
-                    {
-                        "source_id": sid,
-                        "node_id": matched_node_id,
-                        "title": post.title,
-                        "author_name": post.author_name,
-                        "url": post.url,
-                        "role": "分支补搜",
-                    }
-                )
-        for node in run.tree.nodes.values():
-            if run.tree.frozen.get(node.node_id) == "frozen":
-                continue
+                if matched is not None:
+                    card = source_card(post)
+                    add(card, matched.node_id, "分支补搜")
+
+        for node in active_path:
+            for card in node.source_refs:
+                kind = card.get("origin_kind") or "unverified"
+                role = "AI 预测续写" if kind == "ai_prediction" else "本幕素材"
+                add(card, node.node_id, role)
             for sid in node.source_ids:
-                if not sid or sid in seen:
-                    continue
-                seen.add(sid)
-                out.append({"source_id": sid, "node_id": node.node_id})
+                if sid and sid not in seen:
+                    # A legacy id without an original-post URL is NOT verified evidence.
+                    add(unverified_source(sid), node.node_id, "来源待核实")
         return out
 
     # ---------------- 存档视图 ----------------

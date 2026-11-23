@@ -9,11 +9,12 @@ from __future__ import annotations
 import json
 from typing import Any, AsyncIterator
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from .character_registry import CharacterRegistry
 from .genre_prompts import list_genres
+from .identity import Actor, IDENTITIES, get_actor, log_in_mock, log_out
 from .llm_gateway import LLMCallError
 from .main_agent import MainAgent
 from .minigame_service import MiniGameError, MiniGameService
@@ -32,10 +33,12 @@ _MINIGAMES = MiniGameService()
 _RUNS.set_pin_checker(_AGENT.has_active_prefetch)
 
 
-def _get_run(run_id: str) -> StoryRun:
+def _get_run(run_id: str, actor: Actor) -> StoryRun:
     run = _RUNS.get(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"RUN_NOT_FOUND: {run_id}")
+    if not actor.owns(run):
+        raise HTTPException(status_code=403, detail="STORY_ACCESS_DENIED")
     return run
 
 
@@ -94,8 +97,48 @@ async def guide_chat(payload: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+@router.get("/auth/me")
+async def auth_me(request: Request, response: Response) -> dict[str, Any]:
+    """Resolve the session on the server; a guest may continue playing as before."""
+    actor = get_actor(request, response)
+    user = IDENTITIES.session_user(request.cookies.get("lks_sid")) if actor.user_id else None
+    from ..config import get_settings
+    settings = get_settings()
+    return {
+        "authenticated": bool(user), "auth_mode": settings.auth_mode, "user": user,
+        "mock_login_available": settings.app_env == "dev" and settings.auth_mode == "mock",
+    }
+
+
+@router.post("/auth/mock-login")
+async def auth_mock_login(
+    request: Request, response: Response, payload: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Development-only account; the display nickname is not an authentication key."""
+    from ..config import get_settings
+    settings = get_settings()
+    if settings.app_env != "dev" or settings.auth_mode != "mock":
+        raise HTTPException(status_code=404, detail="MOCK_LOGIN_UNAVAILABLE")
+    actor = get_actor(request, response)
+    if actor.user_id:
+        user = IDENTITIES.session_user(request.cookies.get("lks_sid"))
+        return {"user": user, "claimed_runs_count": 0}
+    nickname = str((payload or {}).get("nickname") or "看山旅人").strip()
+    if not 1 <= len(nickname) <= 32:
+        raise HTTPException(status_code=400, detail="INVALID_NICKNAME")
+    user = log_in_mock(request, response, nickname)
+    count = _RUNS.claim_anon_runs(actor.anon_token or "", user["id"])
+    return {"user": user, "claimed_runs_count": count}
+
+
+@router.post("/auth/logout")
+async def auth_logout(request: Request, response: Response) -> dict[str, bool]:
+    log_out(request, response)
+    return {"logged_out": True}
+
+
 @router.post("/stories")
-async def create_story(payload: dict[str, Any]) -> dict[str, Any]:
+async def create_story(payload: dict[str, Any], actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     raw = payload.get("intent") or payload
     # 蓝图：三表是入口与下游的唯一契约；下游只读三表，不读原始对话。
     raw_tables = payload.get("tables") or (raw.get("tables") if isinstance(raw, dict) else None)
@@ -115,8 +158,8 @@ async def create_story(payload: dict[str, Any]) -> dict[str, Any]:
     run = _AGENT.create_run(
         intent,
         entry_mode=str(payload.get("entry_mode") or "guided"),
-        user_id=payload.get("user_id"),
-        anon_token=payload.get("anon_token"),
+        user_id=actor.user_id,
+        anon_token=actor.anon_token,
         enable_minigames=payload.get("enable_minigames") is True,
         narrative_gap=gap,
     )
@@ -125,11 +168,11 @@ async def create_story(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.post("/stories/{run_id}/quick-open/stream")
-async def quick_open_stream(run_id: str) -> StreamingResponse:
+async def quick_open_stream(run_id: str, actor: Actor = Depends(get_actor)) -> StreamingResponse:
     """快速进故事：交互确认后只搜一次 + 一次流式生成首幕正文与选项，跳过完整流水线。"""
     from ..config import get_settings
 
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
     settings = get_settings()
@@ -154,9 +197,9 @@ async def quick_open_stream(run_id: str) -> StreamingResponse:
 
 
 @router.post("/stories/{run_id}/opening")
-async def open_story(run_id: str) -> dict[str, Any]:
+async def open_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     """兼容开局：自动选定 Top 3 中最优开头为定基文并推进建蓝图。"""
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
     try:
@@ -171,9 +214,9 @@ async def open_story(run_id: str) -> dict[str, Any]:
 
 
 @router.post("/stories/{run_id}/openings")
-async def prepare_openings(run_id: str) -> dict[str, Any]:
+async def prepare_openings(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     """首次仅搜索 5 篇原帖并筛出 Top 3（全空时直接调用 LLM 预测），返回 3 个开场候选供读者选定定基文。"""
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
     try:
@@ -188,9 +231,9 @@ async def prepare_openings(run_id: str) -> dict[str, Any]:
 
 
 @router.post("/stories/{run_id}/openings/{opening_id}/confirm")
-async def confirm_opening(run_id: str, opening_id: str) -> dict[str, Any]:
+async def confirm_opening(run_id: str, opening_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     """选定开场作为定基文并完成收集循环、防 OOC 改写、题材润色与分支点抓取。"""
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
     try:
@@ -208,9 +251,9 @@ async def confirm_opening(run_id: str, opening_id: str) -> dict[str, Any]:
 
 
 @router.post("/stories/{run_id}/openings/{opening_id}/confirm/stream")
-async def confirm_opening_stream(run_id: str, opening_id: str) -> StreamingResponse:
+async def confirm_opening_stream(run_id: str, opening_id: str, actor: Actor = Depends(get_actor)) -> StreamingResponse:
     """SSE 进度推送版确认开局：实时报告完整性检查 -> 补搜续集 -> 抽原型 -> 改写润色 -> 抓分支点 -> 逻辑校验。"""
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
 
@@ -229,8 +272,8 @@ async def confirm_opening_stream(run_id: str, opening_id: str) -> StreamingRespo
 
 
 @router.get("/stories/{run_id}/blueprint")
-async def get_blueprint(run_id: str) -> dict[str, Any]:
-    run = _get_run(run_id)
+async def get_blueprint(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    run = _get_run(run_id, actor)
     return {
         "blueprint": run.blueprint.public_dump() if run.blueprint else None,
     }
@@ -264,8 +307,8 @@ async def check_continuity(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.get("/stories/{run_id}/nodes/{node_id}")
-async def get_node(run_id: str, node_id: str) -> dict[str, Any]:
-    run = _get_run(run_id)
+async def get_node(run_id: str, node_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    run = _get_run(run_id, actor)
     node = _AGENT.node_view(run, node_id)
     if not node:
         raise HTTPException(status_code=404, detail="NODE_NOT_FOUND")
@@ -275,9 +318,11 @@ async def get_node(run_id: str, node_id: str) -> dict[str, Any]:
 @router.post("/stories/{run_id}/nodes/{node_id}/choose")
 async def choose_node(
     run_id: str, node_id: str, payload: dict[str, Any]
+,
+    actor: Actor = Depends(get_actor),
 ) -> dict[str, Any]:
     """用户选择预设分支或自由输入自定义分支 -> 命中预生成/动态知乎二次检索或续写回退 -> 结构化账本回写 -> 结局判定。"""
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     choice_id = str(payload.get("choice_id") or "").strip()
     custom_choice = str(payload.get("custom_choice") or "").strip()
     if not choice_id and not custom_choice:
@@ -310,8 +355,10 @@ async def choose_node(
 @router.post("/stories/{run_id}/nodes/{node_id}/choices/{choice_id}/minigame/start")
 async def start_minigame(
     run_id: str, node_id: str, choice_id: str, payload: dict[str, Any]
+,
+    actor: Actor = Depends(get_actor),
 ) -> dict[str, Any]:
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     try:
         session = await _MINIGAMES.start(
             run,
@@ -326,8 +373,8 @@ async def start_minigame(
 
 
 @router.get("/stories/{run_id}/minigame-sessions/{session_id}")
-async def resume_minigame(run_id: str, session_id: str) -> dict[str, Any]:
-    run = _get_run(run_id)
+async def resume_minigame(run_id: str, session_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    run = _get_run(run_id, actor)
     try:
         session = await _MINIGAMES.resume(run, session_id, _AGENT)
     except MiniGameError as exc:
@@ -338,8 +385,10 @@ async def resume_minigame(run_id: str, session_id: str) -> dict[str, Any]:
 @router.post("/stories/{run_id}/minigame-sessions/{session_id}/complete")
 async def complete_minigame(
     run_id: str, session_id: str, payload: dict[str, Any]
+,
+    actor: Actor = Depends(get_actor),
 ) -> dict[str, Any]:
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     answer = payload.get("answer")
     if answer is not None and not isinstance(answer, dict):
         raise HTTPException(status_code=400, detail="MINIGAME_ANSWER_MUST_BE_OBJECT")
@@ -364,9 +413,9 @@ async def complete_minigame(
 
 
 @router.get("/stories/{run_id}/history")
-async def get_history(run_id: str) -> dict[str, Any]:
+async def get_history(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     """返回当前主线走过的全部分支历程，供右侧圆点轨道与只读回看面板使用。"""
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     return {
         "run_id": run.run_id,
         "current_node_id": run.tree.current_node_id,
@@ -377,9 +426,11 @@ async def get_history(run_id: str) -> dict[str, Any]:
 @router.post("/stories/{run_id}/rewind")
 async def rewind_story(
     run_id: str, payload: dict[str, Any] | None = None
+,
+    actor: Actor = Depends(get_actor),
 ) -> dict[str, Any]:
     """回退到上一分支或指定的祖先历史节点，同步回滚账本并恢复重选状态。"""
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     prev_id = run.tree.current_node_id
     target_node_id = str((payload or {}).get("target_node_id") or "").strip() or None
     try:
@@ -398,9 +449,9 @@ async def rewind_story(
 
 
 @router.post("/stories/{run_id}/finish")
-async def finish_story(run_id: str) -> dict[str, Any]:
+async def finish_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     """手动收束（可选；正常由结局判定自动触发）。"""
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     try:
         ending = await _AGENT.finish(run)
     except LLMCallError as exc:
@@ -410,14 +461,14 @@ async def finish_story(run_id: str) -> dict[str, Any]:
 
 
 @router.get("/stories/{run_id}/tree")
-async def get_tree(run_id: str) -> dict[str, Any]:
-    run = _get_run(run_id)
+async def get_tree(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    run = _get_run(run_id, actor)
     return {"tree": _AGENT.tree_view(run)}
 
 
 @router.get("/stories/{run_id}/ledger")
-async def get_ledger(run_id: str, path_id: str | None = None) -> dict[str, Any]:
-    run = _get_run(run_id)
+async def get_ledger(run_id: str, path_id: str | None = None, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    run = _get_run(run_id, actor)
     current = run.tree.nodes.get(run.tree.current_node_id or "")
     active_path = path_id or (current.path_id if current else "root")
     ledger = run.ledger.model_dump(mode="json")
@@ -428,9 +479,11 @@ async def get_ledger(run_id: str, path_id: str | None = None) -> dict[str, Any]:
 @router.patch("/stories/{run_id}/characters/{character_id}/voice")
 async def update_character_voice(
     run_id: str, character_id: str, payload: dict[str, Any]
+,
+    actor: Actor = Depends(get_actor),
 ) -> dict[str, Any]:
     """只更新当前故事路径中已有 Ledger 人物的 voice_id，不创建第二套人物库。"""
-    run = _get_run(run_id)
+    run = _get_run(run_id, actor)
     voice_id = payload.get("voice_id")
     if not isinstance(voice_id, str) or not voice_id.strip() or len(voice_id.strip()) > 200:
         raise HTTPException(status_code=400, detail="VOICE_ID_REQUIRED")
@@ -452,8 +505,8 @@ async def update_character_voice(
 
 
 @router.get("/stories/{run_id}")
-async def get_story(run_id: str) -> dict[str, Any]:
-    run = _get_run(run_id)
+async def get_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    run = _get_run(run_id, actor)
     payload = run.public_dump()
     current = run.tree.nodes.get(run.tree.current_node_id or "")
     active_path = current.path_id if current else "root"
@@ -462,6 +515,6 @@ async def get_story(run_id: str) -> dict[str, Any]:
 
 
 @router.get("/stories")
-async def list_stories() -> dict[str, Any]:
-    runs = _RUNS.list_runs()
+async def list_stories(actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    runs = _RUNS.list_owned_runs(user_id=actor.user_id, anon_token=actor.anon_token)
     return {"runs": [r.public_dump() for r in runs]}

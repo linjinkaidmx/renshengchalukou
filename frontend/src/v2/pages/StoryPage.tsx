@@ -446,8 +446,24 @@ export function V2StoryPage() {
             <>
               {displayKanshan && <blockquote className="v2-kanshan">看山：{displayKanshan}</blockquote>}
 
-              {!reviewItem && node.source_ids.length > 0 && (
-                <p className="v2-sources">本段取材于 {node.source_ids.length} 条真实知乎经历</p>
+              {!reviewItem && (
+                <div className="v2-sources">
+                  {(node.source_refs ?? []).some((ref) => ref.origin_kind === "zhihu_post" && ref.url) ? (
+                    <>
+                      本段参考知乎原帖：
+                      {(node.source_refs ?? [])
+                        .filter((ref) => ref.origin_kind === "zhihu_post" && ref.url)
+                        .map((ref) => (
+                          <a key={ref.source_id} href={ref.url} target="_blank" rel="noopener noreferrer">
+                            {ref.title || "查看原帖"}
+                          </a>
+                        ))}
+                      <span>（剧情经 AI 改编，后续情节可能为预测续写）</span>
+                    </>
+                  ) : (
+                    <span>本段为 AI 改编或预测续写，暂无可对应的知乎原帖链接。</span>
+                  )}
+                </div>
               )}
 
               {reviewItem ? (

@@ -189,27 +189,24 @@ export function V2EndingPage() {
             )}
           </section>
           <section className="v2-card">
-            <h2 className="v2-h2">
-              {run.sources.some((s) => s.retrieval_source === "llm_generated" || s.retrieval_source === "llm_heuristic_fallback" || s.source_id.startsWith("llm-"))
-                ? `本局故事素材与 AI 预测脉络（${run.sources.length} 条）`
-                : `本局走过的真实知乎经历（${run.sources.length} 条）`}
-            </h2>
+            <h2 className="v2-h2">本局素材出处与 AI 续写（{run.sources.length} 条）</h2>
             <ul className="v2-list">
-              {run.sources.map((s, i) => {
-                const isAi =
-                  s.retrieval_source === "llm_generated" ||
-                  s.retrieval_source === "llm_heuristic_fallback" ||
-                  s.source_id.startsWith("llm-");
-                const badgeText = s.role || (isAi ? "AI 预测续写" : "真实经历");
+              {run.sources.map((source, i) => {
+                const isOriginal = source.origin_kind === "zhihu_post" && Boolean(source.url);
+                const badgeText = source.origin_kind === "ai_prediction"
+                  ? "AI 预测续写"
+                  : isOriginal ? "知乎原帖链接" : "来源待核实";
                 return (
-                  <li key={i}>
-                    {badgeText && <span className="v2-badge">{badgeText}</span>}{" "}
-                    {s.url ? (
-                      <a href={s.url} target="_blank" rel="noreferrer">{s.title || s.source_id}</a>
+                  <li key={source.source_id || i}>
+                    <span className="v2-badge">{badgeText}</span>{" "}
+                    {isOriginal ? (
+                      <a href={source.url} target="_blank" rel="noopener noreferrer">
+                        {source.title || "查看知乎原帖"}
+                      </a>
                     ) : (
-                      <span>{s.title || s.source_id}</span>
+                      <span>{source.title || source.source_id}</span>
                     )}
-                    {s.author_name ? ` · ${s.author_name}` : ""}
+                    {source.author_name ? ` · ${source.author_name}` : ""}
                   </li>
                 );
               })}

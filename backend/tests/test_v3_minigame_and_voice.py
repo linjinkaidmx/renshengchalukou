@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
@@ -241,6 +242,7 @@ def test_character_voice_update_endpoint_reuses_existing_ledger_person(tmp_path,
     store = StoryRunStore(tmp_path / "voice-api.sqlite")
     agent = MainAgent(on_run_mutated=store.save_async)
     run = StoryRun(
+        anon_token=hashlib.sha256(("a" * 64).encode()).hexdigest(),
         run_id="run-voice-api",
         intent=Intent(theme="人物音色"),
         ledger=Ledger(
@@ -261,7 +263,9 @@ def test_character_voice_update_endpoint_reuses_existing_ledger_person(tmp_path,
     monkeypatch.setattr(api_module, "_RUNS", store)
     monkeypatch.setattr(api_module, "_AGENT", agent)
 
-    response = TestClient(app).patch(
+    client = TestClient(app)
+    client.cookies.set("lks_anon", "a" * 64)
+    response = client.patch(
         f"/api/v2/stories/{run.run_id}/characters/character-voice-1/voice",
         json={"voice_id": "browser:voice-xiaolin"},
     )
@@ -282,6 +286,7 @@ def test_minigame_http_start_resume_complete_and_choose_bypass_protection(tmp_pa
     store = StoryRunStore(tmp_path / "minigame-api.sqlite")
     agent = MainAgent(on_run_mutated=store.save_async)
     run = StoryRun(
+        anon_token=hashlib.sha256(("a" * 64).encode()).hexdigest(),
         run_id="run-minigame-api",
         intent=Intent(theme="雨夜追人"),
         enable_minigames=True,
@@ -314,6 +319,7 @@ def test_minigame_http_start_resume_complete_and_choose_bypass_protection(tmp_pa
     monkeypatch.setattr(api_module, "_MINIGAMES", MiniGameService())
 
     client = TestClient(app)
+    client.cookies.set("lks_anon", "a" * 64)
     bypass = client.post(
         f"/api/v2/stories/{run.run_id}/nodes/root/choose",
         json={"choice_id": "miss"},

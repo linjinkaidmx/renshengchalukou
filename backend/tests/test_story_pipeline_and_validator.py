@@ -529,7 +529,11 @@ async def test_api_v2_three_openings_sse_confirm_and_full_playthrough(
         chosen_opening = cands[1]["opening_id"]
 
         # 3. 验证确认开局 SSE 路由（直接消费 StreamingResponse.body_iterator 绕开沙箱 _ssl 对 anyio 的限制）
-        sse_response = await confirm_opening_stream(run_id, chosen_opening)
+        from app.core.identity import Actor
+        import hashlib
+        cookie_token = client.cookies["lks_anon"]
+        actor = Actor(anon_token=hashlib.sha256(cookie_token.encode()).hexdigest())
+        sse_response = await confirm_opening_stream(run_id, chosen_opening, actor=actor)
         assert sse_response.media_type == "text/event-stream"
         sse_chunks = [chunk async for chunk in sse_response.body_iterator]
         sse_text = "".join(
