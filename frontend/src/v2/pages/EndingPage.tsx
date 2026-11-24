@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { paginateNarrative, splitNarrativeParagraphs } from "../../shared/paginateNarrative";
+import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { v2Api } from "../api";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
 import { VoicePlayer } from "../voice/VoicePlayer";
@@ -136,7 +136,7 @@ export function V2EndingPage() {
               {reviewItem ? `第 ${reviewItem.depth + 1} 幕 · ${reviewItem.chosen_from_label || "开局定基文"}` : "后来"}
             </h2>
             <div className="v2-narrative">
-              {splitNarrativeParagraphs(currentText).map((p, i) => <p key={i}>{p}</p>)}
+              {formatReadingParagraphs(currentText).map((p, i) => <p key={i}>{p}</p>)}
             </div>
             <VoicePlayer
               key={`${pageKey}:${safePageIndex}`}

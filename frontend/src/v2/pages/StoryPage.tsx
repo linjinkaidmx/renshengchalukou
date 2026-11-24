@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { paginateNarrative, splitNarrativeParagraphs } from "../../shared/paginateNarrative";
+import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
@@ -13,7 +13,7 @@ import type { MiniGameSession, StoryNode } from "../types";
 import { useV2Store } from "../store";
 
 function ParagraphText({ text }: { text: string }) {
-  return <div className="v2-narrative">{splitNarrativeParagraphs(text).map((p, i) => <p key={i}>{p}</p>)}</div>;
+  return <div className="v2-narrative">{formatReadingParagraphs(text).map((p, i) => <p key={i}>{p}</p>)}</div>;
 }
 
 interface StoredMiniGameResume {

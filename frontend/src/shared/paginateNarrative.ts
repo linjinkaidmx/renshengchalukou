@@ -47,6 +47,53 @@ export function splitNarrativeParagraphs(text: string | null | undefined): strin
     .filter(Boolean);
 }
 
+// Legacy stories may mix a full spoken utterance with surrounding narration.
+// Only split when a complete quote has a clear speech cue; uncertain references stay inline.
+const SPOKEN_QUOTE = /「[^「」\n]+」|“[^“”\n]+”|『[^『』\n]+』/g;
+const SPEECH_INTRO = /(?:说(?:道|着|了)?|问(?:道|了)?|答(?:道|了)?|回答(?:道)?|喊(?:道)?|叫(?:道)?|低声道|开口|反问|提醒|解释|补充|嘀咕|嘟囔)[：:]$/;
+const SPEECH_CONTEXT = /(?:电话那头|电话里|听筒|对讲机|声音|开口|问道|说道|回道|回答|反问|低声|说话|说完|话音|对话|嗓音|那头)/;
+const REFERENCE_CONTEXT = /(?:纸条|纸上|屏幕|短信|消息|邮件|信上|信里|字条|写着|写了|刻着|显示|标注|印着|标题|书名|名字|字样|记录|记下|写下|读到|原文|引用|歌词|标语|招牌)/;
+const ATTRIBUTION = /^[，,]?\s*(?:你|他|她|对方|那人|老人|男人|女人|物业|保安|房东|(?:[\p{Script=Han}]{2,4}))(?:(?:低声|轻声|大声|小声|冷冷地|平静地|慢慢地|沉声|笑着|轻轻地))?(?:说道|问道|答道|回道|喊道|说|问|回答)[。！？!?]/u;
+
+function splitClearDialogue(paragraph: string): string[] {
+  const out: string[] = [];
+  let cursor = 0;
+  for (const match of paragraph.matchAll(SPOKEN_QUOTE)) {
+    const start = match.index;
+    const quote = match[0];
+    // A fragment like 「走了」 or 「8:47」 isn't an independent utterance.
+    if (!/[。！？!?…][」”』]$/.test(quote)) continue;
+    const before = paragraph.slice(cursor, start);
+    const after = paragraph.slice(start + quote.length);
+    const lead = before.trimEnd();
+    const recent = lead.slice(-100);
+    const explicitIntro = SPEECH_INTRO.test(lead);
+    const atSentenceBoundary = /[。！？!?]$/.test(lead);
+    const attribution = after.match(ATTRIBUTION);
+    const startsNewTurn = !lead && out.length > 0;
+    const clearSpoken = explicitIntro || startsNewTurn ||
+      ((!lead || atSentenceBoundary) &&
+        (Boolean(attribution) || SPEECH_CONTEXT.test(recent)));
+    // Never split written quotations or quoted terminology just because they end in punctuation.
+    const precedingSentence = recent.split(/[。！？!?]/).filter(Boolean).pop() ?? "";
+    if (!clearSpoken || (!explicitIntro && REFERENCE_CONTEXT.test(precedingSentence) && !SPEECH_CONTEXT.test(precedingSentence))) continue;
+    // Don't pull a quote out of a grammatical phrase or add a paragraph before an attribution-only tail.
+    if (lead && !explicitIntro && !atSentenceBoundary) continue;
+    if (/^[的中里上内外旁边之后以前和与、，]/.test(after) && !attribution) continue;
+    if (before.trim()) out.push(before.trim());
+    const end = start + quote.length + (attribution?.[0].length ?? 0);
+    out.push(paragraph.slice(start, end).trim());
+    cursor = end;
+  }
+  if (paragraph.slice(cursor).trim()) out.push(paragraph.slice(cursor).trim());
+  return out.length ? out : [paragraph];
+}
+
+/** Reader-only paragraph layout: preserve authored paragraphs, reflow confident direct speech. */
+export function formatReadingParagraphs(text: string | null | undefined): string[] {
+  return splitNarrativeParagraphs(text).flatMap(splitClearDialogue);
+}
+
 /**
  * 将长篇章节切分为 5~6 页手机阅读页。
  * - 沿用服务端显式分页（包括完整单页），保持朗读页索引一致；
