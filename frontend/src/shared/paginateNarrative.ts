@@ -124,20 +124,22 @@ export function paginateNarrative(
 
   const paras = splitNarrativeParagraphs(raw);
 
-  if (raw.length < 220 && paras.length <= 2) {
+  if (raw.length < 140 && paras.length <= 2) {
     return [raw];
   }
 
+  // 一页一镜：正文自带 ---PAGE--- 时优先采用；这里只管没有分隔符时的兜底切分。
+  // 原阈值每页 150~220 字，现在按 70~110 字切，配合分镜化。
   const targetPages =
     raw.length >= 900
-      ? 6
+      ? 10
       : paras.length >= 5
         ? paras.length >= 6 && raw.length >= 780
-          ? 6
-          : 5
+          ? 10
+          : 8
         : raw.length >= 420
-          ? 5
-          : Math.max(2, Math.min(5, Math.round(raw.length / 95)));
+          ? 8
+          : Math.max(2, Math.min(10, Math.round(raw.length / 95)));
 
   if (paras.length <= 1) return [raw];
 

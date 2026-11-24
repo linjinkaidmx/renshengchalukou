@@ -53,6 +53,7 @@ from .speech_segments import build_speech_segments
 from .protagonist_name import pick_protagonist_name
 from .source_trace import source_card, unverified_source
 from .pipeline.topic_agent import TopicInferAgent
+from .pipeline.visual_bible_agent import VisualBibleAgent
 from .pipeline import (
     BranchGapAgent,
     BranchPoint,
@@ -135,6 +136,8 @@ class MainAgent:
         # 开局主题判定：只问一次大模型，结果锁进 StoryRun.resolved_topic。
         # 未注入 LLM 时给实时网关，保持与 gap_agent 相同的降级行为（失败返回 None 走关键词）。
         self.topic_agent = TopicInferAgent(llm if llm is not None else LLMGateway())
+        # 画风定稿：开局问一次，整局锁定；失败走预设模板，不依赖大模型可用性。
+        self.visual_bible_agent = VisualBibleAgent(llm if llm is not None else LLMGateway())
         self.ledger_updater = LedgerUpdaterAgent(llm)
         self.guide_chat_agent = GuideChatAgent(llm)
         self.appearance_agent = AppearanceAgent(llm)
@@ -399,6 +402,11 @@ class MainAgent:
             topic_task: asyncio.Task | None = None
             if run.resolved_topic is None:
                 topic_task = asyncio.create_task(self.topic_agent.infer(run.intent))
+            # 画风与主题、检索三件事并行：开局只定一次风格，落库后整局锁定。
+            # 老存档已有画风就不重复问；失败由 Agent 内部走预设模板，不挡开局。
+            visual_task: asyncio.Task | None = None
+            if run.visual_bible is None:
+                visual_task = asyncio.create_task(self.visual_bible_agent.derive(run.intent))
 
             yield {"event": "progress", "data": {"stage": "searching", "message": "正在锁定与你处境相似的真实经历…"}}
             search_started = time.perf_counter()
@@ -417,6 +425,13 @@ class MainAgent:
             meta_topic = meta.get("resolved_topic")
             if isinstance(meta_topic, str) and meta_topic:
                 run.resolved_topic = meta_topic
+            # 收并行画风结果；没有任务（老存档已有）就保持原样。
+            if visual_task is not None:
+                try:
+                    run.visual_bible = await visual_task
+                except Exception as exc:  # noqa: BLE001 - 画风绝不能挡开局，兜底模板保底
+                    logger.warning("画风并行任务失败，走预设模板: %s", exc)
+                    run.visual_bible = self.visual_bible_agent.fallback(run.intent)
             resolved_gap = meta.pop("resolved_gap", None)
             if isinstance(resolved_gap, NarrativeGap):
                 run.narrative_gap = resolved_gap
@@ -456,6 +471,10 @@ class MainAgent:
                 },
             },
         }
+
+        # 统一兜底：换开头/老存档等分支可能跳过上面的并行画风任务，写首幕前保证一定有风格。
+        if run.visual_bible is None:
+            run.visual_bible = self.visual_bible_agent.fallback(run.intent)
 
         # 主 Agent 只调度：把「信息包（主题/基调/缺口/账本/伏笔）+ 拆分稿」转交拼接 Agent。
         # 第一幕从 0 开始，没有历史账本可喂；anchor/主角设定已由 intent 承载。
@@ -584,6 +603,11 @@ class MainAgent:
             asyncio.create_task(self.topic_agent.infer(run.intent))
             if run.resolved_topic is None else None
         )
+        # 画风与主题一起并行定稿，落库整局锁定；失败走预设模板。
+        visual_task = (
+            asyncio.create_task(self.visual_bible_agent.derive(run.intent))
+            if run.visual_bible is None else None
+        )
         fetched_posts, top3_posts, meta = await search_initial_top3_posts(
             run.intent, fetch_count=get_settings().initial_retrieve_count,
             top_k=3, gap=run.narrative_gap,
@@ -591,6 +615,12 @@ class MainAgent:
         )
         if isinstance(meta.get("resolved_topic"), str) and meta["resolved_topic"]:
             run.resolved_topic = meta["resolved_topic"]
+        if visual_task is not None:
+            try:
+                run.visual_bible = await visual_task
+            except Exception as exc:  # noqa: BLE001 - 画风失败走预设，不挡开局
+                logger.warning("旧开局路径画风任务失败，走预设模板: %s", exc)
+                run.visual_bible = self.visual_bible_agent.fallback(run.intent)
         diag_entry: dict[str, Any] = {"stage": "initial_openings", **(meta or {})}
 
         if top3_posts:
@@ -2111,6 +2141,8 @@ class MainAgent:
 
         if len(pages) < lo:
             cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
+            # 一页一镜后 lo 从 5 提到 8，补位素材也要够 10 条，
+            # 否则规则兜底最补到 5 页，凑不满下限（旧测试就是这样暴露出来的）。
             fillers = (
                 [p.format(name=protagonist_name) for p in cfg["ending_pages"]]
                 if is_ending
@@ -2120,6 +2152,11 @@ class MainAgent:
                     cfg["hooks"][step_index % len(cfg["hooks"])],
                     f"围绕「{theme[:20]}」这件牵动全局的事，眼前的每一分成本和关系变化都容不得含糊。",
                     "天色沉下来后，你把桌上的账本和消息再翻了一遍，停在必须表态的这一刻。",
+                    "你没有立刻回答，先把手边能确认的几件事在心里排了一遍轻重。",
+                    "窗外的光又暗了一层，屋里只剩钟表走针的声音，像在催一个不能含糊的决定。",
+                    "这一路上你见过太多把话说得漂亮、最后却没人负责的人，所以你更信自己核过的细节。",
+                    "手机屏幕亮了一下又暗下去，你没有去看——有些答案，其实你已经写在了心里。",
+                    "真正让你停下来的不是风险本身，而是你清楚这一步迈出去，就再没有回头的余地。",
                 ]
             )
             idx = 0

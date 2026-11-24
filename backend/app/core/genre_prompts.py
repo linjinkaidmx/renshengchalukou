@@ -695,8 +695,9 @@ def build_system_prompt(
     pack: GenrePack,
     kind: PromptKind,
     *,
-    pages: tuple[int, int] = (5, 6),
-    page_chars: tuple[int, int] = (150, 220),
+    # 默认一页一镜：8~10 页、70~110 字；调用方（如开局候选）可显式覆盖。
+    pages: tuple[int, int] = (8, 10),
+    page_chars: tuple[int, int] = (70, 110),
     include_choices: bool = True,
 ) -> str:
     """拼一份完整的 system prompt：题材规范 + 通用铁律 + 分页节拍 + 输出格式。"""

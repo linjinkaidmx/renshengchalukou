@@ -53,7 +53,7 @@ class OpeningSelectorAgent(DynamicLLMAgent):
                     pack,
                     "opening",
                     pages=(1, 2),
-                    page_chars=(180, 260),
+                    page_chars=(100, 160),
                     include_choices=False,
                 )
                 user_prompt = (
@@ -147,7 +147,7 @@ class OpeningSelectorAgent(DynamicLLMAgent):
                     pack,
                     "opening",
                     pages=(1, 2),
-                    page_chars=(180, 260),
+                    page_chars=(100, 160),
                     include_choices=False,
                 )
                 user_prompt = (

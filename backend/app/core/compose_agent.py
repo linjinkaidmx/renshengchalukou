@@ -109,8 +109,8 @@ def _split_one_page(page: str, min_half: int = 60) -> tuple[str, str] | None:
 
 def _split_pages(
     body: str,
-    pages_range: tuple[int, int] = (5, 6),
-    page_chars: tuple[int, int] = (150, 220),
+    pages_range: tuple[int, int] = (8, 10),
+    page_chars: tuple[int, int] = (70, 110),
 ) -> list[str]:
     """按作者显式分页或完整段落均衡分页；自然段不足时允许少于目标页数。"""
     lo, hi = max(1, pages_range[0]), max(pages_range[0], pages_range[1])

@@ -196,6 +196,86 @@ class AppearanceProfile(BaseModel):
     inference_notes: dict[str, str] = Field(default_factory=dict)
 
 
+# ---------------------------------------------------------------------------
+# 视觉层（分镜 + 文生图）：全局风格锁死、角色身份锁死、只有每章场景与镜头变化。
+# ---------------------------------------------------------------------------
+
+class VisualBible(BaseModel):
+    """整局共享的美术风格设定，开局生成一次后锁定。
+
+    为什么要锁：不锁的话第一章写实、第二章动漫，看着像两个游戏拼起来。
+    style_version 变化即代表风格被换掉，缓存键带它，旧图自动失效。
+    """
+
+    art_style: str = ""                    # 画风，如"电影感写实、低饱和、轻胶片颗粒"
+    palette: str = ""                      # 主/辅/强调色
+    lighting: str = ""                     # 统一光线
+    composition: str = ""                  # 构图留白规则（给立绘留位）
+    negative_prompt: str = ""              # 全局负面词：文字/水印/多余人物/畸形手
+    style_version: int = 1
+    locked: bool = True
+
+
+class CharacterVisual(BaseModel):
+    """角色的视觉定妆：定稿提示词 + 固定种子 + 基准图，一经确定不再改写。
+
+    为什么要定稿：角色一致性不靠每次堆描述，靠"一张基准脸 + 固定种子 +
+    表情差分从基准图改出来"。portrait_prompt 定稿后不许 LLM 再改写。
+    """
+
+    portrait_prompt: str = ""              # 定稿提示词（人物外貌 + 画风）
+    face_seed: int | None = None           # 固定种子，同角色的图才可复现
+    reference_url: str | None = None       # 基准图地址，表情差分走图生图的参考
+    preferred_expressions: list[str] = Field(default_factory=list)
+    status: str = "pending"                # pending / ready / failed
+    style_version: int = 1
+
+
+class SceneSpec(BaseModel):
+    """一个场景：锚点决定背景图复用，其余字段决定出图提示词。"""
+
+    scene_id: str
+    anchor_id: str                         # 场景锚点，同一地点跨章复用同一张背景
+    place: str = ""
+    time_of_day: str = ""
+    weather: str = ""
+    light: str = ""
+    mood: str = ""
+    props: list[str] = Field(default_factory=list)
+    page_range: list[int] = Field(default_factory=list)
+    prompt: str = ""                       # 完整出图提示词（拼接全局画风后落定）
+
+
+class Beat(BaseModel):
+    """一个镜头：正文原句的切片 + 归类标签，不改一个字。"""
+
+    scene_id: str
+    page_index: int = 0
+    mode: str = "narration"                # narration / dialogue / action
+    text: str = ""                         # 必须是正文中连续出现的原句
+    speaker_id: str | None = None          # 只能取自已知人物，不许造人
+    expression: str = "idle"               # idle / speaking / happy / sad ...
+    slot: str = ""                         # left / right / ""（旁白无站位）
+
+
+class VisualPlan(BaseModel):
+    """每章的视觉方案：要画什么、谁在场、文字怎么归类。"""
+
+    scenes: list[SceneSpec] = Field(default_factory=list)
+    beats: list[Beat] = Field(default_factory=list)
+    present_characters: list[str] = Field(default_factory=list)
+    source: str = "rule"                   # rule / llm，便于观测降级频率
+
+
+class VisualAsset(BaseModel):
+    """每章实际生成的图片资产，随节点落库与接口返回。"""
+
+    background: dict[str, Any] = Field(default_factory=dict)  # {url, fit, focus, status}
+    portraits: list[dict[str, Any]] = Field(default_factory=list)  # [{character_id,url,slot,state,status}]
+    status: str = "pending"                # pending / ready / partial / failed
+    retry_count: int = 0
+
+
 class PersonRecord(BaseModel):
     """人物表一行：某人/某角色的身份、性格、关系与已表现行为。"""
 
@@ -215,6 +295,8 @@ class PersonRecord(BaseModel):
     user_description: str | None = None       # 用户原话，严禁被结构化结果覆盖
     appearance: AppearanceProfile = Field(default_factory=AppearanceProfile)
     appearance_source_text: str | None = None # 配角从最终叙事提取的证据片段
+    # 视觉定妆：主角开局定，配角首次出场时定；按 person_id 锁定，不按名字。
+    visual: CharacterVisual | None = None
     first_seen_node: str | None = None
     voice_id: str | None = None                # V3-A 预留，V2-A 不生成音色
     style_version: int = 1                     # 角色视觉设定版本
@@ -545,16 +627,18 @@ class BudgetPlan(BaseModel):
         default_factory=lambda: _split_stage_quota(10)  # type: ignore[arg-type]
     )
     ending_node_min: int = 11              # 路径长度（含根）达到它才允许收束
-    pages_per_node: tuple[int, int] = (5, 6)
-    page_chars: tuple[int, int] = (150, 220)
+    # 一页一镜：页数变多、每页变短，配合分镜化；钩子/反转等写法要求不变。
+    pages_per_node: tuple[int, int] = (8, 10)
+    page_chars: tuple[int, int] = (70, 110)
     paragraph_words: tuple[int, int] = (800, 1300)  # 一回合总字数（粗粒度，供展示）
 
     @classmethod
     def from_duration(cls, duration: str) -> "BudgetPlan":
         minutes = max(1, parse_minutes(duration))
         rounds = max(MIN_ROUNDS, min(MAX_ROUNDS, rounds_for_minutes(minutes)))
-        pages = (5, 6)
-        page_chars = (150, 220)
+        # 一页一镜：8~10 页、每页 70~110 字，与字段默认值保持一致。
+        pages = (8, 10)
+        page_chars = (70, 110)
         return cls(
             target_minutes=minutes,
             target_nodes=rounds,
@@ -748,8 +832,8 @@ class CompositionDirective(BaseModel):
     # 节奏与题材（主 Agent 按体量规划 + Intent 填写）
     genre: str = ""                       # 题材 pack id，决定整套写作提示词
     total_rounds: int = 10                # 全篇抉择回合数
-    pages_per_node: tuple[int, int] = (5, 6)
-    page_chars: tuple[int, int] = (150, 220)
+    pages_per_node: tuple[int, int] = (8, 10)
+    page_chars: tuple[int, int] = (70, 110)
 
 
 class MiniGameConfig(BaseModel):
@@ -838,8 +922,11 @@ class StoryNode(BaseModel):
     depth: int = 0
     path_id: str = "shared"
     narrative: str = ""                   # 第二人称"你"正文（= pages 用空行拼接，兼容旧前端）
-    pages: list[str] = Field(default_factory=list)  # 本回合分页正文（5~6 页，每页约一屏）
+    pages: list[str] = Field(default_factory=list)  # 本回合分页正文（8~10 页，每页约一镜）
     speech_segments: list[SpeechSegment] = Field(default_factory=list)  # V3：逐段说话人结构
+    # 分镜与图片资产：正文照常展示，有则升级为场景/旁白/对话/动作，没有就退回纯文字。
+    visual_plan: VisualPlan | None = None
+    visual: VisualAsset | None = None
     genre: str = ""                       # 本回合使用的题材 pack
     choices: list[Choice] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
@@ -953,6 +1040,10 @@ class StoryRun(BaseModel):
     # 为什么要落库：不落库就只能每章重判，既慢又容易前后不一致；
     # 中途刷新页面/续玩存档时，也要靠它保持"同一局同一把主题门禁"。
     resolved_topic: str | None = None
+    # 整局美术风格 + 场景锚点登记表：开局定一次并锁定，跨章复用同一地点背景。
+    # 为什么要落库：不落库则每章重判画风会漂移，刷新/续玩也会丢风格版本。
+    visual_bible: VisualBible | None = None
+    scene_registry: dict[str, dict[str, Any]] = Field(default_factory=dict)  # anchor_id -> 场景摘要
     blueprint_tables: dict[str, Any] | None = None
     opening_search: OpeningSearchPackage | None = None
     opening_draft: dict[str, Any] = Field(default_factory=dict)

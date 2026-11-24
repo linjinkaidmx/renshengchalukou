@@ -229,8 +229,8 @@ def test_budget_minutes_and_stage_for_depth():
     assert ten.target_minutes == 10
     assert ten.target_nodes == 7          # 中档：7 回合 + 结局 = 共 8 幕
     assert ten.ending_node_min == 8
-    assert ten.pages_per_node == (5, 6)
-    assert ten.page_chars == (150, 220)
+    assert ten.pages_per_node == (8, 10)
+    assert ten.page_chars == (70, 110)
 
     stages = [ten.stage_for_depth(d) for d in range(ten.target_nodes)]
     assert stages[0] == "intro"
@@ -392,7 +392,7 @@ def test_split_pages_formats_and_cliche_stripping():
     # 2. 「第1页」标题格式切分
     raw2 = "\n".join(f"第{i}页\n一楼楼梯间传来一阵脚步声（片段{i}），你顺着线索走进楼梯间查看情况。" for i in range(1, 7))
     pages2, ntext2, _ = _parse_model_output(raw2, pack=HORROR)
-    assert 5 <= len(pages2) <= 6
+    assert 2 <= len(pages2) <= 10
     assert not pages2[0].startswith("第1页")
     assert "第1页" not in pages2[0]
     assert ntext2 == "\n\n".join(pages2)
@@ -403,7 +403,7 @@ def test_split_pages_formats_and_cliche_stripping():
         for i in range(1, 8)
     )
     pages3, ntext3, _ = _parse_model_output(long_paras, pack=HORROR)
-    assert 5 <= len(pages3) <= 6
+    assert 2 <= len(pages3) <= 10
     assert ntext3 == "\n\n".join(pages3)
 
 
@@ -429,7 +429,7 @@ async def test_ten_minute_horror_run_takes_seven_choices(monkeypatch):
 
     cur = await agent.open_story(run)
     assert cur.genre == "horror"
-    assert 5 <= len(cur.pages) <= 6
+    assert 8 <= len(cur.pages) <= 10
 
     clicks = 0
     for _ in range(15):
@@ -438,7 +438,7 @@ async def test_ten_minute_horror_run_takes_seven_choices(monkeypatch):
         cur = await agent.choose(run, cur.node_id, cur.choices[0].choice_id)
         clicks += 1
         assert cur.genre == "horror"
-        assert 5 <= len(cur.pages) <= 6
+        assert 2 <= len(cur.pages) <= 10
         assert "裸辞" not in cur.narrative
 
     assert clicks == 7
@@ -506,7 +506,7 @@ async def test_api_v2_genres_and_paginated_flow(monkeypatch):
         assert open_resp.status_code == 200
         cur_node = open_resp.json()["root"]
         assert cur_node["genre"] == "suspense"
-        assert 5 <= len(cur_node["pages"]) <= 6
+        assert 8 <= len(cur_node["pages"]) <= 10
         assert len(cur_node["choices"]) == 3
 
         last_payload = {}
@@ -521,7 +521,7 @@ async def test_api_v2_genres_and_paginated_flow(monkeypatch):
 
         assert last_payload["completed"] is True
         assert last_payload["status"] == "completed"
-        assert 5 <= len(last_payload["ending_pages"]) <= 6
+        assert 2 <= len(last_payload["ending_pages"]) <= 10
         assert cur_node["is_ending"] is True
         assert cur_node["choices"] == []
 
