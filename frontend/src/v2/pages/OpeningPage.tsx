@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useV2Store } from "../store";
+import { StoryRecovery } from "../components/StoryRecovery";
 
 const PIPELINE_STEPS = [
   { key: "base_post_locked", label: "锁定定基文" },
@@ -30,33 +31,41 @@ export function V2OpeningPage() {
   const [selectedId, setSelectedId] = useState<string>("");
   const [confirming, setConfirming] = useState(false);
 
-  useEffect(() => {
+  const [retryOpeningId, setRetryOpeningId] = useState<string | null>(null);
+  const load = () => {
     if (!runId) return;
-    loadOpenings(runId)
+    void loadOpenings(runId)
       .then((cands) => {
         if (cands.length > 0) {
           setSelectedId((prev) => prev || cands[0].opening_id);
         }
       })
       .catch(() => {});
+  };
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, loadOpenings]);
 
   useEffect(() => {
-    if (run?.status === "running" && !confirming) {
+    if (busy || error || confirming) return;
+    if (run?.status === "completed") {
+      nav("/v2/ending/" + runId, { replace: true });
+    } else if (run?.tree?.current_node_id || run?.opening_id || run?.blueprint?.selected_opening_id) {
       nav(`/v2/story/${runId}`);
-    } else if (run?.status === "completed") {
-      nav(`/v2/ending/${runId}`);
     }
-  }, [run?.status, runId, confirming, nav]);
+  }, [run, runId, confirming, busy, error, nav]);
 
   const activeCandidate =
     openingCandidates.find((c) => c.opening_id === selectedId) ?? openingCandidates[0];
 
   const onConfirm = async () => {
-    if (!activeCandidate || !runId) return;
+    const id = retryOpeningId || activeCandidate?.opening_id;
+    if (!id || !runId || busy || confirming) return;
+    setRetryOpeningId(id);
     setConfirming(true);
     try {
-      await confirmOpening(runId, activeCandidate.opening_id);
+      await confirmOpening(runId, id);
       nav(`/v2/story/${runId}`);
     } catch {
       /* 错误已由 store 写入 error */
@@ -66,6 +75,20 @@ export function V2OpeningPage() {
   };
 
   const pct = Math.min(100, Math.max(0, progress?.progress ?? 0));
+
+  if (error || (!openingCandidates.length && (busy || !run))) {
+    return <main className="v2-page">
+      <StoryRecovery busy={!error && (busy || !run)} error={error} message={progress?.message}
+        onRetry={() => retryOpeningId ? void onConfirm() : load()}
+        onBack={() => nav("/v2#story-archives")} />
+    </main>;
+  }
+  if (!openingCandidates.length && run?.status !== "running" && run?.status !== "completed" && !run?.opening_id) {
+    return <main className="v2-page">
+      <StoryRecovery busy={false} error="暂无开局候选，请继续生成。"
+        onRetry={load} onBack={() => nav("/v2#story-archives")} />
+    </main>;
+  }
 
   return (
     <main className="v2-page">
@@ -97,7 +120,7 @@ export function V2OpeningPage() {
                 <article
                   key={cand.opening_id}
                   className={`v2-opening-card ${isSelected ? "selected" : ""}`}
-                  onClick={() => !confirming && setSelectedId(cand.opening_id)}
+                  onClick={() => !confirming && !retryOpeningId && setSelectedId(cand.opening_id)}
                 >
                   <div className="v2-opening-card-head">
                     <span className="v2-genre-badge">开头 {idx + 1}</span>
@@ -119,7 +142,7 @@ export function V2OpeningPage() {
                   <button
                     type="button"
                     className={`v2-chip ${isSelected ? "on" : ""}`}
-                    disabled={confirming}
+                    disabled={confirming || Boolean(retryOpeningId)}
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedId(cand.opening_id);

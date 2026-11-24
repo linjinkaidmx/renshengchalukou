@@ -33,7 +33,7 @@ _RUNS = StoryRunStore()
 _AGENT = MainAgent(on_run_mutated=_RUNS.save_async)
 _MINIGAMES = MiniGameService()
 # Detached producers are shared by reconnecting HTTP streams.
-_OPEN_JOBS: dict[str, tuple[asyncio.Task, list[dict[str, Any]]]] = {}
+_OPEN_JOBS: dict[str, tuple[asyncio.Task, list[dict[str, Any]], str]] = {}
 _RUNS.set_pin_checker(_AGENT.has_active_prefetch)
 
 
@@ -182,141 +182,197 @@ def _stream_response(events: AsyncIterator[str]) -> StreamingResponse:
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+def _opening_job(run: StoryRun, kind: str, factory) -> tuple[asyncio.Task, list[dict[str, Any]], str]:
+    """Share one opening producer per run across reconnecting clients and endpoints."""
+    existing = _OPEN_JOBS.get(run.run_id)
+    if existing is not None and not existing[0].done():
+        if existing[2] != kind:
+            raise HTTPException(status_code=409, detail="已有开局生成任务，请继续原开局")
+        return existing
+    events: list[dict[str, Any]] = []
+    _AGENT._opening_active.add(run.run_id)
+
+    async def produce() -> None:
+        try:
+            # Save a selected opening before the first model request.
+            await _save_run(run)
+            async with asyncio.timeout(240):
+                async for ev in factory():
+                    events.append(ev)
+        except Exception as exc:
+            code = exc.status_code if isinstance(exc, LLMCallError) else 500
+            message = "开局生成超时，可继续重试" if isinstance(exc, TimeoutError) else str(exc)
+            events.append({"event": "error", "data": {"code": code, "message": message}})
+        finally:
+            try:
+                await _save_run(run)
+            finally:
+                _AGENT._opening_active.discard(run.run_id)
+
+    task = asyncio.create_task(produce())
+    job = (task, events, kind)
+    _OPEN_JOBS[run.run_id] = job
+
+    def cleanup(t: asyncio.Task) -> None:
+        if _OPEN_JOBS.get(run.run_id, (None,))[0] is t:
+            _OPEN_JOBS.pop(run.run_id, None)
+        if not t.cancelled():
+            t.exception()
+    task.add_done_callback(cleanup)
+    return job
+
+
+async def _subscribe_opening(job) -> AsyncIterator[str]:
+    task, events, _ = job
+    offset = 0
+    while True:
+        while offset < len(events):
+            ev = events[offset]
+            offset += 1
+            yield _sse(ev.get("event", "progress"), ev.get("data") or {})
+        if task.done():
+            break
+        await asyncio.wait({task}, timeout=0.2)
+
+
+def _committed_opening(run: StoryRun) -> dict[str, Any] | None:
+    node = run.tree.nodes.get(run.tree.current_node_id)
+    if node is not None:
+        return _AGENT.node_view(run, node.node_id)
+    if run.tree.nodes or run.entered_node_ids or run.pending_choice:
+        # A missing pointer in a nonempty tree is not permission to start over.
+        raise HTTPException(status_code=409, detail="存档节点不完整，已保留原有分支")
+    return None
+
+
 @router.post("/stories/{run_id}/quick-open/stream")
 async def quick_open_stream(run_id: str, actor: Actor = Depends(get_actor)) -> StreamingResponse:
     """One detached opening producer; reconnecting readers replay existing events."""
     from ..config import get_settings
     run = _get_run(run_id, actor)
+    existing = _OPEN_JOBS.get(run_id)
+    if existing is not None and not existing[0].done():
+        if existing[2] != "quick":
+            raise HTTPException(status_code=409, detail="已有开局生成任务，请继续原开局")
+        return _stream_response(_subscribe_opening(existing))
+    node = _committed_opening(run)
+    if node is not None:
+        async def replay() -> AsyncIterator[str]:
+            yield _sse("done", {"run": run.public_dump(), "node": node, "choices": node["choices"]})
+        return _stream_response(replay())
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
     if not get_settings().fast_open:
         raise HTTPException(status_code=409, detail="FAST_OPEN_DISABLED")
+    if run.opening_id or (run.blueprint and run.blueprint.selected_opening_id) or run.status not in ("intent", "opening", "running"):
+        raise HTTPException(status_code=409, detail="已有选定开局，请继续原开局")
+    job = _opening_job(run, "quick", lambda: _AGENT.quick_open_stream(run))
+    return _stream_response(_subscribe_opening(job))
 
-    existing = _OPEN_JOBS.get(run_id)
-    if run.tree.current_node_id and (existing is None or existing[0].done()):
-        async def replay() -> AsyncIterator[str]:
-            node = _AGENT.node_view(run, run.tree.current_node_id)
-            yield _sse("done", {"run": run.public_dump(), "node": node, "choices": node["choices"]})
-        return _stream_response(replay())
 
-    if existing is None or existing[0].done():
-        events: list[dict[str, Any]] = []
-        _AGENT._opening_active.add(run_id)
+def _confirmed_opening_job(run: StoryRun, opening_id: str):
+    existing = _OPEN_JOBS.get(run.run_id)
+    kind = "confirm:" + opening_id
+    if existing is not None and not existing[0].done():
+        if existing[2] != kind:
+            raise HTTPException(status_code=409, detail="已有开局生成任务，请继续原开局")
+        return existing
+    selected = run.opening_id or (run.blueprint.selected_opening_id if run.blueprint else None)
+    if selected and selected != opening_id:
+        raise HTTPException(status_code=409, detail="请继续已选定的开局")
+    if not run.blueprint or not any(c.opening_id == opening_id for c in run.blueprint.opening_candidates):
+        raise HTTPException(status_code=404, detail="开场候选不存在")
+    # Pin the existing choice before starting work. Failed retries cannot switch it.
+    run.opening_id = opening_id
+    run.blueprint.selected_opening_id = opening_id
+    return _opening_job(run, kind, lambda: _AGENT.confirm_opening_stream(run, opening_id))
 
-        async def produce() -> None:
-            try:
-                async with asyncio.timeout(240):
-                    async for ev in _AGENT.quick_open_stream(run):
-                        # Page snapshots are sufficient for reconnect. Existing delta
-                        # events stay available for compatibility.
-                        events.append(ev)
-            except Exception as exc:
-                code = exc.status_code if isinstance(exc, LLMCallError) else 500
-                message = "开局生成超时，可继续重试" if isinstance(exc, TimeoutError) else str(exc)
-                events.append({"event": "error", "data": {"code": code, "message": message}})
-            finally:
-                try:
-                    await _save_run(run)
-                finally:
-                    _AGENT._opening_active.discard(run_id)
 
-        task = asyncio.create_task(produce())
-        _OPEN_JOBS[run_id] = (task, events)
-        def cleanup(t: asyncio.Task) -> None:
-            if _OPEN_JOBS.get(run_id, (None,))[0] is t:
-                _OPEN_JOBS.pop(run_id, None)
-            if not t.cancelled():
-                t.exception()
-        task.add_done_callback(cleanup)
-    else:
-        task, events = existing
+def _confirmation_payload(run: StoryRun, node: dict[str, Any]) -> dict[str, Any]:
+    return {"run": run.public_dump(), "root": node,
+            "blueprint": run.blueprint.public_dump() if run.blueprint else None}
 
-    async def event_stream() -> AsyncIterator[str]:
-        offset = 0
-        while True:
-            while offset < len(events):
-                ev = events[offset]
-                offset += 1
-                yield _sse(ev.get("event", "progress"), ev.get("data") or {})
-            if task.done():
-                break
-            await asyncio.wait({task}, timeout=0.2)
-    return _stream_response(event_stream())
+
+async def _wait_for_confirmation(run: StoryRun, opening_id: str) -> dict[str, Any]:
+    node = _committed_opening(run)
+    if node is not None:
+        return _confirmation_payload(run, node)
+    task, events, _ = _confirmed_opening_job(run, opening_id)
+    await asyncio.shield(task)
+    for ev in reversed(events):
+        if ev.get("event") == "done":
+            return ev["data"]
+        if ev.get("event") == "error":
+            data = ev["data"]
+            raise HTTPException(status_code=data.get("code", 500), detail=data.get("message", "开局生成失败"))
+    raise HTTPException(status_code=500, detail="开局生成未完成")
 
 
 @router.post("/stories/{run_id}/opening")
 async def open_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
-    """兼容开局：自动选定 Top 3 中最优开头为定基文并推进建蓝图。"""
+    """兼容开局：自动选定最佳候选，复用已有开局或生成任务。"""
     run = _get_run(run_id, actor)
+    node = _committed_opening(run)
+    if node is not None:
+        return {"run": run.public_dump(), "root": node}
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
-    try:
-        root = await _AGENT.open_story(run)
-    except LLMCallError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
-    await _save_run(run)
-    return {
-        "run": run.public_dump(),
-        "root": _AGENT.node_view(run, root.node_id),
-    }
+    selected = run.opening_id or (run.blueprint.selected_opening_id if run.blueprint else None)
+    if not selected:
+        await prepare_openings(run_id, actor)
+        if not run.blueprint or not run.blueprint.opening_candidates:
+            raise HTTPException(status_code=500, detail="未能生成开局候选")
+        selected = run.blueprint.opening_candidates[0].opening_id
+    return await _wait_for_confirmation(run, selected)
 
 
 @router.post("/stories/{run_id}/openings")
 async def prepare_openings(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
-    """首次仅搜索 5 篇原帖并筛出 Top 3（全空时直接调用 LLM 预测），返回 3 个开场候选供读者选定定基文。"""
+    """读取已有候选；仅在未生成时运行检索。"""
     run = _get_run(run_id, actor)
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
-    try:
-        candidates = await _AGENT.prepare_openings(run)
-    except LLMCallError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
-    await _save_run(run)
-    return {
-        "run": run.public_dump(),
-        "candidates": [c.model_dump(mode="json") for c in candidates],
-    }
+    candidates = run.blueprint.opening_candidates if run.blueprint else []
+    if not candidates:
+        if _committed_opening(run) is not None or run.opening_id:
+            raise HTTPException(status_code=409, detail="已有开局，请返回故事")
+        existing = _OPEN_JOBS.get(run_id)
+        if existing is not None and not existing[0].done() and existing[2] != "prepare":
+            raise HTTPException(status_code=409, detail="开局正在生成，请继续原开局")
+        # Prevent two candidate searches and the quick-open job from racing.
+        async def prepare():
+            result = await _AGENT.prepare_openings(run)
+            await _save_run(run)
+            yield {"event": "done", "data": {"candidates": [c.model_dump(mode="json") for c in result]}}
+        task, events, _ = _opening_job(run, "prepare", prepare)
+        await asyncio.shield(task)
+        if events and events[-1].get("event") == "error":
+            data = events[-1]["data"]
+            raise HTTPException(status_code=data.get("code", 500), detail=data["message"])
+        candidates = run.blueprint.opening_candidates if run.blueprint else []
+    return {"run": run.public_dump(), "candidates": [c.model_dump(mode="json") for c in candidates]}
 
 
 @router.post("/stories/{run_id}/openings/{opening_id}/confirm")
 async def confirm_opening(run_id: str, opening_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
-    """选定开场作为定基文并完成收集循环、防 OOC 改写、题材润色与分支点抓取。"""
     run = _get_run(run_id, actor)
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
-    try:
-        root = await _AGENT.confirm_opening(run, opening_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    except LLMCallError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
-    await _save_run(run)
-    return {
-        "run": run.public_dump(),
-        "root": _AGENT.node_view(run, root.node_id),
-        "blueprint": run.blueprint.public_dump() if run.blueprint else None,
-    }
+    return await _wait_for_confirmation(run, opening_id)
 
 
 @router.post("/stories/{run_id}/openings/{opening_id}/confirm/stream")
 async def confirm_opening_stream(run_id: str, opening_id: str, actor: Actor = Depends(get_actor)) -> StreamingResponse:
-    """SSE 进度推送版确认开局：实时报告完整性检查 -> 补搜续集 -> 抽原型 -> 改写润色 -> 抓分支点 -> 逻辑校验。"""
     run = _get_run(run_id, actor)
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
-
-    async def event_stream() -> AsyncIterator[str]:
-        try:
-            async for ev in _AGENT.confirm_opening_stream(run, opening_id):
-                payload = json.dumps(ev.get("data") or {}, ensure_ascii=False)
-                yield f"event: {ev.get('event', 'progress')}\ndata: {payload}\n\n"
-        except Exception as exc:  # noqa: BLE001
-            err_payload = json.dumps({"message": str(exc)}, ensure_ascii=False)
-            yield f"event: error\ndata: {err_payload}\n\n"
-        finally:
-            await _save_run(run)
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    node = _committed_opening(run)
+    if node is not None:
+        async def replay() -> AsyncIterator[str]:
+            yield _sse("done", _confirmation_payload(run, node))
+        return _stream_response(replay())
+    job = _confirmed_opening_job(run, opening_id)
+    return _stream_response(_subscribe_opening(job))
 
 
 @router.get("/stories/{run_id}/blueprint")
@@ -617,7 +673,10 @@ async def get_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str,
     current = run.tree.nodes.get(run.tree.current_node_id or "")
     active_path = current.path_id if current else "root"
     payload["ledger"]["characterProfiles"] = run.ledger.character_profiles(active_path)
-    return {"run": payload}
+    from ..config import get_settings
+    job = _OPEN_JOBS.get(run_id)
+    fast_open = get_settings().fast_open and not (job and job[2] == "prepare" and not job[0].done())
+    return {"run": payload, "fast_open": fast_open}
 
 
 @router.get("/stories")

@@ -641,3 +641,9 @@
   .v2-story .voice-player-rate select { padding: 3px 4px; min-height: 32px; }
   .v2-story .voice-player-autoplay { gap: 3px; white-space: nowrap; }
 }
+
+/* Story recovery: reuse the existing reader palette and button styles. */
+.v2-recovery { width: 100%; max-width: 520px; margin: 24px auto; text-align: center; box-sizing: border-box; }
+.v2-recovery-detail { color: #64748b; font-size: 13px; overflow-wrap: anywhere; }
+.v2-recovery-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
+.v2-recovery-actions > button { width: 100%; }

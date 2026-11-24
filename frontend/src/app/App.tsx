@@ -1,5 +1,5 @@
 import { useLayoutEffect } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { AskUserHost } from "../shared/ask/AskUserQuestion";
 import { useAskUser } from "../shared/ask/useAskUser";
 import { V2LandingPage } from "../v2/pages/LandingPage";
@@ -23,6 +23,11 @@ function AskUserHostRoot() {
   return <AskUserHost request={current} onAnswer={answer} onDismiss={dismiss} />;
 }
 
+function StoryRoute({ Page }: { Page: typeof V2StoryPage }) {
+  const { runId } = useParams();
+  return <Page key={runId} />;
+}
+
 export function App() {
   return (
     <>
@@ -32,11 +37,11 @@ export function App() {
         {/* 新内核 v2 主线：中枢 + 账本三表 + 滑动窗口树 */}
         <Route path="/" element={<Navigate to="/v2" replace />} />
         <Route path="/v2" element={<V2LandingPage />} />
-        <Route path="/v2/opening/:runId" element={<V2OpeningPage />} />
-        <Route path="/v2/story/:runId" element={<V2StoryPage />} />
+        <Route path="/v2/opening/:runId" element={<StoryRoute Page={V2OpeningPage} />} />
+        <Route path="/v2/story/:runId" element={<StoryRoute Page={V2StoryPage} />} />
         <Route path="/v2/tree/:runId" element={<V2TreePage />} />
         <Route path="/v2/ledger/:runId" element={<V2LedgerPage />} />
-        <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+        <Route path="/v2/ending/:runId" element={<StoryRoute Page={V2EndingPage} />} />
         <Route path="*" element={<Navigate to="/v2" replace />} />
       </Routes>
     </>

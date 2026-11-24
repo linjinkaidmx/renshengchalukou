@@ -20,23 +20,30 @@ export async function readSseStream(
         dataLines.push(line.slice(5).trimStart());
       }
     }
-    if (!dataLines.length) return;
+    if (!dataLines.length) return false;
     const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
     onEvent(eventName, parsed);
+    return eventName === "done" || eventName === "error";
   };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let sep = buffer.indexOf("\n\n");
-    while (sep >= 0) {
-      const frame = buffer.slice(0, sep);
-      buffer = buffer.slice(sep + 2);
-      if (frame.trim()) dispatch(frame);
-      sep = buffer.indexOf("\n\n");
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let sep = /\r?\n\r?\n/.exec(buffer);
+      while (sep) {
+        const frame = buffer.slice(0, sep.index);
+        buffer = buffer.slice(sep.index + sep[0].length);
+        if (frame.trim() && dispatch(frame)) return;
+        sep = /\r?\n\r?\n/.exec(buffer);
+      }
     }
+    buffer += decoder.decode();
+    if (buffer.trim()) dispatch(buffer);
+  } finally {
+    // Abort the subscription, not the detached server generation task.
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  buffer += decoder.decode();
-  if (buffer.trim()) dispatch(buffer);
 }

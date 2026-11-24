@@ -452,6 +452,8 @@ class MainAgent:
         if composed is None:
             raise RuntimeError("拼接 Agent 未返回首幕成稿")
         body_text: str = composed["body"]
+        if not body_text.strip():
+            raise RuntimeError("首幕正文为空，请继续生成")
         parsed_choices: list[dict[str, str]] = composed["choices"]
 
         pack = select_genre(run.intent)
@@ -461,6 +463,8 @@ class MainAgent:
             theme=run.intent.theme, step_index=0,
         )
         narrative = "\n\n".join(pages)
+        if not narrative.strip():
+            raise RuntimeError("首幕正文为空，请继续生成")
         top1_id = package.top1.content_id if package.top1 is not None and package.top1.content_id else ""
         choices = [
             Choice(
@@ -1335,7 +1339,7 @@ class MainAgent:
                 node is not None
                 and not node.is_custom_choice
                 and node.choice_id_from == choice_id
-                and bool(node.pages)
+                and (node.narrative.strip() or any(page.strip() for page in node.pages))
             ):
                 return node
         return None
@@ -1390,6 +1394,8 @@ class MainAgent:
                         choice_id=ch.choice_id, chosen_label=ch.label,
                         is_custom=False, prefetched=True, branch_gap=gaps.get(ch.choice_id),
                     )
+                if not child.narrative.strip() and not any(page.strip() for page in child.pages):
+                    raise RuntimeError("预生成剧情正文为空")
                 async with self.run_lock(run.run_id):
                     if (
                         run.status == "running"
@@ -1653,6 +1659,8 @@ class MainAgent:
                 self._validate_minigame_authorization(
                     run, node, effective_choice_id, minigame_session_id
                 )
+            if not child.narrative.strip() and not any(page.strip() for page in child.pages):
+                raise RuntimeError("后续剧情正文为空，请继续原选择")
             if child.node_id not in run.tree.nodes:
                 run.tree.add(child)
             if (

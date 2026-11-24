@@ -1,10 +1,11 @@
 // 结局页：分页因果结局 + 看山结语 + 本局真实原帖清单 + 右侧回看轨与一键回退重选。
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { v2Api } from "../api";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
+import { StoryRecovery } from "../components/StoryRecovery";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import type { BranchHistoryItem, StoryRun } from "../types";
@@ -16,6 +17,9 @@ export function V2EndingPage() {
   const [history, setHistory] = useState<BranchHistoryItem[]>([]);
   const [reviewNodeId, setReviewNodeId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const loadingRef = useRef(false);
   const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: runId, index: 0 });
   const [autoPlayKey, setAutoPlayKey] = useState<string | null>(null);
   const voiceProvider = useMemo(() => createVoiceProvider(), []);
@@ -26,12 +30,25 @@ export function V2EndingPage() {
     };
   }, [voiceProvider]);
 
-  useEffect(() => {
-    Promise.all([
-      v2Api.getRun(runId).then((r) => setRun(r.run)).catch(() => {}),
-      v2Api.getHistory(runId).then((r) => setHistory(r.history || [])).catch(() => {}),
-    ]);
-  }, [runId]);
+  const load = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    setLoading(true); setError(null);
+    try {
+      const { run: fresh } = await v2Api.getRun(runId);
+      if (fresh.status !== "completed") {
+        nav("/v2/story/" + runId, { replace: true });
+        return;
+      }
+      setRun(fresh);
+      void v2Api.getHistory(runId).then((r) => setHistory(r.history || [])).catch(() => {});
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "结局读取失败");
+    } finally {
+      loadingRef.current = false; setLoading(false);
+    }
+  }, [runId, nav]);
+  useEffect(() => { void load(); }, [load]);
 
   const endingNode = run?.tree?.current_node_id ? run.tree.nodes?.[run.tree.current_node_id] : undefined;
   const reviewItem = reviewNodeId
@@ -48,7 +65,8 @@ export function V2EndingPage() {
 
   const pages = reviewItem
     ? paginateNarrative(reviewItem.narrative, reviewItem.pages)
-    : paginateNarrative(run?.ending_text, endingNode?.pages);
+    : paginateNarrative(run?.ending_text || (endingNode?.is_ending ? endingNode.narrative : ""),
+        endingNode?.is_ending ? endingNode.pages : undefined);
   const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
   const rawPageText = pages[safePageIndex] ?? "";
   useEffect(() => {
@@ -76,6 +94,12 @@ export function V2EndingPage() {
     }
   };
 
+  if (loading || error || !run || !pages.length) {
+    return <main className="v2-page">
+      <StoryRecovery busy={loading} error={error || (!loading ? "结局尚未完整保存，已保留原存档。" : null)}
+        onRetry={() => void load()} onBack={() => nav("/v2#story-archives")} />
+    </main>;
+  }
   return (
     <main className="v2-page v2-page-with-rail">
       <div className="v2-topbar v2-reader-topbar">

@@ -140,6 +140,7 @@ export const v2Api = {
       {
         method: "POST",
         credentials: "include",
+        signal: AbortSignal.timeout(270000),
         headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       },
     );
@@ -191,7 +192,7 @@ export const v2Api = {
     if (!resp.ok) {
       const data = await resp.json().catch(() => ({}));
       const msg = data?.detail || data?.message || `HTTP ${resp.status}`;
-      throw new Error(String(msg));
+      throw new StreamPipelineError(String(msg));
     }
     if (!resp.body) {
       throw new Error("浏览器未提供 SSE response body");
@@ -208,7 +209,7 @@ export const v2Api = {
             choices: (parsed.choices as unknown[]) ?? [],
           };
         } else if (eventName === "error") {
-          throw new Error(String(parsed.message || "快速开局失败"));
+          throw new StreamPipelineError(String(parsed.message || "快速开局失败"));
         }
       },
       "progress",
@@ -353,7 +354,7 @@ export const v2Api = {
     ),
 
   getRun: (runId: string) =>
-    request<{ run: StoryRun }>(`/stories/${encodeURIComponent(runId)}`),
+    request<{ run: StoryRun; fast_open?: boolean }>(`/stories/${encodeURIComponent(runId)}`),
 
   listRuns: () => request<{ runs: StoryRun[] }>(`/stories`),
 };

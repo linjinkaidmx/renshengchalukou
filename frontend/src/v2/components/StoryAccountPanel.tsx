@@ -8,7 +8,6 @@ type AuthStatus = Awaited<ReturnType<typeof v2Api.authMe>>;
 function runLink(run: StoryRun): string {
   const rid = encodeURIComponent(run.run_id);
   if (run.status === "completed") return "/v2/ending/" + rid;
-  if (run.status === "selecting_opening" || run.status === "intent") return "/v2/opening/" + rid;
   return "/v2/story/" + rid;
 }
 
@@ -60,7 +59,7 @@ export function StoryAccountPanel() {
   };
 
   return (
-    <details style={{ marginTop: 24, textAlign: "left", width: "min(420px, 100%)", fontSize: 13 }}>
+    <details id="story-archives" open={window.location.hash === "#story-archives" ? true : undefined} style={{ marginTop: 24, textAlign: "left", width: "min(420px, 100%)", fontSize: 13 }}>
       <summary style={{ cursor: "pointer", color: "#667085" }}>
         我的故事存档{runs.length > 0 ? "（" + runs.length + "）" : ""}
       </summary>

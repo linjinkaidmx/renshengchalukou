@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
+import { StoryRecovery } from "../components/StoryRecovery";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
 import { MiniGameHost } from "../minigame/MiniGameHost";
@@ -26,7 +27,7 @@ interface StoredMiniGameResume {
 export function V2StoryPage() {
   const { runId = "" } = useParams();
   const nav = useNavigate();
-  const { run, node, ledger, history, busy, error, progress, preview, choose, chooseCustom, rewind, resume, applyCommittedNode } = useV2Store();
+  const { run, node, ledger, history, busy, error, progress, preview, choose, chooseCustom, rewind, resume, applyCommittedNode, openingSelectionRequired } = useV2Store();
   const { labelOf } = useV2Genres();
   const [reviewNodeId, setReviewNodeId] = useState<string | null>(null);
   const reviewItem = reviewNodeId
@@ -79,16 +80,20 @@ export function V2StoryPage() {
   }, [activeMinigame]);
 
   useEffect(() => {
-    if (!node && runId) resume(runId).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId]);
+    if (runId) void resume(runId).catch(() => {});
+  }, [runId, resume]);
 
   useEffect(() => {
     if (!currentNodeId || !runId || activeMinigame || minigameBusy) return;
     const recoveryKey = `${runId}:${currentNodeId}`;
     if (recoveryKeyRef.current === recoveryKey) return;
 
-    const raw = window.localStorage.getItem(minigameStorageKey);
+    const pending = run?.pending_choice;
+    const serverSession = pending?.node_id === currentNodeId ? pending.fingerprint[3] : undefined;
+    const raw = serverSession ? JSON.stringify({
+      nodeId: currentNodeId, choiceId: pending?.fingerprint[1] ?? "",
+      clientRequestId: pending?.request_id ?? "", sessionId: serverSession,
+    }) : window.localStorage.getItem(minigameStorageKey);
     if (!raw) {
       recoveryKeyRef.current = recoveryKey;
       return;
@@ -163,12 +168,13 @@ export function V2StoryPage() {
         recoveryKeyRef.current = null;
       }
     };
-  }, [currentNodeId, runId, activeMinigame, minigameBusy, minigameStorageKey]);
+  }, [currentNodeId, runId, activeMinigame, minigameBusy, minigameStorageKey, run?.pending_choice]);
 
   useEffect(() => {
-    if (run?.status === "completed") nav(`/v2/ending/${runId}`);
-    else if (run?.status === "selecting_opening") nav(`/v2/opening/${runId}`);
-  }, [run?.status, runId, nav]);
+    if (busy || error) return;
+    if (run?.status === "completed") nav("/v2/ending/" + runId, { replace: true });
+    else if (openingSelectionRequired) nav("/v2/opening/" + runId, { replace: true });
+  }, [run?.status, runId, nav, busy, error, openingSelectionRequired]);
 
   const displayNarrative = reviewItem ? reviewItem.narrative : node?.narrative;
   const displayPages = reviewItem ? reviewItem.pages : node?.pages;
@@ -304,6 +310,19 @@ export function V2StoryPage() {
 
   const readyChoiceSet = new Set(node?.prefetch_ready_choice_ids ?? []);
 
+  // Never render an empty reader or allow another choice while recovery is required.
+  if (error || (!node && !preview) || (!preview && !pages.length)) {
+    return (
+      <main className="v2-page">
+        <StoryRecovery busy={!error && (busy || !run || openingSelectionRequired || run.status === "completed")}
+          error={error || (!busy && run && !openingSelectionRequired && run.status !== "completed" ? "当前剧情尚未生成完成。" : null)}
+          message={progress?.message}
+          onRetry={() => void resume(runId).catch(() => {})}
+          onBack={() => nav("/v2#story-archives")} />
+      </main>
+    );
+  }
+
   return (
     <main className="v2-page v2-page-with-rail">
       <div className="v2-topbar v2-reader-topbar">
@@ -340,21 +359,8 @@ export function V2StoryPage() {
         </div>
       </div>
 
-      {error && <p className="v2-error">{error}</p>}
       {!activeMinigame && minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
       {busy && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
-      {error && !busy && (
-        <div className="v2-pager">
-          <button type="button" className="v2-pager-btn primary" onClick={() => void resume(runId).catch(() => {})}>
-            继续生成 / 恢复进度
-          </button>
-          {preview && node && (
-            <button type="button" className="v2-pager-btn" onClick={() => void onRewind(node.node_id).catch(() => {})}>
-              放弃本次未完成选择
-            </button>
-          )}
-        </div>
-      )}
       {preview && (
         <section className="v2-card v2-story" aria-label="正在生成的剧情">
           {preview.pages.length ? (

@@ -526,6 +526,7 @@ export interface StoryRun {
     nodes: Record<string, StoryNode>;
   };
   navigation_epoch?: number;
+  entered_node_ids?: string[];
   pending_choice?: {
     request_id: string;
     node_id: string;

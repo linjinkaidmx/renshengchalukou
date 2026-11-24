@@ -1,7 +1,7 @@
 // 新内核 v2 全局状态：当前 run、开场候选、SSE 进度、蓝图、当前节点、账本、分支树。
 
 import { useCallback, useRef, useState } from "react";
-import { StreamPipelineError, v2Api, type ChoiceRequest, type ChoiceResult, type GenerationEvent } from "./api";
+import { v2Api, type ChoiceRequest, type ChoiceResult, type GenerationEvent } from "./api";
 import type {
   BranchHistoryItem,
   BlueprintTables,
@@ -68,6 +68,7 @@ export function useV2Store() {
   const [progress, setProgress] = useState<ConfirmProgressEvent | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [openingSelectionRequired, setOpeningSelectionRequired] = useState(false);
 
   const [preview, setPreview] = useState<Preview | null>(null);
   const actionRef = useRef(false);
@@ -107,11 +108,16 @@ export function useV2Store() {
   }, []);
 
   const loadOpenings = useCallback(async (runId: string) => {
+    if (actionRef.current) return [];
+    actionRef.current = true;
     setBusy(true); setError(null);
     try {
       const { run: r } = await v2Api.getRun(runId);
       setRun(r);
       const existing = r.blueprint?.opening_candidates ?? [];
+      if (r.status === "completed" || r.opening_id || r.blueprint?.selected_opening_id ||
+        (r.tree?.current_node_id && r.tree.nodes[r.tree.current_node_id])) return existing;
+      if (!r.intent) throw new Error("此存档没有已确认的引导信息，请返回故事存档。");
       if (existing.length > 0) {
         setOpeningCandidates(existing);
         setBlueprint(r.blueprint ?? null);
@@ -126,25 +132,17 @@ export function useV2Store() {
       setError(String((e as Error).message || e));
       throw e;
     } finally {
-      setBusy(false);
+      actionRef.current = false; setBusy(false);
     }
   }, []);
 
   const confirmOpening = useCallback(async (runId: string, openingId: string) => {
+    if (actionRef.current) return;
+    actionRef.current = true;
     setBusy(true); setError(null);
     setProgress({ stage: "starting", progress: 5, message: "正在锁定定基文并启动故事收集…" });
     try {
-      let result: { run: StoryRun; root: StoryNode; blueprint: StoryBlueprint | null };
-      try {
-        result = await v2Api.confirmOpeningStream(runId, openingId, (ev) => {
-          setProgress(ev);
-        });
-      } catch (streamErr) {
-        if (streamErr instanceof StreamPipelineError) {
-          throw streamErr;
-        }
-        result = await v2Api.confirmOpening(runId, openingId);
-      }
+      const result = await v2Api.confirmOpeningStream(runId, openingId, setProgress);
       setRun(result.run);
       setNode(result.root);
       setBlueprint(result.blueprint);
@@ -157,7 +155,7 @@ export function useV2Store() {
       setError(String((e as Error).message || e));
       throw e;
     } finally {
-      setBusy(false);
+      actionRef.current = false; setBusy(false);
     }
   }, []);
 
@@ -198,22 +196,16 @@ export function useV2Store() {
     const { node_id: nodeId, ...payload } = pending;
     let res: ChoiceResult;
     try {
-      try {
-        res = await v2Api.chooseStream(runId, nodeId, payload, (ev) => showEvent(key, ev));
-      } catch (e) {
-        if (e instanceof StreamPipelineError) throw e;
-        // Network loss: reconnect once with precisely the same choice ID.
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        res = await v2Api.chooseStream(runId, nodeId, payload, (ev) => showEvent(key, ev));
-      }
+      res = await v2Api.chooseStream(runId, nodeId, payload, (ev) => showEvent(key, ev));
     } catch (e) {
       if (String((e as Error).message || e).includes("STALE_NODE")) {
         const { run: fresh } = await v2Api.getRun(runId);
         const id = adoptRun(fresh);
-        savePending(runId, null); setPreview(null);
-        refreshSideState(runId, id);
         const current = id ? fresh.tree?.nodes[id] : null;
-        if (current) {
+        if (current && (id !== pending.node_id || (fresh.navigation_epoch ?? 0) !== pending.navigation_epoch)
+          && !fresh.pending_choice) {
+          savePending(runId, null); setPreview(null);
+          refreshSideState(runId, id);
           return { node: current, status: fresh.status, completed: fresh.status === "completed",
                    ending: fresh.ending_text, navigation_epoch: fresh.navigation_epoch };
         }
@@ -243,6 +235,7 @@ export function useV2Store() {
       if (previous && !same) throw new Error("已有未完成的选择，请先继续生成或放弃后重选");
       return await performChoice(runId, pending);
     } catch (e) {
+      setPreview(null);
       setError(String((e as Error).message || e));
     } finally {
       actionRef.current = false; setBusy(false);
@@ -275,42 +268,82 @@ export function useV2Store() {
     actionRef.current = true; sideVersion.current += 1;
     setBusy(true); setError(null); setProgress(null);
     try {
-      const { run: fresh } = await v2Api.getRun(runId);
+      const { run: fresh, fast_open } = await v2Api.getRun(runId);
       const id = adoptRun(fresh);
-      if (fresh.status === "opening" && !id) {
-        const key = `opening:${runId}`;
-        setPreview((old) => old?.key === key ? old : { key, pages: [] });
-        const onEvent = (ev: GenerationEvent) => showEvent(key, ev);
-        let result;
-        try {
-          result = await v2Api.quickOpenStream(runId, onEvent);
-        } catch (e) {
-          if (e instanceof StreamPipelineError) throw e;
-          await new Promise((resolve) => setTimeout(resolve, 800));
-          result = await v2Api.quickOpenStream(runId, onEvent);
+      const current = id ? fresh.tree?.nodes[id] : undefined;
+      setOpeningSelectionRequired(false);
+      const serverPending = fresh.pending_choice;
+      let pending = getPending(runId);
+
+      // The saved server request is authoritative, including after device changes.
+      if (serverPending) {
+        if (!serverPending.fingerprint?.[3]) {
+          pending = { request_id: serverPending.request_id, node_id: serverPending.node_id,
+            navigation_epoch: serverPending.navigation_epoch,
+            choice_id: serverPending.fingerprint[1] || undefined,
+            custom_choice: serverPending.fingerprint[2] || undefined };
+        } else {
+          // Mini-game authorization must use its own session API, never plain choose.
+          pending = null;
+          savePending(runId, null);
         }
-        setRun(result.run); setNode(result.node); setPreview(null);
+      }
+      if (serverPending && (!current || serverPending.node_id !== id ||
+        serverPending.navigation_epoch !== (fresh.navigation_epoch ?? 0))) {
+        throw new Error("存档的未完成选择与当前节点不一致，已保留原进度。");
+      }
+      if (serverPending && fresh.status !== "running") {
+        throw new Error("存档状态与未完成选择不一致，已保留原进度。");
+      }
+      if (pending && current && id === pending.node_id &&
+        (fresh.navigation_epoch ?? 0) === pending.navigation_epoch && fresh.status === "running") {
+        await performChoice(runId, pending);
+        return fresh;
+      }
+      if (pending && !serverPending) savePending(runId, null);
+
+      if (fresh.status === "completed") {
+        setPreview(null);
+        return fresh;
+      }
+      if (current) {
+        if (!current.narrative?.trim() && !current.pages?.some((page) => page.trim())) {
+          throw new Error("当前剧情正文缺失，已保留原存档。");
+        }
+        setPreview(null);
+        refreshSideState(runId, id);
+        return fresh;
+      }
+
+      // Only resume an uncommitted root; never overwrite an existing tree.
+      if (Object.keys(fresh.tree?.nodes ?? {}).length || serverPending || fresh.entered_node_ids?.length) {
+        throw new Error("存档的当前剧情节点缺失，已保留原分支和选择。");
+      }
+      if (!fresh.intent) throw new Error("此存档没有已确认的引导信息，请返回故事存档。");
+      const openingId = fresh.opening_id || fresh.blueprint?.selected_opening_id;
+      if (openingId) {
+        const result = await v2Api.confirmOpeningStream(runId, openingId, setProgress);
+        adoptRun(result.run);
+        setNode(result.root); setPreview(null);
+        refreshSideState(runId, result.root.node_id);
+        return result.run;
+      }
+      if (fresh.status === "selecting_opening" || fast_open === false ||
+          Boolean(fresh.blueprint?.opening_candidates?.length)) {
+        setOpeningSelectionRequired(true);
+        return fresh;
+      }
+      if (["intent", "opening", "running"].includes(fresh.status)) {
+        const key = "opening:" + runId;
+        setPreview({ key, pages: [] });
+        const result = await v2Api.quickOpenStream(runId, (ev) => showEvent(key, ev));
+        adoptRun(result.run); setNode(result.node); setPreview(null);
         refreshSideState(runId, result.node.node_id);
         return result.run;
       }
-      const serverPending = fresh.pending_choice;
-      let pending = getPending(runId);
-      // Mini-game sessions have their own recovery flow and must not be bypassed.
-      if (serverPending && !serverPending.fingerprint[3]) {
-        pending = { request_id: serverPending.request_id, node_id: serverPending.node_id,
-          navigation_epoch: serverPending.navigation_epoch,
-          choice_id: serverPending.fingerprint[1] || undefined,
-          custom_choice: serverPending.fingerprint[2] || undefined };
-      }
-      if (pending && id === pending.node_id && (fresh.navigation_epoch ?? 0) === pending.navigation_epoch && fresh.status === "running") {
-        await performChoice(runId, pending);
-      } else {
-        if (pending) savePending(runId, null);
-        setPreview(null);
-        refreshSideState(runId, id);
-      }
-      return fresh;
+      throw new Error("当前存档状态无法继续生成，已保留原进度。");
     } catch (e) {
+      setPreview(null);
       setError(String((e as Error).message || e)); throw e;
     } finally { actionRef.current = false; setBusy(false); }
   }, [adoptRun, performChoice, refreshSideState, showEvent]);
@@ -328,6 +361,7 @@ export function useV2Store() {
     ledger,
     tree,
     openingCandidates,
+    openingSelectionRequired,
     blueprint,
     history,
     progress,
