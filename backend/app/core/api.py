@@ -60,7 +60,8 @@ def _build_image_gen():
         model = os.getenv("ARK_IMAGE_MODEL", "doubao-seedream-5-5-261028")
         provider = HTTPProvider(model=model, assets_dir=str(assets_dir))
         store = CacheStore(db_path=str(backend_dir / "assets_cache.db"))
-        service = AssetService(provider, timeout=float(os.getenv("IMAGE_TIMEOUT", "12")), store=store)
+        # 超时给足：Seedream 单张 10~30 秒，12 秒几乎必超时被降级成占位图（2026-11-25 线上实锤）。
+        service = AssetService(provider, timeout=float(os.getenv("IMAGE_TIMEOUT", "120")), store=store)
         return StoryAssetGenerator(service, style_version=1)
     except Exception:  # noqa: BLE001 - 装配失败一律退回纯文字，不影响开局
         return None
