@@ -9,19 +9,6 @@ from dotenv import load_dotenv
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = BACKEND_DIR.parent
-REPO_SOURCES_DIR = REPO_ROOT / "data" / "sources"
-DEMO_SOURCES_DIR = (
-    REPO_SOURCES_DIR
-    if REPO_SOURCES_DIR.exists()
-    else (REPO_ROOT / "rensheng-demo" / "src" / "data" / "sources")
-)
-
-
-def _resolve_clean_stories_file() -> Path:
-    return REPO_ROOT / "data" / "zhihu_stories_clean.json"
-
-
-EXTRA_CLEAN_STORIES_FILE = _resolve_clean_stories_file()
 
 # 尝试加载仓库根目录或 backend 目录下的 .env
 for _env_path in (BACKEND_DIR / ".env", REPO_ROOT / ".env"):
@@ -70,8 +57,6 @@ class EngineSettings(BaseModel):
     lookahead_depth: int = 2
     default_total_stages: int = 8
     max_regenerate_count: int = 5
-    sources_dir: Path = DEMO_SOURCES_DIR
-    extra_sources_file: Path = EXTRA_CLEAN_STORIES_FILE
     material_db_path: Path = BACKEND_DIR / "data" / "materials.db"
     story_runs_db_path: Path = BACKEND_DIR / "data" / "story_runs.db"
     material_jsonl_path: Path = BACKEND_DIR / "material" / "corpus_pool.jsonl"

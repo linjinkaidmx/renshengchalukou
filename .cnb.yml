@@ -1,15 +1,15 @@
 # ============================================================
-# szu-heikesong CI/CD（CNB 云原生构建）
+# 人生岔路口 CI/CD（CNB 云原生构建）
 # 语法参考：https://docs.cnb.cool/zh/build/grammar.html
 #
 # 核心语义：
-#   PR（pull_request）  = 测试门禁——Demo、Skill、FastAPI 和新前端全通过才能合并
-#   合并（push 到 main）= 再跑一遍 Demo、Skill、FastAPI 与新前端回归测试 + 部署上线（部署仍为守卫模式）
+#   PR（pull_request）  = 测试门禁——Skill、FastAPI 和新前端全通过才能合并
+#   合并（push 到 main）= 再跑一遍 Skill、FastAPI 与新前端回归测试 + 部署上线（部署仍为守卫模式）
 #
-# PR 与 main 均验证 rensheng-demo、完整 Story Weaver Skill、FastAPI Backend E 和 React 前端：
-#   ① 自动起本地服务
-#   ② pipeline/validate.js  静态数据体检：51 事件结构 / 真实来源 / 分支线 / 结局
-#   ③ pipeline/e2e.js       36 局端到端走查：会话→抉择→结算→证据链→运行时零生成
+# PR 与 main 均验证完整 Story Weaver Skill、FastAPI Backend 和 React 前端：
+#   ① Story Weaver Skill 单元测试（web_fallback 纯标准库单源实现）
+#   ② FastAPI 后端 pytest 全量测试
+#   ③ 前端 vitest + 构建 + lint
 #   任一失败返回非零退出码，门禁即失败。
 # ============================================================
 
@@ -22,11 +22,9 @@ main:
       docker:
         image: node:22 # 账号系统使用 node:sqlite（Node 22 内置），CI 必须用 22
       stages:
-        - name: 门禁测试（Demo + Skill + FastAPI + 前端）
+        - name: 门禁测试（Skill + FastAPI + 前端）
           script: |
             set -eu
-            cd rensheng-demo && npm install && npm test
-            cd ..
             apt-get update
             apt-get install -y --no-install-recommends python3 python3-venv
             python3 -m venv /tmp/story-weaver-venv
@@ -50,11 +48,9 @@ main:
       docker:
         image: node:22 # 账号系统使用 node:sqlite（Node 22 内置），CI 必须用 22
       stages:
-        - name: 回归测试（Demo + Skill + FastAPI + 前端）
+        - name: 回归测试（Skill + FastAPI + 前端）
           script: |
             set -eu
-            cd rensheng-demo && npm install && npm test
-            cd ..
             apt-get update
             apt-get install -y --no-install-recommends python3 python3-venv
             python3 -m venv /tmp/story-weaver-venv
