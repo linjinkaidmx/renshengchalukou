@@ -586,6 +586,9 @@ class MainAgent:
             run.opening_draft = {}
             run.updated_at = utc_now()
             await self._persist_run(run)
+        # 开局节点也要出图：批次3只在选分支后的子节点调 _schedule_image，
+        # 开局 root 的 visual 永远停在 pending（2026-11-25 本地实测发现）。
+        self._schedule_image(run, node)
         self.schedule_lookahead(run, node)
         logger.info("opening_total run=%s ms=%.1f", run.run_id, (time.perf_counter()-opened_at)*1000)
 
@@ -991,6 +994,8 @@ class MainAgent:
             run.status = "running"
             run.updated_at = utc_now()
             await self._persist_run(run)
+        # 同上：旧开局路径的 root 节点也要出图，否则 visual 永远 pending。
+        self._schedule_image(run, root)
         self.schedule_lookahead(run, root)
 
         yield {
