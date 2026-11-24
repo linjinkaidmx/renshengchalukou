@@ -83,6 +83,15 @@ def create_app() -> FastAPI:
 
     app.include_router(core_router)
 
+    # 生图资产静态挂载：/assets/xxx.png -> backend/public/assets/xxx.png。
+    # 目录不存在时跳过（没开出图开关就不建目录），不影响主服务。
+    from pathlib import Path
+    from fastapi.staticfiles import StaticFiles
+
+    assets_dir = Path(__file__).resolve().parents[1] / "public" / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
     @app.get("/", include_in_schema=False)
     async def root_info() -> dict[str, Any]:
         cur = get_settings()

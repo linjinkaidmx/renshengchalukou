@@ -75,7 +75,16 @@ class StoryAssetGenerator:
         else:
             # 表情差分：先确保基准立绘，再用它做参考图图生图（保持同一张脸）
             base = await self.ensure_portrait(profile, "idle")
-            base_path = base.url.lstrip("/")   # /public/assets/x.png -> public/assets/x.png
+            # 基准图 URL 是 /assets/x.png，本地文件实际在 provider.assets_dir 下；
+            # 用文件名 + 目录拼回绝对路径，避免依赖启动 cwd。
+            base_name = base.url.rsplit("/", 1)[-1]
+            provider = getattr(self.service, "provider", None)
+            assets_dir = getattr(provider, "assets_dir", None)
+            if assets_dir is not None:
+                from pathlib import Path
+                base_path = str(Path(assets_dir) / base_name)
+            else:
+                base_path = f"public/assets/{base_name}"
             key = f"char:{profile.character_id}:{expr}:v{self.style_version}"
             req = GenRequest(
                 prompt=f"同一个角色，{profile.appearance}，表情改为{EXPRESSIONS[expr]}，保持长相、发型、服装完全不变",

@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta, timezone
 import json
+import os
+from pathlib import Path
 from typing import Any, AsyncIterator
 import uuid
 
@@ -37,9 +39,36 @@ from .run_store import StoryRunStore
 
 router = APIRouter(prefix="/api/v2", tags=["core-v2"])
 
+
+def _build_image_gen():
+    """装配文生图链路；默认关闭，只有显式打开开关且配了 key 才启用。
+
+    为什么带开关：出图按张计费且依赖外部供应商，出问题要能一键退回纯文字版本，
+    玩家无感。没配 key 或开关关闭时返回 None，主 Agent 直接跳过出图。
+    """
+    if os.getenv("ENABLE_IMAGE_GEN", "false").lower() not in ("1", "true", "yes"):
+        return None
+    if not os.getenv("ARK_API_KEY", "").strip():
+        return None
+    try:
+        from image_assets import AssetService, CacheStore, HTTPProvider, StoryAssetGenerator
+
+        backend_dir = Path(__file__).resolve().parents[2]
+        assets_dir = backend_dir / "public" / "assets"
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        # 模型名可由环境变量覆盖，不再写死在代码里（旧版 ARK_IMAGE_MODEL 是死配置）。
+        model = os.getenv("ARK_IMAGE_MODEL", "doubao-seedream-5-5-261028")
+        provider = HTTPProvider(model=model, assets_dir=str(assets_dir))
+        store = CacheStore(db_path=str(backend_dir / "assets_cache.db"))
+        service = AssetService(provider, timeout=float(os.getenv("IMAGE_TIMEOUT", "12")), store=store)
+        return StoryAssetGenerator(service, style_version=1)
+    except Exception:  # noqa: BLE001 - 装配失败一律退回纯文字，不影响开局
+        return None
+
+
 # SQLite + 有界 LRU 热缓存持久化仓储（支持服务重启后恢复对局，并保护在途后台预生成对局）
 _RUNS = StoryRunStore()
-_AGENT = MainAgent(on_run_mutated=_RUNS.save_async)
+_AGENT = MainAgent(on_run_mutated=_RUNS.save_async, image_gen=_build_image_gen())
 _MINIGAMES = MiniGameService()
 # Detached producers are shared by reconnecting HTTP streams.
 _OPEN_JOBS: dict[str, tuple[asyncio.Task, list[dict[str, Any]], str]] = {}

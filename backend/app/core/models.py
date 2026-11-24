@@ -270,7 +270,8 @@ class VisualPlan(BaseModel):
 class VisualAsset(BaseModel):
     """每章实际生成的图片资产，随节点落库与接口返回。"""
 
-    background: dict[str, Any] = Field(default_factory=dict)  # {url, fit, focus, status}
+    background: dict[str, Any] = Field(default_factory=dict)  # {url, fit, focus, status}，主背景（第一场景）
+    extra_backgrounds: list[dict[str, Any]] = Field(default_factory=list)  # 本节点其余场景的背景（最多再 1 张）
     portraits: list[dict[str, Any]] = Field(default_factory=list)  # [{character_id,url,slot,state,status}]
     status: str = "pending"                # pending / ready / partial / failed
     retry_count: int = 0

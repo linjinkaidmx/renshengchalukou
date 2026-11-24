@@ -17,6 +17,43 @@ function ParagraphText({ text }: { text: string }) {
   return <div className="v2-narrative">{formatReadingParagraphs(text).map((p, i) => <p key={i}>{p}</p>)}</div>;
 }
 
+/** 背景 + 立绘层：图还没生成好就什么都不显示，正文照常可读；不引入破图。 */
+function VisualStage({ node, visual, pageIndex }: { node: StoryNode; visual: StoryNode["visual"]; pageIndex: number }) {
+  if (!visual || visual.status === "pending") return null;
+
+  const bg = visual.background?.url && !visual.background.url.startsWith("placeholder://")
+    ? visual.background.url : null;
+  const beats = node.visual_plan?.beats?.filter((b) => b.page_index === pageIndex) ?? [];
+  const speakerId = beats.find((b) => b.mode === "dialogue")?.speaker_id ?? null;
+  const portraits = (visual.portraits ?? []).filter(
+    (p) => p.url && !p.url.startsWith("placeholder://"),
+  );
+  // 说话的人优先显示开口脸，其余人显示平静脸；同屏最多 2 个。
+  const speaking = speakerId ? portraits.filter((p) => p.character_id === speakerId && p.state === "speaking") : [];
+  const idles = portraits.filter((p) => p.state === "idle" && p.character_id !== speakerId);
+  const visible = [...speaking, ...idles].slice(0, 2);
+  if (!bg && visible.length === 0) return null;
+
+  return (
+    <div className="v2-visual-stage" aria-hidden="true" style={{ position: "relative", margin: "0 0 12px" }}>
+      {bg && (
+        <div style={{
+          borderRadius: 12, overflow: "hidden", backgroundImage: `url(${bg})`,
+          backgroundSize: "cover", backgroundPosition: "center", width: "100%", paddingTop: "56.25%",
+        }} />
+      )}
+      {visible.length > 0 && (
+        <div style={{ display: "flex", justifyContent: "space-around", alignItems: "flex-end", marginTop: -8 }}>
+          {visible.map((p, i) => (
+            <img key={`${p.character_id}-${p.state}-${i}`} src={p.url} alt=""
+              style={{ maxHeight: 220, maxWidth: "42%", objectFit: "contain" }} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface StoredMiniGameResume {
   nodeId: string;
   choiceId: string;
@@ -29,6 +66,26 @@ export function V2StoryPage() {
   const nav = useNavigate();
   const { run, node, ledger, history, busy, error, progress, preview, choose, chooseCustom, rewind, resume, applyCommittedNode, openingSelectionRequired } = useV2Store();
   const { labelOf } = useV2Genres();
+  // 图片是后台异步生成的：节点落定时 visual=pending，这里轮询到 ready 就补显示，
+  // 期间正文照常可读；拿不到也无所谓，纯文字始终可用。
+  const [liveVisual, setLiveVisual] = useState<StoryNode["visual"]>(null);
+  useEffect(() => {
+    setLiveVisual(node?.visual ?? null);
+    if (!node || node.visual?.status !== "pending" || !runId) return;
+    let cancelled = false;
+    let ticks = 0;
+    const timer = window.setInterval(async () => {
+      ticks += 1;
+      if (cancelled || ticks > 12) { window.clearInterval(timer); return; }
+      try {
+        const { node: fresh } = await v2Api.getNode(runId, node.node_id);
+        if (cancelled) return;
+        setLiveVisual(fresh.visual ?? null);
+        if (fresh.visual && fresh.visual.status !== "pending") window.clearInterval(timer);
+      } catch { /* 轮询失败静默退回纯文字 */ }
+    }, 5000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [node?.node_id, node?.visual?.status, runId]);
   const [reviewNodeId, setReviewNodeId] = useState<string | null>(null);
   const reviewItem = reviewNodeId
     ? history.find((item) => item.node_id === reviewNodeId && item.node_id !== node?.node_id) ?? null
@@ -422,6 +479,7 @@ export function V2StoryPage() {
 
       {node && !preview && (
         <section className={`v2-card v2-story ${reviewItem ? "is-review-mode" : ""}`}>
+          <VisualStage node={node} visual={liveVisual} pageIndex={safePageIndex} />
           <ParagraphText text={currentPageText} />
           <VoicePlayer
             key={`${activeKey}:${safePageIndex}`}

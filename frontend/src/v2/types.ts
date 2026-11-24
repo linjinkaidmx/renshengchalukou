@@ -450,6 +450,42 @@ export interface StorySourceRef {
   role?: string;
 }
 
+export interface VisualBeat {
+  scene_id: string;
+  page_index: number;
+  mode: "narration" | "dialogue" | "action";
+  text: string;
+  speaker_id?: string | null;
+  expression?: string;
+  slot?: string;
+}
+
+export interface VisualScene {
+  scene_id: string;
+  anchor_id: string;
+  place?: string;
+  time_of_day?: string;
+  weather?: string;
+  mood?: string;
+  prompt?: string;
+  page_range?: number[];
+}
+
+export interface VisualPlanView {
+  scenes: VisualScene[];
+  beats: VisualBeat[];
+  present_characters: string[];
+  source?: string;
+}
+
+export interface VisualAssetView {
+  background: { url: string; fit?: string; focus?: string } | null;
+  extra_backgrounds?: { url: string; fit?: string; focus?: string }[];
+  portraits: { character_id: string; url: string; slot: string; state: string; status?: string }[];
+  status: "pending" | "ready" | "partial" | "failed";
+  retry_count?: number;
+}
+
 export interface StoryNode {
   node_id: string;
   run_id: string;
@@ -459,6 +495,8 @@ export interface StoryNode {
   narrative: string;
   pages?: string[];
   speech_segments?: SpeechSegment[];
+  visual_plan?: VisualPlanView | null;
+  visual?: VisualAssetView | null;
   genre?: string;
   choices: Choice[];
   source_ids: string[];

@@ -1332,11 +1332,16 @@ class MainAgent:
     # ---------------- 生图：节点分层资产（可选，注入 image_gen 才启用） ----------------
 
     def _schedule_image(self, run: StoryRun, node: StoryNode) -> None:
-        """异步生成节点背景 + 出场角色立绘（含表情差分），不阻塞叙事返回。"""
-        if self._image_gen is None or node.is_ending:
+        """异步生成节点背景 + 出场角色立绘，不阻塞叙事返回。
+
+        两个刻意的行为：
+        - 结局节点也出图（收尾插画），不再跳过；
+        - 只在玩家做选择、节点真正落定时调用；预生成但没走的分支不触发，避免成本翻倍。
+        """
+        if self._image_gen is None:
             return
         profiles = self._collect_portrait_profiles(run, node)
-        asyncio.create_task(self._gen_node_assets(node.node_id, profiles, node.narrative, run))
+        asyncio.create_task(self._gen_node_assets(node.node_id, profiles, node, run))
 
     def _collect_portrait_profiles(self, run: StoryRun, node: StoryNode) -> list:
         """收集出场角色：主角（账本 protagonist 的 AppearanceProfile）+ 配角（CharacterCard 的 appearance_hints）。"""
@@ -1374,20 +1379,81 @@ class MainAgent:
             parts.extend(str(x) for x in df)
         return "，".join(parts) or "普通外貌"
 
-    async def _gen_node_assets(self, node_id: str, profiles, narrative: str, run: StoryRun) -> None:
+    def _ensure_character_visual(self, run: StoryRun, profile) -> None:
+        """增量定妆：角色没有定妆时就地补一个（定稿提示词 + 固定种子），按 person_id 锁定。"""
+        from app.core.models import CharacterVisual
+
+        for p in run.ledger.persons:
+            if p.person_id != profile.character_id:
+                continue
+            if p.visual is not None and p.visual.portrait_prompt:
+                # 已有定妆：把定稿提示词/种子同步给生图 profile，保证跨章同一张脸。
+                profile.appearance = p.visual.portrait_prompt
+                if p.visual.face_seed is not None:
+                    profile.style_version = p.visual.style_version
+                return
+            appearance = self._appearance_to_text(p.appearance)
+            bible_style = run.visual_bible.art_style if run.visual_bible else ""
+            prompt = f"{bible_style}，{appearance}".strip("，")
+            # 用 sha256 而非内置 hash：后者进程间随机化，重启后同一种子会变。
+            import hashlib
+            seed = int.from_bytes(hashlib.sha256(p.person_id.encode("utf-8")).digest()[:4], "big") % 1000000
+            p.visual = CharacterVisual(
+                portrait_prompt=prompt, face_seed=seed, status="ready",
+                style_version=run.visual_bible.style_version if run.visual_bible else 1,
+            )
+            profile.appearance = prompt
+            return
+
+    async def _gen_node_assets(self, node_id: str, profiles, node: StoryNode, run: StoryRun) -> None:
+        """按分镜清单出图：背景按场景锚点复用，角色按 person_id 复用基准脸。"""
+        from app.core.models import VisualAsset
+
         try:
-            scene_desc = await self._extract_scene(narrative, run)
-            bg = await self._image_gen.ensure_scene(node_id, scene_desc)
-            # 每个角色 idle + speaking 两个表情（前端按 speech_segments 的 character_id 切换）
-            portraits = []
+            node.visual = node.visual or VisualAsset(status="pending")
+            plan = node.visual_plan
+            backgrounds: list[dict[str, Any]] = []
+
+            # 背景：优先按分镜里的场景锚点出图；没有分镜时退回临时提取一句描述。
+            scenes = plan.scenes if plan and plan.scenes else []
+            if scenes:
+                for scene in scenes:
+                    bg = await self._image_gen.ensure_scene(scene.anchor_id, scene.prompt)
+                    backgrounds.append(bg)
+            else:
+                scene_desc = await self._extract_scene(node.narrative, run)
+                backgrounds.append(await self._image_gen.ensure_scene(node_id, scene_desc))
+
+            node.visual.background = backgrounds[0] if backgrounds else {}
+            node.visual.extra_backgrounds = backgrounds[1:]
+
+            # 立绘：只对分镜里实际出场的人物出图；增量定妆保证跨章同一张脸。
+            present_ids = set(plan.present_characters) if plan else set()
+            portraits: list[dict[str, Any]] = []
             for p in profiles:
-                idle = await self._image_gen.ensure_portrait(p, "idle")
-                speaking = await self._image_gen.ensure_portrait(p, "speaking")
-                portraits.append(idle)
-                portraits.append(speaking)
-            self._node_assets[node_id] = {"background": bg, "portraits": portraits}
-        except Exception as exc:  # noqa: BLE001
+                if present_ids and p.character_id not in present_ids:
+                    continue
+                self._ensure_character_visual(run, p)
+                states = ["idle", "speaking"]
+                for state in states:
+                    portrait = await self._image_gen.ensure_portrait(p, state)
+                    portraits.append({
+                        "character_id": portrait.character_id,
+                        "url": portrait.url,
+                        "slot": portrait.slot,
+                        "state": portrait.state,
+                        "status": "ready" if not portrait.url.startswith("placeholder://") else "failed",
+                    })
+            node.visual.portraits = portraits
+            node.visual.status = "ready" if not node.visual.background.get("url", "").startswith("placeholder://") else "failed"
+
+            # 图片生成在异步任务里完成，写回节点后触发一次持久化，前端刷新即可看到。
+            run.version += 1
+            await self._persist_run(run)
+        except Exception as exc:  # noqa: BLE001 - 出图失败只影响配图，不挡阅读
             logger.warning("[image] 节点生图失败 node=%s: %s", node_id, exc)
+            if node.visual is not None:
+                node.visual.status = "failed"
 
     async def _extract_scene(self, narrative: str, run: StoryRun) -> str:
         """用 LLM 从正文精准提取场景（复用 llm 网关）；降级用正文开头。"""
@@ -2383,6 +2449,11 @@ class MainAgent:
                     path_id=path,
                 )
                 node.visual_plan = plan
+                # 出图启用时先占位为 pending，前端据此知道要轮询等图；
+                # 未启用时保持 None，前端直接纯文字，不做无谓轮询。
+                if self._image_gen is not None:
+                    from app.core.models import VisualAsset
+                    node.visual = node.visual or VisualAsset(status="pending")
                 # 场景登记表：新锚点记下关键词，后续章节同地点复用同一背景。
                 for scene in plan.scenes:
                     if scene.anchor_id not in run.scene_registry:

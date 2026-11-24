@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import asyncio
 import hashlib
 import os
+from pathlib import Path
 
 
 @dataclass
@@ -70,11 +71,17 @@ class HTTPProvider(ImageProvider):
 
     def __init__(self, api_key: str | None = None,
                  model: str = "doubao-seedream-5-5-261028",
-                 base_url: str = ARK_BASE):
+                 base_url: str = ARK_BASE,
+                 assets_dir: str | Path | None = None):
         # key 从参数或环境变量 ARK_API_KEY 读，不硬编码
         self.api_key = api_key or os.environ.get("ARK_API_KEY")
         self.model = model
         self.base_url = base_url
+        # 图片落盘目录：可传绝对路径，避免依赖 uvicorn 的启动 cwd。
+        # 默认仍是相对路径 public/assets，保持旧调用行为。
+        self.assets_dir = Path(assets_dir) if assets_dir is not None else Path("public/assets")
+        # 静态挂载点是 /assets -> backend/public/assets，所以 URL 用 /assets 前缀。
+        self.url_prefix = "/assets"
 
     async def generate(self, req: GenRequest) -> GenResult:
         if not self.api_key:
@@ -111,13 +118,13 @@ class HTTPProvider(ImageProvider):
             img_bytes = (await client.get(url)).content
             h = hashlib.md5(img_bytes).hexdigest()[:16]
             fmt = data["data"][0].get("output_format", "png")
-            path = f"public/assets/{h}.{fmt}"
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "wb") as f:
+            filename = f"{h}.{fmt}"
+            self.assets_dir.mkdir(parents=True, exist_ok=True)
+            with open(self.assets_dir / filename, "wb") as f:
                 f.write(img_bytes)
 
             return GenResult(
-                image_url=f"/{path}", seed=req.seed or 0,
+                image_url=f"{self.url_prefix}/{filename}", seed=req.seed or 0,
                 provider="ark", cost_ms=0,
             )
 

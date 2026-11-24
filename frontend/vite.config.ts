@@ -21,6 +21,11 @@ export default defineConfig({
         target: process.env.VITE_STORY_WEAVER_API_TARGET || "http://127.0.0.1:8000",
         changeOrigin: true,
       },
+      // 文生图资产：开发时透传到后端静态挂载（生产由 nginx/同域处理）
+      "/assets": {
+        target: process.env.VITE_STORY_WEAVER_API_TARGET || "http://127.0.0.1:8000",
+        changeOrigin: true,
+      },
     },
   },
   build: {
