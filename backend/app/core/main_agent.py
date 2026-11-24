@@ -50,6 +50,7 @@ from .models import (
 )
 from .speech_segments import build_speech_segments
 from .source_trace import source_card, unverified_source
+from .pipeline.topic_agent import TopicInferAgent
 from .pipeline import (
     BranchGapAgent,
     BranchPoint,
@@ -129,6 +130,9 @@ class MainAgent:
         self.branch_gap_agent = BranchGapAgent(llm)
         # GapAgent 是普通类（llm 不动态解析），主 Agent 未注入时显式给一个实时网关
         self.gap_agent = GapAgent(llm if llm is not None else LLMGateway())
+        # 开局主题判定：只问一次大模型，结果锁进 StoryRun.resolved_topic。
+        # 未注入 LLM 时给实时网关，保持与 gap_agent 相同的降级行为（失败返回 None 走关键词）。
+        self.topic_agent = TopicInferAgent(llm if llm is not None else LLMGateway())
         self.ledger_updater = LedgerUpdaterAgent(llm)
         self.guide_chat_agent = GuideChatAgent(llm)
         self.appearance_agent = AppearanceAgent(llm)
@@ -383,6 +387,11 @@ class MainAgent:
                 run.narrative_gap is None or run.narrative_gap.source != "main_agent_llm"
             ):
                 gap_task = asyncio.create_task(self.gap_agent.derive_gap(run.blueprint_tables))
+            # 开局只问一次大模型定主题，和搜帖并行跑；老存档已有主题就不重复问。
+            # 为什么只判一次：以后每章检索都复用它，既省时间，也避免修仙局中途被判成现实题材。
+            topic_task: asyncio.Task | None = None
+            if run.resolved_topic is None:
+                topic_task = asyncio.create_task(self.topic_agent.infer(run.intent))
 
             yield {"event": "progress", "data": {"stage": "searching", "message": "正在锁定与你处境相似的真实经历…"}}
             search_started = time.perf_counter()
@@ -392,8 +401,14 @@ class MainAgent:
                 top_k=3,
                 gap=run.narrative_gap,
                 gap_task=gap_task,
+                topic_hint=run.resolved_topic,
+                topic_task=topic_task,
             )
             logger.info("opening_search run=%s ms=%.1f", run.run_id, (time.perf_counter()-search_started)*1000)
+            # 把这一局锁定的主题落到存档里，后续每章检索复用同一把门禁。
+            meta_topic = meta.get("resolved_topic")
+            if isinstance(meta_topic, str) and meta_topic:
+                run.resolved_topic = meta_topic
             resolved_gap = meta.pop("resolved_gap", None)
             if isinstance(resolved_gap, NarrativeGap):
                 run.narrative_gap = resolved_gap
@@ -550,9 +565,17 @@ class MainAgent:
         assert run.intent is not None
         self._anchor_opening(run)
 
-        fetched_posts, top3_posts, meta = await search_initial_top3_posts(
-            run.intent, fetch_count=5, top_k=3, gap=run.narrative_gap
+        # 旧开局路径同样只判一次主题：与检索并行，结果落库给后续章节共用。
+        topic_task = (
+            asyncio.create_task(self.topic_agent.infer(run.intent))
+            if run.resolved_topic is None else None
         )
+        fetched_posts, top3_posts, meta = await search_initial_top3_posts(
+            run.intent, fetch_count=5, top_k=3, gap=run.narrative_gap,
+            topic_hint=run.resolved_topic, topic_task=topic_task,
+        )
+        if isinstance(meta.get("resolved_topic"), str) and meta["resolved_topic"]:
+            run.resolved_topic = meta["resolved_topic"]
         diag_entry: dict[str, Any] = {"stage": "initial_openings", **(meta or {})}
 
         if top3_posts:
@@ -723,6 +746,7 @@ class MainAgent:
                 sequel_post, sequel_meta = await search_sequel_top1_post(
                     run.intent, queries, exclude_content_ids=exclude_ids,
                     fetch_count=5, gap=run.narrative_gap,
+                    topic_hint=run.resolved_topic,
                 )
                 run.blueprint.sequel_queries_history.append(
                     {
@@ -1075,6 +1099,7 @@ class MainAgent:
             decision = await self.branch_retrieval_agent.retrieve_suitable_post(
                 chosen_label, ctx, prototype, run.intent,
                 exclude_content_ids=exclude_ids, is_custom=is_custom, gap_override=branch_gap,
+                topic_hint=run.resolved_topic,
             )
             draft["retrieval_ms"] = (time.perf_counter() - retrieval_started) * 1000
             draft["decision"] = decision

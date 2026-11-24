@@ -168,6 +168,7 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         intent: Intent,
         *,
         is_custom: bool = False,
+        topic_hint: str | None = None,
     ) -> tuple[bool, float, str]:
         """评估搜到的原帖是否适合作为当前分支后续的行文素材。"""
         text = (post.content_text or "").strip()
@@ -177,7 +178,9 @@ class BranchRetrievalAgent(DynamicLLMAgent):
             return False, 0.15, "原帖真实叙事信号不足，改由续写 Agent 直接推演"
 
         topic_source = f"{intent.theme} {' '.join(intent.keywords)}".strip()
-        intent_topic = infer_topic(topic_source, intent.theme)
+        # 开局锁定的主题优先：不能用某一章的分支文字临时改写整局题材，
+        # 否则修仙局里一个"现实抉择"分支就会把考研帖判成同题材。
+        intent_topic = topic_hint or infer_topic(topic_source, intent.theme)
         branch_topic = infer_topic(chosen_label, chosen_label)
         raw_topic = infer_topic(f"{post.title} {text[:600]}", post.title)
 
@@ -284,8 +287,12 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         exclude_content_ids: set[str],
         is_custom: bool = False,
         gap_override: Any | None = None,
+        topic_hint: str | None = None,
     ) -> BranchRetrievalDecision:
-        """执行「上文+分支梗概造词 -> 站内/素材库搜 Top1 -> 适配评估 -> 给出融合或回退决策」。"""
+        """执行「上文+分支梗概造词 -> 站内/素材库搜 Top1 -> 适配评估 -> 给出融合或回退决策」。
+
+        `topic_hint` 是开局锁定的主题，检索与适配两处都用它，保证整局一把尺子。
+        """
         # A live per-choice gap already knows the narrative and the concrete choice.
         # Reuse only qualified story-oriented search terms, otherwise retain the old planner.
         hints = list(dict.fromkeys(
@@ -309,6 +316,7 @@ class BranchRetrievalAgent(DynamicLLMAgent):
             exclude_content_ids=exclude_content_ids,
             fetch_count=5,
             gap=gap,
+            topic_hint=topic_hint,
         )
         if post is None:
             return BranchRetrievalDecision(
@@ -329,6 +337,7 @@ class BranchRetrievalAgent(DynamicLLMAgent):
             prototype,
             intent,
             is_custom=is_custom,
+            topic_hint=topic_hint,
         )
         raw_src = post.retrieval_source if post.retrieval_source in _VALID_SOURCES else "local_corpus"
         src: Literal["live_cli", "live_api", "live_web", "local_corpus", "none"] = raw_src  # type: ignore[assignment]

@@ -949,6 +949,10 @@ class StoryRun(BaseModel):
     anon_token: str | None = None
     intent: Intent | None = None
     narrative_gap: NarrativeGap | None = None
+    # 开局只判一次的主题（修仙/恐怖/考研…），后续每章检索共用。
+    # 为什么要落库：不落库就只能每章重判，既慢又容易前后不一致；
+    # 中途刷新页面/续玩存档时，也要靠它保持"同一局同一把主题门禁"。
+    resolved_topic: str | None = None
     blueprint_tables: dict[str, Any] | None = None
     opening_search: OpeningSearchPackage | None = None
     opening_draft: dict[str, Any] = Field(default_factory=dict)

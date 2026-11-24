@@ -173,11 +173,16 @@ _THEME_HINTS = {
     "人生抉择亲历": ["选择", "抉择", "后悔", "要不要", "该不该", "回老家", "大城市", "转行", "放弃", "坚持", "读研", "考研", "上岸"],
     "情感故事": ["分手", "恋爱", "结婚", "离婚", "对象", "感情", "相恋", "暗恋", "异地", "相亲"],
     "寓言与温情悬疑": ["恐怖", "灵异", "悬疑", "诡异", "鬼", "惊悚", "凶", "都市传说"],
-    "科幻与奇幻": ["科幻", "未来", "机器人", "魔法", "奇幻", "异世界"],
+    # 为什么补这些词：线上修仙局抽到考研帖，根因之一是词表里压根没有"修仙/宗门"这类说法，
+    # 题材关键词一个都没命中，主题就落空，兜底再按点赞数全库捞，考研帖赞高就冒出来了。
+    "科幻与奇幻": ["科幻", "未来", "机器人", "魔法", "奇幻", "异世界",
+                   "修仙", "修真", "仙侠", "宗门", "渡劫", "飞升", "筑基", "灵根", "灵力", "丹药"],
 }
 
 # 话题特征词：用来判断「这条素材讲的是哪件事」，比 category 更细
 # （考研帖和裸辞帖同属"深夜职业见闻"，但讲的根本不是一件事）
+# 为什么保留关键词表：LLM 只在开局判一次主题，后续每章检索仍要判「这条帖子讲的是什么」，
+# 一局下来要判几十次，全交给 LLM 会把开局预算吃光；关键词负责高频判定，LLM 只管开局定调。
 _TOPIC_SIGNATURES: dict[str, list[str]] = {
     "career_quit": ["裸辞", "离职", "辞职", "空窗期", "跳槽", "裁员", "被优化", "gap",
                     "工作", "上班", "职场", "面试", "简历", "offer", "同事", "老板", "工资"],
@@ -186,7 +191,10 @@ _TOPIC_SIGNATURES: dict[str, list[str]] = {
     "romance": ["分手", "恋爱", "前任", "异地恋", "相亲", "告白", "暗恋", "复合"],
     "horror": ["灵异", "恐怖", "鬼", "诡异", "凶宅", "惊悚", "民俗", "监控", "跟踪", "尸体", "失踪", "凶手"],
     "suspense": ["悬疑", "推理", "失踪", "真相", "秘密", "调查", "监控", "跟踪", "阴谋", "凶手"],
-    "fantasy": ["奇幻", "科幻", "未来", "超能力", "穿越", "平行世界", "魔法", "时间循环", "异世界", "机器人"],
+    # 为什么补这些词：玩家说"修仙/宗门/渡劫"时，原词表只认"奇幻/穿越"，识别结果为空；
+    # 主题一空，检索就会退化为"全库按热度排序"，直接导致恐怖/修仙局抽到二战考研帖。
+    "fantasy": ["奇幻", "科幻", "未来", "超能力", "穿越", "平行世界", "魔法", "时间循环", "异世界", "机器人",
+                "修仙", "修真", "仙侠", "宗门", "渡劫", "飞升", "筑基", "灵根", "灵力", "丹药", "结丹", "元婴"],
 }
 
 # 检索模板里的通用词，不能用来判断「这条帖子跟本次故事有关」
@@ -867,15 +875,27 @@ def _score_raw_candidates(
     min_results: int = 0,
     gap: NarrativeGap | None = None,
     diagnostics: list[dict[str, Any]] | None = None,
+    topic_hint: str | None = None,
+    strict_topic: bool = False,
 ) -> list[tuple[float, dict[str, Any], str, float]]:
+    """给候选帖打分分组。
+
+    为什么加 topic_hint / strict_topic：
+    - topic_hint 是开局时大模型只判一次得到的主题。关键词表只能认固定说法，玩家写"修仙"
+      这类词以前就判空；LLM 的整句理解结果优先，关键词结果退居兜底。
+    - strict_topic 是主题硬门禁。以前"同话题帖不够就按点赞补跑题帖"，恐怖/修仙局才会
+      冒出二战考研帖。宁可少给素材让写手自行推演，也不能把串味素材喂进去。
+    """
     world = infer_world(intent)
     phase = gap.phase if gap is not None else "opening"
     w_gap, w_craft, w_anchor = _GAP_WEIGHTS.get(phase, _GAP_WEIGHTS["opening"])
     pack_words = " ".join(select_genre(intent).retrieval_words)
     topic_source = f"{intent.theme} {' '.join(intent.keywords)} {pack_words}".strip()
-    intent_topic = infer_topic(topic_source, intent.theme)
+    intent_topic = topic_hint or infer_topic(topic_source, intent.theme)
     query_topic = infer_topic(" ".join(queries), " ".join(queries))
-    allowed_topics = {t for t in (intent_topic, query_topic) if t is not None}
+    # 有 LLM 主题时只信它：检索词里偶尔带的用户原话（如"二战考研后我..."）不该
+    # 把已经定好的修仙主题又搅回现实题材，所以不再并入 query_topic。
+    allowed_topics = {topic_hint} if topic_hint else {t for t in (intent_topic, query_topic) if t is not None}
     tokens = {
         t
         for t in re.findall(
@@ -913,7 +933,21 @@ def _score_raw_candidates(
         if allowed_topics and raw_topic in allowed_topics:
             bucket, bonus = scored_on, 2.5
         elif allowed_topics and raw_topic is not None and raw_topic not in allowed_topics:
+            # 主题硬门禁：明确认出是另一件事的帖子，严格模式下直接淘汰，
+            # 连"备用池"都不进，从根上切断"修仙局混进考研帖"。
+            if strict_topic:
+                if diagnostics is not None:
+                    diagnostics.append({"id": cid, "rejected": f"off_topic:{raw_topic}"})
+                continue
             bucket, bonus = scored_off, -2.0
+        elif strict_topic and allowed_topics and raw_topic is None:
+            # 有明确主题却判不出帖子话题时，只收沾边词的中性素材；
+            # 完全不沾边的按老逻辑会被打 -1.5 塞进备用池，这里直接挡掉。
+            if topic_hits < 2 and not (topic_hits >= 1 and kw_hits >= 1) and kw_hits < 2:
+                if diagnostics is not None:
+                    diagnostics.append({"id": cid, "rejected": "no_topic_match"})
+                continue
+            bucket, bonus = scored_mid, 0.8
         elif topic_hits >= 2 or (topic_hits >= 1 and kw_hits >= 1) or kw_hits >= 2:
             bucket, bonus = scored_mid, 0.8
         else:
@@ -949,11 +983,12 @@ def _score_raw_candidates(
         b.sort(key=lambda x: x[0], reverse=True)
 
     merged = scored_on + scored_mid
-    if allow_off_topic and len(merged) < min_results:
+    # strict_topic 时永远不补跑题池——这是"主题对不上就不许补位"的最后一道锁。
+    if allow_off_topic and not strict_topic and len(merged) < min_results:
         merged = merged + scored_off
     if merged:
         return merged
-    return scored_off if allow_off_topic else []
+    return scored_off if (allow_off_topic and not strict_topic) else []
 
 
 async def search_initial_top3_posts(
@@ -963,13 +998,25 @@ async def search_initial_top3_posts(
     top_k: int = 3,
     gap: NarrativeGap | None = None,
     gap_task: "asyncio.Task[NarrativeGap] | None" = None,
+    topic_hint: str | None = None,
+    topic_task: "asyncio.Task[str | None] | None" = None,
 ) -> tuple[list[RawPostItem], list[RawPostItem], dict[str, Any]]:
     """首次检索仅拉取最多 fetch_count(5) 篇原帖，不切片，直接筛选最贴合主题的 Top 3。
 
     `gap_task`：与检索并行执行的缺口精判任务（LLM）。检索照常先跑，打分前等它出结果；
     超时或失败则沿用传入的规则缺口。
+    `topic_hint`：开局大模型判出的主题（修仙/恐怖/考研…），优先于关键词推断。
+    `topic_task`：与检索并行跑的主题判定任务，打分前收结果；超时退回关键词。
+    为什么并行而不是串行：开局有 240 秒预算，主题判定要几秒，串在搜索前面玩家会多等；
+    并行收结果既不拖慢，又能保证打分时已经用上大模型的判断。
     """
     world = infer_world(intent)
+    # 开局判一次主题后全局复用：后面每一轮检索都拿它做门禁，避免各章各自判断、主题漂移。
+    topic_source_for_guard = (
+        f"{intent.theme} {' '.join(intent.keywords)} "
+        f"{' '.join(select_genre(intent).retrieval_words)}"
+    ).strip()
+    resolved_topic = topic_hint or infer_topic(topic_source_for_guard, intent.theme)
     diagnostics: list[dict[str, Any]] = []
     # 有叙事缺口时优先用它转写的检索短语；没有则退回主题 + 关键词（旧行为）。
     seeds: list[str] = []
@@ -1078,9 +1125,23 @@ async def search_initial_top3_posts(
         except Exception as exc:  # noqa: BLE001 - 缺口精判失败不阻断检索
             logger.warning("开局缺口精判未就绪，沿用规则缺口: %s", exc)
 
+    # 与检索并行的主题判定：4.5 秒还没出结果就放弃它，沿用关键词推断。
+    # 为什么超时这么短：这一步只是"把关键词表漏掉的说法捞回来"，不能让它拖住开局。
+    if topic_task is not None:
+        try:
+            llm_topic = await asyncio.wait_for(topic_task, timeout=4.5)
+            if llm_topic:
+                topic_hint = llm_topic
+                resolved_topic = llm_topic
+        except Exception as exc:  # noqa: BLE001 - 主题判定失败不阻断检索
+            logger.warning("开局主题判定未就绪，沿用关键词推断: %s", exc)
+
+    # 为什么这里开 strict_topic：开局是整局素材的基调来源，一旦放入跑题帖，
+    # 后面写手看到的就是"修仙故事 + 考研细节"，再想纠偏已经晚了。
     scored = _score_raw_candidates(
-        tagged[:fetch_count], intent, queries, min_chars=120, allow_off_topic=True,
+        tagged[:fetch_count], intent, queries, min_chars=120, allow_off_topic=False,
         min_results=top_k, gap=gap, diagnostics=diagnostics,
+        topic_hint=topic_hint, strict_topic=True,
     )
 
     # 外部 5 篇经观点/故事体过滤后若不足 top_k（默认 3 篇），继续从本地语料补足有效故事帖
@@ -1089,15 +1150,19 @@ async def search_initial_top3_posts(
         pack_words = " ".join(select_genre(intent).retrieval_words)
         topic_source = f"{intent.theme} {' '.join(intent.keywords)} {pack_words}".strip()
         preferred_local = infer_preferred_themes(intent, queries, None)
-        topic_now = infer_topic(topic_source, intent.theme)
+        # 为什么用 resolved_topic 优先：以前这里只看关键词，修仙玩家写"宗门渡劫"一个词都命中不了，
+        # 于是 on_topic 全是 0，排序退化成"按点赞数"，考研帖自然排第一。
+        topic_now = resolved_topic
         world_now = infer_world(intent)
 
-        def local_key(r: dict[str, Any]) -> tuple[int, int, int]:
+        def local_key(r: dict[str, Any]) -> tuple[int, int, int, int]:
             title = r.get("title", "") or ""
-            raw_topic = infer_topic(title + " " + (r.get("content", "") or "")[:600], title)
+            content = r.get("content", "") or ""
+            raw_topic = infer_topic(title + " " + content[:600], title)
             on_topic = 1 if (topic_now and raw_topic == topic_now) else 0
             on_theme = 1 if (not preferred_local or r.get("theme") in preferred_local) else 0
-            return (on_topic, on_theme, int(r.get("vote") or 0))
+            q_hits = sum(1 for q in queries if q and q[:6] in (title + content[:600]))
+            return (on_topic, q_hits, on_theme, int(r.get("vote") or 0))
 
         local_sorted = sorted(local, key=local_key, reverse=True)
         local_added = 0
@@ -1112,6 +1177,17 @@ async def search_initial_top3_posts(
             content = r.get("content", "") or ""
             if title_is_opinion(title) or len(content) < 150 or not body_is_story(content, world_now):
                 continue
+            raw_topic = infer_topic(title + " " + content[:600], title)
+            # 本地补位硬门禁：明确讲另一件事的帖子一律不补；主题没判出来时，
+            # 也不主动塞"明确属于某主题"的帖子，宁缺毋滥，绝不按热度全库捞。
+            if topic_now is not None and raw_topic is not None and raw_topic != topic_now:
+                continue
+            if topic_now is None and raw_topic is not None:
+                continue
+            if topic_now is None and raw_topic is None:
+                row_key = local_key(r)
+                if row_key[1] == 0 or row_key[2] == 0:
+                    continue
             seen_raw.add(cid)
             tagged.append((r, "local_corpus"))
             local_added += 1
@@ -1121,9 +1197,19 @@ async def search_initial_top3_posts(
             errors.append("local_corpus: 本地语料库无匹配帖子")
         if local_added > 0:
             scored = _score_raw_candidates(
-                tagged, intent, queries, min_chars=120, allow_off_topic=True,
+                tagged, intent, queries, min_chars=120, allow_off_topic=False,
                 min_results=top_k, gap=gap, diagnostics=diagnostics,
+                topic_hint=topic_now, strict_topic=True,
             )
+
+    # 为什么过滤 fetched_items：这批帖子会进 package.backup，后续"给写手多帖"时
+    # 写手是真的会读到它们的。备用池里混一条考研帖，修仙故事就串味了。
+    def _topic_kept(raw: dict[str, Any]) -> bool:
+        title = str(raw.get("title") or "")
+        raw_topic = infer_topic(title + " " + str(raw.get("content") or "")[:600], title)
+        if resolved_topic is not None:
+            return raw_topic is None or raw_topic == resolved_topic
+        return raw_topic is None
 
     fetched_items = [
         _raw_dict_to_item(
@@ -1133,6 +1219,7 @@ async def search_initial_top3_posts(
             source=src,
         )
         for raw, src in tagged[: max(fetch_count, len(tagged))]
+        if _topic_kept(raw)
     ]
 
     if not scored:
@@ -1140,6 +1227,7 @@ async def search_initial_top3_posts(
             errors.append("all_sources_empty: 未检索到符合质量条件的有效故事帖子")
         return fetched_items[:fetch_count], [], {
             "queries": queries,
+            "resolved_topic": resolved_topic,
             "breakdown": breakdown,
             "degraded": (
                 breakdown["live_cli"] == 0
@@ -1159,6 +1247,7 @@ async def search_initial_top3_posts(
     ]
     return fetched_items[:fetch_count], top_items, {
         "queries": queries,
+        "resolved_topic": resolved_topic,
         "breakdown": breakdown,
         "degraded": (
             breakdown["live_cli"] == 0
@@ -1424,13 +1513,17 @@ async def search_opening_package(
     blueprint_tables: dict[str, Any] | None = None,
     llm: Any | None = None,
     gap_task: "asyncio.Task[NarrativeGap] | None" = None,
+    topic_hint: str | None = None,
+    topic_task: "asyncio.Task[str | None] | None" = None,
 ) -> OpeningSearchPackage:
     """开局检索新主入口：搜 5 篇 → 缺口打分 → 留 Top1 → 拆分 → 余下进备用池。
 
     `gap_task` 与检索并行：打分用精判缺口，拆分沿用同一缺口。
+    `topic_hint` 是大模型开局判出的主题，透传给检索门禁，防止串味。
     """
     fetched, top3, base_meta = await search_initial_top3_posts(
-        intent, fetch_count=fetch_count, top_k=top_k, gap=gap, gap_task=gap_task
+        intent, fetch_count=fetch_count, top_k=top_k, gap=gap, gap_task=gap_task,
+        topic_hint=topic_hint, topic_task=topic_task,
     )
     resolved_gap = base_meta.pop("resolved_gap", None)
     if not isinstance(resolved_gap, NarrativeGap):
@@ -1465,8 +1558,13 @@ async def search_sequel_top1_post(
     exclude_content_ids: set[str],
     fetch_count: int = 5,
     gap: NarrativeGap | None = None,
+    topic_hint: str | None = None,
 ) -> tuple[RawPostItem | None, dict[str, Any]]:
-    """按续集搜索词检索下一阶段故事候选，严格去重并仅返回最佳 Top 1 原帖。"""
+    """按续集搜索词检索下一阶段故事候选，严格去重并仅返回最佳 Top 1 原帖。
+
+    `topic_hint` 沿用开局锁定的主题：后续每章都用它做同一把门禁，
+    防止"开局是修仙、第三章突然喂进考研帖"这种跨章串味。
+    """
     diagnostics: list[dict[str, Any]] = []
     clean_queries = [q.strip() for q in queries if q and q.strip()][:3]
     if not clean_queries:
@@ -1531,7 +1629,8 @@ async def search_sequel_top1_post(
         preferred_local = infer_preferred_themes(intent, clean_queries, None)
         topic_now = infer_topic(topic_source, intent.theme)
         query_topic_only = infer_topic(" ".join(clean_queries), " ".join(clean_queries))
-        sequel_topics = {t for t in (topic_now, query_topic_only) if t is not None}
+        # 开局 LLM 定的主题优先，不让某章的检索词临时把主题带跑。
+        sequel_topics = {topic_hint} if topic_hint else {t for t in (topic_now, query_topic_only) if t is not None}
         query_tokens = {
             t
             for t in re.findall(r"[\u4e00-\u9fa5A-Za-z0-9]{2,6}", " ".join(clean_queries))
@@ -1557,6 +1656,15 @@ async def search_sequel_top1_post(
                 continue
             if title_is_opinion(r.get("title", "")) or len(r.get("content", "")) < 150:
                 continue
+            # 有锁定主题时，明确讲另一件事的帖子连本地补位都不给进。
+            # 为什么放在循环里：上面排序函数只负责打分，门禁要在真正取用时执行。
+            if topic_hint:
+                raw_topic = infer_topic(
+                    str(r.get("title") or "") + " " + str(r.get("content") or "")[:600],
+                    str(r.get("title") or ""),
+                )
+                if raw_topic is not None and raw_topic != topic_hint:
+                    continue
             # 本地库兜底只取真正沾边/同话题的续集，禁止强塞明显跑题的帖子
             key_tuple = sequel_local_key(r)
             if key_tuple[0] == 0 and key_tuple[1] == 0 and (topic_now is not None or preferred_local):
@@ -1576,6 +1684,7 @@ async def search_sequel_top1_post(
         allow_off_topic=False,
         gap=gap,
         diagnostics=diagnostics,
+        topic_hint=topic_hint,
     )
     if not scored:
         return None, {

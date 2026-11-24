@@ -144,7 +144,7 @@ async def test_completeness_loop_and_sequel_circuit_breaker(
 
     seq_calls: list[set[str]] = []
 
-    async def fake_sequel_search(it, queries, *, exclude_content_ids, fetch_count=5, gap=None):
+    async def fake_sequel_search(it, queries, *, exclude_content_ids, fetch_count=5, gap=None, topic_hint=None):
         seq_calls.append(set(exclude_content_ids))
         if sequel_summer.content_id not in exclude_content_ids:
             return sequel_summer, {"queries": queries}
