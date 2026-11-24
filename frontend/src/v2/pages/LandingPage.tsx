@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
 import { StoryAccountPanel } from "../components/StoryAccountPanel";
 import { LandingScene } from "../components/LandingScene";
+import wordmark from "../../assets/landing-original-wordmark.webp";
 import { useV2Store } from "../store";
 import type {
   BlueprintTables,
@@ -434,15 +435,12 @@ export function V2LandingPage() {
       <main className="lg-home">
         <StoryAccountPanel>
           <section className="sw-hero" aria-labelledby="sw-title">
-            <div className="sw-stars" aria-hidden="true"><i/><i/><i/><i/><i/><i/></div>
-            <span className="sw-moon" aria-hidden="true" />
+            <LandingScene />
             <div className="sw-hero-copy">
-              <h1 id="sw-title">人生岔路口</h1>
-              <svg className="sw-title-line" viewBox="0 0 100 9" aria-hidden="true"><path d="M0 6Q45 0 75 4M36 8Q75 0 100 3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/></svg>
+              <h1 id="sw-title"><img src={wordmark} alt="人生岔路口" /></h1>
               <p className="sw-lead">如果人生有另一条路，你会怎么选？</p>
               <p className="sw-subtitle">以知乎故事为灵感，由你决定故事的结局。</p>
             </div>
-            <LandingScene />
             <div className="sw-action">
               <button type="button" className="sw-start" onClick={start}>
                 开启另一段人生

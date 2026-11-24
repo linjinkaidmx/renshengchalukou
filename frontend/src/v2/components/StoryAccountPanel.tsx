@@ -3,6 +3,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { v2Api } from "../api";
 import type { StoryRun } from "../types";
 import { StoryArchiveCard } from "./StoryArchiveCard";
+import rainCover from "../../assets/landing-original-rain.webp";
+import travelerCover from "../../assets/landing-original-traveler.webp";
 
 type AuthStatus = Awaited<ReturnType<typeof v2Api.authMe>>;
 
@@ -22,36 +24,11 @@ function Chevron({ direction = "right" }: { direction?: "right" | "up" }) {
 
 /** Small illustrative cover; the archive card retains the canonical metadata and progress logic. */
 function StoryCover({ genre }: { genre: string }) {
-  const rain = genre === "suspense" || genre === "horror";
-  const warm = ["romance", "healing", "angst"].includes(genre);
+  const rain = /suspense|horror|悬疑|恐怖|推理|惊悚/i.test(genre);
+  const warm = /romance|healing|angst|言情|治愈|虐心/i.test(genre);
   return (
-    <span className="sw-cover" aria-hidden="true">
-      <svg viewBox="0 0 90 106" preserveAspectRatio="xMidYMid slice">
-        {rain ? (
-          <>
-            <rect width="90" height="106" fill="#172b45"/>
-            <rect x="8" y="5" width="74" height="75" rx="2" fill="#385b7b"/>
-            <path d="M10 67 19 57 25 60 25 45 35 45 35 68 48 68 48 51 60 51 60 61 67 52 80 63V79H10Z" fill="#263b55"/>
-            {Array.from({ length: 18 }, (_, i) => <path key={i} d={"M"+(11+(i*17)%69)+" "+(8+(i*19)%58)+"v"+(6+i%8)} stroke="#b8d8ed" strokeWidth=".6" opacity=".37"/>)}
-            <g fill="#d7aa77" opacity=".8"><circle cx="23" cy="65" r="1.4"/><circle cx="42" cy="62" r="1.7"/><circle cx="63" cy="70" r="1.2"/><circle cx="74" cy="60" r="1"/></g>
-            <path d="M44 5V80M8 44H82" stroke="#192b40" strokeWidth="2.5"/>
-            <path d="M0 80H90V106H0Z" fill="#172a40"/>
-            <path d="M0 80H90" stroke="#66819a" strokeWidth="2"/>
-            <ellipse cx="29" cy="99" rx="12" ry="2.2" fill="#0f1c2c"/>
-            <path d="M21 89H35L33 99H23Z" fill="#253c50"/>
-            <path d="M35 91q8 0 2 5h-3" fill="none" stroke="#253c50" strokeWidth="2.4"/>
-          </>
-        ) : (
-          <>
-            <rect width="90" height="106" fill={warm ? "#8b7582" : "#45688c"}/>
-            <circle cx="66" cy="25" r="13" fill={warm ? "#e9c8a4" : "#c6d9ed"} opacity=".8"/>
-            <path d="M0 58 21 33 38 53 51 43 70 60 90 36V106H0Z" fill={warm ? "#6c6477" : "#35516f"}/>
-            <path d="M0 70Q20 45 46 68T90 65V106H0Z" fill={warm ? "#514d63" : "#29445e"}/>
-            <path d="M45 106 40 86 52 69 49 85 64 106Z" fill={warm ? "#d6b6a2" : "#adc9df"} opacity=".7"/>
-            <path d="M0 96Q20 87 35 95L45 106H0ZM90 89Q67 90 61 106H90Z" fill="#20344b"/>
-          </>
-        )}
-      </svg>
+    <span className={`sw-cover${warm ? " is-warm" : ""}`} aria-hidden="true">
+      <img src={rain ? rainCover : travelerCover} alt="" decoding="async" />
     </span>
   );
 }
@@ -59,7 +36,7 @@ function StoryCover({ genre }: { genre: string }) {
 function ArchiveItem({ run }: { run: StoryRun }) {
   const currentId = run.tree?.current_node_id;
   const current = currentId ? run.tree?.nodes?.[currentId] : undefined;
-  const genreId = current?.genre || run.intent?.genre || "realistic";
+  const genreId = current?.genre || run.intent?.genre || run.story_type || "realistic";
   return (
     <li className="sw-archive-item">
       <div className="sw-archive-layout">
