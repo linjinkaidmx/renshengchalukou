@@ -163,6 +163,8 @@ class StoryComposeAgent(DynamicLLMAgent):
         gap: Any | None = None,
         decision: ComposeDecision | None = None,
         ledger_slice: dict[str, Any] | None = None,
+        pages: tuple[int, int] = (8, 10),
+        page_chars: tuple[int, int] = (70, 110),
     ) -> tuple[str, str]:
         pack = select_genre(intent)
         # 完整题材规范（吸收旧链路 build_system_prompt 的 persona/voice/全部铁律/禁用词）
@@ -181,11 +183,22 @@ class StoryComposeAgent(DynamicLLMAgent):
             "不该出现的东西、或与主题冲突的举动；四种开场任选其一："
             "异常物件开场 / 关键对话切入 / 结果前置再倒回起因 / 悬念问句开场。\n"
             + f"禁止套话：{banned}。\n"
+            # 页数/每页字数从预算参数动态取，不再写死 500~700 字/5~6 页。
+            # 为什么必须动态：一页一镜的分镜配图要求每页 70~110 字；写死旧值会让
+            # 开局每页 400+ 字，分镜和背景图都对不上（2026-11-24 实测踩坑）。
             + "严格按以下格式输出，不要多余解释：\n"
-            + "1. 先写首幕正文，约 500~700 字。"
+            + f"1. 先写首幕正文，共约 {pages[0] * page_chars[0] // 100 * 100}~{pages[1] * page_chars[1] // 100 * 100} 字，"
+            + "分页规则见下。\n"
             + NOVEL_PARAGRAPH_GUIDANCE + "\n"
-            + "在完整自然段之间以 ---PAGE--- 分为 5~6 页，第一页面必须是完整情节段落。"
-            "把故事推进到一个必须拍板的岔路口就停住。\n"
+            + f"在完整自然段之间以 ---PAGE--- 分为 {pages[0]}~{pages[1]} 页，"
+            + f"每页严格控制在 {page_chars[1]} 字以内（硬性上限，超过即违规；目标 {page_chars[0]}~{page_chars[1]} 字），"
+            + "每页一到两个自然段；宁可多分一页，也不要把多屏内容挤进一页，"
+            "第一页面必须是完整情节段落。把故事推进到一个必须拍板的岔路口就停住。\n"
+            # 场景标记：与 genre_prompts 旧链路同一套约定；分镜 Agent 靠它确定场景锚点，
+            # 模型不写时兜底逻辑仍能工作，但写上配图更准。
+            + "- 场景标记：当这一页换了新的地点或时间段时，在这页正文最前面单独起一行写"
+            " `---SCENE:地点·时间·天气---`（如 `---SCENE:老屋·深夜·雨---`）；"
+            "同一场景连续几页不必重复写。这是给配图用的机器标记，不是正文，读取时会被去掉，不要解释它。\n"
             + "2. 正文写完后另起一行只写分隔符 " + _CHOICE_SPLIT + "。\n"
             + "3. 分隔符之后写 2 到 3 个分支选项（只有一个明显分岔时给 2 个，多个方向时给 3 个），"
             + "每行 `标签｜一句话提示`。标签必须是玩家能做的具体动作（6~12 字，以动词开头），"
@@ -315,6 +328,8 @@ class StoryComposeAgent(DynamicLLMAgent):
         max_tokens: int = 16384,  # 正文顶拉满模型级上限：反转章任务重，防止写满旧顶(4K)被截断拒收
         temperature: float = 0.85,
         draft: dict[str, Any] | None = None,
+        pages: tuple[int, int] = (8, 10),
+        page_chars: tuple[int, int] = (70, 110),
     ) -> AsyncIterator[dict[str, Any]]:
         """流式写首幕：先出写前决策，再边生成边吐正文 delta，最后吐 composed。"""
         work = draft if draft is not None else {}
@@ -328,11 +343,13 @@ class StoryComposeAgent(DynamicLLMAgent):
         work["decision"] = decision.model_dump(mode="json")
         yield {"event": "decision", "decision": work["decision"]}
 
-        system, user = self._build_opening_prompt(intent, digest, posts, gap, decision, ledger_slice)
+        system, user = self._build_opening_prompt(
+            intent, digest, posts, gap, decision, ledger_slice, pages=pages, page_chars=page_chars,
+        )
         prefix = list(work.get("pages") or [])
         if prefix:
             user += ("\n【已完成、不可改写的开局正文】\n" + "\n---PAGE---\n".join(prefix)
-                     + f"\n从最后一页之后续写余下 {max(1, 5-len(prefix))}~{max(1, 6-len(prefix))} 页，"
+                     + f"\n从最后一页之后续写余下 {max(1, pages[0]-len(prefix))}~{max(1, pages[1]-len(prefix))} 页，"
                        "不要重写已完成开场，保留因果与伏笔；最后仍须输出完整选项、伏笔及基于整个开局的标题。")
             yield {"event": "pages", "pages": prefix}
         full: list[str] = []

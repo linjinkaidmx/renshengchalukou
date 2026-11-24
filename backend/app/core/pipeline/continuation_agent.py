@@ -3,8 +3,8 @@
 串联以下关键能力：
 1. 根据当前 BranchPoint（之前发生了什么 / 背景是什么 / 什么情况下要做出这个选择）+ 原型 + 题材轴生成 3 个选项；
 2. 每次输出选项前强制通过 StoryValidatorAgent（时间线与上下文逻辑校验闭环），冲突即重写/替换；
-3. 根据读者选择续写 5~6 页正文直至下一个分支点（严格守住主人公原型不 OOC + 适配玩家偏离主干后的新因果）；
-4. 走完全部分支点后生成 5~6 页因果收束大结局。
+3. 根据读者选择续写 8~10 页正文直至下一个分支点（严格守住主人公原型不 OOC + 适配玩家偏离主干后的新因果）；
+4. 走完全部分支点后生成 8~10 页因果收束大结局。
 """
 
 from __future__ import annotations
@@ -387,7 +387,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         structure_role: str = "build",
         draft: dict[str, Any] | None = None,
     ) -> tuple[list[str], str, BranchPoint, list[Choice], ValidationReport]:
-        """根据玩家选择续写 5~6 页正文直至下一分支点，并产出经过逻辑校验的新 3 个选项。"""
+        """根据玩家选择续写 8~10 页正文直至下一分支点，并产出经过逻辑校验的新 3 个选项。"""
         pack = select_genre(intent)
         lo, hi = pages_per_node
 
@@ -489,7 +489,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"{guard_block}"
                 f"{material_block}"
                 f"{plan_hint}\n\n"
-                f"参考 {lo}~{hi} 页（每页约 {page_chars[0]}~{page_chars[1]} 字，完整自然段优先），"
+                f"写 {lo}~{hi} 页，每页严格控制在 {page_chars[1]} 字以内（硬性上限，超过即违规；目标 {page_chars[0]}~{page_chars[1]} 字，一到两个自然段，宁可多分一页），"
                 "先写出玩家选择后的直接行动与真实代价，再推向下一个必须拍板的岔路口并悬停，禁止提前替主角做下一步决定。"
                 "以 `---PAGE---` 分页。"
             )
@@ -590,7 +590,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"已确证事实（结局只能重新解读，不能推翻）：{facts_line}\n"
                 f"{fs_block}"
                 f"- 最终决定：{chosen_label}\n\n"
-                f"参考 {pages_per_node[0]}~{pages_per_node[1]} 页写因果大结局（完整自然段优先），写清当年那些抉择如何把主角带到今天，"
+                f"写 {pages_per_node[0]}~{pages_per_node[1]} 页因果大结局（每页严格控制在 {page_chars[1]} 字以内，超过即违规；完整自然段优先），写清当年那些抉择如何把主角带到今天，"
                 "以 `---PAGE---` 分页。"
                 + structure_prompt_block(structure_role)
             )

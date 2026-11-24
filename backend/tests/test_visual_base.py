@@ -81,3 +81,28 @@ def test_visual_bible_fallback_when_llm_fails():
     bible = asyncio.run(agent.derive(Intent(world="realistic", theme="裸辞")))
     assert bible.art_style
     assert bible.locked is True
+
+
+def test_opening_prompt_uses_budget_pagination_and_scene_marker():
+    """开局 prompt 必须吃预算分页参数并带场景标记规则。
+
+    为什么：v2 主链路的开局 prompt 曾写死 500~700 字/5~6 页，导致批次1改的
+    分页参数只对续章生效、开局每页仍 400+ 字，分镜配图对不上。
+    """
+    from app.core.genre_prompts import select_genre
+    from app.core.models import Intent
+    from app.core.pipeline.story_compose_agent import StoryComposeAgent
+
+    agent = StoryComposeAgent.__new__(StoryComposeAgent)  # 只测 prompt 构造，不碰 LLM
+    intent = Intent(theme="深夜出租屋里的灵异事件", world="surreal")
+    system, _user = agent._build_opening_prompt(
+        intent, None, [], pages=(8, 10), page_chars=(70, 110),
+    )
+    assert "8~10 页" in system
+    assert "70~110 字" in system
+    assert "---SCENE:" in system
+    assert "500~700" not in system
+    # 默认参数也应产出新分页（不传时与预算一致）
+    system2, _ = agent._build_opening_prompt(intent, None, [])
+    assert "8~10 页" in system2
+    assert select_genre(intent).label

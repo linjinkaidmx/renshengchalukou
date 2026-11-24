@@ -492,6 +492,10 @@ class MainAgent:
             gap=run.narrative_gap,
             ledger_slice=ledger_slice,
             draft=run.opening_draft,
+            # 开局与续章共用同一套预算分页（8~10 页/70~110 字）：
+            # 之前开局 prompt 写死 500~700 字/5~6 页，导致每页 400+ 字，分镜配图全对不上。
+            pages=run.budget.pages_per_node,
+            page_chars=run.budget.page_chars,
         ):
             if ev.get("event") == "decision":
                 await self._persist_run(run)
