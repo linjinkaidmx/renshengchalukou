@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import asyncio
+import uuid
 from typing import Any, AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -18,7 +20,7 @@ from .identity import Actor, IDENTITIES, get_actor, log_in_mock, log_out
 from .llm_gateway import LLMCallError
 from .main_agent import MainAgent
 from .minigame_service import MiniGameError, MiniGameService
-from .models import Intent, StoryRun
+from .models import Intent, StoryRun, StoryNode
 from .pipeline.guide_skill import derive_initial_gap
 from .pipeline.schemas import CandidateChoiceSpec, ContinuityContext, NarrativeGap
 from .pipeline.story_validator_agent import StoryValidatorAgent
@@ -30,6 +32,8 @@ router = APIRouter(prefix="/api/v2", tags=["core-v2"])
 _RUNS = StoryRunStore()
 _AGENT = MainAgent(on_run_mutated=_RUNS.save_async)
 _MINIGAMES = MiniGameService()
+# Detached producers are shared by reconnecting HTTP streams.
+_OPEN_JOBS: dict[str, tuple[asyncio.Task, list[dict[str, Any]]]] = {}
 _RUNS.set_pin_checker(_AGENT.has_active_prefetch)
 
 
@@ -169,33 +173,75 @@ async def create_story(payload: dict[str, Any], actor: Actor = Depends(get_actor
     return {"run": run.public_dump()}
 
 
+def _sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _stream_response(events: AsyncIterator[str]) -> StreamingResponse:
+    return StreamingResponse(events, media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @router.post("/stories/{run_id}/quick-open/stream")
 async def quick_open_stream(run_id: str, actor: Actor = Depends(get_actor)) -> StreamingResponse:
-    """快速进故事：交互确认后只搜一次 + 一次流式生成首幕正文与选项，跳过完整流水线。"""
+    """One detached opening producer; reconnecting readers replay existing events."""
     from ..config import get_settings
-
     run = _get_run(run_id, actor)
     if run.intent is None:
         raise HTTPException(status_code=400, detail="INTENT_MISSING")
-    settings = get_settings()
-    if not settings.fast_open:
+    if not get_settings().fast_open:
         raise HTTPException(status_code=409, detail="FAST_OPEN_DISABLED")
 
+    existing = _OPEN_JOBS.get(run_id)
+    if run.tree.current_node_id and (existing is None or existing[0].done()):
+        async def replay() -> AsyncIterator[str]:
+            node = _AGENT.node_view(run, run.tree.current_node_id)
+            yield _sse("done", {"run": run.public_dump(), "node": node, "choices": node["choices"]})
+        return _stream_response(replay())
+
+    if existing is None or existing[0].done():
+        events: list[dict[str, Any]] = []
+        _AGENT._opening_active.add(run_id)
+
+        async def produce() -> None:
+            try:
+                async with asyncio.timeout(240):
+                    async for ev in _AGENT.quick_open_stream(run):
+                        # Page snapshots are sufficient for reconnect. Existing delta
+                        # events stay available for compatibility.
+                        events.append(ev)
+            except Exception as exc:
+                code = exc.status_code if isinstance(exc, LLMCallError) else 500
+                message = "开局生成超时，可继续重试" if isinstance(exc, TimeoutError) else str(exc)
+                events.append({"event": "error", "data": {"code": code, "message": message}})
+            finally:
+                try:
+                    await _save_run(run)
+                finally:
+                    _AGENT._opening_active.discard(run_id)
+
+        task = asyncio.create_task(produce())
+        _OPEN_JOBS[run_id] = (task, events)
+        def cleanup(t: asyncio.Task) -> None:
+            if _OPEN_JOBS.get(run_id, (None,))[0] is t:
+                _OPEN_JOBS.pop(run_id, None)
+            if not t.cancelled():
+                t.exception()
+        task.add_done_callback(cleanup)
+    else:
+        task, events = existing
+
     async def event_stream() -> AsyncIterator[str]:
-        try:
-            async for ev in _AGENT.quick_open_stream(run):
-                payload = json.dumps(ev.get("data") or {}, ensure_ascii=False)
-                yield f"event: {ev.get('event', 'progress')}\ndata: {payload}\n\n"
-        except Exception as exc:  # noqa: BLE001
-            from .llm_gateway import LLMCallError
-
-            code = exc.status_code if isinstance(exc, LLMCallError) else 500
-            msg = exc.message if isinstance(exc, LLMCallError) else str(exc)
-            yield f"event: error\ndata: {json.dumps({'code': code, 'message': msg}, ensure_ascii=False)}\n\n"
-        finally:
-            await _save_run(run)
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+        offset = 0
+        while True:
+            while offset < len(events):
+                ev = events[offset]
+                offset += 1
+                yield _sse(ev.get("event", "progress"), ev.get("data") or {})
+            if task.done():
+                break
+            await asyncio.wait({task}, timeout=0.2)
+    return _stream_response(event_stream())
 
 
 @router.post("/stories/{run_id}/opening")
@@ -317,32 +363,7 @@ async def get_node(run_id: str, node_id: str, actor: Actor = Depends(get_actor))
     return {"node": node}
 
 
-@router.post("/stories/{run_id}/nodes/{node_id}/choose")
-async def choose_node(
-    run_id: str, node_id: str, payload: dict[str, Any]
-,
-    actor: Actor = Depends(get_actor),
-) -> dict[str, Any]:
-    """用户选择预设分支或自由输入自定义分支 -> 命中预生成/动态知乎二次检索或续写回退 -> 结构化账本回写 -> 结局判定。"""
-    run = _get_run(run_id, actor)
-    choice_id = str(payload.get("choice_id") or "").strip()
-    custom_choice = str(payload.get("custom_choice") or "").strip()
-    if not choice_id and not custom_choice:
-        raise HTTPException(status_code=400, detail="CHOICE_OR_CUSTOM_REQUIRED")
-    try:
-        node = await _AGENT.choose(
-            run,
-            node_id,
-            choice_id or None,
-            custom_choice=custom_choice or None,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except KeyError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except LLMCallError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
-    await _save_run(run)
+def _choice_response(run: StoryRun, node: StoryNode) -> dict[str, Any]:
     return {
         "node": _AGENT.node_view(run, node.node_id),
         "status": run.status,
@@ -351,7 +372,89 @@ async def choose_node(
         "ending_pages": node.pages if run.status == "completed" else None,
         "branch_retrieval": node.branch_retrieval,
         "prefetched_hit": node.prefetched,
+        "navigation_epoch": run.navigation_epoch,
     }
+
+
+def _choice_args(payload: dict[str, Any]) -> tuple[str | None, str | None, str | None, int | None]:
+    choice_id = str(payload.get("choice_id") or "").strip() or None
+    custom_choice = str(payload.get("custom_choice") or "").strip() or None
+    if not choice_id and not custom_choice:
+        raise HTTPException(status_code=400, detail="CHOICE_OR_CUSTOM_REQUIRED")
+    request_id = str(payload.get("request_id") or "").strip()[:128] or None
+    epoch = payload.get("navigation_epoch")
+    if epoch is not None and (not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < 0):
+        raise HTTPException(status_code=400, detail="INVALID_NAVIGATION_EPOCH")
+    return choice_id, custom_choice, request_id, epoch
+
+
+@router.post("/stories/{run_id}/nodes/{node_id}/choose")
+async def choose_node(
+    run_id: str, node_id: str, payload: dict[str, Any],
+    actor: Actor = Depends(get_actor),
+) -> dict[str, Any]:
+    run = _get_run(run_id, actor)
+    choice_id, custom_choice, request_id, epoch = _choice_args(payload)
+    try:
+        node = await _AGENT.choose(run, node_id, choice_id, custom_choice=custom_choice,
+                                   request_id=request_id, navigation_epoch=epoch)
+    except ValueError as exc:
+        raise HTTPException(status_code=409 if str(exc).startswith(("STALE_NODE", "CHOICE_PENDING", "CHOICE_REQUEST_CONFLICT")) else 400, detail=str(exc))
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except LLMCallError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="生成超时，可使用原请求继续")
+    return _choice_response(run, node)
+
+
+@router.post("/stories/{run_id}/nodes/{node_id}/choose/stream")
+async def choose_node_stream(
+    run_id: str, node_id: str, payload: dict[str, Any],
+    actor: Actor = Depends(get_actor),
+) -> StreamingResponse:
+    run = _get_run(run_id, actor)
+    choice_id, custom_choice, request_id, epoch = _choice_args(payload)
+    request_id = request_id or uuid.uuid4().hex
+
+    # The choice itself owns a detached, shielded task keyed by request_id.
+    # This outer subscriber does not cancel it when the browser disconnects.
+    task = asyncio.create_task(_AGENT.choose(
+        run, node_id, choice_id, custom_choice=custom_choice,
+        request_id=request_id, navigation_epoch=epoch,
+    ))
+    task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+    async def event_stream() -> AsyncIterator[str]:
+        last_state = None
+        last_ping = asyncio.get_running_loop().time()
+        while not task.done():
+            # Don't expose a sibling draft or any pages until this request is accepted.
+            pending = run.pending_choice
+            if pending and pending.get("request_id") == request_id and pending.get("fingerprint") == [
+                node_id, choice_id or "", custom_choice or "", "",
+            ]:
+                state = _AGENT.generation_state(run, node_id, choice_id, custom_choice, request_id)
+                if state != last_state:
+                    last_state = state
+                    yield _sse("progress", {"stage": state["stage"], "request_id": request_id})
+                    if state["pages"]:
+                        yield _sse("pages", {"pages": state["pages"], "request_id": request_id})
+            now = asyncio.get_running_loop().time()
+            if now - last_ping >= 10:
+                last_ping = now
+                yield ": ping\n\n"
+            await asyncio.wait({task}, timeout=0.2)
+        try:
+            node = task.result()
+            yield _sse("done", _choice_response(run, node))
+        except Exception as exc:
+            code = exc.status_code if isinstance(exc, LLMCallError) else (
+                409 if str(exc).startswith(("STALE_NODE", "CHOICE_PENDING", "CHOICE_REQUEST_CONFLICT")) else 500
+            )
+            message = "生成超时，点击继续即可保留原选择" if isinstance(exc, TimeoutError) else str(exc)
+            yield _sse("error", {"code": code, "message": message, "request_id": request_id})
+    return _stream_response(event_stream())
 
 
 @router.post("/stories/{run_id}/nodes/{node_id}/choices/{choice_id}/minigame/start")
@@ -446,6 +549,7 @@ async def rewind_story(
         "node": _AGENT.node_view(run, node.node_id),
         "status": run.status,
         "rewound_from_node_id": prev_id,
+        "navigation_epoch": run.navigation_epoch,
         "history": _AGENT.path_history(run),
     }
 

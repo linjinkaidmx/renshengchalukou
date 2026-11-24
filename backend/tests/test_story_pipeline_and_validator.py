@@ -1093,6 +1093,9 @@ async def test_empty_retrieval_no_hardcoded_fallback_and_llm_prediction(
 
     # 3. 检索全空 + 注入 Live LLM -> 直接由 LLM 预测生成 3 个开局并完成开局与推进
     class FakePredictLLM(LLMGateway):
+        async def stream_text(self, system: str, user: str, **kwargs):
+            yield await self.chat_text(system, user, **kwargs)
+
         @property
         def is_live(self) -> bool:
             return True

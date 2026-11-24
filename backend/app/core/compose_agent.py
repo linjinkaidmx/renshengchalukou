@@ -160,6 +160,31 @@ def _split_pages(
     return pages or [raw]
 
 
+def completed_stream_pages(
+    raw: str, pack: GenrePack, max_pages: int, *, final: bool = False,
+) -> list[str]:
+    """Only expose explicit, completed page boundaries; never publish plan/choices.
+    Keep published boundaries stable even when the model emits extra pages."""
+    body = (raw or "").replace("**", "")
+    if "<<<BODY>>>" in body:
+        body = body.split("<<<BODY>>>", 1)[1]
+    elif "<<<PLAN>>>" in body:
+        return []
+    body = body.split("<<<CHOICES>>>", 1)[0].split("<<<FORESHADOW>>>", 1)[0]
+    body = _strip_kanshan(_SEP_CHOICES.split(body, maxsplit=1)[0])
+    chunks = _SEP_PAGE.split(body)
+    if not final:
+        chunks = chunks[:-1][:max(0, max_pages - 1)]
+    elif len(chunks) > max_pages:
+        chunks = [*chunks[:max_pages - 1], "\n\n".join(chunks[max_pages - 1:])]
+    pages = []
+    for chunk in chunks:
+        cleaned = _normalize_paragraphs(_de_ai(_LEADING_PAGE_HEADING.sub("", chunk).strip(), pack))
+        if cleaned:
+            pages.append(cleaned)
+    return pages
+
+
 def _parse_model_output(
     raw: str,
     *,

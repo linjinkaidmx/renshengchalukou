@@ -17,12 +17,13 @@ from datetime import timezone
 import inspect
 import logging
 import os
+import time
 import uuid
 from typing import Any, AsyncIterator, Callable
 
 from .appearance_agent import AppearanceAgent
 from .character_registry import CharacterRegistry
-from .compose_agent import _de_ai, _split_pages
+from .compose_agent import _de_ai, _split_pages, completed_stream_pages
 from .pipeline.story_compose_agent import StoryComposeAgent
 from .genre_prompts import select_genre
 from .llm_gateway import LLMGateway, normalize_narrative_paragraphs
@@ -36,6 +37,7 @@ from .models import (
     PersonRecord,
     StageKind,
     StoryNode,
+    SourceDigest,
     StoryRun,
     StoryTree,
     TimelineRecord,
@@ -133,6 +135,10 @@ class MainAgent:
         self._prefetch_semaphore = asyncio.Semaphore(_PREFETCH_CONCURRENCY)
         # run_id -> 异步写锁，序列化选择、回退与后台预生成写树/落盘
         self._run_locks: dict[str, asyncio.Lock] = {}
+        self._navigation_locks: dict[str, asyncio.Lock] = {}
+        self._choice_requests: dict[tuple[str, str], asyncio.Task[StoryNode]] = {}
+        self._branch_drafts: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self._opening_active: set[str] = set()
         # 生图器（可选，注入 StoryAssetGenerator；未配置则跳过节点配图）
         self._image_gen = image_gen
         self._node_assets: dict[str, dict] = {}   # node_id -> {background, portraits}
@@ -145,10 +151,72 @@ class MainAgent:
         return lock
 
     def has_active_prefetch(self, run_id: str) -> bool:
-        return any(
+        return run_id in self._opening_active or any(
             r_id == run_id and not task.done()
             for (r_id, _p_id, _c_id), task in self._prefetch_tasks.items()
-        )
+        ) or any(r_id == run_id and not task.done()
+                 for (r_id, _request_id), task in self._choice_requests.items())
+
+    @staticmethod
+    def _effective_choice_id(choice_id: str | None, custom_choice: str | None, request_id: str | None) -> str:
+        if custom_choice:
+            return "custom_" + (uuid.uuid5(uuid.NAMESPACE_URL, request_id).hex[:16]
+                                if request_id else uuid.uuid4().hex[:10])
+        return choice_id or ""
+
+    def _branch_draft(self, run_id: str, node_id: str, choice_id: str) -> dict[str, Any]:
+        key = (run_id, node_id, choice_id)
+        if key not in self._branch_drafts:
+            # Limit inactive draft memory without evicting a worker's in-use state.
+            if len(self._branch_drafts) >= 256:
+                for old in list(self._branch_drafts):
+                    if old not in self._prefetch_tasks and not self.has_active_prefetch(old[0]):
+                        self._branch_drafts.pop(old, None)
+                        if len(self._branch_drafts) < 256:
+                            break
+            self._branch_drafts[key] = {"stage": "planning", "pages": []}
+        return self._branch_drafts[key]
+
+    def generation_state(self, run: StoryRun, node_id: str, choice_id: str | None,
+                         custom_choice: str | None, request_id: str) -> dict[str, Any]:
+        effective = self._effective_choice_id(choice_id, custom_choice, request_id)
+        draft = self._branch_drafts.get((run.run_id, node_id, effective), {})
+        if run.tree.current_node_id != node_id:
+            return {"stage": "committing", "pages": []}
+        pending = run.pending_choice
+        if pending and pending.get("request_id") != request_id:
+            return {"stage": "waiting", "pages": []}
+        return {"stage": draft.get("stage", "planning"),
+                "pages": list(draft.get("pages") or [])}
+
+    async def _checkpoint_choice(self, run: StoryRun, request_id: str) -> None:
+        pending = run.pending_choice
+        if not pending or pending.get("request_id") != request_id:
+            return
+        key = (run.run_id, pending["node_id"], pending["effective_choice_id"])
+        draft = self._branch_drafts.get(key, {})
+        snapshot = {k: draft[k] for k in ("pages", "plan", "body_complete") if k in draft}
+        decision = draft.get("decision")
+        if decision is not None:
+            snapshot["decision"] = decision.model_dump(mode="json")
+        if snapshot == pending.get("draft"):
+            return
+        async with self.run_lock(run.run_id):
+            if run.pending_choice and run.pending_choice.get("request_id") == request_id:
+                run.pending_choice["draft"] = snapshot
+                await self._persist_run(run)
+
+    async def _checkpoint_loop(self, run: StoryRun, request_id: str, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=1)
+                return
+            except TimeoutError:
+                pass
+            try:
+                await self._checkpoint_choice(run, request_id)
+            except Exception:
+                logger.exception("分支草稿检查点写入失败")
 
     async def _persist_run(self, run: StoryRun) -> None:
         if self._on_run_mutated is None:
@@ -297,38 +365,47 @@ class MainAgent:
         assert run.intent is not None
         self._anchor_opening(run)
 
-        # 缺口精判与搜索同时跑：建 run 用的是规则兜底缺口，这里补一次 LLM 判断，打分前收结果。
-        gap_task: asyncio.Task | None = None
-        if run.blueprint_tables and (
-            run.narrative_gap is None or run.narrative_gap.source != "main_agent_llm"
-        ):
-            gap_task = asyncio.create_task(self.gap_agent.derive_gap(run.blueprint_tables))
+        opened_at = time.perf_counter()
+        if run.opening_search is not None:
+            package = run.opening_search
+        else:
+            # 缺口精判与搜索同时跑：建 run 用的是规则兜底缺口，这里补一次 LLM 判断，打分前收结果。
+            gap_task: asyncio.Task | None = None
+            if run.blueprint_tables and (
+                run.narrative_gap is None or run.narrative_gap.source != "main_agent_llm"
+            ):
+                gap_task = asyncio.create_task(self.gap_agent.derive_gap(run.blueprint_tables))
 
-        yield {"event": "progress", "data": {"stage": "searching", "message": "正在锁定与你处境相似的真实经历…"}}
-        fetched, top3, meta = await search_initial_top3_posts(
-            run.intent,
-            fetch_count=5,
-            top_k=3,
-            gap=run.narrative_gap,
-            gap_task=gap_task,
-        )
-        resolved_gap = meta.pop("resolved_gap", None)
-        if isinstance(resolved_gap, NarrativeGap):
-            run.narrative_gap = resolved_gap
-        top1 = top3[0] if top3 else (fetched[0] if fetched else None)
-
-        digest = None
-        if top1 is not None:
-            title = (top1.title or "真实经历").strip()[:24]
-            yield {"event": "progress", "data": {"stage": "digesting", "message": f"已选定《{title}》，正在精读拆分…"}}
-            digest = await build_source_digest(
-                top1,
-                intent=run.intent,
+            yield {"event": "progress", "data": {"stage": "searching", "message": "正在锁定与你处境相似的真实经历…"}}
+            search_started = time.perf_counter()
+            fetched, top3, meta = await search_initial_top3_posts(
+                run.intent,
+                fetch_count=5,
+                top_k=3,
                 gap=run.narrative_gap,
-                blueprint_tables=run.blueprint_tables,
+                gap_task=gap_task,
             )
-        package = assemble_opening_package(fetched, top3, meta, digest=digest)
-        run.opening_search = package
+            logger.info("opening_search run=%s ms=%.1f", run.run_id, (time.perf_counter()-search_started)*1000)
+            resolved_gap = meta.pop("resolved_gap", None)
+            if isinstance(resolved_gap, NarrativeGap):
+                run.narrative_gap = resolved_gap
+            top1 = top3[0] if top3 else (fetched[0] if fetched else None)
+
+            digest = None
+            if top1 is not None:
+                title = (top1.title or "真实经历").strip()[:24]
+                yield {"event": "progress", "data": {"stage": "digesting", "message": f"已选定《{title}》，正在精读拆分…"}}
+                digest_started = time.perf_counter()
+                digest = await build_source_digest(
+                    top1,
+                    intent=run.intent,
+                    gap=run.narrative_gap,
+                    blueprint_tables=run.blueprint_tables,
+                    llm=self.llm,
+                )
+                logger.info("opening_digest run=%s ms=%.1f", run.run_id, (time.perf_counter()-digest_started)*1000)
+            package = assemble_opening_package(fetched, top3, meta, digest=digest)
+            run.opening_search = package
         source_posts = [package.top1] if package.top1 is not None else []
         yield {
             "event": "progress",
@@ -347,17 +424,30 @@ class MainAgent:
         # 第一幕从 0 开始，没有历史账本可喂；anchor/主角设定已由 intent 承载。
         ledger_slice = run.ledger.modal_slice("shared")
         composed: dict[str, Any] | None = None
+        first_page_logged = False
+        writing_at = time.perf_counter()
         async for ev in self.compose_agent.compose_opening_stream(
             run.intent,
             package.digest,
             source_posts,
             gap=run.narrative_gap,
             ledger_slice=ledger_slice,
+            draft=run.opening_draft,
         ):
-            if ev.get("event") == "delta":
+            if ev.get("event") == "decision":
+                await self._persist_run(run)
+            elif ev.get("event") == "delta":
                 yield {"event": "delta", "data": {"text": ev.get("text") or ""}}
+            elif ev.get("event") == "pages":
+                if not first_page_logged:
+                    first_page_logged = True
+                    logger.info("opening_first_page run=%s ms=%.1f", run.run_id, (time.perf_counter()-opened_at)*1000)
+                yield {"event": "pages", "data": {"pages": ev["pages"], "stage": "writing"}}
+                await self._persist_run(run)
             elif ev.get("event") == "composed":
                 composed = ev
+                await self._persist_run(run)
+        logger.info("opening_writing run=%s ms=%.1f", run.run_id, (time.perf_counter()-writing_at)*1000)
 
         if composed is None:
             raise RuntimeError("拼接 Agent 未返回首幕成稿")
@@ -365,7 +455,7 @@ class MainAgent:
         parsed_choices: list[dict[str, str]] = composed["choices"]
 
         pack = select_genre(run.intent)
-        pages = self._ensure_paginated_pages(
+        pages = completed_stream_pages(body_text, pack, run.budget.pages_per_node[1], final=True) if "---PAGE---" in body_text else self._ensure_paginated_pages(
             body_text, pack=pack,
             pages_range=run.budget.pages_per_node, page_chars=run.budget.page_chars,
             theme=run.intent.theme, step_index=0,
@@ -397,7 +487,15 @@ class MainAgent:
             stage_kind="intro",
             phase_score=run.budget.phase_for_depth(0),
             is_ending=False,
+            narrative_gap=run.narrative_gap,
         )
+        if getattr(self.llm, "strict_required", False) or self.llm is None:
+            prototype = self._resolve_prototype(run)
+            node.ledger_delta = (await self.ledger_updater.extract_delta(
+                chosen_label="", narrative=narrative, prototype=prototype,
+                existing_persons=list(run.ledger.persons), step_index=0,
+                prior_active_tags=set(), branch_post=package.top1,
+            )).model_dump(mode="json")
         async with self.run_lock(run.run_id):
             run.tree.root_id = node.node_id
             run.tree.current_node_id = node.node_id
@@ -414,10 +512,14 @@ class MainAgent:
                 composed.get("foreshadow_delta"), node.node_id, node.path_id
             )
             self._mark_entered_node(run, node.node_id)
+            if node.ledger_delta:
+                self._commit_ledger_delta(run, node)
             run.status = "running"
+            run.opening_draft = {}
             run.updated_at = utc_now()
             await self._persist_run(run)
         self.schedule_lookahead(run, node)
+        logger.info("opening_total run=%s ms=%.1f", run.run_id, (time.perf_counter()-opened_at)*1000)
 
         view = self.node_view(run, node.node_id)
         view["choices"] = [c.model_dump(mode="json") for c in choices]
@@ -860,6 +962,10 @@ class MainAgent:
         ctx = self._build_continuity_context(run, parent_node, prototype, pack.genre_id)
         child_id = _new_id("node")
         child_path = f"{parent_node.path_id}/{choice_id}"
+        draft = self._branch_draft(run.run_id, parent_node.node_id, choice_id)
+        if draft.get("built") is not None:
+            return draft["built"]
+        build_started = time.perf_counter()
 
         continuity_guard_note = ""
         if is_custom:
@@ -889,8 +995,9 @@ class MainAgent:
                 page_chars=run.budget.page_chars,
                 foreshadow_slice=run.ledger.foreshadow_snapshot(child_path),
                 structure_role=run.budget.structure_role_for_depth(next_depth),
+                draft=draft,
             )
-            pages = self._ensure_paginated_pages(
+            pages = pages if draft.get("body_complete") else self._ensure_paginated_pages(
                 "\n\n".join(pages),
                 pack=pack,
                 pages_range=run.budget.pages_per_node,
@@ -901,22 +1008,24 @@ class MainAgent:
                 protagonist_name=prototype.name,
             )
             narrative = "\n\n".join(pages)
-            ending_delta = await self.ledger_updater.extract_delta(
+            ending_source_post_id = parent_node.narrative_source_post_id
+            ending_delta, ending_cards = await asyncio.gather(
+                self.ledger_updater.extract_delta(
                 chosen_label=chosen_label,
                 narrative=narrative,
                 prototype=prototype,
                 existing_persons=list(run.ledger.persons),
                 step_index=next_depth,
                 prior_active_tags=ctx.active_tags,
-            )
-            ending_source_post_id = parent_node.narrative_source_post_id
-            ending_cards = await self.appearance_agent.extract_character_cards(
+            ),
+                self.appearance_agent.extract_character_cards(
                 narrative,
                 known_people=run.ledger.person_identity_index(child_path),
                 source_node_id=child_id,
                 path_id=child_path,
                 source_post_id=ending_source_post_id,
                 source_slice_id=None,
+            ),
             )
             child = StoryNode(
                 node_id=child_id,
@@ -940,41 +1049,39 @@ class MainAgent:
                 prefetched=prefetched,
                 ledger_delta=ending_delta.model_dump(mode="json"),
             )
+            draft["built"] = (child, None)
+            draft["stage"] = "ready"
             return child, None
 
         # 非终局分支：先基于“上文梗概 + 分支梗概”动态检索知乎/素材库并评估适配度
-        exclude_ids = self._path_source_ids(run, parent_node)
-        decision = await self.branch_retrieval_agent.retrieve_suitable_post(
-            chosen_label,
-            ctx,
-            prototype,
-            run.intent,
-            exclude_content_ids=exclude_ids,
-            is_custom=is_custom,
-            gap_override=branch_gap,
-        )
-        if branch_gap is not None:
-            # 主 Agent 读故事后派生的本选项专属缺口，优先级最高
-            run.narrative_gap = branch_gap
-        elif decision.gap is not None:
-            run.narrative_gap = decision.gap
-
-        # 命中真实原帖后先在搜索层拆分，拼续章时只吃拆分稿，不喂整篇原文。
-        if decision.matched and decision.post is not None:
-            decision.digest = await build_source_digest(
-                decision.post,
-                intent=run.intent,
-                gap=decision.gap or run.narrative_gap,
-                blueprint_tables=run.blueprint_tables,
-                llm=self.llm,
+        decision = draft.get("decision")
+        if decision is None:
+            draft["stage"] = "searching"
+            retrieval_started = time.perf_counter()
+            exclude_ids = self._path_source_ids(run, parent_node)
+            decision = await self.branch_retrieval_agent.retrieve_suitable_post(
+                chosen_label, ctx, prototype, run.intent,
+                exclude_content_ids=exclude_ids, is_custom=is_custom, gap_override=branch_gap,
             )
+            draft["retrieval_ms"] = (time.perf_counter() - retrieval_started) * 1000
+            draft["decision"] = decision
+        local_gap = decision.gap or branch_gap or run.narrative_gap
+        if decision.matched and decision.post is not None and decision.digest is None:
+            draft["stage"] = "digesting"
+            digest_started = time.perf_counter()
+            decision.digest = await build_source_digest(
+                decision.post, intent=run.intent, gap=local_gap,
+                blueprint_tables=run.blueprint_tables, llm=self.llm,
+            )
+            draft["digest_ms"] = (time.perf_counter()-digest_started)*1000
 
         bp_list = run.blueprint.branch_points if run.blueprint else []
         current_bp = BranchPoint.model_validate(parent_node.branch_point) if parent_node.branch_point else None
         next_planned_bp = bp_list[next_depth] if next_depth < len(bp_list) else None
 
-        pages, narrative, next_bp, next_choices, val_report = (
-            await self.continuation_agent.continue_to_next_branch(
+        continuation = draft.get("continuation")
+        if continuation is None:
+            continuation = await self.continuation_agent.continue_to_next_branch(
                 chosen_label=chosen_label,
                 current_branch_point=current_bp,
                 next_planned_bp=next_planned_bp,
@@ -989,12 +1096,14 @@ class MainAgent:
                 source_digest=decision.digest if decision.matched else None,
                 is_custom_choice=is_custom,
                 continuity_guard_note=continuity_guard_note,
-                gap=run.narrative_gap,
+                gap=local_gap,
                 foreshadow_slice=run.ledger.foreshadow_snapshot(child_path),
                 structure_role=run.budget.structure_role_for_depth(next_depth),
+                draft=draft,
             )
-        )
-        pages = self._ensure_paginated_pages(
+            draft["continuation"] = continuation
+        pages, narrative, next_bp, next_choices, val_report = continuation
+        pages = pages if draft.get("body_complete") else self._ensure_paginated_pages(
             "\n\n".join(pages),
             pack=pack,
             pages_range=run.budget.pages_per_node,
@@ -1004,15 +1113,6 @@ class MainAgent:
         )
         narrative = "\n\n".join(pages)
 
-        step_delta = await self.ledger_updater.extract_delta(
-            chosen_label=chosen_label,
-            narrative=narrative,
-            prototype=prototype,
-            existing_persons=list(run.ledger.persons),
-            step_index=next_depth,
-            prior_active_tags=ctx.active_tags,
-            branch_post=decision.post if decision.matched else None,
-        )
 
         node_sources = list(dict.fromkeys(parent_node.source_ids))
         if decision.matched and decision.post and decision.post.content_id:
@@ -1036,13 +1136,26 @@ class MainAgent:
             if (decision.matched and decision.post and decision.post.content_id)
             else None
         )
-        child_cards = await self.appearance_agent.extract_character_cards(
+        draft["stage"] = "ledger"
+        ledger_started = time.perf_counter()
+        step_delta, child_cards = await asyncio.gather(
+            self.ledger_updater.extract_delta(
+            chosen_label=chosen_label,
+            narrative=narrative,
+            prototype=prototype,
+            existing_persons=list(run.ledger.persons),
+            step_index=next_depth,
+            prior_active_tags=ctx.active_tags,
+            branch_post=decision.post if decision.matched else None,
+        ),
+            self.appearance_agent.extract_character_cards(
             narrative,
             known_people=run.ledger.person_identity_index(child_path),
             source_node_id=child_id,
             path_id=child_path,
             source_post_id=child_source_post_id,
             source_slice_id=None,
+        ),
         )
 
         child = StoryNode(
@@ -1068,6 +1181,7 @@ class MainAgent:
             branch_point=next_bp.model_dump(mode="json"),
             validation_report=val_report.model_dump(mode="json"),
             branch_retrieval=retrieval_summary,
+            narrative_gap=local_gap,
             prefetched=prefetched,
             ledger_delta=step_delta.model_dump(mode="json"),
         )
@@ -1079,8 +1193,13 @@ class MainAgent:
             )
             if not path_has_minigame:
                 self._attach_demo_minigame_gate(child)
-        # 生图：节点生成后异步出背景 + 出场角色立绘（不阻塞叙事返回）
-        self._schedule_image(run, child)
+        draft["ledger_ms"] = (time.perf_counter()-ledger_started)*1000
+        draft["built"] = (child, decision)
+        draft["stage"] = "ready"
+        logger.info("branch_generation run=%s parent=%s choice=%s retrieval_ms=%s digest_ms=%s ttft_ms=%s first_page_ms=%s writing_ms=%s choices_ms=%s ledger_ms=%.1f total_ms=%.1f",
+                    run.run_id, parent_node.node_id, choice_id, draft.get("retrieval_ms"), draft.get("digest_ms"),
+                    draft.get("ttft_ms"), draft.get("first_page_ms"), draft.get("writing_ms"),
+                    draft.get("choices_ms"), draft["ledger_ms"], (time.perf_counter()-build_started)*1000)
         return child, decision
 
     @staticmethod
@@ -1216,101 +1335,88 @@ class MainAgent:
                 node is not None
                 and not node.is_custom_choice
                 and node.choice_id_from == choice_id
-                and run.tree.frozen.get(cid) != "frozen"
+                and bool(node.pages)
             ):
                 return node
         return None
 
     def schedule_lookahead(self, run: StoryRun, parent_node: StoryNode) -> None:
-        """为当前节点下尚未预生成的选项启动 N=1 后台静默预生成。"""
+        """Register N=1 workers before yielding; each builds from an isolated snapshot."""
         if not self.enable_prefetch or parent_node.is_ending or not parent_node.choices:
             return
         try:
-            loop = asyncio.get_running_loop()
+            asyncio.get_running_loop()
         except RuntimeError:
             return
-        if loop.is_closed():
-            return
-
-        # 待预生成的选项（还没缓存子节点的才需要）
         pending = [
             ch for ch in parent_node.choices
             if self._find_cached_child(run, parent_node.node_id, ch.choice_id) is None
-            and not (
-                (existing := self._prefetch_tasks.get((run.run_id, parent_node.node_id, ch.choice_id)))
-                is not None and not existing.done()
-            )
+            and not ((task := self._prefetch_tasks.get((run.run_id, parent_node.node_id, ch.choice_id))) and not task.done())
         ]
         if not pending:
             return
+        snapshot = run.model_copy(deep=True)
 
-        async def _derive_gaps() -> dict[str, Any]:
-            """主 Agent 读回这一章，用一次 LLM 为每个选项派生缺口。"""
+        async def derive_gaps() -> dict[str, Any]:
             try:
                 return await self.branch_gap_agent.derive_for_choices(
                     narrative=parent_node.narrative,
                     choices=[{"choice_id": ch.choice_id, "label": ch.label, "hint": ch.hint}
                              for ch in pending],
-                    intent=run.intent,  # type: ignore[arg-type]
+                    intent=snapshot.intent,
+                    context_before=self._build_continuity_context(
+                        snapshot, snapshot.tree.nodes[parent_node.node_id],
+                        self._resolve_prototype(snapshot), select_genre(snapshot.intent).genre_id,
+                    ),
                 )
-            except Exception as exc:  # noqa: BLE001 - 派生失败不阻断预生成
-                logger.warning("分支缺口派生失败，各分支用规则兜底: %s", exc)
+            except Exception as exc:
+                logger.warning("分支缺口派生失败: %s", exc)
                 return {}
 
-        gaps_task = asyncio.create_task(_derive_gaps())
+        gaps_task = asyncio.create_task(derive_gaps())
+        self._prefetch_orchestrators.append(gaps_task)
+        gaps_task.add_done_callback(
+            lambda t: self._prefetch_orchestrators.remove(t) if t in self._prefetch_orchestrators else None
+        )
+        keys = [(run.run_id, parent_node.node_id, ch.choice_id) for ch in pending]
+        for choice, key in zip(pending, keys):
+            async def worker(ch: Choice = choice) -> StoryNode:
+                # Cancelling an unselected sibling must not cancel the shared gap derivation.
+                gaps = await asyncio.shield(gaps_task)
+                async with self._prefetch_semaphore:
+                    branch_run = snapshot.model_copy(deep=True)
+                    child, decision = await self._build_child_node(
+                        branch_run, branch_run.tree.nodes[parent_node.node_id],
+                        choice_id=ch.choice_id, chosen_label=ch.label,
+                        is_custom=False, prefetched=True, branch_gap=gaps.get(ch.choice_id),
+                    )
+                async with self.run_lock(run.run_id):
+                    if (
+                        run.status == "running"
+                        and run.tree.current_node_id == parent_node.node_id
+                        and self._find_cached_child(run, parent_node.node_id, ch.choice_id) is None
+                    ):
+                        run.tree.add(child)
+                        if decision and decision.matched and decision.post and run.blueprint:
+                            run.blueprint.pending_branch_posts[child.node_id] = decision.post
+                        run.updated_at = utc_now()
+                        await self._persist_run(run)
+                return child
 
-        async def _orchestrate() -> None:
-            gaps = await gaps_task
-            for choice in pending:
-                key = (run.run_id, parent_node.node_id, choice.choice_id)
-                if self._find_cached_child(run, parent_node.node_id, choice.choice_id) is not None:
-                    continue
+            task = asyncio.create_task(worker())
+            self._prefetch_tasks[key] = task
 
-                async def _worker(ch: Choice = choice) -> StoryNode:
-                    async with self._prefetch_semaphore:
-                        child, decision = await self._build_child_node(
-                            run,
-                            parent_node,
-                            choice_id=ch.choice_id,
-                            chosen_label=ch.label,
-                            is_custom=False,
-                            prefetched=True,
-                            branch_gap=gaps.get(ch.choice_id),
-                        )
-                        async with self.run_lock(run.run_id):
-                            if (
-                                run.status == "running"
-                                and run.tree.current_node_id == parent_node.node_id
-                                and self._find_cached_child(run, parent_node.node_id, ch.choice_id) is None
-                            ):
-                                run.tree.add(child)
-                                if (
-                                    decision is not None
-                                    and decision.matched
-                                    and decision.post is not None
-                                    and run.blueprint is not None
-                                ):
-                                    run.blueprint.pending_branch_posts[child.node_id] = decision.post
-                                run.updated_at = utc_now()
-                                await self._persist_run(run)
-                        return child
+            def cleanup(t: asyncio.Task[StoryNode], k: tuple[str, str, str] = key) -> None:
+                if self._prefetch_tasks.get(k) is t:
+                    self._prefetch_tasks.pop(k, None)
+                if not t.cancelled():
+                    exc = t.exception()
+                    if exc is not None:
+                        logger.warning("N=1 预生成失败: %s", exc)
+                if not gaps_task.done() and not any(k in self._prefetch_tasks for k in keys):
+                    gaps_task.cancel()
 
-                task = asyncio.create_task(_worker())
-                self._prefetch_tasks[key] = task
-
-                def _cleanup(t: asyncio.Task[StoryNode], k: tuple[str, str, str] = key) -> None:
-                    if self._prefetch_tasks.get(k) is t:
-                        self._prefetch_tasks.pop(k, None)
-                    if not t.cancelled():
-                        exc = t.exception()
-                        if exc is not None:
-                            logger.debug("N=1 后台预生成任务异常（不影响主流程）: %s", exc)
-
-                task.add_done_callback(_cleanup)
-
-        orch = asyncio.create_task(_orchestrate())
-        orch.add_done_callback(lambda t: self._prefetch_orchestrators.remove(t) if t in self._prefetch_orchestrators else None)
-        self._prefetch_orchestrators.append(orch)
+            task.add_done_callback(cleanup)
 
     async def await_prefetch(self, run_id: str, node_id: str) -> list[StoryNode]:
         """等待指定父节点下全部后台预生成完成（供测试与可观测检查使用）。"""
@@ -1348,7 +1454,6 @@ class MainAgent:
                 continue
             if keep_choice_id is not None and c_id == keep_choice_id:
                 continue
-            self._prefetch_tasks.pop(key, None)
             if not task.done():
                 task.cancel()
                 to_cancel.append(task)
@@ -1363,8 +1468,82 @@ class MainAgent:
         *,
         custom_choice: str | None = None,
         minigame_session_id: str | None = None,
+        request_id: str | None = None,
+        navigation_epoch: int | None = None,
+    ) -> StoryNode:
+        fingerprint = [node_id, choice_id or "", (custom_choice or "").strip(), minigame_session_id or ""]
+        request_id = request_id or (f"minigame:{minigame_session_id}" if minigame_session_id else None)
+        lock = self._navigation_locks.setdefault(run.run_id, asyncio.Lock())
+
+        async def execute() -> StoryNode:
+            async with lock:
+                if navigation_epoch is not None and run.navigation_epoch != navigation_epoch:
+                    raise ValueError("STALE_NODE: 此请求属于回退前的选择")
+                if request_id:
+                    receipt = run.choice_receipts.get(request_id)
+                    if receipt:
+                        if receipt["fingerprint"] != fingerprint:
+                            raise ValueError("CHOICE_REQUEST_CONFLICT")
+                        if receipt["navigation_epoch"] != run.navigation_epoch:
+                            raise ValueError("STALE_NODE: 此请求属于回退前的选择")
+                        return run.tree.nodes[receipt["node_id"]]
+                if not request_id and not minigame_session_id:
+                    current = run.tree.nodes.get(run.tree.current_node_id)
+                    if current and current.parent_id == node_id and (
+                        (choice_id and current.choice_id_from == choice_id)
+                        or (custom_choice and current.is_custom_choice and current.chosen_from_label == custom_choice.strip())
+                    ):
+                        return current
+                checkpoint_stop = asyncio.Event()
+                checkpoint = asyncio.create_task(self._checkpoint_loop(run, request_id, checkpoint_stop)) if request_id else None
+                try:
+                    return await asyncio.wait_for(self._choose_once(
+                        run, node_id, choice_id, custom_choice=custom_choice,
+                        minigame_session_id=minigame_session_id,
+                        request_id=request_id, fingerprint=fingerprint,
+                    ), timeout=240)
+                finally:
+                    if checkpoint:
+                        checkpoint_stop.set()
+                        await asyncio.gather(checkpoint, return_exceptions=True)
+                        await self._checkpoint_choice(run, request_id)
+
+        if not request_id:
+            return await execute()
+        key = (run.run_id, request_id)
+        # Each caller validates its payload under the navigation lock. Shield the
+        # operation from HTTP disconnects; receipts are saved with the node.
+        task = self._choice_requests.get(key)
+        if task is None:
+            task = asyncio.create_task(execute())
+            self._choice_requests[key] = task
+            def cleanup(t: asyncio.Task[StoryNode]) -> None:
+                if self._choice_requests.get(key) is t:
+                    self._choice_requests.pop(key, None)
+                if not t.cancelled():
+                    t.exception()
+            task.add_done_callback(cleanup)
+        result = await asyncio.shield(task)
+        receipt = run.choice_receipts.get(request_id)
+        if not receipt or receipt["fingerprint"] != fingerprint:
+            raise ValueError("CHOICE_REQUEST_CONFLICT")
+        if receipt["navigation_epoch"] != run.navigation_epoch:
+            raise ValueError("STALE_NODE: 此请求属于回退前的选择")
+        return result
+
+    async def _choose_once(
+        self,
+        run: StoryRun,
+        node_id: str,
+        choice_id: str | None = None,
+        *,
+        custom_choice: str | None = None,
+        minigame_session_id: str | None = None,
+        request_id: str | None = None,
+        fingerprint: list[str] | None = None,
     ) -> StoryNode:
         assert run.intent is not None
+        started = time.perf_counter()
         if run.tree.current_node_id != node_id:
             raise ValueError("STALE_NODE: 只能从当前活动节点推进故事")
         node = run.tree.nodes.get(node_id)
@@ -1381,7 +1560,7 @@ class MainAgent:
                 raise ValueError("自定义分支内容长度需在 2~120 字之间")
             is_custom = True
             chosen_label = clean_custom
-            effective_choice_id = f"custom_{uuid.uuid4().hex[:6]}"
+            effective_choice_id = self._effective_choice_id(None, clean_custom, request_id)
         elif choice_id:
             choice = next((c for c in node.choices if c.choice_id == choice_id), None)
             if choice is None:
@@ -1394,6 +1573,31 @@ class MainAgent:
             )
         else:
             raise ValueError("必须提供 choice_id 或 custom_choice")
+
+        if run.pending_choice and not request_id:
+            raise ValueError("CHOICE_PENDING: 已有未完成的选择，请使用原请求继续")
+        if request_id:
+            async with self.run_lock(run.run_id):
+                pending = run.pending_choice
+                if pending and (pending.get("request_id") != request_id or pending.get("fingerprint") != fingerprint):
+                    raise ValueError("CHOICE_PENDING: 已有未完成的选择，请继续生成或回退")
+                if pending is None:
+                    run.pending_choice = {
+                        "request_id": request_id, "fingerprint": fingerprint,
+                        "node_id": node_id, "effective_choice_id": effective_choice_id,
+                        "navigation_epoch": run.navigation_epoch, "draft": {},
+                    }
+                    await self._persist_run(run)
+                elif pending.get("draft"):
+                    draft = self._branch_draft(run.run_id, node_id, effective_choice_id)
+                    saved = pending["draft"]
+                    if not draft.get("pages"):
+                        draft.update({k: saved[k] for k in ("pages", "plan", "body_complete") if k in saved})
+                    if not draft.get("decision") and saved.get("decision"):
+                        recovered = BranchRetrievalDecision.model_validate(saved["decision"])
+                        if isinstance(recovered.digest, dict):
+                            recovered.digest = SourceDigest.model_validate(recovered.digest)
+                        draft["decision"] = recovered
 
         # 先取消未选中的兄弟在途预生成任务（自定义分支取消当前节点下全部预生成）
         await self.cancel_prefetch(
@@ -1411,23 +1615,26 @@ class MainAgent:
                 cached.prefetched = True
                 child = cached
             else:
-                inflight = self._prefetch_tasks.pop(
-                    (run.run_id, node_id, effective_choice_id), None
+                inflight = self._prefetch_tasks.get(
+                    (run.run_id, node_id, effective_choice_id)
                 )
                 if inflight is not None:
                     try:
-                        built = await inflight
+                        built = await asyncio.shield(inflight)
                         built.prefetched = True
                         child = built
                     except asyncio.CancelledError:
+                        if not inflight.cancelled():
+                            raise
                         child = None
                     except Exception:
                         child = None
 
         if child is None:
+            snapshot = run.model_copy(deep=True)
             child, decision_built = await self._build_child_node(
-                run,
-                node,
+                snapshot,
+                snapshot.tree.nodes[node_id],
                 choice_id=effective_choice_id,
                 chosen_label=chosen_label,
                 is_custom=is_custom,
@@ -1458,6 +1665,14 @@ class MainAgent:
 
             # 仅在玩家真实进入该分支后才提交账本、蓝图日志与兄弟冻结
             run.tree.current_node_id = child.node_id
+            if child.narrative_gap is not None:
+                run.narrative_gap = child.narrative_gap
+            if request_id:
+                run.choice_receipts[request_id] = {
+                    "node_id": child.node_id, "fingerprint": fingerprint,
+                    "navigation_epoch": run.navigation_epoch,
+                }
+                run.pending_choice = None
             self._mark_entered_node(run, child.node_id)
             self._commit_ledger_delta(run, child)
             self._invalidate_minigame_sessions(
@@ -1471,12 +1686,6 @@ class MainAgent:
                 session.next_node_id = child.node_id
                 session.completed_at = utc_now()
             run.tree.freeze_siblings_of(child.node_id)
-
-            # 清理已被冻结且未走入的兄弟预生成临时素材缓存
-            if run.blueprint is not None:
-                for sib_id in run.tree.children.get(node_id, []):
-                    if sib_id != child.node_id:
-                        run.blueprint.pending_branch_posts.pop(sib_id, None)
 
             if run.blueprint is not None and not child.is_ending:
                 if child.validation_report:
@@ -1506,6 +1715,10 @@ class MainAgent:
                 run.updated_at = utc_now()
                 await self._persist_run(run)
 
+        self._branch_drafts.pop((run.run_id, node_id, effective_choice_id), None)
+        self._schedule_image(run, child)
+        logger.info("choice_latency run=%s node=%s prefetch_hit=%s ms=%.1f",
+                    run.run_id, node_id, child.prefetched, (time.perf_counter()-started)*1000)
         if child.is_ending:
             await self.cancel_prefetch(run.run_id, await_cancelled=True)
             return child
@@ -1715,6 +1928,12 @@ class MainAgent:
     async def rewind(
         self, run: StoryRun, target_node_id: str | None = None
     ) -> StoryNode:
+        async with self._navigation_locks.setdefault(run.run_id, asyncio.Lock()):
+            return await self._rewind_once(run, target_node_id)
+
+    async def _rewind_once(
+        self, run: StoryRun, target_node_id: str | None = None
+    ) -> StoryNode:
         """回退到上一个分支或指定的历史祖先节点，并同步回滚账本与恢复其余预设预生成。"""
         assert run.intent is not None
         cur_id = run.tree.current_node_id
@@ -1734,6 +1953,11 @@ class MainAgent:
             target_id = target_node_id
 
         if target_id == cur_id:
+            if run.pending_choice:
+                async with self.run_lock(run.run_id):
+                    run.pending_choice = None
+                    run.navigation_epoch += 1
+                    await self._persist_run(run)
             return cur_node
 
         old_path = run.tree.path_to(cur_id)
@@ -1750,6 +1974,9 @@ class MainAgent:
             target_node = run.tree.nodes[target_id]
             self._invalidate_minigame_sessions(run)
             run.tree.current_node_id = target_id
+            run.navigation_epoch += 1
+            run.pending_choice = None
+            run.narrative_gap = target_node.narrative_gap or run.tree.nodes[run.tree.root_id].narrative_gap
 
             abandoned_subtree = (
                 run.tree.subtree_ids(abandoned_child_id) if abandoned_child_id else set()
@@ -1772,8 +1999,6 @@ class MainAgent:
                     run.tree.frozen[nid] = "current"
                 elif nid in abandoned_subtree:
                     run.tree.frozen[nid] = "frozen"
-                    if run.blueprint is not None:
-                        run.blueprint.pending_branch_posts.pop(nid, None)
                 elif nid in new_ancestors or nid in restorable_leaves:
                     run.tree.frozen[nid] = "active"
                 else:

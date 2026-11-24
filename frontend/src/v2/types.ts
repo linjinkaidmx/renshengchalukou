@@ -525,6 +525,13 @@ export interface StoryRun {
     current_node_id: string;
     nodes: Record<string, StoryNode>;
   };
+  navigation_epoch?: number;
+  pending_choice?: {
+    request_id: string;
+    node_id: string;
+    navigation_epoch: number;
+    fingerprint: string[];
+  } | null;
   ending_text: string;
   sources: StorySourceRef[];
   created_at: string;

@@ -62,6 +62,7 @@ async def test_guest_identity_cannot_be_forged_or_shared_by_run_id(app):
             ("POST", f"/api/v2/stories/{rid}/openings/any/confirm/stream", {}),
             ("POST", f"/api/v2/stories/{rid}/quick-open/stream", {}),
             ("POST", f"/api/v2/stories/{rid}/nodes/any/choose", {"choice_id": "c1"}),
+            ("POST", f"/api/v2/stories/{rid}/nodes/any/choose/stream", {"choice_id": "c1", "request_id": "x"}),
             ("POST", f"/api/v2/stories/{rid}/nodes/any/choices/c1/minigame/start", {}),
             ("POST", f"/api/v2/stories/{rid}/minigame-sessions/any/complete", {}),
             ("POST", f"/api/v2/stories/{rid}/rewind", {}),
@@ -195,3 +196,38 @@ async def test_five_choices_completion_restart_and_branch_revisit(app, monkeypat
         assert alternative.status_code == 200, alternative.text
         assert alternative.json()["node"]["node_id"] != history[1]["node_id"]
         assert (await client.get(f"/api/v2/stories/{rid}/history")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_stream_choice_api_duplicate_and_rewind(app, monkeypatch):
+    import asyncio
+    import json
+    from app.core.main_agent import MainAgent
+    from app.core.run_store import StoryRunStore
+
+    monkeypatch.setattr(core_api, "_AGENT",
+        MainAgent(enable_prefetch=False, on_run_mutated=core_api._RUNS.save_async))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        rid = (await create_story(client))["run_id"]
+        openings = (await client.post(f"/api/v2/stories/{rid}/openings")).json()["candidates"]
+        root = (await client.post(f"/api/v2/stories/{rid}/openings/{openings[0]['opening_id']}/confirm")).json()["root"]
+        endpoint = f"/api/v2/stories/{rid}/nodes/{root['node_id']}/choose/stream"
+        payload = {"choice_id": root["choices"][0]["choice_id"], "request_id": "same", "navigation_epoch": 0}
+
+        def done(resp):
+            assert resp.status_code == 200, resp.text
+            for block in resp.text.strip().split("\n\n"):
+                if block.startswith("event: done"):
+                    return json.loads(next(x[6:] for x in block.splitlines() if x.startswith("data: ")))
+            pytest.fail(resp.text)
+
+        a, b = await asyncio.gather(client.post(endpoint, json=payload), client.post(endpoint, json=payload))
+        first = done(a)["node"]["node_id"]
+        assert done(b)["node"]["node_id"] == first
+        restored = StoryRunStore(core_api._RUNS.db_path).get(rid)
+        assert restored.choice_receipts["same"]["node_id"] == first
+        resp = await client.post(f"/api/v2/stories/{rid}/rewind", json={"target_node_id":root["node_id"]})
+        assert resp.status_code == 200
+        assert "STALE_NODE" in (await client.post(endpoint, json=payload)).text
+        payload.update(request_id="after-rewind", navigation_epoch=1)
+        assert done(await client.post(endpoint, json=payload))["node"]["node_id"] == first

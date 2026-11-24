@@ -487,6 +487,8 @@ class LLMGateway:
         *,
         temperature: float = 0.8,
         max_tokens: int = 1600,
+        disable_thinking: bool = False,
+        require_complete: bool = False,
     ) -> AsyncIterator[str]:
         """流式吐出文本片段；强制 LLM 模式下未配置或上游失败时抛出 LLMCallError。"""
         if not self.is_live:
@@ -506,6 +508,7 @@ class LLMGateway:
             max_tokens=max_tokens,
             json_mode=False,
             stream=True,
+            disable_thinking=disable_thinking,
         )
         try:
             async with httpx.AsyncClient(timeout=self.settings.llm_timeout_seconds) as client:
@@ -527,25 +530,38 @@ class LLMGateway:
                                     max_tokens=max_tokens,
                                     json_mode=False,
                                     stream=True,
+                                    disable_thinking=disable_thinking,
                                 )
                                 continue
                         resp.raise_for_status()
+                        finished = False
+                        truncated = False
                         async for line in resp.aiter_lines():
                             if not line.startswith("data:"):
                                 continue
                             raw = line[5:].strip()
                             if raw == "[DONE]":
+                                finished = True
                                 break
                             try:
                                 chunk = json.loads(raw)
-                                delta = chunk["choices"][0].get("delta", {}).get("content")
+                                choice = chunk["choices"][0]
+                                reason = choice.get("finish_reason")
+                                if reason:
+                                    finished = True
+                                    truncated = reason not in ("stop", "end_turn")
+                                delta = choice.get("delta", {}).get("content")
                                 if delta:
                                     yield delta
                             except Exception:
                                 continue
+                        if require_complete and (not finished or truncated):
+                            raise LLMCallError("模型流提前结束或达到输出上限，未提交未完成正文")
                         return
         except Exception as exc:
             logger.warning("LLM stream_text error on %s: %r", self.settings.active_llm_model, exc)
+            if require_complete:
+                raise LLMCallError("模型流异常，已完成页面可以保留并重试") from exc
             return
 
 

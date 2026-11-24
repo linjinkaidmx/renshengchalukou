@@ -36,6 +36,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(BASE + path, {
     ...init,
     credentials: "include",
+    signal: init?.signal ?? AbortSignal.timeout(path.includes("/complete") || path.endsWith("/choose") ? 270000 : 45000),
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
   });
   const data = await resp.json().catch(() => ({}));
@@ -45,6 +46,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return data as T;
 }
+
+export type GenerationEvent = { event: string; data: Record<string, unknown> };
+export type ChoiceResult = {
+  node: StoryNode;
+  status: StoryRun["status"];
+  completed: boolean;
+  ending: string | null;
+  ending_pages?: string[] | null;
+  branch_retrieval?: BranchRetrievalDecision | null;
+  prefetched_hit?: boolean;
+  navigation_epoch?: number;
+};
+export type ChoiceRequest = {
+  request_id: string;
+  navigation_epoch?: number;
+  choice_id?: string;
+  custom_choice?: string;
+};
 
 export const v2Api = {
   health: () => request<{ status: string; kernel: string; mode: string }>(`/health`),
@@ -166,6 +185,7 @@ export const v2Api = {
     const resp = await fetch(`${BASE}/stories/${encodeURIComponent(runId)}/quick-open/stream`, {
       method: "POST",
       credentials: "include",
+      signal: AbortSignal.timeout(270000),
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     });
     if (!resp.ok) {
@@ -248,6 +268,34 @@ export const v2Api = {
       body: JSON.stringify({ custom_choice: customChoice }),
     }),
 
+  chooseStream: async (
+    runId: string, nodeId: string, payload: ChoiceRequest,
+    onEvent?: (ev: GenerationEvent) => void,
+  ): Promise<ChoiceResult> => {
+    const resp = await fetch(
+      `${BASE}/stories/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/choose/stream`,
+      {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(270000),
+      },
+    );
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      throw new StreamPipelineError(String(data?.detail || data?.message || `HTTP ${resp.status}`));
+    }
+    if (!resp.body) throw new Error("浏览器未提供剧情流");
+    let result: ChoiceResult | null = null;
+    await readSseStream(resp.body, (event, parsed) => {
+      onEvent?.({ event, data: parsed as Record<string, unknown> });
+      if (event === "done") result = parsed as unknown as ChoiceResult;
+      if (event === "error") throw new StreamPipelineError(String(parsed.message || "续写失败"));
+    }, "progress");
+    if (!result) throw new Error("剧情连接提前结束，可以继续原选择");
+    return result;
+  },
+
   startMinigame: (runId: string, nodeId: string, choiceId: string, clientRequestId: string) =>
     request<{ session: MiniGameSession }>(
       `/stories/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/choices/${encodeURIComponent(choiceId)}/minigame/start`,
@@ -287,6 +335,7 @@ export const v2Api = {
       status: string;
       rewound_from_node_id: string;
       history: BranchHistoryItem[];
+      navigation_epoch?: number;
     }>(`/stories/${encodeURIComponent(runId)}/rewind`, {
       method: "POST",
       body: JSON.stringify(targetNodeId ? { target_node_id: targetNodeId } : {}),

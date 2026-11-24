@@ -286,9 +286,19 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         gap_override: Any | None = None,
     ) -> BranchRetrievalDecision:
         """执行「上文+分支梗概造词 -> 站内/素材库搜 Top1 -> 适配评估 -> 给出融合或回退决策」。"""
-        queries = await self.build_branch_queries(
-            chosen_label, context_before, intent, is_custom=is_custom
-        )
+        # A live per-choice gap already knows the narrative and the concrete choice.
+        # Reuse only qualified story-oriented search terms, otherwise retain the old planner.
+        hints = list(dict.fromkeys(
+            q.strip() for q in (getattr(gap_override, "retrieval_hints", []) or [])
+            if isinstance(q, str) and 6 <= len(q.strip()) <= 22
+            and any(word in q for word in ("经历", "后来", "怎么办", "真实", "故事", "怎么样"))
+        ))
+        if not is_custom and getattr(gap_override, "source", "") == "branch_gap_llm" and len(hints) >= 2:
+            queries = hints[:3]
+        else:
+            queries = await self.build_branch_queries(
+                chosen_label, context_before, intent, is_custom=is_custom
+            )
         # 主 Agent 读故事后派生的本选项缺口优先；否则规则派生
         gap = gap_override if gap_override is not None else derive_branch_gap(chosen_label, context_before, queries)
         if gap is not None and not getattr(gap, "retrieval_hints", None):

@@ -14,8 +14,10 @@
 from __future__ import annotations
 
 from typing import Any, AsyncIterator
+import time
+import logging
 
-from ..compose_agent import _de_ai
+from ..compose_agent import _de_ai, completed_stream_pages
 from ..genre_prompts import NOVEL_PARAGRAPH_GUIDANCE, select_genre
 from ..llm_gateway import LLMGateway
 from ..models import Intent, SourceDigest
@@ -169,7 +171,8 @@ class StoryComposeAgent(DynamicLLMAgent):
             + "严格按以下格式输出，不要多余解释：\n"
             + "1. 先写首幕正文，约 500~700 字。"
             + NOVEL_PARAGRAPH_GUIDANCE + "\n"
-            + "把故事推进到一个必须拍板的岔路口就停住。\n"
+            + "在完整自然段之间以 ---PAGE--- 分为 5~6 页，第一页面必须是完整情节段落。"
+            "把故事推进到一个必须拍板的岔路口就停住。\n"
             + "2. 正文写完后另起一行只写分隔符 " + _CHOICE_SPLIT + "。\n"
             + "3. 分隔符之后写 2 到 3 个分支选项（只有一个明显分岔时给 2 个，多个方向时给 3 个），"
             + "每行 `标签｜一句话提示`。标签必须是玩家能做的具体动作（6~12 字，以动词开头），"
@@ -296,32 +299,63 @@ class StoryComposeAgent(DynamicLLMAgent):
         *,
         max_tokens: int = 2600,
         temperature: float = 0.85,
+        draft: dict[str, Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """流式写首幕：先出写前决策，再边生成边吐正文 delta，最后吐 composed。"""
-        decision = await self.decide(intent, digest, posts, gap, ledger_slice)
-        yield {"event": "decision", "decision": decision.model_dump(mode="json")}
+        work = draft if draft is not None else {}
+        if work.get("composed"):
+            if work.get("pages"):
+                yield {"event": "pages", "pages": work["pages"]}
+            yield work["composed"]
+            return
+        decision = (ComposeDecision.model_validate(work["decision"]) if work.get("decision")
+                    else await self.decide(intent, digest, posts, gap, ledger_slice))
+        work["decision"] = decision.model_dump(mode="json")
+        yield {"event": "decision", "decision": work["decision"]}
 
         system, user = self._build_opening_prompt(intent, digest, posts, gap, decision, ledger_slice)
+        prefix = list(work.get("pages") or [])
+        if prefix:
+            user += ("\n【已完成、不可改写的开局正文】\n" + "\n---PAGE---\n".join(prefix)
+                     + f"\n从最后一页之后续写余下 {max(1, 5-len(prefix))}~{max(1, 6-len(prefix))} 页，"
+                       "不要重写已完成开场，保留因果与伏笔；最后仍须输出完整选项与伏笔。")
+            yield {"event": "pages", "pages": prefix}
         full: list[str] = []
-        async for chunk in self.llm.stream_text(system, user, max_tokens=max_tokens, temperature=temperature):
+        published = len(prefix)
+        pack = select_genre(intent)
+        started = time.perf_counter()
+        async for chunk in self.llm.stream_text(
+            system, user, max_tokens=max_tokens, temperature=temperature, require_complete=True,
+        ):
             if not chunk:
                 continue
+            if not full:
+                logging.getLogger(__name__).info("opening_llm_ttft_ms=%.1f", (time.perf_counter()-started)*1000)
             full.append(chunk)
             buf = "".join(full)
             body = buf.split(_CHOICE_SPLIT, 1)[0]
             if body:
                 yield {"event": "delta", "text": chunk if _CHOICE_SPLIT not in buf else ""}
+            pages = [*prefix, *completed_stream_pages(body, pack, max(1, 6-len(prefix)))]
+            if len(pages) > published:
+                published = len(pages)
+                work["pages"] = pages
+                yield {"event": "pages", "pages": pages}
 
         body_text, choices, fs_delta = self.parse_composed("".join(full))
         if not body_text:
             raise RuntimeError("拼接 Agent 未生成正文")
+        if prefix:
+            # The original pages must remain byte-for-byte stable on retry.
+            body_text = "\n---PAGE---\n".join([*prefix, body_text])
         # 模型没显式列伏笔时，用决策阶段的伏笔种子作为新埋伏笔
         if not fs_delta["planted"] and decision.foreshadow_seed:
             fs_delta["planted"] = decision.foreshadow_seed[:2]
-        yield {
+        work["composed"] = {
             "event": "composed",
             "body": body_text,
             "choices": choices,
             "foreshadow_delta": fs_delta,
             "decision": decision.model_dump(mode="json"),
         }
+        yield work["composed"]

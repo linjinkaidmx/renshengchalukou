@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import re
+import time
+import logging
 from typing import Any
 from uuid import uuid4
 
@@ -18,6 +20,7 @@ from app.core.compose_agent import (
     _GENRE_HEURISTIC_SCENES,
     _best_excerpt,
     _de_ai,
+    completed_stream_pages,
     _parse_model_output,
     _split_pages,
     _to_second_person,
@@ -277,6 +280,90 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         ]
         return choices, val_report
 
+    async def _stream_chapter(
+        self, system: str, prompt: str, pack: GenrePack,
+        pages_range: tuple[int, int], page_chars: tuple[int, int],
+        max_tokens: int, draft: dict[str, Any] | None,
+    ) -> tuple[list[str], str]:
+        work = draft if draft is not None else {}
+        if work.get("body_complete"):
+            pages = list(work["pages"])
+            return pages, "\n\n".join(pages)
+        prefix = list(work.get("pages") or [])
+        plan = str(work.get("plan") or "")
+        system += "\n允许使用 <<<PLAN>>> 与 <<<BODY>>> 私有规划标记；正文仍按原有完整分页、篇幅及逻辑要求生成。若是结局，计划因果收束而不是新选项。"
+        if prefix:
+            prompt += (
+                "\n【已完成、不可改写的正文】\n" + "\n---PAGE---\n".join(prefix)
+                + "\n【已定计划】" + plan
+                + f"\n从最后一页之后继续，只写余下约 {max(1, pages_range[0]-len(prefix))}"
+                  f"~{max(1, pages_range[1]-len(prefix))} 页，绝对不要重复已完成正文，沿用原计划。"
+            )
+        else:
+            prompt += (
+                "\n先用 <<<PLAN>>> 开始输出简洁的私有章节计划：事件因果、关键线索/伏笔、"
+                "最终悬停点及三条可行抉择；再输出 <<<BODY>>>，随后只写面向玩家的正文，"
+                "各完整页以 ---PAGE--- 分隔。计划不要出现在正文。"
+            )
+        work["stage"] = "writing"
+        started = time.perf_counter()
+        stream = getattr(self.llm, "stream_text", None)
+        raw = ""
+        first_token = False
+        if stream is None:
+            # Compatibility for injected legacy/mock gateways, not a live-path fallback.
+            raw = await self.llm.chat_text(
+                system, prompt, temperature=pack.temperature, max_tokens=max_tokens,
+                disable_thinking=True,
+            ) or ""
+        else:
+            async for chunk in stream(
+                system, prompt, temperature=pack.temperature, max_tokens=max_tokens,
+                disable_thinking=True, require_complete=True,
+            ):
+                if not chunk:
+                    continue
+                if not first_token:
+                    first_token = True
+                    work["ttft_ms"] = (time.perf_counter() - started) * 1000
+                raw += chunk
+                if "<<<PLAN>>>" in raw and "<<<BODY>>>" in raw:
+                    work["plan"] = raw.split("<<<PLAN>>>", 1)[1].split("<<<BODY>>>", 1)[0].strip()
+                new_pages = completed_stream_pages(
+                    raw, pack, max(1, pages_range[1] - len(prefix))
+                )
+                if new_pages:
+                    work["pages"] = [*prefix, *new_pages]
+                    work.setdefault("first_page_ms", (time.perf_counter() - started) * 1000)
+        if not raw or len(raw.strip()) < (30 if prefix else 160):
+            raise LLMCallError("ContinuationWriterAgent 未获取有效完整正文")
+        body = raw.split("<<<BODY>>>", 1)[-1] if "<<<BODY>>>" in raw else raw
+        if "<<<PLAN>>>" in body:
+            raise LLMCallError("章节规划未完成，未获得有效正文")
+        explicit = "---PAGE---" in body
+        if explicit:
+            pages = completed_stream_pages(
+                body, pack, max(1, pages_range[1] - len(prefix)), final=True,
+            )
+        else:
+            pages, _, _ = _parse_model_output(
+                body, pack=pack,
+                pages_range=(max(1, pages_range[0]-len(prefix)), max(1, pages_range[1]-len(prefix))),
+                page_chars=page_chars,
+            )
+        pages = [*prefix, *pages]
+        if not pages:
+            raise LLMCallError("续写正文为空")
+        work["pages"] = pages
+        work["body_complete"] = True
+        work["writing_ms"] = (time.perf_counter() - started) * 1000
+        work["stage"] = "validating_choices"
+        logging.getLogger(__name__).info(
+            "narrative_stream ttft_ms=%s first_page_ms=%s writing_ms=%.1f pages=%s",
+            work.get("ttft_ms"), work.get("first_page_ms"), work["writing_ms"], len(pages),
+        )
+        return pages, "\n\n".join(pages)
+
     async def continue_to_next_branch(
         self,
         *,
@@ -297,7 +384,8 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         gap: Any | None = None,
         foreshadow_slice: dict[str, list[str]] | None = None,
         structure_role: str = "build",
-    ) -> tuple[list[str], str, str, BranchPoint, list[Choice], ValidationReport]:
+        draft: dict[str, Any] | None = None,
+    ) -> tuple[list[str], str, BranchPoint, list[Choice], ValidationReport]:
         """根据玩家选择续写 5~6 页正文直至下一分支点，并产出经过逻辑校验的新 3 个选项。"""
         pack = select_genre(intent)
         lo, hi = pages_per_node
@@ -391,17 +479,8 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 "先写出玩家选择后的直接行动与真实代价，再推向下一个必须拍板的岔路口并悬停，禁止提前替主角做下一步决定。"
                 "以 `---PAGE---` 分页。"
             )
-            raw_text = await self.llm.chat_text(
-                system, user_prompt, temperature=pack.temperature, max_tokens=3800,
-                disable_thinking=True,
-            )
-            if not raw_text or len(raw_text.strip()) < 160:
-                raise LLMCallError("ContinuationWriterAgent 未能从 LLM 获取有效续写正文")
-            pages, narrative, _ = _parse_model_output(
-                raw_text,
-                pack=pack,
-                pages_range=pages_per_node,
-                page_chars=page_chars,
+            pages, narrative = await self._stream_chapter(
+                system, user_prompt, pack, pages_per_node, page_chars, 3800, draft,
             )
         else:
             pages, narrative = self._heuristic_continue_pages(
@@ -417,6 +496,11 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 continuity_guard_note=continuity_guard_note,
             )
 
+        if draft is not None:
+            draft["pages"] = pages
+            draft["body_complete"] = True
+            draft["stage"] = "validating_choices"
+        choices_started = time.perf_counter()
         # 生成下一分支点的结构化三要素（若无预设或玩家选了偏离主干的路线则动态演化）
         next_bp = await self._build_next_branch_point(
             chosen_label=chosen_label,
@@ -443,6 +527,9 @@ class ContinuationWriterAgent(DynamicLLMAgent):
             context=updated_context,
             step_index=step_index + 1,
         )
+        if draft is not None:
+            draft["choices_ms"] = (time.perf_counter() - choices_started) * 1000
+            draft["stage"] = "ledger"
         return pages, narrative, next_bp, choices, val_report
 
     async def write_final_ending(
@@ -456,6 +543,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         page_chars: tuple[int, int] = (150, 220),
         foreshadow_slice: dict[str, list[str]] | None = None,
         structure_role: str = "settle",
+        draft: dict[str, Any] | None = None,
     ) -> tuple[list[str], str]:
         """走完全部分支点后，写出因果收束大结局。"""
         pack = select_genre(intent)
@@ -490,19 +578,9 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 "以 `---PAGE---` 分页。"
                 + structure_prompt_block(structure_role)
             )
-            raw_text = await self.llm.chat_text(
-                system, user_prompt, temperature=pack.temperature, max_tokens=4000,
-                disable_thinking=True,
+            return await self._stream_chapter(
+                system, user_prompt, pack, pages_per_node, page_chars, 4000, draft,
             )
-            if not raw_text or len(raw_text.strip()) < 160:
-                raise LLMCallError("ContinuationWriterAgent 未能从 LLM 获取有效大结局")
-            pages, narrative, _ = _parse_model_output(
-                raw_text,
-                pack=pack,
-                pages_range=pages_per_node,
-                page_chars=page_chars,
-            )
-            return pages, narrative
 
         cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
         raw_pages = [p.format(name=prototype.name) for p in cfg["ending_pages"]]

@@ -862,6 +862,7 @@ class StoryNode(BaseModel):
     validation_report: dict[str, Any] | None = None
     branch_retrieval: dict[str, Any] | None = None
     prefetched: bool = False
+    narrative_gap: NarrativeGap | None = None
     ledger_delta: dict[str, Any] | None = None
     foreshadow_delta: dict[str, Any] | None = None  # 本章新埋/已收伏笔，由主 Agent 落账
     created_at: datetime = Field(default_factory=utc_now)
@@ -950,6 +951,7 @@ class StoryRun(BaseModel):
     narrative_gap: NarrativeGap | None = None
     blueprint_tables: dict[str, Any] | None = None
     opening_search: OpeningSearchPackage | None = None
+    opening_draft: dict[str, Any] = Field(default_factory=dict)
     ledger: Ledger = Field(default_factory=Ledger)
     budget: BudgetPlan = Field(default_factory=BudgetPlan)
     tree: StoryTree = Field(default_factory=lambda: StoryTree(run_id=""))
@@ -961,6 +963,9 @@ class StoryRun(BaseModel):
     sources: list[dict[str, Any]] = Field(default_factory=list)
     entered_node_ids: list[str] = Field(default_factory=list)
     version: int = 0
+    navigation_epoch: int = 0
+    pending_choice: dict[str, Any] | None = None
+    choice_receipts: dict[str, dict[str, Any]] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -973,7 +978,11 @@ class StoryRun(BaseModel):
             bp.pop("pending_branch_posts", None)
         # 小游戏答案、会话状态和幂等信息只允许通过专用 session 接口读取。
         data.pop("minigame_sessions", None)
+        data.pop("choice_receipts", None)
+        if data.get("pending_choice"):
+            data["pending_choice"].pop("draft", None)
         # 搜索包含备用原文全文，属于内部运行态，不进对外响应。
         data.pop("opening_search", None)
+        data.pop("opening_draft", None)
         data.pop("blueprint_tables", None)
         return data

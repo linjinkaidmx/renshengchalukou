@@ -58,6 +58,7 @@ class BranchGapAgent(DynamicLLMAgent):
         lines = [
             f"主题：{intent.theme}",
             f"基调：{intent.tone}",
+            f"已确证事实：{'；'.join(context_before.established_facts[-8:]) if context_before else '暂无'}",
             f"刚写完的这一章（结尾停在岔路口）：\n{(narrative or '')[-900:]}",
             "",
             "分支选项：",
@@ -68,7 +69,7 @@ class BranchGapAgent(DynamicLLMAgent):
             "\n请输出 JSON：{\"gaps\":[{\"choice_id\":\"选项里的 choice_id\","
             "\"missing\":\"接下来缺什么（1~2 句具体转折/代价/关系/信息）\","
             "\"gap_type\":\"motivation/turn/cost/relationship/info/ending 之一\","
-            "\"retrieval_hints\":[\"最多5条贴着缺口的检索短语\"]}]}。"
+            "\"retrieval_hints\":[\"2~3条贴着缺口、人物处境和具体行动的知乎真实经历搜索词，每条6~22字，含经历/后来/怎么办等叙事信号\"]}]}。"
             "基调、时长不是缺口，不要写进 missing；每个选项的缺口必须互不相同。"
         )
         try:

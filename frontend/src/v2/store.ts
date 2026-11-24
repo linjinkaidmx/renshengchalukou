@@ -1,7 +1,7 @@
 // 新内核 v2 全局状态：当前 run、开场候选、SSE 进度、蓝图、当前节点、账本、分支树。
 
-import { useCallback, useState } from "react";
-import { StreamPipelineError, v2Api } from "./api";
+import { useCallback, useRef, useState } from "react";
+import { StreamPipelineError, v2Api, type ChoiceRequest, type ChoiceResult, type GenerationEvent } from "./api";
 import type {
   BranchHistoryItem,
   BlueprintTables,
@@ -31,6 +31,32 @@ function saveRunId(runId: string) {
   }
 }
 
+type PendingChoice = ChoiceRequest & { node_id: string };
+type Preview = { key: string; pages: string[] };
+const pendingKey = (runId: string) => `lks-v2-choice:${runId}`;
+function getPending(runId: string): PendingChoice | null {
+  try { return JSON.parse(localStorage.getItem(pendingKey(runId)) || "null") as PendingChoice | null; }
+  catch { return null; }
+}
+function savePending(runId: string, value: PendingChoice | null) {
+  try {
+    if (value) localStorage.setItem(pendingKey(runId), JSON.stringify(value));
+    else localStorage.removeItem(pendingKey(runId));
+  } catch { /* server also keeps the pending request */ }
+}
+const STAGE_MESSAGES: Record<string, string> = {
+  planning: "正在规划下一段故事",
+  waiting: "正在接管已启动的生成任务",
+  searching: "正在检索知乎真实素材",
+  digesting: "正在精读并拆分真实素材",
+  materials_ready: "素材就位，正在规划情节",
+  writing: "正在续写后续页面",
+  validating_choices: "正在确认分支与剧情逻辑",
+  ledger: "正在保存关键事实与因果账本",
+  ready: "剧情已生成，正在载入",
+  committing: "正在提交已生成节点",
+};
+
 export function useV2Store() {
   const [run, setRun] = useState<StoryRun | null>(null);
   const [node, setNode] = useState<StoryNode | null>(null);
@@ -43,43 +69,40 @@ export function useV2Store() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  /** 入口确认后直接进故事：建 run → 一次搜索 + 流式首幕，跳过三选一开头。 */
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const actionRef = useRef(false);
+  const sideVersion = useRef(0);
+
+  const showEvent = useCallback((key: string, ev: GenerationEvent) => {
+    if (ev.event === "progress") {
+      const stage = String(ev.data.stage ?? "working");
+      setProgress({
+        stage, progress: Number(ev.data.progress ?? 0),
+        message: String(ev.data.message ?? STAGE_MESSAGES[stage] ?? "正在处理剧情"),
+      } as ConfirmProgressEvent);
+    } else if (ev.event === "pages" && Array.isArray(ev.data.pages)) {
+      const pages = (ev.data.pages as unknown[]).filter((page): page is string => typeof page === "string" && Boolean(page.trim()));
+      setPreview((old) => old?.key === key && old.pages.length > pages.length ? old : { key, pages });
+    }
+  }, []);
+
+  /** 建局即进阅读页；阅读页订阅可重连的开局生成。 */
   const quickStartFromTables = useCallback(async (
     tables: BlueprintTables,
     narrativeGap?: Record<string, unknown> | null,
   ) => {
+    if (actionRef.current) throw new Error("正在创建故事");
+    actionRef.current = true;
     setBusy(true); setError(null); setProgress(null);
     try {
       const { run: created } = await v2Api.createRunFromTables(tables, narrativeGap);
       saveRunId(created.run_id);
-      const { run: updated, node: first } = await v2Api.quickOpenStream(
-        created.run_id,
-        (ev) => {
-          if (ev.event === "progress") {
-            const d = ev.data as { stage?: string; progress?: number; message?: string };
-            setProgress({
-              stage: String(d.stage ?? "working"),
-              progress: Number(d.progress ?? 0),
-              message: String(d.message ?? ""),
-            } as ConfirmProgressEvent);
-          }
-        },
-      );
-      setRun(updated);
-      setNode(first);
-      const [{ ledger: l }, { tree: t }, { blueprint: bp }, { history: h }] = await Promise.all([
-        v2Api.getLedger(created.run_id),
-        v2Api.getTree(created.run_id),
-        v2Api.getBlueprint(created.run_id).catch(() => ({ blueprint: null })),
-        v2Api.getHistory(created.run_id).catch(() => ({ history: [] as BranchHistoryItem[] })),
-      ]);
-      setLedger(l); setTree(t); setBlueprint(bp); setHistory(h);
+      setRun(created);
       return created.run_id;
     } catch (e) {
-      setError(String((e as Error).message || e));
-      throw e;
+      setError(String((e as Error).message || e)); throw e;
     } finally {
-      setBusy(false);
+      actionRef.current = false; setBusy(false);
     }
   }, []);
 
@@ -125,14 +148,9 @@ export function useV2Store() {
       setRun(result.run);
       setNode(result.root);
       setBlueprint(result.blueprint);
-      const [{ ledger: l }, { tree: t }, { history: h }] = await Promise.all([
-        v2Api.getLedger(runId),
-        v2Api.getTree(runId),
-        v2Api.getHistory(runId).catch(() => ({ history: [] as BranchHistoryItem[] })),
-      ]);
-      setLedger(l);
-      setTree(t);
-      setHistory(h);
+      void v2Api.getLedger(runId).then(({ ledger: l }) => setLedger(l)).catch(() => {});
+      void v2Api.getTree(runId).then(({ tree: t }) => setTree(t)).catch(() => {});
+      void v2Api.getHistory(runId).then(({ history: h }) => setHistory(h)).catch(() => {});
       return result;
     } catch (e) {
       setProgress(null);
@@ -143,109 +161,165 @@ export function useV2Store() {
     }
   }, []);
 
-  const refreshSideState = useCallback(async (runId: string) => {
-    const [{ run: fresh }, { tree: t }, { ledger: l }, { blueprint: bp }, { history: h }] = await Promise.all([
-      v2Api.getRun(runId),
-      v2Api.getTree(runId),
-      v2Api.getLedger(runId),
-      v2Api.getBlueprint(runId).catch(() => ({ blueprint: null })),
-      v2Api.getHistory(runId).catch(() => ({ history: [] as BranchHistoryItem[] })),
-    ]);
-    setRun(fresh); setTree(t); setLedger(l); setBlueprint(bp); setHistory(h);
-    return fresh;
+  const refreshSideState = useCallback((runId: string, expectedNode?: string) => {
+    const version = ++sideVersion.current;
+    const valid = () => sideVersion.current === version;
+    // Each secondary request updates independently; none blocks reading.
+    void v2Api.getRun(runId).then(({ run: fresh }) => {
+      if (valid() && (!expectedNode || fresh.tree?.current_node_id === expectedNode)) {
+        setRun(fresh);
+        setBlueprint(fresh.blueprint ?? null);
+      }
+    }).catch(() => {});
+    void v2Api.getTree(runId).then(({ tree: t }) => {
+      if (valid() && (!expectedNode || t.current_node_id === expectedNode)) setTree(t);
+    }).catch(() => {});
+    void v2Api.getLedger(runId).then(({ ledger: l }) => { if (valid()) setLedger(l); }).catch(() => {});
+    void v2Api.getHistory(runId).then(({ history: h }) => { if (valid()) setHistory(h); }).catch(() => {});
+    if (expectedNode) {
+      void v2Api.getNode(runId, expectedNode).then(({ node: n }) => {
+        if (valid()) setNode((old) => old?.node_id === expectedNode ? n : old);
+      }).catch(() => {});
+    }
   }, []);
 
-  const choose = useCallback(async (runId: string, nodeId: string, choiceId: string) => {
-    setBusy(true); setError(null);
-    try {
-      const res = await v2Api.choose(runId, nodeId, choiceId);
-      setNode(res.node);
-      await refreshSideState(runId);
-      return res;
-    } catch (e) {
-      setError(String((e as Error).message || e));
-      throw e;
-    } finally {
-      setBusy(false);
-    }
-  }, [refreshSideState]);
+  const adoptRun = useCallback((fresh: StoryRun) => {
+    setRun(fresh); setLedger(fresh.ledger); setBlueprint(fresh.blueprint ?? null);
+    if (fresh.blueprint?.opening_candidates?.length) setOpeningCandidates(fresh.blueprint.opening_candidates);
+    const id = fresh.tree?.current_node_id;
+    setNode(id ? fresh.tree?.nodes[id] ?? null : null);
+    return id;
+  }, []);
 
-  const chooseCustom = useCallback(async (runId: string, nodeId: string, customChoice: string) => {
-    setBusy(true); setError(null);
+  const performChoice = useCallback(async (runId: string, pending: PendingChoice): Promise<ChoiceResult> => {
+    const key = pending.request_id;
+    setPreview((old) => old?.key === key ? old : { key, pages: [] });
+    savePending(runId, pending);
+    const { node_id: nodeId, ...payload } = pending;
+    let res: ChoiceResult;
     try {
-      const res = await v2Api.chooseCustom(runId, nodeId, customChoice);
-      setNode(res.node);
-      await refreshSideState(runId);
-      return res;
+      try {
+        res = await v2Api.chooseStream(runId, nodeId, payload, (ev) => showEvent(key, ev));
+      } catch (e) {
+        if (e instanceof StreamPipelineError) throw e;
+        // Network loss: reconnect once with precisely the same choice ID.
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        res = await v2Api.chooseStream(runId, nodeId, payload, (ev) => showEvent(key, ev));
+      }
+    } catch (e) {
+      if (String((e as Error).message || e).includes("STALE_NODE")) {
+        const { run: fresh } = await v2Api.getRun(runId);
+        const id = adoptRun(fresh);
+        savePending(runId, null); setPreview(null);
+        refreshSideState(runId, id);
+        const current = id ? fresh.tree?.nodes[id] : null;
+        if (current) {
+          return { node: current, status: fresh.status, completed: fresh.status === "completed",
+                   ending: fresh.ending_text, navigation_epoch: fresh.navigation_epoch };
+        }
+      }
+      throw e;
+    }
+    setNode(res.node);
+    setRun((old) => old ? { ...old, status: res.status, navigation_epoch: res.navigation_epoch ?? old.navigation_epoch,
+                            pending_choice: null } : old);
+    savePending(runId, null); setPreview(null);
+    refreshSideState(runId, res.node.node_id);
+    return res;
+  }, [adoptRun, refreshSideState, showEvent]);
+
+  const startChoice = useCallback(async (runId: string, nodeId: string, payload: { choice_id?: string; custom_choice?: string }) => {
+    if (actionRef.current) return;
+    actionRef.current = true; sideVersion.current += 1;
+    setBusy(true); setError(null); setProgress(null);
+    try {
+      const previous = getPending(runId);
+      const same = previous && previous.node_id === nodeId &&
+        previous.choice_id === payload.choice_id && previous.custom_choice === payload.custom_choice;
+      const pending: PendingChoice = same ? previous : {
+        ...payload, node_id: nodeId, navigation_epoch: run?.navigation_epoch ?? 0,
+        request_id: window.crypto?.randomUUID?.() ?? `choice-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      };
+      if (previous && !same) throw new Error("已有未完成的选择，请先继续生成或放弃后重选");
+      return await performChoice(runId, pending);
     } catch (e) {
       setError(String((e as Error).message || e));
-      throw e;
     } finally {
-      setBusy(false);
+      actionRef.current = false; setBusy(false);
     }
-  }, [refreshSideState]);
+  }, [performChoice, run?.navigation_epoch]);
+
+  const choose = useCallback((runId: string, nodeId: string, choiceId: string) =>
+    startChoice(runId, nodeId, { choice_id: choiceId }), [startChoice]);
+  const chooseCustom = useCallback((runId: string, nodeId: string, customChoice: string) =>
+    startChoice(runId, nodeId, { custom_choice: customChoice }), [startChoice]);
 
   const rewind = useCallback(async (runId: string, targetNodeId?: string) => {
+    if (actionRef.current) throw new Error("剧情正在生成");
+    actionRef.current = true; sideVersion.current += 1;
     setBusy(true); setError(null);
     try {
       const res = await v2Api.rewind(runId, targetNodeId);
-      setNode(res.node);
-      setHistory(res.history || []);
-      await refreshSideState(runId);
+      setNode(res.node); setHistory(res.history || []); setPreview(null); savePending(runId, null);
+      setRun((old) => old ? { ...old, status: res.status as StoryRun["status"], navigation_epoch: res.navigation_epoch ?? old.navigation_epoch,
+                             pending_choice: null } : old);
+      refreshSideState(runId, res.node.node_id);
       return res;
     } catch (e) {
-      setError(String((e as Error).message || e));
-      throw e;
-    } finally {
-      setBusy(false);
-    }
+      setError(String((e as Error).message || e)); throw e;
+    } finally { actionRef.current = false; setBusy(false); }
   }, [refreshSideState]);
 
   const resume = useCallback(async (runId: string) => {
-    setBusy(true); setError(null);
+    if (actionRef.current) return;
+    actionRef.current = true; sideVersion.current += 1;
+    setBusy(true); setError(null); setProgress(null);
     try {
-      const { run: r } = await v2Api.getRun(runId);
-      setRun(r);
-      setBlueprint(r.blueprint ?? null);
-      if (r.blueprint?.opening_candidates?.length) {
-        setOpeningCandidates(r.blueprint.opening_candidates);
+      const { run: fresh } = await v2Api.getRun(runId);
+      const id = adoptRun(fresh);
+      if (fresh.status === "opening" && !id) {
+        const key = `opening:${runId}`;
+        setPreview((old) => old?.key === key ? old : { key, pages: [] });
+        const onEvent = (ev: GenerationEvent) => showEvent(key, ev);
+        let result;
+        try {
+          result = await v2Api.quickOpenStream(runId, onEvent);
+        } catch (e) {
+          if (e instanceof StreamPipelineError) throw e;
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          result = await v2Api.quickOpenStream(runId, onEvent);
+        }
+        setRun(result.run); setNode(result.node); setPreview(null);
+        refreshSideState(runId, result.node.node_id);
+        return result.run;
       }
-      const [{ tree: t }, { ledger: l }, { history: h }] = await Promise.all([
-        v2Api.getTree(runId),
-        v2Api.getLedger(runId),
-        v2Api.getHistory(runId).catch(() => ({ history: [] as BranchHistoryItem[] })),
-      ]);
-      setTree(t); setLedger(l); setHistory(h);
-      if (r.status === "completed") {
-        setNode(null);
-      } else if (t.current_node_id) {
-        const { node: n } = await v2Api.getNode(runId, t.current_node_id);
-        setNode(n);
+      const serverPending = fresh.pending_choice;
+      let pending = getPending(runId);
+      // Mini-game sessions have their own recovery flow and must not be bypassed.
+      if (serverPending && !serverPending.fingerprint[3]) {
+        pending = { request_id: serverPending.request_id, node_id: serverPending.node_id,
+          navigation_epoch: serverPending.navigation_epoch,
+          choice_id: serverPending.fingerprint[1] || undefined,
+          custom_choice: serverPending.fingerprint[2] || undefined };
       }
-      return r;
+      if (pending && id === pending.node_id && (fresh.navigation_epoch ?? 0) === pending.navigation_epoch && fresh.status === "running") {
+        await performChoice(runId, pending);
+      } else {
+        if (pending) savePending(runId, null);
+        setPreview(null);
+        refreshSideState(runId, id);
+      }
+      return fresh;
     } catch (e) {
-      setError(String((e as Error).message || e));
-      throw e;
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+      setError(String((e as Error).message || e)); throw e;
+    } finally { actionRef.current = false; setBusy(false); }
+  }, [adoptRun, performChoice, refreshSideState, showEvent]);
 
   const applyCommittedNode = useCallback(async (runId: string, nextNode: StoryNode | null) => {
-    if (!nextNode) {
-      await resume(runId);
-      return;
-    }
-    setBusy(true); setError(null);
-    try {
-      setNode(nextNode);
-      await refreshSideState(runId);
-    } catch (e) {
-      setError(String((e as Error).message || e));
-      throw e;
-    } finally {
-      setBusy(false);
-    }
+    if (!nextNode) { await resume(runId); return; }
+    setError(null); setNode(nextNode); setPreview(null);
+    setRun((old) => old ? { ...old, status: nextNode.is_ending ? "completed" : "running", pending_choice: null } : old);
+    refreshSideState(runId, nextNode.node_id);
   }, [refreshSideState, resume]);
 
   return {
@@ -257,6 +331,7 @@ export function useV2Store() {
     blueprint,
     history,
     progress,
+    preview,
     busy,
     error,
     quickStartFromTables,

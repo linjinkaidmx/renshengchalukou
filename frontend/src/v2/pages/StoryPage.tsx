@@ -26,7 +26,7 @@ interface StoredMiniGameResume {
 export function V2StoryPage() {
   const { runId = "" } = useParams();
   const nav = useNavigate();
-  const { run, node, ledger, history, busy, error, choose, chooseCustom, rewind, resume, applyCommittedNode } = useV2Store();
+  const { run, node, ledger, history, busy, error, progress, preview, choose, chooseCustom, rewind, resume, applyCommittedNode } = useV2Store();
   const { labelOf } = useV2Genres();
   const [reviewNodeId, setReviewNodeId] = useState<string | null>(null);
   const reviewItem = reviewNodeId
@@ -34,6 +34,18 @@ export function V2StoryPage() {
     : null;
   const activeKey = reviewItem ? `rev:${reviewItem.node_id}` : (node?.node_id ?? runId);
   const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: activeKey, index: 0 });
+  const [draftPage, setDraftPage] = useState<{ key: string; index: number }>({ key: "", index: 0 });
+  const draftReadRef = useRef<{ key: string; index: number } | null>(null);
+  const draftIndex = preview?.key === draftPage.key ? Math.min(draftPage.index, Math.max(0, preview.pages.length - 1)) : 0;
+  useEffect(() => {
+    if (preview) {
+      draftReadRef.current = { key: preview.key, index: draftIndex };
+    } else if (node && draftReadRef.current) {
+      const index = Math.min(draftReadRef.current.index, Math.max(0, (node.pages?.length || 1) - 1));
+      draftReadRef.current = null;
+      setPageState({ key: node.node_id, index });
+    }
+  }, [preview, draftIndex, node]);
   const [customInput, setCustomInput] = useState("");
   const [activeMinigame, setActiveMinigame] = useState<MiniGameSession | null>(null);
   const [minigameBusy, setMinigameBusy] = useState(false);
@@ -188,7 +200,7 @@ export function V2StoryPage() {
   };
 
   const onChoose = async (choiceId: string) => {
-    if (!node || reviewItem || busy || minigameBusy || minigameRecovering || reservedFailureChoiceIds.has(choiceId)) return;
+    if (!node || preview || reviewItem || busy || minigameBusy || minigameRecovering || reservedFailureChoiceIds.has(choiceId)) return;
     const choice = node.choices.find((item) => item.choice_id === choiceId);
     if (choice?.minigame) {
       const clientRequestId = window.crypto?.randomUUID?.() ?? `mg-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -266,7 +278,7 @@ export function V2StoryPage() {
 
   const onChooseCustom = async () => {
     const txt = customInput.trim();
-    if (!node || reviewItem || txt.length < 2 || busy || minigameBusy || minigameRecovering || node.choices.some((item) => item.minigame)) return;
+    if (!node || preview || reviewItem || txt.length < 2 || busy || minigameBusy || minigameRecovering || node.choices.some((item) => item.minigame)) return;
     setMinigameError(null);
     setAutoPlayKey(null);
     setReviewNodeId(null);
@@ -330,7 +342,39 @@ export function V2StoryPage() {
 
       {error && <p className="v2-error">{error}</p>}
       {!activeMinigame && minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
-      {busy && <p className="v2-busy">下一段故事正在展开…</p>}
+      {busy && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
+      {error && !busy && (
+        <div className="v2-pager">
+          <button type="button" className="v2-pager-btn primary" onClick={() => void resume(runId).catch(() => {})}>
+            继续生成 / 恢复进度
+          </button>
+          {preview && node && (
+            <button type="button" className="v2-pager-btn" onClick={() => void onRewind(node.node_id).catch(() => {})}>
+              放弃本次未完成选择
+            </button>
+          )}
+        </div>
+      )}
+      {preview && (
+        <section className="v2-card v2-story" aria-label="正在生成的剧情">
+          {preview.pages.length ? (
+            <>
+              <ParagraphText text={preview.pages[draftIndex] ?? ""} />
+              <div className="v2-pager">
+                <button type="button" className="v2-pager-btn" disabled={draftIndex === 0}
+                  onClick={() => setDraftPage({ key: preview.key, index: draftIndex - 1 })}>上一页</button>
+                <span aria-live="polite">第 {draftIndex + 1} / 已生成 {preview.pages.length} 页</span>
+                <button type="button" className="v2-pager-btn primary"
+                  disabled={draftIndex >= preview.pages.length - 1}
+                  onClick={() => setDraftPage({ key: preview.key, index: draftIndex + 1 })}>下一页</button>
+              </div>
+              {draftIndex >= preview.pages.length - 1 && busy && (
+                <p className="v2-meta" role="status">后续正文或选项仍在生成，可先阅读当前页。</p>
+              )}
+            </>
+          ) : <p className="v2-meta">{progress?.message || "正在准备第一完整页…"}</p>}
+        </section>
+      )}
 
       {reviewItem && (
         <div className="v2-review-banner" role="status">
@@ -361,7 +405,7 @@ export function V2StoryPage() {
         </div>
       )}
 
-      {node && (
+      {node && !preview && (
         <section className={`v2-card v2-story ${reviewItem ? "is-review-mode" : ""}`}>
           <ParagraphText text={currentPageText} />
           <VoicePlayer
