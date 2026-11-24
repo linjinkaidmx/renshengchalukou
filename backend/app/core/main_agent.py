@@ -50,6 +50,7 @@ from .models import (
     utc_now,
 )
 from .speech_segments import build_speech_segments
+from .protagonist_name import pick_protagonist_name
 from .source_trace import source_card, unverified_source
 from .pipeline.topic_agent import TopicInferAgent
 from .pipeline import (
@@ -297,7 +298,12 @@ class MainAgent:
         intent = run.intent
         hint = intent.protagonist_hint or {}
         anchor = run.ledger.anchor
-        anchor.protagonist_name = hint.get("name") or anchor.protagonist_name or "林舟"
+        # 名字按本局种子现场取，不再写死"林舟"；run_id 不同则名字不同，同一局内复用已定名字。
+        anchor.protagonist_name = (
+            hint.get("name")
+            or anchor.protagonist_name
+            or pick_protagonist_name(seed=run.run_id)
+        )
         anchor.gender = hint.get("gender") or anchor.gender or self._infer_gender(intent.theme)
         anchor.age = hint.get("age") or anchor.age or "26岁"
         anchor.background = hint.get("background") or anchor.background or ""
@@ -2129,7 +2135,8 @@ class MainAgent:
             return run.blueprint.protagonist_prototype
         anchor = run.ledger.anchor
         return ProtagonistPrototype(
-            name=anchor.protagonist_name or "林舟",
+            # 与开局锚点同源：优先既有名字，否则按本局种子现场取，避免写死某一姓名。
+            name=anchor.protagonist_name or pick_protagonist_name(seed=run.run_id),
             gender=anchor.gender or "不指定",
             age=anchor.age or "26岁",
             identity=anchor.identity or "",

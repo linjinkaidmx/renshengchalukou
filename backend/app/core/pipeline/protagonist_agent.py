@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from app.core.models import Intent
+from app.core.protagonist_name import pick_protagonist_name
 from app.core.pipeline._base import DynamicLLMAgent
 from app.core.pipeline.schemas import ProtagonistPrototype, RawPostItem
 from app.core.llm_gateway import LLMCallError
@@ -35,7 +36,8 @@ class ProtagonistExtractorAgent(DynamicLLMAgent):
                 f"定基文标题：《{base_post.title}》\n"
                 f"定基文全文（截取前2600字）：\n{base_post.content_text[:2600]}\n\n"
                 "请从这篇【定基文】中抽取出唯一的主人公原型圣经，作为后续多帖融合改写与互动续写的先决条件（严禁后续发生 OOC）。\n"
-                "注意：不要照抄原帖作者真实姓名/网名；若未定名，使用一个自然的普通中文名（如 林舟 / 苏晚 / 陈默）。\n"
+                "注意：不要照抄原帖作者真实姓名/网名；若未定名，自行取一个自然的普通中文名，"
+                "不要固定使用某个示例名，每局应各不相同。\n"
                 "严格输出 JSON：\n"
                 "{\n"
                 '  "name": "主角姓名",\n'
@@ -62,7 +64,12 @@ class ProtagonistExtractorAgent(DynamicLLMAgent):
             if not isinstance(data, dict) or not data.get("name"):
                 raise LLMCallError("ProtagonistExtractorAgent 未能从 LLM 获取合法 JSON")
             return ProtagonistPrototype(
-                name=str(data.get("name") or "林舟").strip()[:16],
+                # 玩家自定义优先，否则用模型现场取的名字；再兜底才按本局种子取，杜绝固定姓名。
+                name=str(
+                    data.get("name")
+                    or hint.get("name")
+                    or pick_protagonist_name(seed=f"{base_post.content_id}|{intent.theme}")
+                ).strip()[:16],
                 gender=str(data.get("gender") or "不指定").strip(),
                 age=str(data.get("age") or "26岁").strip(),
                 identity=str(data.get("identity") or "").strip(),
@@ -94,7 +101,10 @@ class ProtagonistExtractorAgent(DynamicLLMAgent):
             else:
                 gender = "不指定"
 
-        name = hint.get("name") or ("苏晚" if gender == "女" else "林舟")
+        # 现场取名：同一定基文/主题得到稳定名字，不同局不同，不再按性别写死两人名。
+        name = hint.get("name") or pick_protagonist_name(
+            seed=f"{base_post.content_id}|{intent.theme}"
+        )
         m_age = re.search(r"(\d{2})\s*岁", combined)
         age = hint.get("age") or (f"{m_age.group(1)}岁" if m_age else ("18岁" if "高考" in combined else "26岁"))
 

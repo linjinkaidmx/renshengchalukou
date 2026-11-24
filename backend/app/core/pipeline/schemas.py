@@ -78,7 +78,8 @@ class CompletenessVerdict(BaseModel):
 class ProtagonistPrototype(BaseModel):
     """从【定基文】抽取的主人公原型圣经（作为改写、续写与 OOC 校验先决条件）。"""
 
-    name: str = "林舟"
+    # 不设固定默认值：主角姓名由 protagonist_name 模块现场生成或玩家自定义，避免每局撞名。
+    name: str = ""
     gender: str = "不指定"
     age: str = "26岁"
     identity: str = ""
