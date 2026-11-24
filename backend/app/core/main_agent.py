@@ -22,6 +22,7 @@ import uuid
 from typing import Any, AsyncIterator, Callable
 
 from .appearance_agent import AppearanceAgent
+from .archive_metadata import opening_title
 from .character_registry import CharacterRegistry
 from .compose_agent import _de_ai, _split_pages, completed_stream_pages
 from .pipeline.story_compose_agent import StoryComposeAgent
@@ -227,8 +228,10 @@ class MainAgent:
 
     @staticmethod
     def _mark_entered_node(run: StoryRun, node_id: str) -> None:
-        if node_id and node_id not in run.entered_node_ids:
-            run.entered_node_ids.append(node_id)
+        if node_id:
+            run.last_played_at = utc_now()
+            if node_id not in run.entered_node_ids:
+                run.entered_node_ids.append(node_id)
 
     # ---------------- 建局 / Intent ----------------
 
@@ -253,6 +256,7 @@ class MainAgent:
             user_id=user_id,
             anon_token=anon_token,
             title=normalized_intent.theme[:24] or "一段人生岔路口",
+            last_played_at=utc_now(),
             intent=normalized_intent,
             narrative_gap=narrative_gap,
             blueprint_tables=blueprint_tables,
@@ -501,6 +505,7 @@ class MainAgent:
                 prior_active_tags=set(), branch_post=package.top1,
             )).model_dump(mode="json")
         async with self.run_lock(run.run_id):
+            run.title = opening_title(composed.get("title") or "", narrative, run.intent)
             run.tree.root_id = node.node_id
             run.tree.current_node_id = node.node_id
             run.tree.add(node)
@@ -621,7 +626,6 @@ class MainAgent:
         )
 
         run.opening_id = opening_id
-        run.title = cand.title or run.title
         run.blueprint.selected_opening_id = opening_id
         run.blueprint.base_post = base_post
         collected_posts: list[RawPostItem] = [base_post]
@@ -892,6 +896,7 @@ class MainAgent:
             ledger_delta=root_delta.model_dump(mode="json"),
         )
         async with self.run_lock(run.run_id):
+            run.title = opening_title(cand.title, narrative, run.intent)
             run.tree.root_id = root_id
             run.tree.current_node_id = root_id
             run.tree.add(root)
@@ -1982,6 +1987,7 @@ class MainAgent:
             target_node = run.tree.nodes[target_id]
             self._invalidate_minigame_sessions(run)
             run.tree.current_node_id = target_id
+            run.last_played_at = utc_now()
             run.navigation_epoch += 1
             run.pending_choice = None
             run.narrative_gap = target_node.narrative_gap or run.tree.nodes[run.tree.root_id].narrative_gap
@@ -2295,6 +2301,7 @@ class MainAgent:
         run.ending_text = ending_node.narrative
         run.sources = self.collect_sources(run)
         run.status = "completed"
+        run.last_played_at = utc_now()
         run.updated_at = utc_now()
 
     async def finish(self, run: StoryRun) -> str:

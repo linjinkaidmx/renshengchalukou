@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { v2Api } from "../api";
 import type { StoryRun } from "../types";
+import { StoryArchiveCard } from "./StoryArchiveCard";
 
 type AuthStatus = Awaited<ReturnType<typeof v2Api.authMe>>;
 
@@ -87,12 +88,11 @@ export function StoryAccountPanel() {
         )}
         {error && <p role="alert" style={{ color: "#b42318" }}>{error}</p>}
         {runs.length > 0 ? (
-          <ul style={{ paddingLeft: 18, marginBottom: 0 }}>
-            {runs.map((run) => (
-              <li key={run.run_id}>
-                <a href={runLink(run)}>{run.title || "未命名故事"}</a>
-                <small style={{ marginLeft: 6 }}>（{run.status === "completed" ? "已完结" : "进行中"}）</small>
-              </li>
+          <ul className="story-archive-list">
+            {[...runs].sort((a, b) =>
+              Date.parse(b.last_played_at || b.updated_at) - Date.parse(a.last_played_at || a.updated_at)
+            ).map((run) => (
+              <li key={run.run_id}><StoryArchiveCard run={run} href={runLink(run)} /></li>
             ))}
           </ul>
         ) : <p style={{ color: "#8a8f9d", marginBottom: 0 }}>还没有存档。</p>}

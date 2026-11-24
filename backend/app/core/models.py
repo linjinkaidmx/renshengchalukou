@@ -968,6 +968,7 @@ class StoryRun(BaseModel):
     choice_receipts: dict[str, dict[str, Any]] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+    last_played_at: datetime | None = None
 
     def public_dump(self) -> dict[str, Any]:
         """对外 API 序列化：裁剪蓝图内部暂存原帖全文，保留全部业务与可观测字段。"""
@@ -985,4 +986,6 @@ class StoryRun(BaseModel):
         data.pop("opening_search", None)
         data.pop("opening_draft", None)
         data.pop("blueprint_tables", None)
+        from .archive_metadata import archive_fields
+        data.update(archive_fields(self))
         return data

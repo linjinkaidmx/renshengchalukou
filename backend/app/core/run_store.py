@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterable
 
 from ..config import get_settings
 from .models import StoryRun
+from .archive_metadata import backfill_title
 
 logger = logging.getLogger("app.core.run_store")
 
@@ -110,6 +111,7 @@ class StoryRunStore:
     def save(self, run: StoryRun) -> StoryRun:
         """在锁内推进版本号、序列化并写入 SQLite（拒绝旧版本覆盖新版本）。"""
         with self._lock:
+            backfill_title(run)
             next_version = int(run.version or 0) + 1
             candidate = run.model_copy(update={"version": next_version})
             payload_json = candidate.model_dump_json()
@@ -173,12 +175,31 @@ class StoryRunStore:
         """异步保存包装，避免同步 SQLite I/O 阻塞事件循环。"""
         return await asyncio.to_thread(self.save, run)
 
+    def _backfill_title_locked(self, run: StoryRun) -> None:
+        # Only patch title in a matching persisted snapshot; do not touch progress,
+        # timestamps, version or active generation drafts. The save path also
+        # normalizes old placeholders so a later stale snapshot cannot undo this.
+        old = run.title
+        if not backfill_title(run):
+            return
+        conn = self._connect()
+        try:
+            conn.execute(
+                "UPDATE story_runs SET payload_json=json_set(payload_json, '$.title', ?) "
+                "WHERE run_id=? AND version=? AND COALESCE(json_extract(payload_json, '$.title'), '')=?",
+                (run.title, run.run_id, run.version, old),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
     def get(self, run_id: str, default: Any = None) -> StoryRun | Any:
         """优先从热缓存读取；未命中时从 SQLite 恢复并放入热缓存。"""
         with self._lock:
             cached = self._cache.get(run_id)
             if cached is not None:
                 self._cache.move_to_end(run_id)
+                self._backfill_title_locked(cached)
                 return cached
             conn = self._connect()
             try:
@@ -192,6 +213,7 @@ class StoryRunStore:
                 return default
             run = StoryRun.model_validate_json(row["payload_json"])
             run.version = max(int(run.version or 0), int(row["version"] or 0))
+            self._backfill_title_locked(run)
             self._put_cache_locked(run)
             return run
 
@@ -235,7 +257,7 @@ class StoryRunStore:
             try:
                 rows = conn.execute(
                     f"SELECT run_id, version, payload_json FROM story_runs "
-                    f"WHERE {where} ORDER BY updated_at DESC LIMIT ?",
+                    f"WHERE {where} ORDER BY COALESCE(json_extract(payload_json, '$.last_played_at'), updated_at) DESC LIMIT ?",
                     (owner, max(1, limit)),
                 ).fetchall()
             finally:
@@ -250,9 +272,10 @@ class StoryRunStore:
                 ):
                     run = StoryRun.model_validate_json(row["payload_json"])
                     run.version = max(run.version, int(row["version"] or 0))
+                self._backfill_title_locked(run)
                 self._put_cache_locked(run)
                 runs.append(run)
-            return sorted(runs, key=lambda item: item.updated_at, reverse=True)
+            return sorted(runs, key=lambda item: item.last_played_at or item.updated_at, reverse=True)
 
     def claim_anon_runs(self, anon_token: str, user_id: str) -> int:
         """Transfer only matching guest runs to the newly authenticated user."""

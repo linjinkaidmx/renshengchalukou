@@ -537,4 +537,9 @@ export interface StoryRun {
   sources: StorySourceRef[];
   created_at: string;
   updated_at: string;
+  last_played_at?: string | null;
+  story_type?: string;
+  opening_preview?: string | null;
+  current_stage?: number;
+  total_stages?: number;
 }

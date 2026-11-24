@@ -1,0 +1,97 @@
+.story-archive-list {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.story-archive-list > li { min-width: 0; }
+.story-archive-card {
+  min-width: 0;
+  padding: 15px;
+  background: linear-gradient(150deg, #fff 55%, #f7f7ff);
+  border: 1px solid #e4e5f4;
+  border-radius: 16px;
+  box-shadow: 0 4px 16px rgba(64, 59, 125, .05);
+  color: #252541;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.story-archive-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+}
+.story-archive-genre, .story-archive-status {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: #eeedff;
+  color: #5543a1;
+}
+.story-archive-status { color: #4f5875; background: #eef0f7; }
+.story-archive-status.is-complete { color: #276950; background: #e6f5ed; }
+.story-archive-card h3 { font-size: 17px; line-height: 1.45; margin: 10px 0 6px; font-weight: 700; }
+.story-archive-card h3 a { color: inherit; }
+.story-archive-preview {
+  color: #626680;
+  font-size: 13px;
+  margin: 0 0 13px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.story-archive-progress-label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  color: #626680;
+  margin-bottom: 5px;
+}
+.story-archive-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #e9e9f7;
+  overflow: hidden;
+}
+.story-archive-track > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #7772e1, #5a78e4);
+  border-radius: inherit;
+}
+.story-archive-times {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+  color: #656b85;
+  font-size: 11px;
+}
+.story-archive-times dt { margin-bottom: 3px; color: #747a91; }
+.story-archive-times dd { margin: 0; font-variant-numeric: tabular-nums; }
+.story-archive-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 10px;
+  background: #eeedff;
+  color: #4b45b1;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.story-archive-action:hover { background: #e3e2fc; }
+@media (max-width: 360px) {
+  .story-archive-card { padding: 12px; }
+  .story-archive-times { grid-template-columns: 1fr; gap: 5px; }
+  .story-archive-times > div { display: flex; flex-wrap: wrap; gap: 5px; }
+}

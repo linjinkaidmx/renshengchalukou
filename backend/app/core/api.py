@@ -20,7 +20,7 @@ from .identity import Actor, IDENTITIES, get_actor, log_in_mock, log_out
 from .llm_gateway import LLMCallError
 from .main_agent import MainAgent
 from .minigame_service import MiniGameError, MiniGameService
-from .models import Intent, StoryRun, StoryNode
+from .models import Intent, StoryRun, StoryNode, utc_now
 from .pipeline.guide_skill import derive_initial_gap
 from .pipeline.schemas import CandidateChoiceSpec, ContinuityContext, NarrativeGap
 from .pipeline.story_validator_agent import StoryValidatorAgent
@@ -664,6 +664,16 @@ async def update_character_voice(
         updated.model_dump(mode="json"),
     )
     return {"character": updated.model_dump(mode="json"), "character_profile": profile}
+
+
+@router.post("/stories/{run_id}/played")
+async def mark_story_played(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    """Explicit archive entry; update only play time under the existing run lock."""
+    run = _get_run(run_id, actor)
+    async with _AGENT.run_lock(run_id):
+        run.last_played_at = utc_now()
+        await _RUNS.save_async(run)
+    return {"last_played_at": run.last_played_at.isoformat()}
 
 
 @router.get("/stories/{run_id}")

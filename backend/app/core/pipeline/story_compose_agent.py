@@ -26,6 +26,7 @@ from .schemas import ComposeDecision
 
 _CHOICE_SPLIT = "<<<CHOICES>>>"
 _FS_SPLIT = "<<<FORESHADOW>>>"
+_TITLE_SPLIT = "<<<TITLE>>>"
 
 _FALLBACK_CHOICES = [
     ("先 cope 眼前的处境", "把眼前的处境先稳住"),
@@ -179,7 +180,9 @@ class StoryComposeAgent(DynamicLLMAgent):
             + "绝对不能写 bold/steady/twist 这类张力词或英文。选项必须方向分明、通向不同后果："
             + "一个偏激进冒险、一个偏稳妥守成、一个偏转向破局，但标签本身要写成具体动作。\n"
             + "4. 最后另起一行只写分隔符 " + _FS_SPLIT + "，下面每行写本章伏笔："
-            + "`埋｜一句话悬念` 或 `收｜某伏笔的回收交代`；没有就留空。"
+            + "`埋｜一句话悬念` 或 `收｜某伏笔的回收交代`；没有就留空。\n"
+            + "5. 最后另起一行只写分隔符 " + _TITLE_SPLIT + "，下一行写一个6~18字的小说式故事标题。"
+            + "根据刚写的具体人物、事件、地点、物件或悬念命名，不用题材名、用户主题或剧透，不加书名号。"
         )
         lines = [
             f"故事主题：{intent.theme}",
@@ -318,7 +321,7 @@ class StoryComposeAgent(DynamicLLMAgent):
         if prefix:
             user += ("\n【已完成、不可改写的开局正文】\n" + "\n---PAGE---\n".join(prefix)
                      + f"\n从最后一页之后续写余下 {max(1, 5-len(prefix))}~{max(1, 6-len(prefix))} 页，"
-                       "不要重写已完成开场，保留因果与伏笔；最后仍须输出完整选项与伏笔。")
+                       "不要重写已完成开场，保留因果与伏笔；最后仍须输出完整选项、伏笔及基于整个开局的标题。")
             yield {"event": "pages", "pages": prefix}
         full: list[str] = []
         published = len(prefix)
@@ -342,7 +345,12 @@ class StoryComposeAgent(DynamicLLMAgent):
                 work["pages"] = pages
                 yield {"event": "pages", "pages": pages}
 
-        body_text, choices, fs_delta = self.parse_composed("".join(full))
+        raw = "".join(full)
+        title = ""
+        if _CHOICE_SPLIT in raw and _TITLE_SPLIT in raw.split(_CHOICE_SPLIT, 1)[1]:
+            raw, title_tail = raw.rsplit(_TITLE_SPLIT, 1)
+            title = title_tail.strip().splitlines()[0] if title_tail.strip() else ""
+        body_text, choices, fs_delta = self.parse_composed(raw)
         if not body_text:
             raise RuntimeError("拼接 Agent 未生成正文")
         if prefix:
@@ -354,6 +362,7 @@ class StoryComposeAgent(DynamicLLMAgent):
         work["composed"] = {
             "event": "composed",
             "body": body_text,
+            "title": title,
             "choices": choices,
             "foreshadow_delta": fs_delta,
             "decision": decision.model_dump(mode="json"),

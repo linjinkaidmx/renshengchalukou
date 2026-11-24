@@ -357,4 +357,8 @@ export const v2Api = {
     request<{ run: StoryRun; fast_open?: boolean }>(`/stories/${encodeURIComponent(runId)}`),
 
   listRuns: () => request<{ runs: StoryRun[] }>(`/stories`),
+
+  markPlayed: (runId: string) => request<{ last_played_at: string }>(
+    `/stories/${encodeURIComponent(runId)}/played`, { method: "POST", keepalive: true },
+  ),
 };
