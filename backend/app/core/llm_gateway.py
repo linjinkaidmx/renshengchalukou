@@ -9,12 +9,44 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any, AsyncIterator
 import httpx
 
 from app.config import EngineSettings, get_settings
 
 logger = logging.getLogger("app.llm")
+
+_PROVIDER_FALLBACK_STATUS_CODES = {401, 402, 403, 408, 409, 425, 429, 500, 502, 503, 504}
+
+
+def _provider_should_fallback(status_code: int, body_text: str = "") -> bool:
+    """Only switch providers for credentials, quota/rate limits and upstream availability failures."""
+    if status_code in _PROVIDER_FALLBACK_STATUS_CODES or status_code >= 500:
+        return True
+    low = (body_text or "").lower()
+    return any(token in low for token in (
+        "insufficient_quota", "quota_exceeded", "quota exceeded", "rate_limit_exceeded",
+        "billing_hard_limit", "30001", "30002", "20001",
+        "余额不足", "额度已用尽", "额度已用完", "配额已用尽", "今日额度已用完",
+    ))
+
+
+def _provider_error_text(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    error = payload.get("error")
+    if isinstance(error, dict):
+        return " ".join(str(error.get(key) or "") for key in ("code", "type", "message"))
+    if error:
+        return str(error)
+    code = payload.get("code", payload.get("Code"))
+    if code not in (None, 0, "0", "OK", "ok", "success"):
+        message = payload.get("message", payload.get("Message", ""))
+        return f"{code} {message}".strip()
+    if payload.get("success") is False:
+        return str(payload.get("message") or payload.get("Message") or "provider returned success=false")
+    return ""
 
 
 class LLMCallError(RuntimeError):
@@ -205,7 +237,7 @@ class LLMGateway:
     def ensure_live(self) -> None:
         if not self.is_live:
             raise LLMCallError(
-                "当前已启用强制 LLM 模式，但未检测到有效的 DEEPSEEK_API_KEY / ARK_API_KEY。",
+                "当前已启用强制 LLM 模式，但未检测到有效的 ZHIHU_ACCESS_SECRET / ARK_API_KEY / DEEPSEEK_API_KEY。",
                 status_code=503,
             )
 
@@ -219,8 +251,27 @@ class LLMGateway:
         json_mode: bool = False,
         stream: bool = False,
         disable_thinking: bool = False,
+        provider: str | None = None,
+        model: str | None = None,
+        thinking_mode: str | None = None,
     ) -> dict[str, Any]:
-        mode = self._current_thinking_mode if self.settings.llm_disable_thinking else None
+        # Zhida's official contract guarantees only model/messages/stream.
+        # Do not send OpenAI extensions such as temperature, max_tokens or response_format.
+        if provider == "zhida":
+            payload: dict[str, Any] = {
+                "model": model or self.settings.active_llm_model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            }
+            if stream:
+                payload["stream"] = True
+            return payload
+
+        mode = (
+            self._current_thinking_mode if self.settings.llm_disable_thinking else None
+        ) if provider is None else thinking_mode
         if disable_thinking:
             # 调用方显式要求关闭思考（正文写作类调用）：推理不吃预算，正文拿满 max_tokens
             mode = "thinking_obj"
@@ -232,7 +283,7 @@ class LLMGateway:
         else:
             eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking)
         payload: dict[str, Any] = {
-            "model": self.settings.active_llm_model,
+            "model": model or self.settings.active_llm_model,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
@@ -275,68 +326,111 @@ class LLMGateway:
         json_mode: bool = False,
         disable_thinking: bool = False,
     ) -> dict[str, Any] | None:
-        url = f"{self.settings.active_llm_base_url}/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {self.settings.active_llm_api_key}",
-            "Content-Type": "application/json",
-        }
-        payload = self._build_payload(
-            system=system,
-            user=user,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            json_mode=json_mode,
-            disable_thinking=disable_thinking,
-        )
+        candidates = self.settings.llm_endpoints
+        if not candidates:
+            if self.strict_required:
+                raise LLMCallError("没有配置可用的大模型供应商 Key。", status_code=503)
+            return None
+
         timeout = httpx.Timeout(
             connect=15.0,
             read=self.settings.llm_timeout_seconds,
             write=30.0,
             pool=15.0,
         )
-        last_err: str | None = None
-        for attempt in range(2):
-            try:
-                async with httpx.AsyncClient(timeout=timeout) as client:
-                    resp = await client.post(url, headers=headers, json=payload)
-                    while (
-                        ("enable_thinking" in payload or "thinking" in payload)
-                        and self._is_unknown_thinking_param_error(resp.status_code, resp.text)
-                        and self._advance_thinking_mode()
-                    ):
-                        payload = self._build_payload(
-                            system=system,
-                            user=user,
-                            temperature=temperature,
-                            max_tokens=max_tokens,
-                            json_mode=json_mode,
-                        )
-                        resp = await client.post(url, headers=headers, json=payload)
-                    resp.raise_for_status()
-                    return resp.json()
-            except httpx.TimeoutException as exc:
-                last_err = (
-                    f"请求超时（超过 {int(self.settings.llm_timeout_seconds)}s 无响应）: {exc!r}"
-                )
-                logger.warning(
-                    "LLM timeout on %s (attempt %d/2): %s",
-                    self.settings.active_llm_model,
-                    attempt + 1,
-                    last_err,
-                )
-                if attempt == 0:
-                    continue
-            except httpx.HTTPStatusError as exc:
-                last_err = f"HTTP {exc.response.status_code}: {exc.response.text[:240]}"
-                logger.warning("LLM HTTP error on %s: %s", self.settings.active_llm_model, last_err)
-                break
-            except Exception as exc:
-                last_err = repr(exc)
-                logger.warning("LLM request failed on %s: %s", self.settings.active_llm_model, last_err)
-                break
+        failures: list[str] = []
+        for candidate in candidates:
+            if candidate.protocol == "zhida":
+                thinking_modes: list[str | None] = [None]
+            elif "volces.com" in candidate.base_url.lower() or "deepseek.com" in candidate.base_url.lower():
+                thinking_modes = ["thinking_obj", "enable_thinking", None]
+            else:
+                thinking_modes = ["enable_thinking", "thinking_obj", None]
+            if disable_thinking and candidate.protocol != "zhida":
+                thinking_modes = ["thinking_obj"] + [m for m in thinking_modes if m != "thinking_obj"]
 
+            mode_index = 0
+            attempt = 0
+            while mode_index < len(thinking_modes):
+                url = f"{candidate.base_url}/chat/completions"
+                headers = {
+                    "Authorization": f"Bearer {candidate.api_key}",
+                    "Content-Type": "application/json",
+                }
+                if candidate.protocol == "zhida":
+                    headers["X-Request-Timestamp"] = str(int(time.time()))
+                payload = self._build_payload(
+                    system=system,
+                    user=user,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    json_mode=json_mode,
+                    disable_thinking=disable_thinking,
+                    provider=candidate.protocol,
+                    model=candidate.model,
+                    thinking_mode=thinking_modes[mode_index],
+                )
+                try:
+                    async with httpx.AsyncClient(timeout=timeout) as client:
+                        resp = await client.post(url, headers=headers, json=payload)
+                    if (
+                        candidate.protocol != "zhida"
+                        and self._is_unknown_thinking_param_error(resp.status_code, resp.text)
+                        and mode_index + 1 < len(thinking_modes)
+                    ):
+                        mode_index += 1
+                        continue
+                    if resp.is_error and _provider_should_fallback(resp.status_code, resp.text):
+                        failures.append(f"{candidate.provider}: HTTP {resp.status_code}")
+                        logger.warning(
+                            "LLM provider %s unavailable (HTTP %s); trying next configured provider",
+                            candidate.provider, resp.status_code,
+                        )
+                        break
+                    if resp.is_error:
+                        raise LLMCallError(
+                            f"大模型供应商 {candidate.provider} 返回 HTTP {resp.status_code}: {resp.text[:180]}",
+                            status_code=resp.status_code,
+                        )
+                    data = resp.json()
+                    provider_error = _provider_error_text(data)
+                    if provider_error:
+                        if _provider_should_fallback(resp.status_code, provider_error):
+                            failures.append(f"{candidate.provider}: {provider_error[:120]}")
+                            logger.warning(
+                                "LLM provider %s reported quota/upstream error; trying next provider",
+                                candidate.provider,
+                            )
+                            break
+                        raise LLMCallError(
+                            f"大模型供应商 {candidate.provider} 返回错误: {provider_error[:180]}"
+                        )
+                    return data
+                except LLMCallError:
+                    raise
+                except httpx.TimeoutException as exc:
+                    if attempt == 0:
+                        attempt += 1
+                        continue
+                    failures.append(f"{candidate.provider}: timeout")
+                    logger.warning("LLM provider %s timed out; trying next provider: %r", candidate.provider, exc)
+                    break
+                except httpx.RequestError as exc:
+                    if attempt == 0:
+                        attempt += 1
+                        continue
+                    failures.append(f"{candidate.provider}: network error")
+                    logger.warning("LLM provider %s network error; trying next provider: %r", candidate.provider, exc)
+                    break
+                except Exception as exc:
+                    failures.append(f"{candidate.provider}: response error")
+                    logger.warning("LLM provider %s response failed; trying next provider: %r", candidate.provider, exc)
+                    break
+            # A new provider starts with its own thinking-parameter negotiation and retry budget.
+
+        last_err = "; ".join(failures) or "没有供应商返回有效响应"
         if self.strict_required:
-            raise LLMCallError(f"调用大模型 {self.settings.active_llm_model} 失败: {last_err}")
+            raise LLMCallError(f"大模型供应商池全部不可用: {last_err}", status_code=503)
         return None
 
     async def chat_text(
@@ -490,80 +584,176 @@ class LLMGateway:
         disable_thinking: bool = False,
         require_complete: bool = False,
     ) -> AsyncIterator[str]:
-        """流式吐出文本片段；强制 LLM 模式下未配置或上游失败时抛出 LLMCallError。"""
+        """流式输出；只在尚未吐出正文前切换供应商，避免跨供应商拼接半截内容。"""
         if not self.is_live:
             if self.settings.strict_llm:
                 self.ensure_live()
             return
 
-        url = f"{self.settings.active_llm_base_url}/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {self.settings.active_llm_api_key}",
-            "Content-Type": "application/json",
-        }
-        payload = self._build_payload(
-            system=system,
-            user=user,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            json_mode=False,
-            stream=True,
-            disable_thinking=disable_thinking,
-        )
-        try:
-            async with httpx.AsyncClient(timeout=self.settings.llm_timeout_seconds) as client:
-                for _ in range(len(self._thinking_modes)):
-                    async with client.stream("POST", url, headers=headers, json=payload) as resp:
-                        if (
-                            ("enable_thinking" in payload or "thinking" in payload)
-                            and resp.status_code in (400, 422)
-                        ):
-                            err_body = (await resp.aread()).decode("utf-8", errors="ignore")
-                            if (
-                                self._is_unknown_thinking_param_error(resp.status_code, err_body)
-                                and self._advance_thinking_mode()
-                            ):
-                                payload = self._build_payload(
-                                    system=system,
-                                    user=user,
-                                    temperature=temperature,
-                                    max_tokens=max_tokens,
-                                    json_mode=False,
-                                    stream=True,
-                                    disable_thinking=disable_thinking,
-                                )
-                                continue
-                        resp.raise_for_status()
-                        finished = False
-                        truncated = False
-                        async for line in resp.aiter_lines():
-                            if not line.startswith("data:"):
-                                continue
-                            raw = line[5:].strip()
-                            if raw == "[DONE]":
-                                finished = True
-                                break
-                            try:
-                                chunk = json.loads(raw)
-                                choice = chunk["choices"][0]
-                                reason = choice.get("finish_reason")
-                                if reason:
-                                    finished = True
-                                    truncated = reason not in ("stop", "end_turn")
-                                delta = choice.get("delta", {}).get("content")
-                                if delta:
-                                    yield delta
-                            except Exception:
-                                continue
-                        if require_complete and (not finished or truncated):
-                            raise LLMCallError("模型流提前结束或达到输出上限，未提交未完成正文")
-                        return
-        except Exception as exc:
-            logger.warning("LLM stream_text error on %s: %r", self.settings.active_llm_model, exc)
+        candidates = self.settings.llm_endpoints
+        if not candidates:
             if require_complete:
-                raise LLMCallError("模型流异常，已完成页面可以保留并重试") from exc
+                raise LLMCallError("没有配置可用的大模型供应商 Key。", status_code=503)
             return
 
+        timeout = httpx.Timeout(
+            connect=15.0,
+            read=self.settings.llm_timeout_seconds,
+            write=30.0,
+            pool=15.0,
+        )
+        failures: list[str] = []
+        for candidate in candidates:
+            if candidate.protocol == "zhida":
+                thinking_modes: list[str | None] = [None]
+            elif "volces.com" in candidate.base_url.lower() or "deepseek.com" in candidate.base_url.lower():
+                thinking_modes = ["thinking_obj", "enable_thinking", None]
+            else:
+                thinking_modes = ["enable_thinking", "thinking_obj", None]
+            if disable_thinking and candidate.protocol != "zhida":
+                thinking_modes = ["thinking_obj"] + [m for m in thinking_modes if m != "thinking_obj"]
+
+            mode_index = 0
+            provider_failed = False
+            while mode_index < len(thinking_modes):
+                url = f"{candidate.base_url}/chat/completions"
+                headers = {
+                    "Authorization": f"Bearer {candidate.api_key}",
+                    "Content-Type": "application/json",
+                }
+                if candidate.protocol == "zhida":
+                    headers["X-Request-Timestamp"] = str(int(time.time()))
+                payload = self._build_payload(
+                    system=system,
+                    user=user,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    json_mode=False,
+                    stream=True,
+                    disable_thinking=disable_thinking,
+                    provider=candidate.protocol,
+                    model=candidate.model,
+                    thinking_mode=thinking_modes[mode_index],
+                )
+                emitted_any = False
+                try:
+                    async with httpx.AsyncClient(timeout=timeout) as client:
+                        async with client.stream("POST", url, headers=headers, json=payload) as resp:
+                            if (
+                                candidate.protocol != "zhida"
+                                and resp.status_code in (400, 422)
+                                and self._is_unknown_thinking_param_error(
+                                    resp.status_code,
+                                    (await resp.aread()).decode("utf-8", errors="ignore"),
+                                )
+                                and mode_index + 1 < len(thinking_modes)
+                            ):
+                                mode_index += 1
+                                continue
+
+                            if resp.status_code >= 400:
+                                err_body = (await resp.aread()).decode("utf-8", errors="ignore")
+                                if _provider_should_fallback(resp.status_code, err_body):
+                                    failures.append(f"{candidate.provider}: HTTP {resp.status_code}")
+                                    provider_failed = True
+                                    logger.warning(
+                                        "LLM stream provider %s unavailable (HTTP %s); trying next provider",
+                                        candidate.provider, resp.status_code,
+                                    )
+                                    break
+                                raise LLMCallError(
+                                    f"大模型供应商 {candidate.provider} 返回 HTTP {resp.status_code}: {err_body[:180]}",
+                                    status_code=resp.status_code,
+                                )
+
+                            finished = False
+                            truncated = False
+                            stream_error = ""
+                            async for line in resp.aiter_lines():
+                                if not line.startswith("data:"):
+                                    continue
+                                raw = line[5:].strip()
+                                if raw == "[DONE]":
+                                    finished = True
+                                    break
+                                try:
+                                    chunk = json.loads(raw)
+                                    if chunk.get("error"):
+                                        stream_error = str(chunk.get("error"))
+                                        break
+                                    choice = chunk["choices"][0]
+                                    reason = choice.get("finish_reason")
+                                    if reason:
+                                        finished = True
+                                        truncated = reason not in ("stop", "end_turn")
+                                        if reason == "error":
+                                            stream_error = "upstream stream error"
+                                            break
+                                    delta = choice.get("delta", {}).get("content")
+                                    if delta:
+                                        emitted_any = True
+                                        yield delta
+                                except (KeyError, IndexError, TypeError, json.JSONDecodeError):
+                                    continue
+
+                            if stream_error:
+                                if emitted_any:
+                                    raise LLMCallError(
+                                        f"供应商 {candidate.provider} 在输出正文后中断，不能安全切换"
+                                    )
+                                failures.append(f"{candidate.provider}: stream error")
+                                provider_failed = True
+                                break
+                            if require_complete and (not finished or truncated):
+                                if emitted_any:
+                                    raise LLMCallError("模型流提前结束或达到输出上限，未提交未完成正文")
+                                failures.append(f"{candidate.provider}: incomplete stream")
+                                provider_failed = True
+                                break
+                            if not emitted_any:
+                                failures.append(f"{candidate.provider}: empty stream")
+                                provider_failed = True
+                                break
+                            return
+                except LLMCallError:
+                    raise
+                except httpx.TimeoutException as exc:
+                    if emitted_any:
+                        if require_complete:
+                            raise LLMCallError("模型流输出中途超时，不能切换供应商") from exc
+                        logger.warning("LLM stream %s timed out after output began", candidate.provider)
+                        return
+                    failures.append(f"{candidate.provider}: timeout")
+                    logger.warning("LLM stream provider %s timed out; trying next provider: %r", candidate.provider, exc)
+                    provider_failed = True
+                    break
+                except httpx.RequestError as exc:
+                    if emitted_any:
+                        if require_complete:
+                            raise LLMCallError("模型流输出中途断开，不能切换供应商") from exc
+                        logger.warning("LLM stream %s disconnected after output began", candidate.provider)
+                        return
+                    failures.append(f"{candidate.provider}: network error")
+                    logger.warning("LLM stream provider %s network error; trying next provider: %r", candidate.provider, exc)
+                    provider_failed = True
+                    break
+                except Exception as exc:
+                    if emitted_any:
+                        if require_complete:
+                            raise LLMCallError("模型流异常中断，不能切换供应商") from exc
+                        logger.warning("LLM stream %s failed after output began: %r", candidate.provider, exc)
+                        return
+                    failures.append(f"{candidate.provider}: response error")
+                    logger.warning("LLM stream provider %s failed before output; trying next provider: %r", candidate.provider, exc)
+                    provider_failed = True
+                    break
+            if provider_failed:
+                continue
+
+        logger.warning("All configured LLM stream providers failed: %s", "; ".join(failures))
+        if require_complete:
+            raise LLMCallError("模型供应商池均不可用: " + ("; ".join(failures) or "无有效响应"))
+        return
 
 def normalize_narrative_paragraphs(text: str, *, max_para_len: int = 220) -> str:
     """保留作者的自然段与单换行，只统一换行和多余空白。

@@ -16,6 +16,26 @@ def isolate_test_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("MATERIAL_JSONL_PATH", str(tmp_path / "corpus_pool.jsonl"))
     monkeypatch.setenv("PERSIST_SEARCH_MATERIALS", "false")
     monkeypatch.setenv("ZHIHU_ACCESS_SECRET", "")
+    for name in (
+        "ZHIHU_ACCESS_SECRETS",
+        "ZHIDA_BASE_URL",
+        "ZHIDA_MODEL",
+        "LLM_PROVIDER_ORDER",
+        "ARK_API_KEY",
+        "ARK_API_KEYS",
+        "ARK_BASE_URL",
+        "ARK_MODEL",
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_API_KEYS",
+        "DEEPSEEK_BASE_URL",
+        "DEEPSEEK_MODEL",
+        "AI_PROVIDER",
+        "AI_API_KEY",
+        "AI_BASE_URL",
+        "AI_MODEL",
+        "LLM_MODEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
     from app.core import api as core_api
     from app.core import search_agent
