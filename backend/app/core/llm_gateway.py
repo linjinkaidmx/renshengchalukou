@@ -19,10 +19,28 @@ logger = logging.getLogger("app.llm")
 
 _PROVIDER_FALLBACK_STATUS_CODES = {401, 402, 403, 408, 409, 425, 429, 500, 502, 503, 504}
 
+_HTML_ERROR_HEAD_RE = re.compile(r"^\s*(?:<!doctype\s+html|<html\b)", re.IGNORECASE)
+
+
+def _is_html_error_page(body_text: str) -> bool:
+    """上游返回 HTML 页面（反爬/网关错页/登录页）而非 API JSON：该供应商本次不可用。"""
+    text = body_text or ""
+    return bool(_HTML_ERROR_HEAD_RE.match(text[:256])) or "<title>知乎</title>" in text[:512].lower()
+
+
+def _safe_error_body(body_text: str, limit: int = 180) -> str:
+    """错误文案脱敏：绝不把 HTML 页面原文糊到玩家面前。"""
+    if _is_html_error_page(body_text):
+        return "上游返回异常页面（非 API 响应）"
+    return (body_text or "")[:limit]
+
 
 def _provider_should_fallback(status_code: int, body_text: str = "") -> bool:
     """Only switch providers for credentials, quota/rate limits and upstream availability failures."""
     if status_code in _PROVIDER_FALLBACK_STATUS_CODES or status_code >= 500:
+        return True
+    # HTTP 400 也可能只是上游反爬/网关给的 HTML 错页（zhida 实测），不是调用方的业务错误。
+    if status_code >= 400 and _is_html_error_page(body_text):
         return True
     low = (body_text or "").lower()
     return any(token in low for token in (
@@ -389,7 +407,7 @@ class LLMGateway:
                         break
                     if resp.is_error:
                         raise LLMCallError(
-                            f"大模型供应商 {candidate.provider} 返回 HTTP {resp.status_code}: {resp.text[:180]}",
+                            f"大模型供应商 {candidate.provider} 返回 HTTP {resp.status_code}: {_safe_error_body(resp.text)}",
                             status_code=resp.status_code,
                         )
                     data = resp.json()
@@ -662,7 +680,7 @@ class LLMGateway:
                                     )
                                     break
                                 raise LLMCallError(
-                                    f"大模型供应商 {candidate.provider} 返回 HTTP {resp.status_code}: {err_body[:180]}",
+                                    f"大模型供应商 {candidate.provider} 返回 HTTP {resp.status_code}: {_safe_error_body(err_body)}",
                                     status_code=resp.status_code,
                                 )
 

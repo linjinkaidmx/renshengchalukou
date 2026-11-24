@@ -106,6 +106,113 @@ class _FakePostClient:
         )
 
 
+_ZHIDA_HTML_400 = (
+    "<!DOCTYPE html>\\n<html>\\n<head><meta charset=\"utf-8\" />"
+    "<title>知乎</title></head><body>请求异常</body></html>"
+)
+
+
+@pytest.mark.asyncio
+async def test_non_streaming_zhida_html_400_falls_back_to_ark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """zhida 反爬返回 400 + HTML 错页时必须降级，不能把 HTML 抛给前端。"""
+    calls: list[dict] = []
+
+    class Html400Client(_FakePostClient):
+        async def post(self, url: str, *, headers: dict, json: dict):
+            self.calls.append({"url": url, "headers": headers, "json": json})
+            if "developer.zhihu.com" in url:
+                return _FakeResponse(400, {}, text=_ZHIDA_HTML_400)
+            return _FakeResponse(
+                200,
+                {"choices": [{"message": {"content": "ARK_OK"}, "finish_reason": "stop"}]},
+            )
+
+    monkeypatch.setattr("app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: Html400Client(calls, **kwargs))
+    gateway = LLMGateway(
+        EngineSettings(
+            strict_llm=True,
+            zhihu_access_secret="zhida-key",
+            ark_api_key="ark-key",
+            ark_model="ark-deployment",
+        )
+    )
+    result = await gateway._post_completion(
+        system="system", user="user", temperature=0.2, max_tokens=100
+    )
+    assert result["choices"][0]["message"]["content"] == "ARK_OK"
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_streaming_html_400_cascades_to_deepseek(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """zhida 与 ark 都返回 HTML 错页时，流式链路必须一路降级到最终兜底 DeepSeek。"""
+    calls: list[str] = []
+
+    class HtmlCascadeClient(_FakeStreamClient):
+        def stream(self, method: str, url: str, *, headers: dict, json: dict):
+            self.calls.append(url)
+            if "developer.zhihu.com" in url or "volces.com" in url:
+                return _FakeStreamResponse(400, body=_ZHIDA_HTML_400.encode())
+            return _FakeStreamResponse(
+                200,
+                [
+                    'data: {"choices":[{"delta":{"content":"DEEPSEEK_FALLBACK_OK"},"finish_reason":null}]}',
+                    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+                    "data: [DONE]",
+                ],
+            )
+
+    monkeypatch.setattr(
+        "app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: HtmlCascadeClient(calls, **kwargs)
+    )
+    gateway = LLMGateway(
+        EngineSettings(
+            strict_llm=True,
+            zhihu_access_secret="zhida-key",
+            ark_api_key="ark-key",
+            ark_model="ark-deployment",
+            deepseek_api_key="deepseek-key",
+        )
+    )
+    chunks = [chunk async for chunk in gateway.stream_text("system", "user", require_complete=True)]
+    assert chunks == ["DEEPSEEK_FALLBACK_OK"]
+    assert calls == [
+        "https://developer.zhihu.com/v1/chat/completions",
+        "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+        "https://api.deepseek.com/v1/chat/completions",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_html_error_text_never_leaks_to_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    """所有供应商都挂时，错误信息也必须是人话，绝不回显 <HTML> 原文。"""
+    calls: list[dict] = []
+
+    class AllHtml400Client(_FakePostClient):
+        async def post(self, url: str, *, headers: dict, json: dict):
+            self.calls.append({"url": url, "headers": headers, "json": json})
+            return _FakeResponse(400, {}, text=_ZHIDA_HTML_400)
+
+    monkeypatch.setattr(
+        "app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: AllHtml400Client(calls, **kwargs)
+    )
+    gateway = LLMGateway(
+        EngineSettings(
+            strict_llm=True,
+            zhihu_access_secret="zhida-key",
+            deepseek_api_key="deepseek-key",
+        )
+    )
+    with pytest.raises(LLMCallError) as exc_info:
+        await gateway._post_completion(system="system", user="user", temperature=0.2, max_tokens=100)
+    assert "<!DOCTYPE" not in exc_info.value.message
+    assert "<html" not in exc_info.value.message
+
+
 @pytest.mark.asyncio
 async def test_non_streaming_zhida_quota_falls_back_to_ark(
     monkeypatch: pytest.MonkeyPatch,
@@ -168,9 +275,12 @@ async def test_non_retryable_bad_request_does_not_switch_provider(
 
 
 class _FakeStreamResponse:
-    def __init__(self, status_code: int, lines: list[str] | None = None) -> None:
+    def __init__(
+        self, status_code: int, lines: list[str] | None = None, body: bytes = b"quota exhausted"
+    ) -> None:
         self.status_code = status_code
         self.lines = lines or []
+        self.body = body
         self.is_error = status_code >= 400
 
     async def __aenter__(self):
@@ -181,7 +291,7 @@ class _FakeStreamResponse:
 
     async def aread(self) -> bytes:
         assert self.status_code >= 400, "Successful streams must not be read to completion before yielding"
-        return b"quota exhausted"
+        return self.body
 
     async def aiter_lines(self):
         for line in self.lines:
