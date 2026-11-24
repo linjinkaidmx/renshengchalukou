@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
 import { StoryAccountPanel } from "../components/StoryAccountPanel";
+import { LandingScene } from "../components/LandingScene";
 import { useV2Store } from "../store";
 import type {
   BlueprintTables,
@@ -12,6 +13,7 @@ import type {
   GuideMeta,
 } from "../types";
 import "../../styles/landing-guide.css";
+import "../../styles/home-cover.css";
 
 type Stage = "landing" | "chat" | "confirm";
 
@@ -429,18 +431,26 @@ export function V2LandingPage() {
 
   if (stage === "landing") {
     return (
-      <main className="lg-page">
-        <section className="lg-landing">
-          <div className="lg-mark" />
-          <h1>人生岔路口</h1>
-          <p className="lg-tagline">
-            每一次选择，都是一条新的人生路。<br />
-            先花一分钟，告诉我你想走哪一条。
-          </p>
-          <button className="lg-start" onClick={start}>开始</button>
-          <div className="lg-hint">点击开始，与向导聊几句</div>
-          <StoryAccountPanel />
-        </section>
+      <main className="lg-home">
+        <StoryAccountPanel>
+          <section className="sw-hero" aria-labelledby="sw-title">
+            <div className="sw-stars" aria-hidden="true"><i/><i/><i/><i/><i/><i/></div>
+            <span className="sw-moon" aria-hidden="true" />
+            <div className="sw-hero-copy">
+              <h1 id="sw-title">人生岔路口</h1>
+              <svg className="sw-title-line" viewBox="0 0 100 9" aria-hidden="true"><path d="M0 6Q45 0 75 4M36 8Q75 0 100 3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/></svg>
+              <p className="sw-lead">如果人生有另一条路，你会怎么选？</p>
+              <p className="sw-subtitle">以知乎故事为灵感，由你决定故事的结局。</p>
+            </div>
+            <LandingScene />
+            <div className="sw-action">
+              <button type="button" className="sw-start" onClick={start}>
+                开启另一段人生
+                <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M4 12h15m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </button>
+            </div>
+          </section>
+        </StoryAccountPanel>
       </main>
     );
   }
