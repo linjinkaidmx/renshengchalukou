@@ -38,27 +38,20 @@ function packChunksIntoPages(chunks: string[], targetPages: number): string[] {
   return pages;
 }
 
-function splitParagraphBySentences(para: string): string[] {
-  const clean = para.trim();
-  if (!clean) return [];
-  const rawSentences = clean.split(/(?<=[。！？!?])/).map((s) => s.trim()).filter(Boolean);
-  if (rawSentences.length <= 1) return [clean];
-  const merged: string[] = [];
-  for (const sent of rawSentences) {
-    if (merged.length > 0 && merged[merged.length - 1].length < 48) {
-      merged[merged.length - 1] = `${merged[merged.length - 1]}${sent}`;
-    } else {
-      merged.push(sent);
-    }
-  }
-  return merged;
+/** Authored paragraphs; preserve single line breaks inside a paragraph. */
+export function splitNarrativeParagraphs(text: string | null | undefined): string[] {
+  return (text ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split(/\n(?:[ \t\u3000]*\n)+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
 }
 
 /**
  * 将长篇章节切分为 5~6 页手机阅读页。
- * - 若服务端已返回 2 页以上 explicitPages，直接沿用；
+ * - 沿用服务端显式分页（包括完整单页），保持朗读页索引一致；
  * - 若正文包含 `---PAGE---`，按标记切分；
- * - 若为多段长文本（>=220字），前端兜底按段落/句子均衡分页，保证每次选择之间有充实阅读空间；
+ * - 若为多段长文本（>=220字），前端兜底按完整自然段分页，不机械切句；
  * - 极短文本（如演示模式 <220 字单句节点）保留原样 1 页，避免强行切碎。
  */
 export function paginateNarrative(
@@ -70,7 +63,8 @@ export function paginateNarrative(
     return cleanExplicit;
   }
 
-  const raw = (narrativeText ?? "").trim();
+  const raw = (narrativeText ?? "").replace(/\r\n?/g, "\n").trim();
+  if (cleanExplicit.length === 1 && (!raw || cleanExplicit[0].replace(/\r\n?/g, "\n") === raw)) return cleanExplicit;
   if (!raw) return [];
 
   if (/-{2,}\s*PAGE\s*-{2,}/i.test(raw)) {
@@ -81,10 +75,7 @@ export function paginateNarrative(
     if (bySep.length >= 2) return bySep;
   }
 
-  const paras = raw
-    .split(/\n\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
+  const paras = splitNarrativeParagraphs(raw);
 
   if (raw.length < 220 && paras.length <= 2) {
     return [raw];
@@ -101,25 +92,8 @@ export function paginateNarrative(
           ? 5
           : Math.max(2, Math.min(5, Math.round(raw.length / 95)));
 
-  let units = paras;
-  if (units.length < targetPages) {
-    const expanded: string[] = [];
-    for (const p of units) {
-      if (p.length >= 160 || units.length === 1) {
-        expanded.push(...splitParagraphBySentences(p));
-      } else {
-        expanded.push(p);
-      }
-    }
-    if (expanded.length >= 2) {
-      units = expanded;
-    }
-  }
+  if (paras.length <= 1) return [raw];
 
-  if (units.length <= 1) {
-    return [raw];
-  }
-
-  const packed = packChunksIntoPages(units, targetPages);
+  const packed = packChunksIntoPages(paras, targetPages);
   return packed.length > 0 ? packed : [raw];
 }

@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from app.core.compose_agent import _de_ai
-from app.core.genre_prompts import select_genre
+from app.core.genre_prompts import NOVEL_PARAGRAPH_GUIDANCE, select_genre
 from app.core.models import Intent
 from app.core.pipeline._base import DynamicLLMAgent
 from app.core.pipeline.schemas import ProtagonistPrototype
@@ -58,7 +58,7 @@ class PolishAgent(DynamicLLMAgent):
                 f"目标题材：{pack.label}（基调：{intent.tone or pack.tone_hint}）\n"
                 f"主角锚点（不得修改）：{prototype.name}，{prototype.identity}，红线：{prototype.ooc_redlines}\n"
                 f"题材写作规范：\n{craft_rules}\n"
-                f"文风要求：{pack.voice}\n"
+                f"文风要求：{pack.voice}\n{NOVEL_PARAGRAPH_GUIDANCE}\n"
                 f"润色重点：{notes}\n"
                 f"严禁出现的 AI 禁用套话：{banned_str}\n\n"
                 f"原文如下（请保留全部已发生事件顺序、具体数字、人设与第二人称「你」，不要删减关键转折，只做题材化文风润色与分段优化）：\n"

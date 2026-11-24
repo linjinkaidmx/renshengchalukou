@@ -544,3 +544,22 @@ def test_split_pages_shorter_multi_paragraph_output():
     assert all(p.strip() for p in pages)
 
 
+
+
+
+def test_novel_paragraphs_preserved_without_punctuation_splitting():
+    from app.core.compose_agent import _split_pages, _normalize_paragraphs
+    from app.core.llm_gateway import normalize_narrative_paragraphs
+    from app.core.genre_prompts import build_system_prompt, HORROR, NOVEL_PARAGRAPH_GUIDANCE
+
+    long_para = "你重新检查门锁。楼道没有任何动静。" * 35
+    body = long_para + "\r\n \r\n“等一下。”\r\n她握紧你的手。\r\n\r\n“明天再说。”"
+    normalized = long_para + "\n\n“等一下。”\n她握紧你的手。\n\n“明天再说。”"
+    assert normalize_narrative_paragraphs(body) == normalized
+    assert _normalize_paragraphs(body) == normalized
+    assert _split_pages(long_para) == [long_para]
+    pages = _split_pages(body)
+    assert len(pages) <= 3
+    assert "\n\n".join(pages) == normalized
+    for kind in ("opening", "step", "ending"):
+        assert NOVEL_PARAGRAPH_GUIDANCE in build_system_prompt(HORROR, kind)

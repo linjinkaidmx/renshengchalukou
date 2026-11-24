@@ -387,7 +387,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"{guard_block}"
                 f"{material_block}"
                 f"{plan_hint}\n\n"
-                f"请严格写满 {lo}~{hi} 页（每页 {page_chars[0]}~{page_chars[1]} 字），"
+                f"参考 {lo}~{hi} 页（每页约 {page_chars[0]}~{page_chars[1]} 字，完整自然段优先），"
                 "先写出玩家选择后的直接行动与真实代价，再推向下一个必须拍板的岔路口并悬停，禁止提前替主角做下一步决定。"
                 "以 `---PAGE---` 分页。"
             )
@@ -486,7 +486,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"已确证事实（结局只能重新解读，不能推翻）：{facts_line}\n"
                 f"{fs_block}"
                 f"- 最终决定：{chosen_label}\n\n"
-                f"请严格写满 {pages_per_node[0]}~{pages_per_node[1]} 页因果大结局，写清当年那些抉择如何把主角带到今天，"
+                f"参考 {pages_per_node[0]}~{pages_per_node[1]} 页写因果大结局（完整自然段优先），写清当年那些抉择如何把主角带到今天，"
                 "以 `---PAGE---` 分页。"
                 + structure_prompt_block(structure_role)
             )

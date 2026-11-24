@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any, AsyncIterator
 
 from ..compose_agent import _de_ai
-from ..genre_prompts import select_genre
+from ..genre_prompts import NOVEL_PARAGRAPH_GUIDANCE, select_genre
 from ..llm_gateway import LLMGateway
 from ..models import Intent, SourceDigest
 from ._base import DynamicLLMAgent
@@ -167,7 +167,8 @@ class StoryComposeAgent(DynamicLLMAgent):
             "异常物件开场 / 关键对话切入 / 结果前置再倒回起因 / 悬念问句开场。\n"
             + f"禁止套话：{banned}。\n"
             + "严格按以下格式输出，不要多余解释：\n"
-            + "1. 先写首幕正文，约 500~700 字，分 3~5 个自然段，每段之间空一行，"
+            + "1. 先写首幕正文，约 500~700 字。"
+            + NOVEL_PARAGRAPH_GUIDANCE + "\n"
             + "把故事推进到一个必须拍板的岔路口就停住。\n"
             + "2. 正文写完后另起一行只写分隔符 " + _CHOICE_SPLIT + "。\n"
             + "3. 分隔符之后写 2 到 3 个分支选项（只有一个明显分岔时给 2 个，多个方向时给 3 个），"

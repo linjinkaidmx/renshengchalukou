@@ -32,8 +32,12 @@ export function BranchHistoryRail({
     <aside
       className={`v2-rail-wrap ${open ? "is-open" : ""}`}
       aria-label="分支回看与回退导航"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
+      onMouseEnter={() => {
+        if (window.matchMedia("(min-width: 961px) and (hover: hover) and (pointer: fine)").matches) setOpen(true);
+      }}
+      onMouseLeave={() => {
+        if (window.matchMedia("(min-width: 961px) and (hover: hover) and (pointer: fine)").matches) setOpen(false);
+      }}
     >
       <div className="v2-rail-pill-bar">
         <button

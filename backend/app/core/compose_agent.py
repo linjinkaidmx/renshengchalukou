@@ -24,7 +24,6 @@ _PAGE_HEADING = re.compile(r"^\s*[【\[]?\s*第\s*[0-9一二三四五六七八�
 _LEADING_PAGE_HEADING = re.compile(
     r"^\s*[【\[]?\s*第\s*[0-9一二三四五六七八九十]+\s*页\s*[】\]]?\s*[:：·.\s]*\n?"
 )
-_SENTENCE_BOUNDARY = re.compile(r"(?<=[。！？!?])[”’」』】》）]*")
 
 
 def _strip_kanshan(raw: str) -> str:
@@ -89,7 +88,7 @@ def _pack_paragraphs_into_pages(paras: list[str], target_pages: int) -> list[str
 
 
 def _split_one_page(page: str, min_half: int = 60) -> tuple[str, str] | None:
-    """尝试从页面中点附近切开，保证左右两半至少各有 min_half 字。"""
+    """仅在完整自然段之间切页，保证两侧都有足够内容。"""
     paras = [p.strip() for p in page.split("\n\n") if p.strip()]
     if len(paras) >= 2:
         best_idx = -1
@@ -104,21 +103,7 @@ def _split_one_page(page: str, min_half: int = 60) -> tuple[str, str] | None:
         if best_idx > 0:
             return "\n\n".join(paras[:best_idx]), "\n\n".join(paras[best_idx:])
 
-    # 单段长文本按句末标点切分
-    matches = list(_SENTENCE_BOUNDARY.finditer(page))
-    if len(matches) >= 2:
-        best_pos = -1
-        best_min = 0
-        for m in matches[:-1]:
-            pos = m.end()
-            left = page[:pos].strip()
-            right = page[pos:].strip()
-            mn = min(len(left), len(right))
-            if len(left) >= min_half and len(right) >= min_half and mn > best_min:
-                best_min = mn
-                best_pos = pos
-        if best_pos > 0:
-            return page[:best_pos].strip(), page[best_pos:].strip()
+    # 单个长自然段保持完整，读者可以滚动阅读。
     return None
 
 
@@ -127,7 +112,7 @@ def _split_pages(
     pages_range: tuple[int, int] = (5, 6),
     page_chars: tuple[int, int] = (150, 220),
 ) -> list[str]:
-    """把正文切分成连载页；优先用 ---PAGE---，缺失或偏离时做稳健均衡分页。"""
+    """按作者显式分页或完整段落均衡分页；自然段不足时允许少于目标页数。"""
     lo, hi = max(1, pages_range[0]), max(pages_range[0], pages_range[1])
     raw = (body or "").strip()
     if not raw:
@@ -162,12 +147,15 @@ def _split_pages(
     if len(pages) < lo and total_chars >= lo * 45:
         min_half = min(60, max(35, total_chars // (lo * 2)))
         while len(pages) < lo:
-            longest_idx = max(range(len(pages)), key=lambda i: len(pages[i]))
-            split_res = _split_one_page(pages[longest_idx], min_half=min_half)
-            if not split_res:
+            candidates = sorted(range(len(pages)), key=lambda i: len(pages[i]), reverse=True)
+            for idx in candidates:
+                split_res = _split_one_page(pages[idx], min_half=min_half)
+                if split_res:
+                    pages[idx : idx + 1] = list(split_res)
+                    break
+            else:
+                # 宁可少翻一页，也不把一个完整段落硬拆开。
                 break
-            left, right = split_res
-            pages[longest_idx : longest_idx + 1] = [left, right]
 
     return pages or [raw]
 
@@ -213,13 +201,13 @@ def _de_ai(text: str, pack: GenrePack | None = None) -> str:
 
 
 def _normalize_paragraphs(text: str) -> str:
-    """单换行升空行，保证段落之间空一行；顺手清掉模型留下的分隔线残渣。"""
-    text = text.replace("\r", "")
+    """保留原始换行与自然段，仅清理空白和分隔线残渣。"""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
     lines = [
         ln.strip() for ln in text.split("\n")
-        if ln.strip() and not re.fullmatch(r"[-—*_=\s]{2,}", ln.strip())
+        if not (ln.strip() and re.fullmatch(r"[-—*_=\s]{2,}", ln.strip()))
     ]
-    return "\n\n".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 # ---- 四步漏斗选片（复用 cognition/tools.py 的确定性逻辑）-------------------
@@ -604,4 +592,3 @@ _GENRE_HEURISTIC_SCENES: dict[str, dict[str, Any]] = {
 
 
 # ---- 主入口 ---------------------------------------------------------------
-

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { paginateNarrative } from "../../shared/paginateNarrative";
+import { paginateNarrative, splitNarrativeParagraphs } from "../../shared/paginateNarrative";
 import { v2Api } from "../api";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
 import { VoicePlayer } from "../voice/VoicePlayer";
@@ -51,6 +51,9 @@ export function V2EndingPage() {
     : paginateNarrative(run?.ending_text, endingNode?.pages);
   const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
   const rawPageText = pages[safePageIndex] ?? "";
+  useEffect(() => {
+    window.scrollTo?.({ top: 0, behavior: "instant" });
+  }, [pageKey, safePageIndex]);
   const currentText = rawPageText || "（结局生成中）";
   const atLastPage = safePageIndex >= Math.max(0, pages.length - 1);
   const displaySpeechSegments = reviewItem ? reviewItem.speech_segments : endingNode?.speech_segments;
@@ -75,12 +78,15 @@ export function V2EndingPage() {
 
   return (
     <main className="v2-page v2-page-with-rail">
-      <div className="v2-topbar">
+      <div className="v2-topbar v2-reader-topbar">
+        <div className="v2-reader-heading">
         <button className="v2-link" onClick={() => nav("/v2")}>← 首页</button>
-        <span className="v2-meta">
+        <span className="v2-meta v2-reader-progress" aria-live="polite">
           {reviewItem ? `回看第 ${reviewItem.depth + 1} 幕` : "结局 · 一个周目"}
           {pages.length > 1 ? ` · 第 ${safePageIndex + 1} / ${pages.length} 页` : ""}
         </span>
+        </div>
+        <div className="v2-reader-links">
         {history.length > 1 && (
           <button
             type="button"
@@ -92,6 +98,15 @@ export function V2EndingPage() {
           </button>
         )}
         <button className="v2-link" onClick={() => nav(`/v2/tree/${runId}`)}>分支地图</button>
+      <BranchHistoryRail
+        history={history}
+        currentNodeId={endingNode?.node_id}
+        reviewNodeId={reviewNodeId}
+        busy={busy}
+        onSelectReview={(nid) => setReviewNodeId(nid)}
+        onRewind={handleRewind}
+      />
+        </div>
       </div>
       {!run ? <p>加载结局…</p> : (
         <>
@@ -121,7 +136,7 @@ export function V2EndingPage() {
               {reviewItem ? `第 ${reviewItem.depth + 1} 幕 · ${reviewItem.chosen_from_label || "开局定基文"}` : "后来"}
             </h2>
             <div className="v2-narrative">
-              {currentText.split(/\n\n+/).filter(Boolean).map((p, i) => <p key={i}>{p}</p>)}
+              {splitNarrativeParagraphs(currentText).map((p, i) => <p key={i}>{p}</p>)}
             </div>
             <VoicePlayer
               key={`${pageKey}:${safePageIndex}`}
@@ -220,14 +235,6 @@ export function V2EndingPage() {
         </>
       )}
 
-      <BranchHistoryRail
-        history={history}
-        currentNodeId={endingNode?.node_id}
-        reviewNodeId={reviewNodeId}
-        busy={busy}
-        onSelectReview={(nid) => setReviewNodeId(nid)}
-        onRewind={handleRewind}
-      />
     </main>
   );
 }

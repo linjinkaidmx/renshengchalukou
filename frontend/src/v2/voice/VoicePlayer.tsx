@@ -305,7 +305,7 @@ export function VoicePlayer({
   if (pageSegments.length === 0) return null;
 
   return (
-    <div className="voice-player" aria-label="故事语音播放器">
+    <div className="voice-player" data-playback-status={status} aria-label="故事语音播放器">
       <span className="voice-player-label">朗读本页</span>
       <div className="voice-player-actions">
         {status === "playing" ? (

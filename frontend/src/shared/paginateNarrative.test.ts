@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { paginateNarrative } from "./paginateNarrative";
+import { paginateNarrative, splitNarrativeParagraphs } from "./paginateNarrative";
 
 describe("paginateNarrative", () => {
   it("优先沿用服务端下发的 pages（>=2 页）", () => {
@@ -21,16 +21,23 @@ describe("paginateNarrative", () => {
     expect(pages.length).toBeLessThanOrEqual(6);
   });
 
-  it("单段 600 字长文本也能按句号均衡切分而不坍缩成一页", () => {
+  it("单段长文本保持完整，不为了凑页数按句号切碎", () => {
     const sentences = Array.from({ length: 12 }, (_, i) =>
       `到了第${i + 1}个关键瞬间，对手把价格压低两成并催你在周五下午五点前答复，而你口袋里只剩两百块零钱。`,
     ).join("");
-    const pages = paginateNarrative(sentences);
-    expect(pages.length).toBeGreaterThanOrEqual(5);
+    expect(paginateNarrative(sentences)).toEqual([sentences]);
   });
 
   it("演示模式极短单句节点保持 1 页不强行切碎", () => {
     const shortDemo = "我接受了外地的工作，正式搬到新的城市。入职第一个月房租挤占预算。";
     expect(paginateNarrative(shortDemo)).toEqual([shortDemo]);
+  });
+  it("保留空行、单换行、长段与独立对话", () => {
+    const first = "你看了眼墙上的钟。随后拿起钥匙。".repeat(18);
+    const raw = first + "\r\n \r\n“等一下。”\r\n她拉住你的袖口。\r\n\r\n“明天再说。”";
+    const paras = splitNarrativeParagraphs(raw);
+    expect(paras).toEqual([first, "“等一下。”\n她拉住你的袖口。", "“明天再说。”"]);
+    expect(paginateNarrative(raw).flatMap(splitNarrativeParagraphs)).toEqual(paras);
+    expect(paginateNarrative(raw, [raw])).toEqual([raw]);
   });
 });

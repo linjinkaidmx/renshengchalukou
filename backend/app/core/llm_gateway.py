@@ -549,39 +549,14 @@ class LLMGateway:
             return
 
 
-_SENTENCE_END_RE = re.compile(r"[^。！？!?]+[。！？!?]+[”’」』】》）]*|[^。！？!?]+$")
-
-
 def normalize_narrative_paragraphs(text: str, *, max_para_len: int = 220) -> str:
-    """将生成正文规范化为以空行（\\n\\n）分隔的自然段；若大模型漏掉换行则按句切分兜底。"""
-    cleaned = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not cleaned:
-        return ""
+    """保留作者的自然段与单换行，只统一换行和多余空白。
 
-    raw_paras = [p.strip() for p in re.split(r"\n+", cleaned) if p.strip()]
-    out_paras: list[str] = []
-    for para in raw_paras:
-        if len(para) <= max_para_len:
-            out_paras.append(para)
-            continue
-        sentences = [s.strip() for s in _SENTENCE_END_RE.findall(para) if s.strip()]
-        if len(sentences) <= 1:
-            out_paras.append(para)
-            continue
-        total_len = sum(len(s) for s in sentences)
-        consumed = 0
-        buf = ""
-        for idx, sent in enumerate(sentences):
-            buf += sent
-            consumed += len(sent)
-            remaining = total_len - consumed
-            if len(buf) >= 115 and remaining >= 60 and idx < len(sentences) - 1:
-                out_paras.append(buf.strip())
-                buf = ""
-        if buf.strip():
-            out_paras.append(buf.strip())
-
-    return "\n\n".join(out_paras)
+    max_para_len 为旧调用兼容参数，不再按字数或标点强制拆段。
+    """
+    cleaned = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.strip() for line in cleaned.split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 class BaseAgent:

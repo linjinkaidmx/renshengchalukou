@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 
 from app.core.compose_agent import _de_ai, _to_second_person
-from app.core.genre_prompts import select_genre
+from app.core.genre_prompts import NOVEL_PARAGRAPH_GUIDANCE, select_genre
 from app.core.models import Intent
 from app.core.pipeline._base import DynamicLLMAgent
 from app.core.pipeline.schemas import ProtagonistPrototype, RawPostItem
@@ -63,11 +63,12 @@ class RewriteAgent(DynamicLLMAgent):
                 "3. 彻底剥离续集素材中原作者的姓名、网名、性别、毕业年份或家庭背景，只把他们经历的冲突事件、对话与具体数字无缝嫁接到同一个「你」身上；\n"
                 "4. 在不同阶段之间补上自然的时间线过渡与因果衔接"
                 + ("（素材偏短，请合理补全承转过渡使其成为首尾完整故事）" if needs_llm_bridge else "")
-                + f"；\n5. 输出至少 {min_paras} 个结构清晰的自然段（段间空一行），每段突出一个清晰事件节点，不要写标题或选项。"
+                + f"；\n5. 输出至少 {min_paras} 个结构清晰的自然段（段间空一行），围绕清晰事件自然推进，不要为凑段数切句，不要写标题或选项。"
             )
             system = (
                 "你是《人生岔路口》的主力改写作家 RewriteAgent。"
                 "你的首要职责是守住定基文主人公原型不 OOC，把多篇真实经历融合成同一人从头走到尾的连贯长故事。"
+                + NOVEL_PARAGRAPH_GUIDANCE
             )
             raw = await self.llm.chat_text(
                 system, user_prompt, temperature=0.65, max_tokens=4000
