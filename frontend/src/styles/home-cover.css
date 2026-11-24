@@ -67,6 +67,22 @@
 .sw-start:hover { transform:translateY(-2px); box-shadow:0 10px 28px #08172b55; background:#e4efff; }
 .sw-start:active { transform:translateY(0); }
 
+/* Minigame switch & lab bar aligned with the archive container below hero */
+.sw-minigame-bar { position:relative; z-index:1; width:var(--sw-canvas); box-sizing:border-box; margin:0 auto; padding:0 calc(var(--sw-u) * 40) calc(var(--sw-u) * 18); display:flex; flex-direction:column; align-items:center; gap:calc(var(--sw-u) * 14); }
+.sw-mg-toggle { width:100%; display:flex; align-items:center; justify-content:space-between; gap:14px; padding:calc(var(--sw-u) * 24) calc(var(--sw-u) * 32); border:1px solid #b9d1ec26; border-radius:calc(var(--sw-u) * 26); background:linear-gradient(130deg,#a9c7eb14,#a9c7eb20); color:#eaf1fa; text-align:left; cursor:pointer; transition:background .2s,border-color .2s; }
+.sw-mg-toggle:hover:not(:disabled) { background:#a9c5e324; border-color:#a6c2e350; }
+.sw-mg-toggle.is-on { border-color:#b7d2f24d; background:linear-gradient(130deg,#9ec0ea1e,#789fd029); }
+.sw-mg-toggle:disabled { opacity:.55; cursor:not-allowed; }
+.sw-mg-copy { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.sw-mg-title { font-size:clamp(13px,calc(var(--sw-u) * 29),20px); font-weight:600; color:#eef4fc; }
+.sw-mg-desc { font-size:clamp(11px,calc(var(--sw-u) * 23),15px); color:var(--sw-muted); }
+.sw-switch-track { position:relative; flex:0 0 auto; width:46px; height:26px; border-radius:999px; background:#4e6888; transition:background .18s ease; }
+.sw-mg-toggle.is-on .sw-switch-track { background:linear-gradient(135deg,#a9caf7,#79a4e6); }
+.sw-switch-thumb { position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#f4f8ff; box-shadow:0 1px 4px #08132255; transition:transform .18s ease; }
+.sw-mg-toggle.is-on .sw-switch-thumb { transform:translateX(20px); }
+.sw-lab-entry { display:inline-block; color:#c7dcf7; font-size:clamp(12px,calc(var(--sw-u) * 24),15px); text-decoration:none; border-bottom:1px dashed #9cbbe466; padding-bottom:2px; }
+.sw-lab-entry:hover { color:#fff; border-bottom-color:#ffffffaa; }
+
 /* Archive layout follows the reference; all metadata and links remain live. */
 .sw-archives { position:relative; z-index:1; width:var(--sw-canvas); box-sizing:border-box; margin:0 auto; padding:calc(var(--sw-u) * 24) calc(var(--sw-u) * 40) calc(var(--sw-u) * 172); text-align:left; }
 .sw-archives-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:calc(var(--sw-u) * 34); padding:0 calc(var(--sw-u) * 18); }
@@ -118,5 +134,5 @@
 }
 @media(prefers-reduced-motion:reduce) {
   .sw-stars i,.sw-scene-mist { animation:none; }
-  .sw-start,.sw-archive-layout { transition:none; }
+  .sw-start,.sw-archive-layout,.sw-mg-toggle,.sw-switch-track,.sw-switch-thumb { transition:none; }
 }

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection
 from datetime import timezone
 import inspect
 import logging
@@ -28,6 +29,9 @@ from .compose_agent import _de_ai, _split_pages, completed_stream_pages
 from .pipeline.story_compose_agent import StoryComposeAgent
 from .genre_prompts import select_genre
 from .llm_gateway import LLMGateway, normalize_narrative_paragraphs
+from .minigame_context import build_memory_sequence_config
+from .minigame_registry import get_minigame_preset
+from .minigame_scheduler import should_attach_minigame
 from .models import (
     BudgetPlan,
     Choice,
@@ -1194,14 +1198,13 @@ class MainAgent:
             prefetched=prefetched,
             ledger_delta=step_delta.model_dump(mode="json"),
         )
-        if run.enable_minigames and next_depth >= 1:
-            path_has_minigame = any(
-                any(choice.minigame is not None for choice in ancestor.choices)
-                for nid in run.tree.path_to(parent_node.node_id)
-                if (ancestor := run.tree.nodes.get(nid)) is not None
+        should_attach, used_minigame_types = should_attach_minigame(
+            run, parent_node.node_id, next_depth
+        )
+        if should_attach:
+            self._attach_demo_minigame_gate(
+                child, run=run, exclude_types=used_minigame_types
             )
-            if not path_has_minigame:
-                self._attach_demo_minigame_gate(child)
         draft["ledger_ms"] = (time.perf_counter()-ledger_started)*1000
         draft["built"] = (child, decision)
         draft["stage"] = "ready"
@@ -1212,8 +1215,14 @@ class MainAgent:
         return child, decision
 
     @staticmethod
-    def _attach_demo_minigame_gate(node: StoryNode) -> None:
-        """给尚未触发过小游戏的路径中首个含 bold 关键选择的节点挂记忆挑战。"""
+    def _attach_demo_minigame_gate(
+        node: StoryNode,
+        *,
+        run: StoryRun | None = None,
+        game_type: str | None = None,
+        exclude_types: Collection[str] = (),
+    ) -> None:
+        """给路径中待触发节点的首个含 bold 关键选择挂载小游戏，并避开本局已用类型。"""
         if node.is_ending or len(node.choices) < 2:
             return
         if any(choice.minigame is not None for choice in node.choices):
@@ -1230,15 +1239,18 @@ class MainAgent:
         )
         if fallback is None:
             return
+        preset = get_minigame_preset(game_type, exclude_types=exclude_types)
+        gtype = str(preset["type"])
+        title = str(preset["title"])
+        config = dict(preset["config"])
+        if gtype == "memory_sequence":
+            title, config = build_memory_sequence_config(
+                node, target, run, base_config=config
+            )
         target.minigame = MiniGameConfig(
-            type="memory_sequence",
-            title="记住这组线索",
-            config={
-                "sequence_length": 4,
-                "display_ms": 2200,
-                "attempts": 1,
-                "symbols": ["门禁", "车票", "密钥", "便签", "录音", "工牌"],
-            },
+            type=gtype,
+            title=title,
+            config=config,
             failure_choice_id=fallback.choice_id,
         )
 

@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
-import json
 import asyncio
-import uuid
+from datetime import timedelta, timezone
+import json
 from typing import Any, AsyncIterator
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -19,8 +20,16 @@ from .genre_prompts import list_genres
 from .identity import Actor, IDENTITIES, get_actor, log_in_mock, log_out
 from .llm_gateway import LLMCallError
 from .main_agent import MainAgent
+from .minigame_context import build_preview_memory_sequence_config
+from .minigame_registry import (
+    DEFAULT_MINIGAME_REGISTRY,
+    MiniGameNotFound,
+    MiniGameValidationError,
+    get_minigame_preset,
+    list_minigame_catalog,
+)
 from .minigame_service import MiniGameError, MiniGameService
-from .models import Intent, StoryRun, StoryNode, utc_now
+from .models import Intent, MiniGameSession, StoryRun, StoryNode, utc_now
 from .pipeline.guide_skill import derive_initial_gap
 from .pipeline.schemas import CandidateChoiceSpec, ContinuityContext, NarrativeGap
 from .pipeline.story_validator_agent import StoryValidatorAgent
@@ -34,7 +43,28 @@ _AGENT = MainAgent(on_run_mutated=_RUNS.save_async)
 _MINIGAMES = MiniGameService()
 # Detached producers are shared by reconnecting HTTP streams.
 _OPEN_JOBS: dict[str, tuple[asyncio.Task, list[dict[str, Any]], str]] = {}
+_PREVIEW_SESSIONS: dict[str, MiniGameSession] = {}
+_PREVIEW_SESSION_LIMIT = 200
 _RUNS.set_pin_checker(_AGENT.has_active_prefetch)
+
+
+def _prune_preview_sessions(now: Any) -> None:
+    expired_ids = [
+        sid
+        for sid, sess in _PREVIEW_SESSIONS.items()
+        if sess.status != "pending"
+        or now
+        >= (
+            sess.expires_at
+            if sess.expires_at.tzinfo is not None
+            else sess.expires_at.replace(tzinfo=timezone.utc)
+        )
+    ]
+    for sid in expired_ids:
+        _PREVIEW_SESSIONS.pop(sid, None)
+    while len(_PREVIEW_SESSIONS) >= _PREVIEW_SESSION_LIMIT:
+        oldest_sid = next(iter(_PREVIEW_SESSIONS))
+        _PREVIEW_SESSIONS.pop(oldest_sid, None)
 
 
 def _get_run(run_id: str, actor: Actor) -> StoryRun:
@@ -553,8 +583,13 @@ async def complete_minigame(
     answer = payload.get("answer")
     if answer is not None and not isinstance(answer, dict):
         raise HTTPException(status_code=400, detail="MINIGAME_ANSWER_MUST_BE_OBJECT")
+    raw_commit = payload.get("commit", True)
+    if not isinstance(raw_commit, bool):
+        raise HTTPException(status_code=400, detail="MINIGAME_COMMIT_MUST_BE_BOOL")
     try:
-        session, node = await _MINIGAMES.complete(run, session_id, answer, _AGENT)
+        session, node = await _MINIGAMES.complete(
+            run, session_id, answer, _AGENT, commit=raw_commit
+        )
     except MiniGameError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc))
     except LLMCallError as exc:
@@ -693,3 +728,86 @@ async def get_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str,
 async def list_stories(actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     runs = _RUNS.list_owned_runs(user_id=actor.user_id, anon_token=actor.anon_token)
     return {"runs": [r.public_dump() for r in runs]}
+
+
+@router.get("/minigames/catalog")
+async def get_minigame_catalog() -> dict[str, Any]:
+    """返回全部可游玩过场小游戏目录（供小游戏实验室展示与直接试玩）。"""
+    return {"games": list_minigame_catalog()}
+
+
+@router.post("/minigames/preview/start")
+async def start_minigame_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    """创建无副作用的小游戏试玩会话，不触碰故事树与持久化仓库。"""
+    game_type = str(payload.get("game_type") or "").strip()
+    if not game_type:
+        raise HTTPException(status_code=400, detail="MINIGAME_TYPE_REQUIRED")
+    try:
+        preset = get_minigame_preset(game_type)
+        adapter = DEFAULT_MINIGAME_REGISTRY.get(game_type)
+        title = str(preset["title"])
+        config = dict(preset["config"])
+        if game_type == "memory_sequence":
+            title, config = build_preview_memory_sequence_config()
+        challenge = adapter.create_challenge(config)
+    except MiniGameNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except MiniGameValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    now = utc_now()
+    _prune_preview_sessions(now)
+    session_id = f"mg-preview-{uuid.uuid4().hex}"
+    session = MiniGameSession(
+        session_id=session_id,
+        run_id="preview",
+        node_id="preview",
+        choice_id=game_type,
+        game_type=game_type,
+        title=title,
+        status="pending",
+        challenge_payload=challenge.challenge_payload,
+        expected_answer=challenge.expected_answer,
+        failure_choice_id="preview-fallback",
+        client_request_id=session_id,
+        display_deadline=None,
+        expires_at=now + timedelta(minutes=15),
+        created_at=now,
+    )
+    _PREVIEW_SESSIONS[session_id] = session
+    return {"session": session.public_dump()}
+
+
+@router.post("/minigames/preview/{session_id}/submit")
+async def submit_minigame_preview(
+    session_id: str, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """校验无副作用试玩会话答案并返回结果。"""
+    session = _PREVIEW_SESSIONS.get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="MINIGAME_PREVIEW_NOT_FOUND")
+    now = utc_now()
+    expires_at = (
+        session.expires_at
+        if session.expires_at.tzinfo is not None
+        else session.expires_at.replace(tzinfo=timezone.utc)
+    )
+    if now >= expires_at or session.status != "pending":
+        _PREVIEW_SESSIONS.pop(session_id, None)
+        raise HTTPException(status_code=409, detail="MINIGAME_SESSION_EXPIRED")
+
+    answer = payload.get("answer")
+    if not isinstance(answer, dict):
+        raise HTTPException(status_code=400, detail="MINIGAME_ANSWER_MUST_BE_OBJECT")
+    try:
+        adapter = DEFAULT_MINIGAME_REGISTRY.get(session.game_type)
+        passed = adapter.validate_answer(answer, session.expected_answer)
+    except (MiniGameNotFound, MiniGameValidationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    session.result = "passed" if passed else "failed"
+    session.status = "committed"
+    session.resolved_choice_id = session.choice_id if passed else session.failure_choice_id
+    session.completed_at = now
+    _PREVIEW_SESSIONS.pop(session_id, None)
+    return {"session": session.public_dump()}

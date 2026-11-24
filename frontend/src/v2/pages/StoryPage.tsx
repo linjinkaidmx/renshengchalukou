@@ -240,19 +240,28 @@ export function V2StoryPage() {
 
   const onMinigameSubmit = async (answer: Record<string, unknown>) => {
     if (!activeMinigame || minigameBusy) return;
+    const sessionId = activeMinigame.session_id;
     setMinigameBusy(true);
     setMinigameError(null);
     try {
-      const response = await v2Api.completeMinigame(runId, activeMinigame.session_id, answer);
-      completedNodeRef.current = response.node;
-      setActiveMinigame(response.session);
+      // 第 1 步：轻量快速判定（commit=false），毫秒级给出胜负反馈并立即解锁结果画面
+      const judged = await v2Api.completeMinigame(runId, sessionId, answer, { commit: false });
+      completedNodeRef.current = judged.node;
+      setActiveMinigame(judged.session);
+
+      // 第 2 步：若尚未 committed，后台紧接着推进故事生成；玩家此时可先阅读胜负反馈
+      if (judged.session.status === "passed" || judged.session.status === "failed") {
+        const committed = await v2Api.completeMinigame(runId, sessionId);
+        completedNodeRef.current = committed.node;
+        setActiveMinigame(committed.session);
+      }
     } catch (completeError) {
       setMinigameError(completeError instanceof Error ? completeError.message : "小游戏判定失败");
       try {
-        const recovered = await v2Api.getMinigameSession(runId, activeMinigame.session_id);
+        const recovered = await v2Api.getMinigameSession(runId, sessionId);
         setActiveMinigame(recovered.session);
       } catch {
-        // 保留原挑战界面，允许用户稍后重试。
+        // 保留原挑战/结果界面，允许用户点击按钮重试生成后续剧情。
       }
     } finally {
       setMinigameBusy(false);

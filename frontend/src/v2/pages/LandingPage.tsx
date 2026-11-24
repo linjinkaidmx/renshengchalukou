@@ -1,7 +1,7 @@
 // 首页：一个开始按钮 → AI 对话 → 对话流内联 Ask User 卡逐问 → 三表确认 → 进故事。
 // 后端 Skill 严格三步：表一收集 → 表二推导 → 表三定死；确认表逐行可改。
 import { useCallback, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
 import { StoryAccountPanel } from "../components/StoryAccountPanel";
 import { LandingScene } from "../components/LandingScene";
@@ -48,6 +48,65 @@ const emptyTables = (): BlueprintTables => ({
   causality_ledger: [],
 });
 const emptyMeta = (): GuideMeta => ({ sources: {}, evidence: {} });
+
+const MINIGAME_PREF_KEY = "lks-v2-enable-minigames";
+
+function readEnableMinigamesPreference(): boolean {
+  try {
+    const raw = window.localStorage.getItem(MINIGAME_PREF_KEY);
+    if (raw === "false" || raw === "0") return false;
+    if (raw === "true" || raw === "1") return true;
+  } catch {
+    // ignore storage access errors
+  }
+  return true;
+}
+
+function writeEnableMinigamesPreference(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(MINIGAME_PREF_KEY, enabled ? "true" : "false");
+  } catch {
+    // ignore storage access errors
+  }
+}
+
+function MiniGameToggle({
+  enabled,
+  onToggle,
+  variant = "light",
+  inline = false,
+  disabled = false,
+}: {
+  enabled: boolean;
+  onToggle: () => void;
+  variant?: "home" | "light";
+  inline?: boolean;
+  disabled?: boolean;
+}) {
+  const isHome = variant === "home";
+  const prefix = isHome ? "sw" : "lg";
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={enabled}
+      aria-label="开启或关闭过场小游戏"
+      disabled={disabled}
+      onClick={onToggle}
+      className={`${prefix}-mg-toggle${enabled ? " is-on" : ""}${!isHome && inline ? " is-inline" : ""}`}
+    >
+      <div className={`${prefix}-mg-copy`}>
+        <span className={`${prefix}-mg-title`}>过场小游戏</span>
+        <span className={`${prefix}-mg-desc`}>
+          {enabled ? "已开启 · 关键抉择触发挑战" : "已关闭 · 纯文字沉浸阅读"}
+        </span>
+      </div>
+      <span className={`${prefix}-switch-track`} aria-hidden="true">
+        <span className={`${prefix}-switch-thumb`} />
+      </span>
+    </button>
+  );
+}
 
 /** 单张 Ask User 卡：8 选项 + 末尾自定义。回答后就地固化，不悬浮、不遮挡历史。 */
 function AskCard({
@@ -239,16 +298,25 @@ export function V2LandingPage() {
   const [tables, setTables] = useState<BlueprintTables>(emptyTables());
   const [meta, setMeta] = useState<GuideMeta>(emptyMeta());
   const [editEntries, setEditEntries] = useState<Entry[]>([]);
+  const [enableMinigames, setEnableMinigames] = useState<boolean>(readEnableMinigamesPreference);
 
   const tablesRef = useRef<BlueprintTables>(emptyTables());
   const metaRef = useRef<GuideMeta>(emptyMeta());
   const gapRef = useRef<Record<string, unknown> | null>(null);
+  const enableMinigamesRef = useRef<boolean>(enableMinigames);
   const historyRef = useRef<HistoryItem[]>([]);
   const entriesRef = useRef<Entry[]>([]);
   const idRef = useRef(0);
   const cardResolvers = useRef<Record<number, (value: string) => void>>({});
   const editResolvers = useRef<Record<number, (value: string) => void>>({});
   const [, forceRender] = useState(0);
+
+  const toggleMinigames = () => {
+    const next = !enableMinigamesRef.current;
+    enableMinigamesRef.current = next;
+    setEnableMinigames(next);
+    writeEnableMinigamesPreference(next);
+  };
 
   const pushEntry = (e: Omit<Entry, "id">): number => {
     const id = ++idRef.current;
@@ -272,7 +340,11 @@ export function V2LandingPage() {
 
   const goStory = useCallback(
     async (finalTables: BlueprintTables) => {
-      const runId = await quickStartFromTables(finalTables, gapRef.current);
+      const runId = await quickStartFromTables(
+        finalTables,
+        gapRef.current,
+        enableMinigamesRef.current,
+      );
       nav(`/v2/story/${runId}`);
     },
     [nav, quickStartFromTables],
@@ -448,6 +520,12 @@ export function V2LandingPage() {
               </button>
             </div>
           </section>
+          <div className="sw-minigame-bar">
+            <MiniGameToggle enabled={enableMinigames} onToggle={toggleMinigames} variant="home" />
+            <Link className="sw-lab-entry" to="/v2/minigames">
+              先试玩过场小游戏（6 款实验室）→
+            </Link>
+          </div>
         </StoryAccountPanel>
       </main>
     );
@@ -472,6 +550,7 @@ export function V2LandingPage() {
             onConfirm={() => void goStory(tables)}
             busy={busy}
           />
+          <MiniGameToggle enabled={enableMinigames} onToggle={toggleMinigames} inline disabled={busy} />
           {busy && <div className="lg-busy">{progress?.message || "正在准备故事…"}</div>}
           {error && <div className="lg-error">{error}</div>}
           <div className="lg-edit-log">

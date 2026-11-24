@@ -96,4 +96,37 @@ describe("MemorySequenceGame", () => {
     fireEvent.click(screen.getByRole("button", { name: "提交答案" }));
     expect(onSubmit).toHaveBeenCalledWith({ sequence: ["A", "B", "C"] });
   });
+
+  it("renders reverse mode badge, prompt_hint, and submits selected clues cleanly", () => {
+    vi.useFakeTimers();
+    const onSubmit = vi.fn();
+    render(
+      <MemorySequenceGame
+        sessionId="mg-rev"
+        challenge={{
+          sequence: ["股权协议", "陈总监", "录音笔"],
+          options: ["股权协议", "财务报表", "陈总监", "录音笔"],
+          display_ms: 1200,
+          sequence_length: 3,
+          mode: "reverse",
+          prompt_hint: "围绕「当场摊牌」，记住这 3 个剧情线索。",
+        }}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByText("倒序回溯 · 从最后一个线索倒着选")).toBeInTheDocument();
+    expect(screen.getByText("围绕「当场摊牌」，记住这 3 个剧情线索。")).toBeInTheDocument();
+
+    act(() => vi.advanceTimersByTime(1200));
+    expect(
+      screen.getByText("请按刚才出现顺序的【倒序】（从后往前）点选 3 个线索。"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "录音笔" }));
+    fireEvent.click(screen.getByRole("button", { name: "陈总监" }));
+    fireEvent.click(screen.getByRole("button", { name: "股权协议" }));
+    fireEvent.click(screen.getByRole("button", { name: "提交答案" }));
+    expect(onSubmit).toHaveBeenCalledWith({ sequence: ["录音笔", "陈总监", "股权协议"] });
+  });
 });

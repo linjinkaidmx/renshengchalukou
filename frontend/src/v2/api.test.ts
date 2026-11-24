@@ -237,4 +237,63 @@ describe("v2 API 接入", () => {
     expect(JSON.parse(String((fetchMock.mock.calls[3][1] as RequestInit).body))).toEqual({ voice_id: "browser:voice-1" });
     vi.unstubAllGlobals();
   });
+
+  it("completeMinigame sends commit:false when two-step judging is requested", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ session: { session_id: "mg-1", status: "passed" }, result: "passed", resolved_choice_id: "c1", node: null, status: "running", completed: false, ending: null }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const judged = await v2Api.completeMinigame("run-1", "mg-1", { sequence: ["A"] }, { commit: false });
+    expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body))).toEqual({
+      answer: { sequence: ["A"] },
+      commit: false,
+    });
+    expect(judged.node).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("createRunFromTables passes enable_minigames true by default and false when disabled", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ run: { run_id: "run-1" } }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const tables = {
+      schema_version: "story-weaver.intent.v2",
+      user_facts: {
+        story_wish: "转行",
+        tone: "真实",
+        time_budget: { tier: "short", minutes: 5, decisions: 3 },
+        vibe: "",
+        avoid: [],
+        mentioned: {},
+      },
+      derived: {
+        genre: "career",
+        story_engine: "realistic",
+        element_blacklist: [],
+        retrieval_queries: [],
+        tone_directives: "",
+        branch_budget: 3,
+      },
+      locks: {
+        immutable: {},
+        anchored: {},
+        evolvable: [],
+      },
+      causality_ledger: [],
+    };
+
+    await v2Api.createRunFromTables(tables);
+    expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body)).enable_minigames).toBe(true);
+
+    await v2Api.createRunFromTables(tables, null, false);
+    expect(JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body)).enable_minigames).toBe(false);
+    vi.unstubAllGlobals();
+  });
 });

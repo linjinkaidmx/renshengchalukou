@@ -91,12 +91,13 @@ export function useV2Store() {
   const quickStartFromTables = useCallback(async (
     tables: BlueprintTables,
     narrativeGap?: Record<string, unknown> | null,
+    enableMinigames = true,
   ) => {
     if (actionRef.current) throw new Error("正在创建故事");
     actionRef.current = true;
     setBusy(true); setError(null); setProgress(null);
     try {
-      const { run: created } = await v2Api.createRunFromTables(tables, narrativeGap);
+      const { run: created } = await v2Api.createRunFromTables(tables, narrativeGap, enableMinigames);
       saveRunId(created.run_id);
       setRun(created);
       return created.run_id;

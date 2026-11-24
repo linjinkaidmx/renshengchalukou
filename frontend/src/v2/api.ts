@@ -12,6 +12,7 @@ import type {
   GuideMeta,
   BlueprintTables,
   Ledger,
+  MiniGameCatalogItem,
   MiniGameSession,
   OpeningCandidate,
   PersonRecord,
@@ -107,13 +108,14 @@ export const v2Api = {
   createRunFromTables: (
     tables: BlueprintTables,
     narrativeGap?: Record<string, unknown> | null,
+    enableMinigames = true,
   ) =>
     request<{ run: StoryRun }>(`/stories`, {
       method: "POST",
       body: JSON.stringify({
         entry_mode: "guided",
         tables,
-        enable_minigames: true,
+        enable_minigames: Boolean(enableMinigames),
         ...(narrativeGap ? { narrative_gap: narrativeGap } : {}),
       }),
     }),
@@ -308,8 +310,16 @@ export const v2Api = {
       `/stories/${encodeURIComponent(runId)}/minigame-sessions/${encodeURIComponent(sessionId)}`,
     ),
 
-  completeMinigame: (runId: string, sessionId: string, answer?: Record<string, unknown>) =>
-    request<{
+  completeMinigame: (
+    runId: string,
+    sessionId: string,
+    answer?: Record<string, unknown>,
+    options?: { commit?: boolean },
+  ) => {
+    const payload: Record<string, unknown> = {};
+    if (answer) payload.answer = answer;
+    if (options?.commit === false) payload.commit = false;
+    return request<{
       session: MiniGameSession;
       result: "passed" | "failed" | null;
       resolved_choice_id: string | null;
@@ -319,8 +329,9 @@ export const v2Api = {
       ending: string | null;
     }>(`/stories/${encodeURIComponent(runId)}/minigame-sessions/${encodeURIComponent(sessionId)}/complete`, {
       method: "POST",
-      body: JSON.stringify(answer ? { answer } : {}),
-    }),
+      body: JSON.stringify(payload),
+    });
+  },
 
   getTree: (runId: string) =>
     request<{ tree: TreeView }>(`/stories/${encodeURIComponent(runId)}/tree`),
@@ -361,4 +372,22 @@ export const v2Api = {
   markPlayed: (runId: string) => request<{ last_played_at: string }>(
     `/stories/${encodeURIComponent(runId)}/played`, { method: "POST", keepalive: true },
   ),
+
+  listMinigameCatalog: () =>
+    request<{ games: MiniGameCatalogItem[] }>(`/minigames/catalog`),
+
+  startMinigamePreview: (gameType: string) =>
+    request<{ session: MiniGameSession }>(`/minigames/preview/start`, {
+      method: "POST",
+      body: JSON.stringify({ game_type: gameType }),
+    }),
+
+  submitMinigamePreview: (sessionId: string, answer: Record<string, unknown>) =>
+    request<{ session: MiniGameSession }>(
+      `/minigames/preview/${encodeURIComponent(sessionId)}/submit`,
+      {
+        method: "POST",
+        body: JSON.stringify({ answer }),
+      },
+    ),
 };

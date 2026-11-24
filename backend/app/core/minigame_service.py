@@ -216,6 +216,8 @@ class MiniGameService:
         session_id: str,
         answer: dict[str, Any] | None,
         agent: Any,
+        *,
+        commit: bool = True,
     ) -> tuple[MiniGameSession, StoryNode | None]:
         async with self._session_lock(session_id):
             session = self._get_session(run, session_id)
@@ -287,6 +289,9 @@ class MiniGameService:
                         raise MiniGameError("STALE_MINIGAME_SESSION", 409)
                 else:
                     raise MiniGameError(f"MINIGAME_SESSION_{session.status.upper()}", 409)
+
+            if not commit:
+                return session, None
 
             try:
                 node = await agent.choose(

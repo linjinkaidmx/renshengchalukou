@@ -1,0 +1,78 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MiniGameHost } from "./MiniGameHost";
+import type { MiniGameSession } from "../types";
+
+afterEach(cleanup);
+
+function makeSession(overrides: Partial<MiniGameSession> = {}): MiniGameSession {
+  return {
+    session_id: "mg-1",
+    run_id: "run-1",
+    node_id: "n1",
+    choice_id: "c1",
+    game_type: "memory_sequence",
+    title: "记住这组线索",
+    status: "passed",
+    challenge_payload: {},
+    failure_choice_id: "c2",
+    result: "passed",
+    resolved_choice_id: "c1",
+    next_node_id: null,
+    expires_at: "2099-01-01T00:00:00Z",
+    created_at: "2026-01-01T00:00:00Z",
+    completed_at: null,
+    ...overrides,
+  };
+}
+
+describe("MiniGameHost", () => {
+  it("shows immediate success feedback while generating the next chapter", () => {
+    render(
+      <MiniGameHost
+        session={makeSession({ status: "passed", result: "passed" })}
+        busy={true}
+        onSubmit={vi.fn()}
+        onContinue={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("挑战成功")).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "正在推演后续剧情…" });
+    expect(button).toBeDisabled();
+  });
+
+  it("allows retrying branch generation when failed or un-committed and not busy", () => {
+    const onContinue = vi.fn();
+    render(
+      <MiniGameHost
+        session={makeSession({ status: "failed", result: "failed", resolved_choice_id: "c2" })}
+        busy={false}
+        onSubmit={vi.fn()}
+        onContinue={onContinue}
+      />,
+    );
+
+    expect(screen.getByText("挑战未通过")).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "重新生成后续剧情" });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(onContinue).toHaveBeenCalledOnce();
+  });
+
+  it("renders continue button once session is committed", () => {
+    const onContinue = vi.fn();
+    render(
+      <MiniGameHost
+        session={makeSession({ status: "committed", result: "passed", next_node_id: "n2" })}
+        busy={false}
+        onSubmit={vi.fn()}
+        onContinue={onContinue}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "继续故事" });
+    fireEvent.click(button);
+    expect(onContinue).toHaveBeenCalledOnce();
+  });
+});

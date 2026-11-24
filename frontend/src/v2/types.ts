@@ -388,6 +388,14 @@ export interface MiniGameConfig {
   failure_choice_id: string;
 }
 
+export interface MiniGameCatalogItem {
+  type: string;
+  title: string;
+  category: string;
+  summary: string;
+  estimated_seconds: number;
+}
+
 export type MiniGameSessionStatus =
   | "pending"
   | "passed"

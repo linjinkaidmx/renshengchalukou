@@ -6,6 +6,8 @@ export interface MemorySequenceChallenge {
   display_ms?: number;
   sequence_length?: number;
   reveal_expired?: boolean;
+  mode?: "forward" | "reverse";
+  prompt_hint?: string;
   [key: string]: unknown;
 }
 
@@ -33,6 +35,9 @@ export function MemorySequenceGame({
   const displayMs = Math.max(500, Number(challenge.display_ms) || 2200);
   const targetLength = Math.max(sequence.length, Number(challenge.sequence_length) || 0);
   const revealExpired = Boolean(challenge.reveal_expired) || sequence.length === 0;
+  const isReverse = challenge.mode === "reverse";
+  const promptHint =
+    typeof challenge.prompt_hint === "string" ? challenge.prompt_hint.trim() : "";
 
   const [phase, setPhase] = useState<"showing" | "input">(() =>
     revealExpired ? "input" : "showing",
@@ -95,12 +100,26 @@ export function MemorySequenceGame({
 
   return (
     <div className="minigame-memory">
+      {isReverse || promptHint ? (
+        <div className="minigame-mode-row">
+          <span className={`minigame-mode-pill ${isReverse ? "is-reverse" : ""}`}>
+            {isReverse ? "倒序回溯 · 从最后一个线索倒着选" : "剧情线索 · 正序复现"}
+          </span>
+        </div>
+      ) : null}
+
       <p className="minigame-instruction">
         {phase === "showing"
-          ? "记住下面出现的顺序，符号很快就会消失。"
+          ? promptHint || "记住下面出现的顺序，符号很快就会消失。"
           : revealExpired
-            ? "展示时间已过，请凭记忆作答或跳过挑战。"
-            : "按刚才的顺序点选 " + targetLength + " 个线索。"}
+            ? isReverse
+              ? "展示时间已过，请凭记忆从后往前倒序作答或跳过挑战。"
+              : "展示时间已过，请凭记忆作答或跳过挑战。"
+            : isReverse
+              ? `请按刚才出现顺序的【倒序】（从后往前）点选 ${targetLength} 个线索。`
+              : promptHint
+                ? `${promptHint} 请按顺序点选 ${targetLength} 个线索。`
+                : `按刚才的顺序点选 ${targetLength} 个线索。`}
       </p>
 
       {phase === "showing" ? (

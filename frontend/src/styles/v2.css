@@ -541,6 +541,23 @@
 .minigame-dialog-header { margin-bottom: 18px; }
 .minigame-eyebrow { color: #5272a8; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
 .minigame-dialog h2 { margin: 7px 0 0; color: #172554; font-size: 22px; }
+.minigame-mode-row { margin-bottom: 10px; }
+.minigame-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 700;
+}
+.minigame-mode-pill.is-reverse {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #b45309;
+}
 .minigame-instruction { margin: 0 0 16px; color: #475569; line-height: 1.7; }
 .minigame-sequence { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin: 18px 0 20px; }
 .minigame-symbol {
@@ -618,10 +635,330 @@
 .minigame-result p { margin: 0; }
 .minigame-result .minigame-primary { justify-self: end; }
 .minigame-error { margin: 12px 0 0; color: #b91c1c; font-size: 12px; }
+.minigame-meta-warn { margin: 8px 0 0; color: #b45309; font-size: 12px; font-weight: 600; text-align: center; }
+
+/* Timing Strike */
+.minigame-round-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 16px; }
+.minigame-round-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #dbe5f5;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+.minigame-round-badge.is-active { border-color: #315b9f; background: #eff6ff; color: #1e3a8a; }
+.minigame-round-badge.is-hit { border-color: #6ee7b7; background: #ecfdf5; color: #047857; }
+.minigame-round-badge.is-miss { border-color: #fcd34d; background: #fffbeb; color: #b45309; }
+.minigame-round-stat { margin-left: auto; font-size: 12px; font-weight: 700; color: #315b9f; }
+.minigame-timing-stage { padding: 14px 0 4px; }
+.minigame-timing-track {
+  position: relative;
+  height: 36px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  border: 1px solid #cbd5e1;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.minigame-timing-window {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, .28);
+  border: 2px solid #10b981;
+  box-sizing: border-box;
+}
+.minigame-timing-cursor {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 30px;
+  border-radius: 7px;
+  background: #1d4ed8;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .35);
+  transform: translate(-50%, -50%);
+}
+.minigame-inline-feedback { margin: 8px 0 0; font-size: 13px; text-align: center; font-weight: 600; }
+.minigame-inline-feedback.is-hit { color: #047857; }
+.minigame-inline-feedback.is-miss { color: #b45309; }
+
+/* Minefield Scan */
+.minigame-minefield-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #475569;
+}
+.minigame-mine-grid {
+  display: grid;
+  gap: 8px;
+  max-width: 300px;
+  margin: 0 auto;
+}
+.minigame-mine-cell {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  font-size: 19px;
+  font-weight: 800;
+  user-select: none;
+}
+.minigame-mine-cell.is-revealed {
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+}
+.minigame-mine-cell.is-clue-0 { color: #cbd5e1; }
+.minigame-mine-cell.is-clue-1 { color: #2563eb; }
+.minigame-mine-cell.is-clue-2 { color: #059669; }
+.minigame-mine-cell.is-clue-3 { color: #dc2626; }
+.minigame-mine-cell.is-clue-4 { color: #7c3aed; }
+.minigame-mine-cell.is-unknown {
+  border: 1px solid #9db7e8;
+  background: #eef4ff;
+  color: #315b9f;
+  cursor: pointer;
+  transition: transform .1s ease, border-color .15s ease, background .15s ease;
+}
+.minigame-mine-cell.is-unknown:hover:not(:disabled) {
+  border-color: #315b9f;
+  background: #e0ecff;
+}
+.minigame-mine-cell.is-unknown.is-flagged {
+  border-color: #f59e0b;
+  background: #fef3c7;
+  color: #b45309;
+}
+
+/* Stroop Calm */
+.minigame-stroop-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.minigame-stroop-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+}
+.minigame-stroop-dot.is-active { background: #315b9f; transform: scale(1.2); }
+.minigame-stroop-dot.is-done { background: #10b981; }
+.minigame-stroop-rule {
+  text-align: center;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+.minigame-stroop-rule.is-ink { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+.minigame-stroop-rule.is-word { background: #fef3c7; color: #b45309; border: 1px solid #fde68a; }
+.minigame-stroop-card {
+  display: grid;
+  place-items: center;
+  height: 112px;
+  border-radius: 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  margin-bottom: 14px;
+}
+.minigame-stroop-word { font-size: 52px; font-weight: 900; line-height: 1; }
+.minigame-stroop-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.minigame-stroop-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 0 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #fff;
+  color: #1e293b;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.minigame-stroop-btn:hover:not(:disabled) { border-color: #7195d3; background: #f1f6ff; }
+.minigame-color-swatch { width: 16px; height: 16px; border-radius: 999px; flex-shrink: 0; }
+.minigame-key-badge {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 11px;
+  font-family: inherit;
+}
+
+/* Clue Lock */
+.minigame-lock-clues { display: grid; gap: 8px; margin-bottom: 16px; }
+.minigame-lock-clue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+.minigame-clue-digits { display: flex; gap: 6px; }
+.minigame-clue-digit {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #1e293b;
+  font-size: 16px;
+  font-weight: 800;
+}
+.minigame-clue-desc { font-size: 12px; color: #1e3a8a; font-weight: 600; text-align: right; }
+.minigame-clue-desc.is-zero { color: #64748b; }
+.minigame-lock-dials { display: flex; justify-content: center; gap: 14px; margin: 12px 0 8px; }
+.minigame-dial {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  cursor: pointer;
+}
+.minigame-dial.is-active { border-color: #315b9f; background: #eff6ff; }
+.minigame-dial-step {
+  width: 44px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: #fff;
+  color: #475569;
+  cursor: pointer;
+  font-size: 11px;
+}
+.minigame-dial-step:hover:not(:disabled) { background: #dbeafe; color: #1d4ed8; }
+.minigame-dial-value {
+  font-size: 26px;
+  font-weight: 900;
+  color: #172554;
+  min-width: 34px;
+  text-align: center;
+}
+
+/* Crossroad Route */
+.minigame-route-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+.minigame-route-anchor { color: #315b9f; font-weight: 700; }
+.minigame-route-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-weight: 600;
+}
+.minigame-route-badge.is-connected { background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; }
+.minigame-route-grid {
+  display: grid;
+  gap: 8px;
+  max-width: 280px;
+  margin: 0 auto;
+}
+.minigame-route-tile {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  cursor: pointer;
+  overflow: hidden;
+}
+.minigame-route-tile:hover:not(:disabled) { border-color: #7195d3; background: #f1f6ff; }
+.minigame-route-tile.is-energized { border-color: #34d399; background: #ecfdf5; }
+.minigame-route-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: #64748b;
+  stroke-width: 16;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform .18s ease, stroke .18s ease;
+}
+.minigame-route-tile.is-energized .minigame-route-svg { stroke: #059669; }
+.minigame-tile-tag {
+  position: absolute;
+  left: 5px;
+  top: 4px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(49, 91, 159, .9);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+.minigame-tile-tag.is-goal { left: auto; top: auto; right: 5px; bottom: 4px; background: rgba(4, 120, 87, .9); }
+
+/* Minigame Playground Lab */
+.mg-lab-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.mg-lab-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 4px 18px rgba(20, 30, 60, .04);
+}
+.mg-lab-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mg-lab-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1e40af;
+  font-size: 11px;
+  font-weight: 700;
+}
+.mg-lab-time { color: #64748b; font-size: 12px; }
+.mg-lab-card h2 { margin: 0; font-size: 18px; color: #172554; }
+.mg-lab-summary { margin: 0; font-size: 13px; color: #475569; line-height: 1.65; flex: 1; }
+.mg-lab-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.mg-lab-record { font-size: 12px; color: #64748b; font-weight: 600; }
+.mg-lab-record.is-passed { color: #047857; }
+.mg-lab-record.is-failed { color: #b45309; }
 
 @media (max-width: 600px) {
   .minigame-dialog { padding: 18px; }
   .minigame-symbol { min-width: 46px; height: 46px; font-size: 15px; }
+  .mg-lab-grid { grid-template-columns: 1fr; }
+  .minigame-lock-clue { flex-direction: column; align-items: flex-start; gap: 6px; }
+  .minigame-clue-desc { text-align: left; }
   .voice-profile-row { align-items: flex-start; flex-direction: column; }
   .voice-selector { width: 100%; min-width: 0; }
   .voice-selector select { max-width: 100%; }
