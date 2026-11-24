@@ -54,6 +54,7 @@ from .protagonist_name import pick_protagonist_name
 from .source_trace import source_card, unverified_source
 from .pipeline.topic_agent import TopicInferAgent
 from .pipeline.visual_bible_agent import VisualBibleAgent
+from .pipeline.visual_plan_agent import VisualPlanAgent
 from .pipeline import (
     BranchGapAgent,
     BranchPoint,
@@ -138,6 +139,8 @@ class MainAgent:
         self.topic_agent = TopicInferAgent(llm if llm is not None else LLMGateway())
         # 画风定稿：开局问一次，整局锁定；失败走预设模板，不依赖大模型可用性。
         self.visual_bible_agent = VisualBibleAgent(llm if llm is not None else LLMGateway())
+        # 分镜拆镜头是纯规则，不占大模型调用；只在初始化时挂一个空壳即可。
+        self.visual_plan_agent = VisualPlanAgent(llm)
         self.ledger_updater = LedgerUpdaterAgent(llm)
         self.guide_chat_agent = GuideChatAgent(llm)
         self.appearance_agent = AppearanceAgent(llm)
@@ -2365,6 +2368,32 @@ class MainAgent:
             ledger=run.ledger,
             path_id=path,
         )
+
+        # 方案 C 分镜：复用刚生成的说话人结构 + 正文里的轻场景标记做确定性切片。
+        # 不逐章调大模型、不改一个字；失败也只影响配图，正文照常可读。
+        if node.pages:
+            try:
+                plan = self.visual_plan_agent.build_plan(
+                    node_id=node.node_id,
+                    pages=node.pages,
+                    speech_segments=node.speech_segments,
+                    bible=run.visual_bible,
+                    scene_registry=run.scene_registry,
+                    ledger=run.ledger,
+                    path_id=path,
+                )
+                node.visual_plan = plan
+                # 场景登记表：新锚点记下关键词，后续章节同地点复用同一背景。
+                for scene in plan.scenes:
+                    if scene.anchor_id not in run.scene_registry:
+                        run.scene_registry[scene.anchor_id] = {
+                            "place": scene.place,
+                            "time_of_day": scene.time_of_day,
+                            "weather": scene.weather,
+                            "prompt": scene.prompt,
+                        }
+            except Exception as exc:  # noqa: BLE001 - 分镜失败只影响配图，不挡叙事
+                logger.warning("节点分镜生成失败，退回纯文字 node=%s: %s", node.node_id, exc)
 
         pending_post = (
             run.blueprint.pending_branch_posts.pop(node.node_id, None)

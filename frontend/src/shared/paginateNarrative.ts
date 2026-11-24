@@ -94,6 +94,11 @@ export function formatReadingParagraphs(text: string | null | undefined): string
   return splitNarrativeParagraphs(text).flatMap(splitClearDialogue);
 }
 
+/** 剥离写作时给配图用的场景机器标记，玩家不可见（服务端分镜读它，前端只负责不显示）。 */
+export function stripSceneMarks(text: string): string {
+  return text.replace(/^\s*---SCENE:[^\-\n]{1,40}---\s*$/gm, "").trim();
+}
+
 /**
  * 将长篇章节切分为 5~6 页手机阅读页。
  * - 沿用服务端显式分页（包括完整单页），保持朗读页索引一致；
@@ -105,7 +110,9 @@ export function paginateNarrative(
   narrativeText: string | null | undefined,
   explicitPages?: string[] | null,
 ): string[] {
-  const cleanExplicit = (explicitPages ?? []).map((p) => (p ?? "").trim()).filter(Boolean);
+  const cleanExplicit = (explicitPages ?? [])
+    .map((p) => stripSceneMarks(p ?? ""))
+    .filter(Boolean);
   if (cleanExplicit.length >= 2) {
     return cleanExplicit;
   }
@@ -119,27 +126,28 @@ export function paginateNarrative(
       .split(/\s*-{2,}\s*PAGE\s*-{2,}\s*/i)
       .map((p) => p.trim())
       .filter(Boolean);
-    if (bySep.length >= 2) return bySep;
+    if (bySep.length >= 2) return bySep.map(stripSceneMarks);
   }
 
-  const paras = splitNarrativeParagraphs(raw);
+  const cleanRaw = stripSceneMarks(raw);
+  const paras = splitNarrativeParagraphs(cleanRaw);
 
-  if (raw.length < 140 && paras.length <= 2) {
-    return [raw];
+  if (cleanRaw.length < 140 && paras.length <= 2) {
+    return [cleanRaw];
   }
 
   // 一页一镜：正文自带 ---PAGE--- 时优先采用；这里只管没有分隔符时的兜底切分。
   // 原阈值每页 150~220 字，现在按 70~110 字切，配合分镜化。
   const targetPages =
-    raw.length >= 900
+    cleanRaw.length >= 900
       ? 10
       : paras.length >= 5
-        ? paras.length >= 6 && raw.length >= 780
+        ? paras.length >= 6 && cleanRaw.length >= 780
           ? 10
           : 8
-        : raw.length >= 420
+        : cleanRaw.length >= 420
           ? 8
-          : Math.max(2, Math.min(10, Math.round(raw.length / 95)));
+          : Math.max(2, Math.min(10, Math.round(cleanRaw.length / 95)));
 
   if (paras.length <= 1) return [raw];
 
