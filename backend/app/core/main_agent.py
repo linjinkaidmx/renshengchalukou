@@ -22,6 +22,7 @@ import time
 import uuid
 from typing import Any, AsyncIterator, Callable
 
+from ..config import get_settings
 from .appearance_agent import AppearanceAgent
 from .archive_metadata import opening_title
 from .character_registry import CharacterRegistry
@@ -397,8 +398,9 @@ class MainAgent:
             search_started = time.perf_counter()
             fetched, top3, meta = await search_initial_top3_posts(
                 run.intent,
-                fetch_count=5,
-                top_k=3,
+                # 配置里的 12 篇以前没人读，现在真正生效；Top4 给写手留够同主题素材。
+                fetch_count=get_settings().initial_retrieve_count,
+                top_k=4,
                 gap=run.narrative_gap,
                 gap_task=gap_task,
                 topic_hint=run.resolved_topic,
@@ -429,7 +431,13 @@ class MainAgent:
                 logger.info("opening_digest run=%s ms=%.1f", run.run_id, (time.perf_counter()-digest_started)*1000)
             package = assemble_opening_package(fetched, top3, meta, digest=digest)
             run.opening_search = package
-        source_posts = [package.top1] if package.top1 is not None else []
+        # 为什么给写手多帖：以前只用 top1，检索辛苦捞回来的备用帖全躺在抽屉里，
+        # 写手看到的真实细节太少。这里把 top1 + 同主题备用帖（最多 4 篇）一起递过去；
+        # 主题门禁在检索层已经做过，备用池里不会再混考研帖。
+        source_posts = [
+            p for p in ([package.top1] + list(package.backup or []))
+            if p is not None
+        ][:4]
         yield {
             "event": "progress",
             "data": {
@@ -571,7 +579,8 @@ class MainAgent:
             if run.resolved_topic is None else None
         )
         fetched_posts, top3_posts, meta = await search_initial_top3_posts(
-            run.intent, fetch_count=5, top_k=3, gap=run.narrative_gap,
+            run.intent, fetch_count=get_settings().initial_retrieve_count,
+            top_k=3, gap=run.narrative_gap,
             topic_hint=run.resolved_topic, topic_task=topic_task,
         )
         if isinstance(meta.get("resolved_topic"), str) and meta["resolved_topic"]:
@@ -745,7 +754,8 @@ class MainAgent:
                 exclude_ids = {p.content_id for p in collected_posts if p.content_id}
                 sequel_post, sequel_meta = await search_sequel_top1_post(
                     run.intent, queries, exclude_content_ids=exclude_ids,
-                    fetch_count=5, gap=run.narrative_gap,
+                    fetch_count=get_settings().dynamic_refetch_count,
+                    gap=run.narrative_gap,
                     topic_hint=run.resolved_topic,
                 )
                 run.blueprint.sequel_queries_history.append(
@@ -1131,6 +1141,7 @@ class MainAgent:
                 pages_per_node=run.budget.pages_per_node,
                 page_chars=run.budget.page_chars,
                 branch_material=decision.post if decision.matched else None,
+                extra_materials=decision.extra_posts if decision.matched else None,
                 source_digest=decision.digest if decision.matched else None,
                 is_custom_choice=is_custom,
                 continuity_guard_note=continuity_guard_note,

@@ -57,6 +57,18 @@ def _digest_text(digest: SourceDigest | None, posts: list[Any]) -> str:
         )
         if anchors:
             parts.append(f"【可引用原文细节】{anchors}")
+        # 为什么补这一段：top1 有精读拆分稿，但只要有拆分稿，原来的函数就完全忽略
+        # 其余 posts——检索捞回来的备用帖等于白捞。这里用简短原文摘录把同主题
+        # 备用帖也递到写手眼前，不改拆分稿本身，也不改写作文风要求。
+        for idx, extra in enumerate(posts[1:], 2):
+            excerpt = (
+                (getattr(extra, "content_text", "") or "")[:420]
+                .replace("\r", " ").replace("\n", " ")
+            ).strip()
+            if not excerpt:
+                continue
+            title = (getattr(extra, "title", "") or "真实经历").strip()[:30]
+            parts.append(f"【同主题补充素材{idx}】《{title}》 {excerpt}")
         return "\n".join(p for p in parts if p and not p.endswith("】"))
     lines = []
     for i, p in enumerate(posts, 1):

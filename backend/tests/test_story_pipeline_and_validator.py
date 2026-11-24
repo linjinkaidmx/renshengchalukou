@@ -40,6 +40,9 @@ def _make_offline_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STRICT_LLM", "false")
     monkeypatch.setenv("ENABLE_ZHIHU_CLI", "false")
     monkeypatch.setenv("ENABLE_WEB_FALLBACK", "false")
+    # 配置现在真的被检索读取了；离线用例固定成原来的 5/5，避免依赖线上调参值。
+    monkeypatch.setenv("INITIAL_RETRIEVE_COUNT", "5")
+    monkeypatch.setenv("DYNAMIC_REFETCH_COUNT", "5")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "")
     monkeypatch.setenv("ARK_API_KEY", "")
     monkeypatch.setattr(LLMGateway, "is_live", property(lambda self: False))
@@ -674,10 +677,10 @@ async def test_branch_dynamic_retrieval_hit_and_fallback_to_continuation(
     )
 
     async def fake_sequel_hit(*args, **kwargs):
-        return matched_post, {"breakdown": {"live_api": 1}}
+        return [matched_post], {"breakdown": {"live_api": 1}}
 
     monkeypatch.setattr(
-        "app.core.pipeline.branch_retrieval_agent.search_sequel_top1_post",
+        "app.core.pipeline.branch_retrieval_agent.search_sequel_posts",
         fake_sequel_hit,
     )
     node1 = await agent.choose(run, root.node_id, root.choices[0].choice_id)
@@ -701,10 +704,10 @@ async def test_branch_dynamic_retrieval_hit_and_fallback_to_continuation(
     )
 
     async def fake_sequel_miss(*args, **kwargs):
-        return off_topic_short, {"breakdown": {"local_corpus": 1}}
+        return [off_topic_short], {"breakdown": {"local_corpus": 1}}
 
     monkeypatch.setattr(
-        "app.core.pipeline.branch_retrieval_agent.search_sequel_top1_post",
+        "app.core.pipeline.branch_retrieval_agent.search_sequel_posts",
         fake_sequel_miss,
     )
     node2 = await agent.choose(run, node1.node_id, node1.choices[0].choice_id)

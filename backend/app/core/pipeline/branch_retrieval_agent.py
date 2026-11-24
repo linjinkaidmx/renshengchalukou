@@ -22,7 +22,7 @@ from app.core.pipeline.schemas import (
     ProtagonistPrototype,
     RawPostItem,
 )
-from app.core.search_agent import _STOP_TOKENS, infer_topic, search_sequel_top1_post
+from app.core.search_agent import _STOP_TOKENS, infer_topic, search_sequel_posts
 
 logger = logging.getLogger("app.core.pipeline.branch_retrieval")
 
@@ -310,15 +310,17 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         gap = gap_override if gap_override is not None else derive_branch_gap(chosen_label, context_before, queries)
         if gap is not None and not getattr(gap, "retrieval_hints", None):
             gap.retrieval_hints = [q.strip() for q in queries if q and q.strip()][:5]
-        post, _meta = await search_sequel_top1_post(
+        # 一次检索取回 2 篇（原来只取 1 篇），fetch_count 交给配置控制；
+        # 两篇都过同一套适配评估，不适配的一律不喂给写手。
+        posts, _meta = await search_sequel_posts(
             intent,
             queries,
             exclude_content_ids=exclude_content_ids,
-            fetch_count=5,
             gap=gap,
             topic_hint=topic_hint,
+            top_n=2,
         )
-        if post is None:
+        if not posts:
             return BranchRetrievalDecision(
                 queries=queries,
                 matched=False,
@@ -330,35 +332,46 @@ class BranchRetrievalAgent(DynamicLLMAgent):
                 gap=gap,
             )
 
-        ok, score, reason = await self.evaluate_suitability(
-            post,
-            chosen_label,
-            context_before,
-            prototype,
-            intent,
-            is_custom=is_custom,
-            topic_hint=topic_hint,
-        )
-        raw_src = post.retrieval_source if post.retrieval_source in _VALID_SOURCES else "local_corpus"
-        src: Literal["live_cli", "live_api", "live_web", "local_corpus", "none"] = raw_src  # type: ignore[assignment]
-        if ok:
+        suitable: list[tuple[RawPostItem, float, str]] = []
+        assessed: list[tuple[RawPostItem, bool, float, str]] = []
+        for candidate in posts:
+            ok, score, reason = await self.evaluate_suitability(
+                candidate,
+                chosen_label,
+                context_before,
+                prototype,
+                intent,
+                is_custom=is_custom,
+                topic_hint=topic_hint,
+            )
+            assessed.append((candidate, ok, score, reason))
+            if ok:
+                suitable.append((candidate, score, reason))
+        if not suitable:
+            _, _, score, reason = assessed[0]
             return BranchRetrievalDecision(
                 queries=queries,
-                matched=True,
-                source=src,
-                post=post,
+                matched=False,
+                source="none",
+                post=None,
                 suitability_score=score,
                 reason=reason,
-                mode="zhihu_matched_blend",
+                mode="llm_continuation_fallback",
                 gap=gap,
             )
+
+        post, score, reason = suitable[0]
+        extra_posts = [p for p, _, _ in suitable[1:]]
+        raw_src = post.retrieval_source if post.retrieval_source in _VALID_SOURCES else "local_corpus"
+        src: Literal["live_cli", "live_api", "live_web", "local_corpus", "none"] = raw_src  # type: ignore[assignment]
         return BranchRetrievalDecision(
             queries=queries,
-            matched=False,
-            source="none",
-            post=None,
+            matched=True,
+            source=src,
+            post=post,
+            extra_posts=extra_posts,
             suitability_score=score,
             reason=reason,
-            mode="llm_continuation_fallback",
+            mode="zhihu_matched_blend",
             gap=gap,
         )

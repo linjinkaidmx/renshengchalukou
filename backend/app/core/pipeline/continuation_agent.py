@@ -378,6 +378,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         pages_per_node: tuple[int, int] = (5, 6),
         page_chars: tuple[int, int] = (150, 220),
         branch_material: RawPostItem | None = None,
+        extra_materials: list[RawPostItem] | None = None,
         source_digest: SourceDigest | None = None,
         is_custom_choice: bool = False,
         continuity_guard_note: str = "",
@@ -431,6 +432,19 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 )
             else:
                 material_block = "\n【动态检索结果】：未找到高匹配新原帖，请直接以续写 Agent 结合原型与因果账本推演下段剧情。\n"
+            # 为什么要拼补充素材：每章原来只喂 1 篇原帖，真实细节太稀；第二篇经过
+            # 与主帖同样的适配判定才放进来，因此不会把跑题内容硬塞给写手。
+            if extra_materials:
+                extra_lines = "\n".join(
+                    f"《{(p.title or '真实经历').strip()[:30]}》："
+                    f"{(p.content_text or '')[:420].replace(chr(13), ' ').replace(chr(10), ' ')}"
+                    for p in extra_materials[:2]
+                    if (p.content_text or "").strip()
+                )
+                if extra_lines:
+                    material_block += (
+                        "\n【同主题补充原帖（同样只取细节，不要照抄原文）】：\n" + extra_lines + "\n"
+                    )
             guard_block = (
                 f"\n【时间线与防吃书红线提醒】：{continuity_guard_note}\n"
                 if continuity_guard_note

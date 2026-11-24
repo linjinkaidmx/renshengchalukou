@@ -246,6 +246,9 @@ class BranchRetrievalDecision(BaseModel):
     matched: bool = False
     source: Literal["live_cli", "live_api", "live_web", "local_corpus", "none"] = "none"
     post: RawPostItem | None = None
+    # 为什么加 extra_posts：每章原来只补 1 篇，真实细节太稀；现在一次评估 2 篇，
+    # 适配的第二篇放这里，由续写 Agent 一起参考（同样经过适配判定，不会硬塞）。
+    extra_posts: list[RawPostItem] = Field(default_factory=list)
     suitability_score: float = 0.0
     reason: str = ""
     mode: Literal["zhihu_matched_blend", "llm_continuation_fallback"] = (

@@ -55,20 +55,44 @@ _FIRST_PERSON_RE = re.compile(r"我|自己|当初")
 _TIMELINE_RE = re.compile(r"后来|然后|当时|最后|终于|过了|几个月|一年|那天")
 _ENDING_RE = re.compile(r"最后|结果|如今|现在|后来|结局|终于")
 _PREACHY_RE = re.compile(r"建议大家|希望你|我们应该|记住|一定要|总结一下|启示|道理是")
+# 新闻/软文/攻略的采集标记。为什么要有它：把"前 300 字有我"放宽成全篇找"我"之后，
+# 新闻稿、培训广告、清单体也会跟着进来；这些标记是实测语料里最能区分真假故事的阳性词。
+_PROMO_RE = re.compile(
+    r"发布于|来源[:：]|阅读(量)?\s*\d|点击量|网易|腾讯新闻|新浪新闻|新浪财经|"
+    r"责任编辑|本报记者|声明[:：]|十大.{0,10}推荐|培训班|哪家好|排行榜|一文读懂|干货"
+)
+_OPINION_HEAD_RE = re.compile(
+    r"[?？]|如何|怎么|是否|好处|必要|深刻|大结局|凭什么|该不该|值得|正确|攻略|指南"
+)
 
 
 def title_is_opinion(title: str) -> bool:
     return any(w in (title or "") for w in OPINION_TITLE_WORDS)
 
 
-def body_is_story(text: str, world: str) -> bool:
-    """现实世界要求第一人称亲历（真实度信号）；超现实/恐怖放宽。"""
+def body_is_story(text: str, world: str, title: str = "") -> bool:
+    """判断一条帖子是不是真人在讲自己的故事。
+
+    为什么要改：
+    - 旧规则要求"我"出现在前 300 字，实测 93 篇被淘汰里有 55 篇其实有"我"，
+      只是出现得靠后，属于误杀，所以放宽到全篇找。
+    - 但裸砍会让新闻稿/培训广告/攻略/清单体涌进来，所以只给"被放宽救回"的帖子
+      加一道软文与观点标题黑名单；旧规则原本通过的帖子完全不动，避免把存量故事误伤。
+    - 切镜头用的第三人称恐怖/悬疑帖保持原来的宽松口径，不改。
+    """
     if len(text) < 120:
         return False
     has_timeline = any(w in text for w in TIMELINE_WORDS)
     if world in ("surreal", "horror"):
         return has_timeline
-    return "我" in text[:300] and has_timeline
+    if "我" in text[:300] and has_timeline:
+        return True  # 老规则通过的，保持原行为
+    if "我" not in text or not has_timeline:
+        return False
+    head = (title or "") + " " + text[:500]
+    if _PROMO_RE.search(head) or _OPINION_HEAD_RE.search(title or ""):
+        return False
+    return True
 
 
 def story_signal(text: str, vote: int) -> float:
@@ -792,7 +816,7 @@ async def search_materials(directive: RetrievalDirective) -> SearchResult:
         content = raw.get("content", "")
         if title_is_opinion(title):
             continue
-        if len(content) < 200 or not body_is_story(content, world):
+        if len(content) < 200 or not body_is_story(content, world, title):
             continue
         kw_hits = sum(1 for t in tokens if t and t in content)
         topic_words = _TOPIC_SIGNATURES.get(intent_topic or "", [])
@@ -918,7 +942,7 @@ def _score_raw_candidates(
         content = str(raw.get("content") or "")
         if title_is_opinion(title):
             continue
-        if len(content) < min_chars or not body_is_story(content, world):
+        if len(content) < min_chars or not body_is_story(content, world, title):
             continue
         reject = hard_gate_reject(raw, gap)
         if reject:
@@ -994,7 +1018,7 @@ def _score_raw_candidates(
 async def search_initial_top3_posts(
     intent: Intent,
     *,
-    fetch_count: int = 5,
+    fetch_count: int | None = None,
     top_k: int = 3,
     gap: NarrativeGap | None = None,
     gap_task: "asyncio.Task[NarrativeGap] | None" = None,
@@ -1041,6 +1065,10 @@ async def search_initial_top3_posts(
         queries = [f"{seed}{suffix}" for seed in seeds][:6]
 
     settings = get_settings()
+    # 为什么读配置：INITIAL_RETRIEVE_COUNT 以前写在配置里却没人用，想调开局捞多少篇
+    # 得改代码里的 5。现在默认走配置，调用方也能显式覆盖（测试/特殊路径）。
+    if fetch_count is None:
+        fetch_count = max(1, int(getattr(settings, "initial_retrieve_count", 12)))
     breakdown = {"live_cli": 0, "live_api": 0, "live_web": 0, "local_corpus": 0}
     errors: list[str] = []
     tagged: list[tuple[dict[str, Any], str]] = []
@@ -1175,7 +1203,7 @@ async def search_initial_top3_posts(
                 continue
             title = r.get("title", "") or ""
             content = r.get("content", "") or ""
-            if title_is_opinion(title) or len(content) < 150 or not body_is_story(content, world_now):
+            if title_is_opinion(title) or len(content) < 150 or not body_is_story(content, world_now, title):
                 continue
             raw_topic = infer_topic(title + " " + content[:600], title)
             # 本地补位硬门禁：明确讲另一件事的帖子一律不补；主题没判出来时，
@@ -1508,7 +1536,7 @@ async def search_opening_package(
     intent: Intent,
     *,
     gap: NarrativeGap | None = None,
-    fetch_count: int = 5,
+    fetch_count: int | None = None,
     top_k: int = 3,
     blueprint_tables: dict[str, Any] | None = None,
     llm: Any | None = None,
@@ -1551,16 +1579,21 @@ async def search_opening_package(
     return assemble_opening_package(fetched, top3, base_meta, digest=digest)
 
 
-async def search_sequel_top1_post(
+async def _search_sequel_posts(
     intent: Intent,
     queries: list[str],
     *,
     exclude_content_ids: set[str],
-    fetch_count: int = 5,
+    fetch_count: int | None = None,
     gap: NarrativeGap | None = None,
     topic_hint: str | None = None,
-) -> tuple[RawPostItem | None, dict[str, Any]]:
-    """按续集搜索词检索下一阶段故事候选，严格去重并仅返回最佳 Top 1 原帖。
+    top_n: int = 1,
+) -> tuple[list[RawPostItem], dict[str, Any]]:
+    """按续集搜索词检索下一阶段故事候选，严格去重后返回前 top_n 篇。
+
+    为什么要支持多篇：原来每章只补 1 篇，章节素材长期是 1→2→3 慢慢涨，
+    写手能看到的真实细节太少。现在一次取 2 篇（仍同一主题、同一批检索结果，
+    不额外增加搜索次数），由分支 Agent 逐篇评估适配度。
 
     `topic_hint` 沿用开局锁定的主题：后续每章都用它做同一把门禁，
     防止"开局是修仙、第三章突然喂进考研帖"这种跨章串味。
@@ -1571,6 +1604,10 @@ async def search_sequel_top1_post(
         clean_queries = build_queries(intent.theme[:12] or "人生选择", infer_world(intent))[:2]
 
     settings = get_settings()
+    # 为什么读配置：DYNAMIC_REFETCH_COUNT 以前也是死配置，分支每章补几篇写死在函数里。
+    # 现在统一从配置取，调数量只改一个数字。
+    if fetch_count is None:
+        fetch_count = max(1, int(getattr(settings, "dynamic_refetch_count", 6)))
     breakdown = {"live_cli": 0, "live_api": 0, "live_web": 0, "local_corpus": 0}
     tagged: list[tuple[dict[str, Any], str]] = []
     seen_raw: set[str] = set(exclude_content_ids)
@@ -1687,7 +1724,7 @@ async def search_sequel_top1_post(
         topic_hint=topic_hint,
     )
     if not scored:
-        return None, {
+        return [], {
             "queries": clean_queries,
             "breakdown": breakdown,
             "degraded": (
@@ -1699,8 +1736,11 @@ async def search_sequel_top1_post(
             "scoring_shadow": diagnostics,
         }
 
-    top_score, top_raw, top_src, top_sig = scored[0]
-    return _raw_dict_to_item(top_raw, rank=top_score, signal=top_sig, source=top_src), {
+    top_items = [
+        _raw_dict_to_item(raw, rank=score, signal=sig, source=src)
+        for score, raw, src, sig in scored[: max(1, top_n)]
+    ]
+    return top_items, {
         "queries": clean_queries,
         "breakdown": breakdown,
         "degraded": (
@@ -1711,4 +1751,38 @@ async def search_sequel_top1_post(
         "gap_phase": gap.phase if gap is not None else None,
         "scoring_shadow": diagnostics,
     }
+
+
+async def search_sequel_top1_post(
+    intent: Intent,
+    queries: list[str],
+    *,
+    exclude_content_ids: set[str],
+    fetch_count: int | None = None,
+    gap: NarrativeGap | None = None,
+    topic_hint: str | None = None,
+) -> tuple[RawPostItem | None, dict[str, Any]]:
+    """兼容旧调用方：只取最佳 1 篇。新链路请用 search_sequel_posts。"""
+    items, meta = await _search_sequel_posts(
+        intent, queries, exclude_content_ids=exclude_content_ids,
+        fetch_count=fetch_count, gap=gap, topic_hint=topic_hint, top_n=1,
+    )
+    return (items[0] if items else None), meta
+
+
+async def search_sequel_posts(
+    intent: Intent,
+    queries: list[str],
+    *,
+    exclude_content_ids: set[str],
+    fetch_count: int | None = None,
+    gap: NarrativeGap | None = None,
+    topic_hint: str | None = None,
+    top_n: int = 2,
+) -> tuple[list[RawPostItem], dict[str, Any]]:
+    """每章批量补素材（默认 2 篇），共用同一次检索与同一主题门禁。"""
+    return await _search_sequel_posts(
+        intent, queries, exclude_content_ids=exclude_content_ids,
+        fetch_count=fetch_count, gap=gap, topic_hint=topic_hint, top_n=top_n,
+    )
 

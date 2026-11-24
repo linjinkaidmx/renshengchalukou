@@ -176,7 +176,8 @@ async def test_quick_open_stream_uses_search_package_digest(monkeypatch: pytest.
     assert run.tree.root_id
     node = run.tree.nodes[run.tree.root_id]
     assert node is not None
-    assert node.source_ids == ["p1"]
+    # 开局现在把 top1 + 3 篇同主题备用帖一起递给写手，不再只用第一篇
+    assert node.source_ids == ["p1", "p2", "p3", "p4"]
     assert all(c.source_id == "p1" for c in node.choices)
     assert "裸辞后的第一笔账" in captured["user"]
     assert "交工牌 → 算存款 → 被催租" in captured["user"]
