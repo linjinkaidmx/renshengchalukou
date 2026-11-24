@@ -300,7 +300,7 @@ class StoryComposeAgent(DynamicLLMAgent):
         gap: Any | None = None,
         ledger_slice: dict[str, Any] | None = None,
         *,
-        max_tokens: int = 2600,
+        max_tokens: int = 16384,  # 正文顶拉满模型级上限：反转章任务重，防止写满旧顶(4K)被截断拒收
         temperature: float = 0.85,
         draft: dict[str, Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:

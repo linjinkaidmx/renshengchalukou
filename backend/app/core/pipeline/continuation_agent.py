@@ -480,7 +480,9 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 "以 `---PAGE---` 分页。"
             )
             pages, narrative = await self._stream_chapter(
-                system, user_prompt, pack, pages_per_node, page_chars, 3800, draft,
+                system, user_prompt, pack, pages_per_node, page_chars,
+                16384,  # 正文顶拉满模型级上限：反转章任务重，防止写满旧顶(4K)被截断拒收
+                draft,
             )
         else:
             pages, narrative = self._heuristic_continue_pages(
@@ -579,7 +581,9 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 + structure_prompt_block(structure_role)
             )
             return await self._stream_chapter(
-                system, user_prompt, pack, pages_per_node, page_chars, 4000, draft,
+                system, user_prompt, pack, pages_per_node, page_chars,
+                16384,  # 同上：结局章也拉满，收束+伏笔回收余量充足
+                draft,
             )
 
         cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
