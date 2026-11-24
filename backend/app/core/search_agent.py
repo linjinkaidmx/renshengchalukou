@@ -259,8 +259,10 @@ def _candidate_corpus_files() -> list[Path]:
         if not base.exists():
             continue
         if base.is_dir():
+            # contrib_<author>.jsonl 是开发者贡献记录，会由 bootstrap 幂等导入 db；
+            # 运行时兜底池只认精选语料（corpus_pool.jsonl）与 db，避免短帖/营销帖绕过清洗。
             files.extend(sorted(base.glob("*.json")))
-            files.extend(sorted(base.glob("*.jsonl")))
+            files.extend(f for f in sorted(base.glob("*.jsonl")) if not f.name.startswith("contrib_"))
         else:
             files.append(base)
     return files
