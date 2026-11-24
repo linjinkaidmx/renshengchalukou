@@ -50,9 +50,11 @@ cp backend/.env.example backend/.env
 
 按实际运行方式编辑 `backend/.env`：
 
-- **在线模式（推荐，连接大模型与真实检索）**：
-  - 填写 `DEEPSEEK_API_KEY`（优先）或填写 `ARK_API_KEY` + `ARK_MODEL`。
-  - 如需知乎实时检索，可安装并登录 `zhihu-cli`，或在 `.env` 中填入 `ZHIHU_ACCESS_SECRET`；未接入外网检索时会自动回退到本地 `data/` 语料与 LLM 预测续写。
+- **在线模式（推荐，连接知乎直答、火山方舟与真实检索）**：
+  - 填写 `ZHIHU_ACCESS_SECRET`：默认先调用知乎直答模型 `zhida-fast-1p5`；知乎直答额度耗尽、限流或服务不可用时，自动切换到火山方舟。
+  - 填写 `ARK_API_KEY` + `ARK_MODEL`：作为知乎直答之后的备用大模型；可选再配置 `DEEPSEEK_API_KEY` 作为第三线路。默认顺序由 `LLM_PROVIDER_ORDER=zhida,ark,deepseek` 控制。
+  - 同一个知乎 Access Secret 也用于知乎帖子搜索，但 `zhida_openai`（直答）与 `zhihu_search`（搜索）是两项独立额度。需要多把知乎 Key 时，用分号配置 `ZHIHU_ACCESS_SECRETS`；Ark / DeepSeek 也分别支持 `ARK_API_KEYS`、`DEEPSEEK_API_KEYS`。
+  - 如需知乎实时检索，可安装并登录 `zhihu-cli`；没有检索结果时仍会回退到本地 `data/` 语料。
   - 如需对接文生图服务，可在 `backend/.env` 中配置 `ARK_IMAGE_MODEL`（默认 `doubao-seedream-5-5-261028`）。
 - **本地无 Key 试跑（离线启发式模式）**：
   - 在 `backend/.env` 中追加或修改：`STRICT_LLM=false`（默认 `STRICT_LLM=true`，未配置 Key 时 `/health` 会返回 `"status": "misconfigured"` 并拒绝调用 LLM）。

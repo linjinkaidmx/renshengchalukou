@@ -438,43 +438,95 @@ def _search_cli(queries: list[str], count: int) -> list[dict[str, Any]]:
 
 
 async def _search_open_api(queries: list[str], count: int) -> list[dict[str, Any]]:
-    """级别 2：知乎开放平台 API（含 30001 限流退避重试）。"""
+    """级别 2：知乎开放平台 API；支持多个 Access Secret，在限流/额度/鉴权失败时自动接力。"""
     import httpx
+    import time
 
     settings = get_settings()
-    if not settings.has_zhihu_api:
+    keys = settings.zhihu_api_keys
+    if not keys:
         return []
     out: list[dict[str, Any]] = []
 
     async def one(client: httpx.AsyncClient, q: str) -> list[dict[str, Any]]:
-        for attempt in range(3):
-            try:
-                resp = await client.post(
-                    settings.zhihu_search_url,
-                    json={"query": q, "count": count},
-                    headers={"Authorization": f"Bearer {settings.zhihu_access_secret}"},
-                )
-                payload = resp.json()
-                if payload.get("code") == 30001:
-                    await asyncio.sleep(1.5 * (attempt + 1))
-                    continue
-                data = payload.get("data") or {}
-                items = data.get("items") or data.get("Items") or []
-                return [
-                    {
-                        "id": str(it.get("id") or it.get("content_id") or ""),
-                        "title": str(it.get("title") or ""),
-                        "author": str(it.get("author_name") or ""),
-                        "url": str(it.get("url") or ""),
-                        "content": str(it.get("content") or it.get("content_text") or ""),
-                        "vote": int(it.get("vote_up_count") or 0),
-                        "comment": int(it.get("comment_count") or 0),
-                    }
-                    for it in items if isinstance(it, dict)
-                ]
-            except Exception as exc:
-                logger.warning("zhihu open api attempt %d failed for query=%r: %s", attempt + 1, q, exc)
-                await asyncio.sleep(0.5 * (attempt + 1))
+        for key_index, secret in enumerate(keys, start=1):
+            key_failed = False
+            for attempt in range(3):
+                try:
+                    resp = await client.post(
+                        settings.zhihu_search_url,
+                        json={"query": q, "count": count},
+                        headers={
+                            "Authorization": f"Bearer {secret}",
+                            "X-Request-Timestamp": str(int(time.time())),
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    try:
+                        payload = resp.json()
+                    except Exception:
+                        payload = {}
+
+                    raw_code = payload.get("code", payload.get("Code", 0)) if isinstance(payload, dict) else 0
+                    try:
+                        code = int(raw_code or 0)
+                    except (TypeError, ValueError):
+                        code = 0
+
+                    if resp.status_code in (401, 403, 429) or code in (20001, 30002):
+                        logger.warning(
+                            "知乎搜索 Key #%d 不可用 (HTTP %d / code %s)，尝试下一把 Key",
+                            key_index, resp.status_code, code,
+                        )
+                        key_failed = True
+                        break
+                    if code == 30001:
+                        if attempt < 2:
+                            await asyncio.sleep(1.5 * (attempt + 1))
+                            continue
+                        logger.warning("知乎搜索 Key #%d 触发频率限制，尝试下一把 Key", key_index)
+                        key_failed = True
+                        break
+                    if resp.status_code >= 500:
+                        if attempt < 1:
+                            await asyncio.sleep(0.5 * (attempt + 1))
+                            continue
+                        logger.warning("知乎搜索上游 HTTP %d，尝试下一把 Key", resp.status_code)
+                        key_failed = True
+                        break
+                    if resp.is_error:
+                        logger.warning("知乎搜索请求参数/接口错误 HTTP %d，不轮换 Key", resp.status_code)
+                        return []
+
+                    data = payload.get("data") or payload.get("Data") or {}
+                    items = (data.get("items") or data.get("Items") or []) if isinstance(data, dict) else []
+                    return [
+                        {
+                            "id": str(it.get("id") or it.get("content_id") or ""),
+                            "title": str(it.get("title") or ""),
+                            "author": str(it.get("author_name") or ""),
+                            "url": str(it.get("url") or ""),
+                            "content": str(it.get("content") or it.get("content_text") or ""),
+                            "vote": int(it.get("vote_up_count") or 0),
+                            "comment": int(it.get("comment_count") or 0),
+                        }
+                        for it in items if isinstance(it, dict)
+                    ]
+                except (httpx.TimeoutException, httpx.RequestError) as exc:
+                    logger.warning(
+                        "知乎搜索 Key #%d 网络异常 (attempt %d/3): %s",
+                        key_index, attempt + 1, exc,
+                    )
+                    if attempt < 2:
+                        await asyncio.sleep(0.5 * (attempt + 1))
+                        continue
+                    key_failed = True
+                    break
+                except Exception as exc:
+                    logger.warning("知乎开放平台搜索解析失败 query=%r: %s", q, exc)
+                    return []
+            if key_failed:
+                continue
         return []
 
     try:

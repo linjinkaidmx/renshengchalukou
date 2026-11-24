@@ -49,12 +49,29 @@ try {
         throw "知乎 CLI 在线验证失败；没有写入新的后端环境变量。请检查 Access Secret 是否正确、账号是否开通相关能力。"
     }
 
-    # Keep the same credential available to the backend process and future user processes.
+    # Keep this key as the primary key and append it to the backend rotation pool.
+    $existingPool = [Environment]::GetEnvironmentVariable("ZHIHU_ACCESS_SECRETS", "User")
+    $existingPrimary = [Environment]::GetEnvironmentVariable("ZHIHU_ACCESS_SECRET", "User")
+    $poolItems = @($secret)
+    if (-not [string]::IsNullOrWhiteSpace($existingPrimary)) {
+        $poolItems += $existingPrimary
+    }
+    if (-not [string]::IsNullOrWhiteSpace($existingPool)) {
+        $poolItems += @($existingPool -split '[;,\r\n]+' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+    $uniquePool = @($poolItems | ForEach-Object { $_.Trim() } | Select-Object -Unique)
+
     [Environment]::SetEnvironmentVariable("ZHIHU_ACCESS_SECRET", $secret, "User")
+    [Environment]::SetEnvironmentVariable("ZHIHU_ACCESS_SECRETS", ($uniquePool -join ";"), "User")
     [Environment]::SetEnvironmentVariable("ZHIHU_ACCESS_SECRET", $secret, "Process")
+    [Environment]::SetEnvironmentVariable("ZHIHU_ACCESS_SECRETS", ($uniquePool -join ";"), "Process")
+    if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable("LLM_PROVIDER_ORDER", "User"))) {
+        [Environment]::SetEnvironmentVariable("LLM_PROVIDER_ORDER", "zhida,ark,deepseek", "User")
+        $env:LLM_PROVIDER_ORDER = "zhida,ark,deepseek"
+    }
 
     Write-Output "Access Secret 已通过知乎 CLI 在线验证。"
-    Write-Output "已保存到 Windows Credential Manager，并配置为当前用户环境变量。"
+    Write-Output "已保存到 Windows Credential Manager，并加入后端知乎搜索/直答 Key 池。"
     Write-Output "正在核验账号状态与直答/搜索额度……"
 
     & $cli auth status --verify
@@ -68,7 +85,7 @@ try {
     }
 
     Write-Output ""
-    Write-Output "配置完成。请在这个 PowerShell 窗口中启动 FastAPI；若后端已经运行，请重启后端进程。"
+    Write-Output "配置完成。默认大模型顺序为：知乎直答 -> 火山方舟 -> DeepSeek。请重启 FastAPI 使新配置生效。"
 }
 finally {
     if ($ptr -ne [IntPtr]::Zero) {

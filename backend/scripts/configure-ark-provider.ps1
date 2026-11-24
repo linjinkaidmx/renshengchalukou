@@ -80,20 +80,39 @@ try {
         throw "Ark returned HTTP $([int]$response.StatusCode) without assistant content."
     }
 
-    # Persist only after the live API test succeeds.
-    [Environment]::SetEnvironmentVariable("AI_PROVIDER", "ark", "User")
-    [Environment]::SetEnvironmentVariable("AI_BASE_URL", $baseUrl, "User")
-    [Environment]::SetEnvironmentVariable("AI_API_KEY", $apiKey, "User")
-    [Environment]::SetEnvironmentVariable("AI_MODEL", $model, "User")
-    [Environment]::SetEnvironmentVariable("AI_PROTOCOL", "openai", "User")
+    # Save the new key as primary and keep previous Ark keys as ordered fallbacks.
+    $existingPool = [Environment]::GetEnvironmentVariable("ARK_API_KEYS", "User")
+    $existingPrimary = [Environment]::GetEnvironmentVariable("ARK_API_KEY", "User")
+    $legacyProvider = [Environment]::GetEnvironmentVariable("AI_PROVIDER", "User")
+    $legacyKey = [Environment]::GetEnvironmentVariable("AI_API_KEY", "User")
+    $poolItems = @($apiKey)
+    if (-not [string]::IsNullOrWhiteSpace($existingPrimary)) {
+        $poolItems += $existingPrimary
+    }
+    if (-not [string]::IsNullOrWhiteSpace($existingPool)) {
+        $poolItems += @($existingPool -split '[;,\r\n]+' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+    if ($legacyProvider -eq "ark" -and -not [string]::IsNullOrWhiteSpace($legacyKey)) {
+        $poolItems += $legacyKey
+    }
+    $uniquePool = @($poolItems | ForEach-Object { $_.Trim() } | Select-Object -Unique)
 
-    # Also set the current PowerShell process so a backend started from this
-    # window immediately inherits the settings.
-    $env:AI_PROVIDER = "ark"
-    $env:AI_BASE_URL = $baseUrl
-    $env:AI_API_KEY = $apiKey
-    $env:AI_MODEL = $model
-    $env:AI_PROTOCOL = "openai"
+    [Environment]::SetEnvironmentVariable("ARK_API_KEY", $apiKey, "User")
+    [Environment]::SetEnvironmentVariable("ARK_API_KEYS", ($uniquePool -join ";"), "User")
+    [Environment]::SetEnvironmentVariable("ARK_BASE_URL", $baseUrl, "User")
+    [Environment]::SetEnvironmentVariable("ARK_MODEL", $model, "User")
+    $providerOrder = [Environment]::GetEnvironmentVariable("LLM_PROVIDER_ORDER", "User")
+    if ([string]::IsNullOrWhiteSpace($providerOrder)) {
+        $providerOrder = "zhida,ark,deepseek"
+        [Environment]::SetEnvironmentVariable("LLM_PROVIDER_ORDER", $providerOrder, "User")
+    }
+
+    # Make the settings available to a backend started from this PowerShell window too.
+    $env:ARK_API_KEY = $apiKey
+    $env:ARK_API_KEYS = $uniquePool -join ";"
+    $env:ARK_BASE_URL = $baseUrl
+    $env:ARK_MODEL = $model
+    $env:LLM_PROVIDER_ORDER = $providerOrder
 
     Write-Host ""
     Write-Host "Ark API test succeeded." -ForegroundColor Green
@@ -102,8 +121,8 @@ try {
     if ($payload.usage) {
         Write-Host "Total tokens: $($payload.usage.total_tokens)"
     }
-    Write-Host "Provider settings saved to the current Windows user environment."
-    Write-Host "Restart FastAPI after configuration."
+    Write-Host "Saved ARK_API_KEY / ARK_API_KEYS / ARK_BASE_URL / ARK_MODEL to the current Windows user environment."
+    Write-Host "Default LLM order: Zhida -> Ark -> DeepSeek. Restart FastAPI after configuration."
 }
 finally {
     if ($bstr -ne [IntPtr]::Zero) {
