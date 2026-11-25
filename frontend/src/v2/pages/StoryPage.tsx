@@ -14,6 +14,11 @@ import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import type { MiniGameSession, StoryNode } from "../types";
 import { useV2Store } from "../store";
 
+/** 8 个题材包 ID：题材默认背景图按此命名（public/bg-fallback/<id>.png）。 */
+const GENRE_BG_IDS = new Set([
+  "realistic", "romance", "healing", "angst", "uplift", "suspense", "horror", "fantasy",
+]);
+
 function ParagraphText({ text }: { text: string }) {
   return <div className="v2-narrative">{formatReadingParagraphs(text).map((p, i) => <p key={i}>{p}</p>)}</div>;
 }
@@ -274,13 +279,17 @@ export function V2StoryPage() {
     setGalPos({ index: 0, total: 0 });
     setCustomOpen(false);
   }, [activeKey]);
+  // 题材默认背景：出图服务全部失败（placeholder）时的兜底静态图，按题材自适应氛围。
   const galBgUrls = useMemo(() => {
     if (reviewItem) return [];
     const visual = liveVisual ?? node?.visual ?? null;
-    return [visual?.background, ...(visual?.extra_backgrounds ?? [])]
+    const urls = [visual?.background, ...(visual?.extra_backgrounds ?? [])]
       .filter((bg): bg is { url: string } => Boolean(bg?.url && !bg.url.startsWith("placeholder://")))
       .map((bg) => bg.url);
-  }, [reviewItem, liveVisual, node?.visual]);
+    if (urls.length) return urls;
+    const bgGenre = GENRE_BG_IDS.has(genreId) ? genreId : "realistic";
+    return [`/bg-fallback/${bgGenre}.png`];
+  }, [reviewItem, liveVisual, node?.visual, genreId]);
   const galPortraits = useMemo(() => {
     if (reviewItem) return [];
     const visual = liveVisual ?? node?.visual ?? null;
