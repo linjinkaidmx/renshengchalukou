@@ -86,6 +86,12 @@ def _strip_json_fences(raw: str) -> str:
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", flags=re.DOTALL | re.IGNORECASE)
 
+# 流式风控拒答识别：DeepSeek/Ark 被内容安全拦截时常以"抱歉/无法回答"收尾并给 finish_reason=content_filter
+_STREAM_HEAD_LIMIT = 140
+_STREAM_REFUSAL_RE = re.compile(
+    r"抱歉|无法回答|无法提供|无法协助|不能协助|违反.{0,8}(规定|法律|政策|准则)|敏感内容|不予(回答|显示|提供)"
+)
+
 
 def _clean_trailing_commas(text: str) -> str:
     """移除 JSON 对象或数组闭合括号前多余的尾随逗号。"""
@@ -687,6 +693,12 @@ class LLMGateway:
                             finished = False
                             truncated = False
                             stream_error = ""
+                            finish_reason_seen = ""
+                            # 小缓冲：拒答文本（"抱歉，我无法回答…"）通常几十字内就完结，
+                            # 缓冲头部期间若识别出风控拒答，直接当空流换下一供应商重试，
+                            # 拒答文本不外泄、开局不报废（2026-11-25 线上开局 502 实锤）。
+                            head_buf: list[str] = []
+                            released = False
                             async for line in resp.aiter_lines():
                                 if not line.startswith("data:"):
                                     continue
@@ -704,16 +716,49 @@ class LLMGateway:
                                     if reason:
                                         finished = True
                                         truncated = reason not in ("stop", "end_turn")
+                                        finish_reason_seen = str(reason)
                                         if reason == "error":
                                             stream_error = "upstream stream error"
                                             break
                                     delta = choice.get("delta", {}).get("content")
                                     if delta:
-                                        emitted_any = True
-                                        yield delta
+                                        if released:
+                                            emitted_any = True
+                                            yield delta
+                                        else:
+                                            head_buf.append(delta)
+                                            if sum(len(d) for d in head_buf) >= _STREAM_HEAD_LIMIT:
+                                                emitted_any = True
+                                                for d in head_buf:
+                                                    yield d
+                                                head_buf = []
+                                                released = True
                                 except (KeyError, IndexError, TypeError, json.JSONDecodeError):
                                     continue
 
+                            # 风控拒答识别：缓冲未放行 + content_filter + 拒答话术 → 当空流换供应商重试。
+                            # 注意此分支下 head_buf 里的拒答文本一个字都没 yield 出去，切换是安全的。
+                            refusal_hit = (
+                                finish_reason_seen == "content_filter"
+                                and not released
+                                and bool(_STREAM_REFUSAL_RE.search("".join(head_buf)))
+                            )
+                            if refusal_hit:
+                                head_buf = []
+                                failures.append(f"{candidate.provider}: content_filter refusal")
+                                logger.warning(
+                                    "LLM stream provider %s returned a refusal; trying next provider",
+                                    candidate.provider,
+                                )
+                                provider_failed = True
+                                break
+                            # 非拒答：缓冲里的就是正文开头，全部放行（流太短没攒满缓冲的正常情况）
+                            if head_buf:
+                                emitted_any = True
+                                for d in head_buf:
+                                    yield d
+                                head_buf = []
+                                released = True
                             if stream_error:
                                 if emitted_any:
                                     raise LLMCallError(

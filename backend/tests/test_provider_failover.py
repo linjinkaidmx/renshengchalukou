@@ -431,11 +431,13 @@ async def test_ark_key_pool_rotates_before_leaving_the_provider(
 async def test_stream_does_not_switch_after_partial_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """正文已实际放行给用户（超过小缓冲）后再断开，绝不能换供应商拼接半截内容。"""
     calls: list[str] = []
+    long_head = "故事开头一直在往下写" * 20  # >140 字，已超出小缓冲放行
 
     class MidStreamErrorResponse(_FakeStreamResponse):
         async def aiter_lines(self):
-            yield 'data: {"choices":[{"delta":{"content":"PARTIAL"},"finish_reason":null}]}'
+            yield f'data: {{"choices":[{{"delta":{{"content":"{long_head}"}},"finish_reason":null}}]}}'
             raise httpx.ReadError("connection dropped after first token")
 
     class MidStreamErrorClient(_FakeStreamClient):
@@ -459,3 +461,113 @@ async def test_stream_does_not_switch_after_partial_output(
     with pytest.raises(LLMCallError, match="不能切换"):
         _ = [chunk async for chunk in gateway.stream_text("system", "user", require_complete=True)]
     assert calls == ["https://developer.zhihu.com/v1/chat/completions"]
+
+
+@pytest.mark.asyncio
+async def test_content_filter_refusal_switches_provider_without_leaking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """风控拒答（"抱歉，我无法回答…"+content_filter）必须当空流换供应商重试，
+    拒答文本一个字都不能漏给用户——2026-11-25 线上开局 502 实锤场景。"""
+    calls: list[str] = []
+
+    class RefusalThenOkClient(_FakeStreamClient):
+        def stream(self, method: str, url: str, *, headers: dict, json: dict):
+            self.calls.append(url)
+            if "developer.zhihu.com" in url:
+                return _FakeStreamResponse(
+                    200,
+                    [
+                        'data: {"choices":[{"delta":{"content":"抱歉，我无法回答这个问题。"},"finish_reason":null}]}',
+                        'data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}',
+                        "data: [DONE]",
+                    ],
+                )
+            return _FakeStreamResponse(
+                200,
+                [
+                    'data: {"choices":[{"delta":{"content":"REAL_STORY_OK"},"finish_reason":null}]}',
+                    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+                    "data: [DONE]",
+                ],
+            )
+
+    monkeypatch.setattr(
+        "app.core.llm_gateway.httpx.AsyncClient",
+        lambda **kwargs: RefusalThenOkClient(calls, **kwargs),
+    )
+    gateway = LLMGateway(
+        EngineSettings(
+            strict_llm=True,
+            zhihu_access_secret="zhida-key",
+            ark_api_key="ark-key",
+            ark_model="ark-deployment",
+        )
+    )
+
+    chunks = [chunk async for chunk in gateway.stream_text("system", "user", require_complete=True)]
+    assert chunks == ["REAL_STORY_OK"]
+    assert len(calls) == 2  # 拒答后确实换了下一个供应商
+
+
+@pytest.mark.asyncio
+async def test_content_filter_mid_story_still_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """正文写了一半才被风控掐断（缓冲已放行）时保持旧行为：报错、绝不拼接半截内容。"""
+    calls: list[str] = []
+    long_story = "这是一个很长的故事开头" * 30  # >140 字，超出小缓冲必然已放行
+
+    class MidStoryRefusalClient(_FakeStreamClient):
+        def stream(self, method: str, url: str, *, headers: dict, json: dict):
+            self.calls.append(url)
+            return _FakeStreamResponse(
+                200,
+                [
+                    f'data: {{"choices":[{{"delta":{{"content":"{long_story}"}},"finish_reason":null}}]}}',
+                    'data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}',
+                    "data: [DONE]",
+                ],
+            )
+
+    monkeypatch.setattr(
+        "app.core.llm_gateway.httpx.AsyncClient",
+        lambda **kwargs: MidStoryRefusalClient(calls, **kwargs),
+    )
+    gateway = LLMGateway(
+        EngineSettings(
+            strict_llm=True,
+            zhihu_access_secret="zhida-key",
+            ark_api_key="ark-key",
+            ark_model="ark-deployment",
+        )
+    )
+
+    with pytest.raises(LLMCallError, match="提前结束"):
+        _ = [chunk async for chunk in gateway.stream_text("system", "user", require_complete=True)]
+
+
+@pytest.mark.asyncio
+async def test_initial_local_corpus_still_fills_when_topic_detection_dies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """主题精判挂掉（LLM 429/风控，topic 判不出）时，本地语料兜底不能全库拒收
+    ——旧行为素材恒为 0 → 开局必死（2026-11-25 线上实锤）。"""
+    from app.core import search_agent as sa
+    from app.core.models import Intent
+
+    settings = EngineSettings(enable_web_fallback=False)
+    monkeypatch.setattr(sa, "get_settings", lambda: settings)
+    monkeypatch.setattr(sa, "_search_cli", lambda queries, count: [])
+
+    async def no_api(queries, count):
+        return []
+
+    monkeypatch.setattr(sa, "_search_open_api", no_api)
+    # 主题判定彻底失效：infer_topic 恒 None、偏好主题为空
+    monkeypatch.setattr(sa, "infer_topic", lambda *a, **k: None)
+    monkeypatch.setattr(sa, "infer_preferred_themes", lambda *a, **k: set())
+
+    intent = Intent(world="realistic", theme="", genre="realistic", keywords=[])
+    top, backup, _diag = await sa.search_initial_top3_posts(intent, fetch_count=6, top_k=3)
+
+    sources = [getattr(it, "retrieval_source", "") for it in (list(top) + list(backup))]
+    assert "local_corpus" in sources, f"本地兜底必须补位，实际 sources={sources}"

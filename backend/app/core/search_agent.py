@@ -1206,15 +1206,16 @@ async def search_initial_top3_posts(
             if title_is_opinion(title) or len(content) < 150 or not body_is_story(content, world_now, title):
                 continue
             raw_topic = infer_topic(title + " " + content[:600], title)
-            # 本地补位硬门禁：明确讲另一件事的帖子一律不补；主题没判出来时，
-            # 也不主动塞"明确属于某主题"的帖子，宁缺毋滥，绝不按热度全库捞。
+            # 本地补位门禁：明确讲另一件事的帖子一律不补（防修仙局塞考研帖）。
+            # 但主题精判失效（LLM 429/风控）时 topic_now=None，旧逻辑会把"明确属于
+            # 某主题"的全拒掉 → 330 条语料全库拒收 → 素材 0 → 开局必死（2026-11-25 线上实锤）。
+            # 放宽：判不出主题时不再拒收有主题的帖子，靠 q_hits/on_theme 排序贴合；
+            # 仅当查询词与主题偏好全不沾边（q_hits 与 on_theme 双零）才拒。
             if topic_now is not None and raw_topic is not None and raw_topic != topic_now:
-                continue
-            if topic_now is None and raw_topic is not None:
                 continue
             if topic_now is None and raw_topic is None:
                 row_key = local_key(r)
-                if row_key[1] == 0 or row_key[2] == 0:
+                if row_key[1] == 0 and row_key[2] == 0:
                     continue
             seen_raw.add(cid)
             tagged.append((r, "local_corpus"))
