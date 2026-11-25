@@ -12,6 +12,8 @@ export function V2LedgerPage() {
   const nav = useNavigate();
   const [ledger, setLedger] = useState<Ledger | null>(null);
   const [blueprint, setBlueprint] = useState<StoryBlueprint | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loadKey, setLoadKey] = useState(0);
   const voiceProvider = useMemo(() => createVoiceProvider(), []);
 
   useEffect(() => {
@@ -21,11 +23,14 @@ export function V2LedgerPage() {
   }, [voiceProvider]);
 
   useEffect(() => {
+    setError(null);
+    setLedger(null);
+    setBlueprint(null);
     Promise.all([
-      v2Api.getLedger(runId).then((r) => setLedger(r.ledger)).catch(() => {}),
-      v2Api.getBlueprint(runId).then((r) => setBlueprint(r.blueprint)).catch(() => {}),
-    ]);
-  }, [runId]);
+      v2Api.getLedger(runId).then((r) => setLedger(r.ledger)),
+      v2Api.getBlueprint(runId).then((r) => setBlueprint(r.blueprint)),
+    ]).catch(() => setError("账本加载失败，请重试"));
+  }, [runId, loadKey]);
 
   const proto = blueprint?.protagonist_prototype;
   const updateVoiceProfile = (profile: CharacterProfile) => {
@@ -46,7 +51,14 @@ export function V2LedgerPage() {
         <button className="v2-link" onClick={() => nav(`/v2/story/${runId}`)}>← 回到故事</button>
         <span className="v2-meta">故事账本 · 三张表 & 流水线蓝图</span>
       </div>
-      {!ledger ? <p>加载账本…</p> : (
+      {error ? (
+        <div className="v2-recovery">
+          <p className="v2-recovery-detail">{error}</p>
+          <div className="v2-recovery-actions">
+            <button onClick={() => setLoadKey((k) => k + 1)}>重试</button>
+          </div>
+        </div>
+      ) : !ledger ? <p>加载账本…</p> : (
         <>
           <section className="v2-card">
             <h2 className="v2-h2">身份锚（开局浇死，全程不变）</h2>

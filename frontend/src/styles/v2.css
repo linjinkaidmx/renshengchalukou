@@ -1144,3 +1144,27 @@
     transition: none;
   }
 }
+
+/* 配图生成中占位：虚线框 + 呼吸动画，正文照常可读 */
+.v2-visual-placeholder {
+  border-radius: 12px;
+  border: 2px dashed rgba(120, 140, 190, 0.4);
+  width: 100%;
+  padding-top: 56.25%;
+  position: relative;
+  background: rgba(20, 26, 44, 0.5);
+  animation: v2-visual-pulse 1.6s ease-in-out infinite;
+}
+.v2-visual-placeholder span {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #8894b5;
+  font-size: 14px;
+}
+@keyframes v2-visual-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}

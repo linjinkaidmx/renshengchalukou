@@ -18,9 +18,18 @@ function ParagraphText({ text }: { text: string }) {
   return <div className="v2-narrative">{formatReadingParagraphs(text).map((p, i) => <p key={i}>{p}</p>)}</div>;
 }
 
-/** 背景 + 立绘层：图还没生成好就什么都不显示，正文照常可读；不引入破图。 */
+/** 背景 + 立绘层：图还没生成好就显示占位框，正文照常可读；不引入破图。 */
 function VisualStage({ node, visual, pageIndex }: { node: StoryNode; visual: StoryNode["visual"]; pageIndex: number }) {
-  if (!visual || visual.status === "pending") return null;
+  if (!visual) return null;
+  if (visual.status === "pending") {
+    return (
+      <div className="v2-visual-stage" aria-hidden="true" style={{ position: "relative", margin: "0 0 12px" }}>
+        <div className="v2-visual-placeholder">
+          <span>🖼 配图生成中，稍等片刻…</span>
+        </div>
+      </div>
+    );
+  }
 
   const bg = visual.background?.url && !visual.background.url.startsWith("placeholder://")
     ? visual.background.url : null;
@@ -72,7 +81,10 @@ export function V2StoryPage() {
   const [liveVisual, setLiveVisual] = useState<StoryNode["visual"]>(null);
   useEffect(() => {
     setLiveVisual(node?.visual ?? null);
-    if (!node || node.visual?.status !== "pending" || !runId) return;
+    // pending（还没出）和 partial（部分图好了、部分还在生成）都要继续轮询补全；
+    // 只有 ready / failed 才是终态。
+    const needPoll = node?.visual?.status === "pending" || node?.visual?.status === "partial";
+    if (!node || !needPoll || !runId) return;
     let cancelled = false;
     let ticks = 0;
     const timer = window.setInterval(async () => {
@@ -85,7 +97,7 @@ export function V2StoryPage() {
         const { node: fresh } = await v2Api.getNode(runId, node.node_id);
         if (cancelled) return;
         setLiveVisual(fresh.visual ?? null);
-        if (fresh.visual && fresh.visual.status !== "pending") window.clearInterval(timer);
+        if (fresh.visual && (fresh.visual.status === "ready" || fresh.visual.status === "failed")) window.clearInterval(timer);
       } catch { /* 轮询失败静默退回纯文字 */ }
     }, 5000);
     return () => { cancelled = true; window.clearInterval(timer); };

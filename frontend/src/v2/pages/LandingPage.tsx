@@ -599,6 +599,11 @@ export function V2LandingPage() {
     entriesRef.current = next;
     setEntries(next);
   };
+  const removeEntry = (id: number) => {
+    const next = entriesRef.current.filter((e) => e.id !== id);
+    entriesRef.current = next;
+    setEntries(next);
+  };
   const updateState = (reply: GuideChatReply) => {
     tablesRef.current = reply.tables;
     metaRef.current = reply.meta ?? emptyMeta();
@@ -642,6 +647,7 @@ export function V2LandingPage() {
     async (confirmed = false, answers?: Record<string, string>): Promise<GuideChatReply | null> => {
       const history = historyRef.current;
       const turnSession = sessionTokenRef.current;
+      const busyId = pushEntry({ kind: "busy", text: "看山思考中…" });
       setGuideLoading(true);
       let res: GuideChatReply;
       try {
@@ -653,6 +659,7 @@ export function V2LandingPage() {
           metaRef.current,
         );
       } catch (e) {
+        removeEntry(busyId);
         if (sessionTokenRef.current === turnSession) {
           pushEntry({ kind: "error", text: `引导服务没能连上：${String((e as Error).message || e)}` });
         }
@@ -663,6 +670,7 @@ export function V2LandingPage() {
         }
       }
 
+      removeEntry(busyId);
       if (sessionTokenRef.current !== turnSession) {
         return null;
       }

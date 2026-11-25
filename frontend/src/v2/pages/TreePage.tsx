@@ -11,11 +11,26 @@ export function V2TreePage() {
   const nav = useNavigate();
   const { tree: storeTree } = useV2Store();
   const [tree, setTree] = useState<TreeView | null>(storeTree);
+  const [error, setError] = useState<string | null>(null);
+  const [loadKey, setLoadKey] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!tree) v2Api.getTree(runId).then((r) => setTree(r.tree)).catch(() => {});
-  }, [runId, tree]);
+    if (tree) return;
+    setError(null);
+    v2Api.getTree(runId).then((r) => setTree(r.tree)).catch(() => setError("分支地图加载失败，请重试"));
+  }, [runId, tree, loadKey]);
+
+  if (error) return (
+    <main className="v2-page">
+      <div className="v2-recovery">
+        <p className="v2-recovery-detail">{error}</p>
+        <div className="v2-recovery-actions">
+          <button onClick={() => setLoadKey((k) => k + 1)}>重试</button>
+        </div>
+      </div>
+    </main>
+  );
 
   if (!tree) return <main className="v2-page"><p>加载分支地图…</p></main>;
 
