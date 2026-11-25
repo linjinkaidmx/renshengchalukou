@@ -44,16 +44,53 @@ def strip_scene_marks(page: str) -> tuple[str, str | None]:
     return clean, match.group(1).strip()
 
 
-def _anchor_id(mark: str | None, page_text: str, seen: dict[str, str]) -> str:
-    """场景锚点：标记优先；没有则用正文关键词归到已有锚点或新建一个。"""
+def _registry_keywords(value: Any) -> str:
+    """registry 值兼容：main_agent 写入的是 dict（place/time_of_day/weather），
+    旧数据/测试里也有纯字符串形态。统一拼成 `词_词_词` 供匹配。"""
+    if isinstance(value, dict):
+        parts = [str(value.get(k) or "").strip() for k in ("place", "time_of_day", "weather")]
+        return "_".join(p for p in parts if p)
+    return str(value or "")
+
+
+def _match_tokens(keywords: str) -> list[str]:
+    """地名匹配词：整词之外，长地名（>4 字）补 2 字滑窗子词。
+    正文很少念全称（如"青云宗外门演武场"），多说"演武场"，需要子词命中。"""
+    tokens = [k for k in keywords.split("_") if k]
+    extra: list[str] = []
+    for t in tokens:
+        if len(t) > 4:
+            extra.extend(t[i:i + 2] for i in range(len(t) - 1))
+    return tokens + extra
+
+
+def _anchor_id(
+    mark: str | None,
+    page_text: str,
+    seen: dict[str, Any],
+    last_anchor: str | None = None,
+) -> str:
+    """场景锚点：标记优先；无标记按地点线索归到已有锚点；再退则沿用上一场景。
+
+    修复记录（2026-11-25 线上实锤）：
+    - registry 值是 dict 时 `keywords.split()` 直接 AttributeError，导致
+      第二节点的分镜全部失败退回纯文字（只剩一张兜底图）；
+    - 无标记页退化为页哈希 → 每页一张全新图，跨节点永不复用，
+      一局图量爆炸。现在无标记页默认沿用 last_anchor，
+      只有节点开头才允许新建哈希锚点。
+    """
     if mark:
         parts = [p.strip() for p in re.split(r"[·・/|]", mark) if p.strip()]
         key = "_".join(parts[:3]) or "未名场景"
         return key
     # 无标记时：按正文中的地点线索找已有锚点，避免同一地点每次新建。
-    for anchor, keywords in seen.items():
-        if any(k and k in page_text for k in keywords.split("_")):
+    for anchor, value in seen.items():
+        keywords = _registry_keywords(value)
+        if any(k and k in page_text for k in _match_tokens(keywords)):
             return anchor
+    if last_anchor:
+        # 同一场景连续几页不重复新建锚点（SCENE 标记只需在换场景时写一次）。
+        return last_anchor
     digest = hashlib.sha256(page_text[:40].encode("utf-8")).hexdigest()[:6]
     return f"场景_{digest}"
 
@@ -85,7 +122,7 @@ class VisualPlanAgent(DynamicLLMAgent):
             clean, mark = strip_scene_marks(raw_page)
             if not clean:
                 continue
-            anchor = _anchor_id(mark, clean, registry)
+            anchor = _anchor_id(mark, clean, registry, last_anchor)
             if anchor != last_anchor and anchor not in scenes:
                 place_bits = mark.split("·") if mark else [clean[:12]]
                 place = place_bits[0].strip() if place_bits else ""

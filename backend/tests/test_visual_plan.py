@@ -110,3 +110,60 @@ def test_mismatch_falls_back_to_whole_page_narration():
     assert len(plan.beats) == 1
     assert plan.beats[0].text == page
     assert plan.beats[0].mode == "narration"
+
+
+# ---------- 回归：2026-11-25 线上实锤的两个场景锚点 bug ----------
+
+def _narrator(page: str, idx: int = 0) -> list[SpeechSegment]:
+    return [SpeechSegment(segment_id=f"s{idx}", page_index=idx, order=1,
+                          speaker_type="narrator", character_id=None, text=page)]
+
+
+def test_registry_dict_values_do_not_crash():
+    """registry 值是 dict（main_agent 写入形态）时匹配不能抛 AttributeError
+    ——旧代码 'dict' object has no attribute 'split' 导致节点 2+ 分镜全挂。"""
+    registry = {
+        "青云宗外门演武场_晌午_阴": {
+            "place": "青云宗外门演武场", "time_of_day": "晌午", "weather": "阴",
+            "prompt": "场景背景",
+        },
+    }
+    plan = VisualPlanAgent().build_plan(
+        node_id="n5",
+        pages=["演武场上，你握紧了木剑，人群安静下来。"],
+        speech_segments=_narrator("演武场上，你握紧了木剑，人群安静下来。"),
+        bible=None,
+        scene_registry=registry,
+        ledger=_ledger(), path_id="shared",
+    )
+    assert plan.scenes[0].anchor_id == "青云宗外门演武场_晌午_阴"
+
+
+def test_unmarked_pages_reuse_last_anchor_not_hash_per_page():
+    """LLM 漏写 SCENE 标记时，后续页沿用上一场景锚点，
+    绝不能每页生成一个哈希锚点（一局图量爆炸的根因）。"""
+    pages = [
+        "---SCENE:青云宗演武场·晌午·阴---\n你踏上演武场。",
+        "你挥出一剑，木屑飞溅。",
+        "对手踉跄后退，围观众人哗然。",
+        "你收剑而立，等待下一声锣响。",
+    ]
+    segs = [s for i, p in enumerate(pages) for s in _narrator(p, i)]
+    plan = VisualPlanAgent().build_plan(
+        node_id="n6", pages=pages, speech_segments=segs,
+        bible=None, scene_registry={}, ledger=_ledger(), path_id="shared",
+    )
+    assert len(plan.scenes) == 1
+    assert plan.scenes[0].anchor_id == "青云宗演武场_晌午_阴"
+
+
+def test_no_mark_first_page_creates_single_hash_anchor():
+    """整页无标记时节点至多新建 1 个哈希锚点（第一页），不会逐页新建。"""
+    pages = ["山道尽头有一座破庙。", "你推门进去，尘土簌簌落下。"]
+    segs = [s for i, p in enumerate(pages) for s in _narrator(p, i)]
+    plan = VisualPlanAgent().build_plan(
+        node_id="n7", pages=pages, speech_segments=segs,
+        bible=None, scene_registry={}, ledger=_ledger(), path_id="shared",
+    )
+    assert len(plan.scenes) == 1
+    assert plan.scenes[0].anchor_id.startswith("场景_")
