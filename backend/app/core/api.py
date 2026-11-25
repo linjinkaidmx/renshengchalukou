@@ -68,7 +68,9 @@ def _build_image_gen():
         store = CacheStore(db_path=str(backend_dir / "assets_cache.db"))
         # 超时给足：Seedream 单张 10~30 秒，12 秒几乎必超时被降级成占位图（2026-11-25 线上实锤）。
         service = AssetService(provider, timeout=float(os.getenv("IMAGE_TIMEOUT", "120")), store=store)
-        return StoryAssetGenerator(service, style_version=1)
+        # style_version=2：立绘 prompt 强禁场景元素后必须升版本号，否则缓存永远命中
+        # 带场景的旧立绘（2026-11-25 线上实锤立绘连水墨背景一起画）。
+        return StoryAssetGenerator(service, style_version=2)
     except Exception:  # noqa: BLE001 - 装配失败一律退回纯文字，不影响开局
         return None
 
