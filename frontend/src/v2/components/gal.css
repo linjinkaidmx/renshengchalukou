@@ -1,0 +1,210 @@
+/* Galgame 式阅读舞台：全屏背景 + 左右贴边立绘 + 底部对话框 */
+
+.gal {
+  position: relative;
+  width: 100%;
+  height: calc(100vh - 76px);
+  min-height: 520px;
+  max-height: 900px;
+  border-radius: var(--border-radius-lg, 12px);
+  overflow: hidden;
+  background: #10141f;
+  user-select: none;
+  cursor: pointer;
+  margin-bottom: 14px;
+}
+
+.gal-bg-stack,
+.gal-bg-stack .gal-bg {
+  position: absolute;
+  inset: 0;
+}
+
+.gal-bg {
+  background-size: cover;
+  background-position: center;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+
+.gal-bg.is-current {
+  opacity: 1;
+}
+
+.gal-bg-fallback {
+  background: radial-gradient(ellipse at 50% 30%, #2b3550 0%, #10141f 75%);
+}
+
+/* 立绘：贴屏幕左右边缘，底部沉入对话框后方 */
+.gal-portraits {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gal-portrait {
+  position: absolute;
+  bottom: 96px;
+  height: min(58%, 460px);
+  max-width: 34%;
+  object-fit: contain;
+  object-position: bottom;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.45));
+  transition: opacity 0.35s ease;
+}
+
+.gal-portrait.left {
+  left: 8px;
+}
+
+.gal-portrait.right {
+  right: 8px;
+}
+
+.gal-portrait.is-dim {
+  opacity: 0.38;
+}
+
+/* 对话框 */
+.gal-dialog {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  min-height: 118px;
+  padding: 14px 20px 30px;
+  border-radius: 12px;
+  background: rgba(8, 11, 20, 0.82);
+  border: 1px solid rgba(120, 140, 190, 0.35);
+  color: #e8ecf6;
+  cursor: pointer;
+}
+
+.gal-dialog-name {
+  position: absolute;
+  top: -16px;
+  left: 18px;
+  padding: 3px 14px;
+  border-radius: 999px;
+  background: #2b3550;
+  border: 1px solid rgba(120, 140, 190, 0.5);
+  color: #c9d4ef;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.gal-dialog-text {
+  margin: 4px 0 0;
+  font-size: 16px;
+  line-height: 1.7;
+  min-height: 56px;
+}
+
+.gal-dialog-text.is-narrator {
+  color: #a9b4cf;
+  font-style: italic;
+}
+
+.gal-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  background: #c9d4ef;
+  vertical-align: -0.15em;
+  animation: gal-blink 0.9s step-end infinite;
+}
+
+@keyframes gal-blink {
+  50% { opacity: 0; }
+}
+
+.gal-next-hint {
+  position: absolute;
+  right: 20px;
+  bottom: 12px;
+  color: #8894b5;
+  font-size: 14px;
+  animation: gal-float 1.4s ease-in-out infinite;
+}
+
+.gal-next-hint.is-end {
+  animation: none;
+}
+
+@keyframes gal-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(4px); }
+}
+
+.gal-scene-label {
+  position: absolute;
+  left: 20px;
+  bottom: 10px;
+  color: #5d6b8f;
+  font-size: 12px;
+}
+
+/* HUD：右上角常驻小按钮 */
+.gal-hud {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 3;
+}
+
+.gal-progress {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(8, 11, 20, 0.6);
+  color: #a9b4cf;
+  font-size: 12px;
+}
+
+.gal-hud-btn {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(8, 11, 20, 0.6);
+  border: 1px solid rgba(120, 140, 190, 0.35);
+  color: #c9d4ef;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.gal-hud-btn.on {
+  background: #2b3550;
+  border-color: #5d6b8f;
+}
+
+/* 手机竖屏：立绘收窄、对话框贴底 */
+@media (max-width: 640px) {
+  .gal {
+    height: calc(100vh - 120px);
+    min-height: 420px;
+  }
+
+  .gal-portrait {
+    bottom: 84px;
+    height: 44%;
+    max-width: 42%;
+  }
+
+  .gal-portrait.left { left: 2px; }
+  .gal-portrait.right { right: 2px; }
+
+  .gal-dialog {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    min-height: 104px;
+    padding: 12px 14px 28px;
+  }
+
+  .gal-dialog-text {
+    font-size: 14.5px;
+    min-height: 48px;
+  }
+}

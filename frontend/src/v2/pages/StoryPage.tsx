@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
+import { GalStage } from "../components/GalStage";
 import { StoryRecovery } from "../components/StoryRecovery";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
@@ -250,6 +251,29 @@ export function V2StoryPage() {
   const genreLabel = labelOf(genreId);
   const displayChoices = reviewItem ? reviewItem.choices : (node?.choices ?? []);
   const displaySpeechSegments = reviewItem ? reviewItem.speech_segments : node?.speech_segments;
+  // Galgame 模式：节点带逐句说话人结构就走全屏舞台 + 点击逐句推进；
+  // 老节点缺数据时回退整页显示。读完整章后才浮现选项区。
+  const galMode = (displaySpeechSegments?.length ?? 0) > 0;
+  const [galDone, setGalDone] = useState(false);
+  const [galPos, setGalPos] = useState<{ index: number; total: number }>({ index: 0, total: 0 });
+  useEffect(() => {
+    setGalDone(false);
+    setGalPos({ index: 0, total: 0 });
+  }, [activeKey]);
+  const galBgUrls = useMemo(() => {
+    if (reviewItem) return [];
+    const visual = liveVisual ?? node?.visual ?? null;
+    return [visual?.background, ...(visual?.extra_backgrounds ?? [])]
+      .filter((bg): bg is { url: string } => Boolean(bg?.url && !bg.url.startsWith("placeholder://")))
+      .map((bg) => bg.url);
+  }, [reviewItem, liveVisual, node?.visual]);
+  const galPortraits = useMemo(() => {
+    if (reviewItem) return [];
+    const visual = liveVisual ?? node?.visual ?? null;
+    return (visual?.portraits ?? [])
+      .filter((p) => p.url && !p.url.startsWith("placeholder://") && (p.status ?? "ready") !== "failed")
+      .map((p) => ({ character_id: p.character_id, url: p.url }));
+  }, [reviewItem, liveVisual, node?.visual]);
   const reservedFailureChoiceIds = new Set(
     (node?.choices ?? [])
       .map((item) => item.minigame?.failure_choice_id)
@@ -400,7 +424,13 @@ export function V2StoryPage() {
           <span className="v2-meta v2-reader-progress">
             <span>回合 {((reviewItem?.depth ?? node?.depth ?? 0)) + 1}/{totalRounds}</span>
             <span aria-hidden="true">·</span>
-            <span aria-live="polite">第 {safePageIndex + 1}/{Math.max(1, pages.length)} 页</span>
+            {galMode ? (
+              <span aria-live="polite">
+                {galPos.total > 0 ? `第 ${Math.min(galPos.index + 1, galPos.total)}/${galPos.total} 句` : "逐句阅读"}
+              </span>
+            ) : (
+              <span aria-live="polite">第 {safePageIndex + 1}/{Math.max(1, pages.length)} 页</span>
+            )}
           </span>
           <span className="v2-genre-badge" title={genreLabel}>{genreLabel}</span>
         </div>
@@ -482,67 +512,83 @@ export function V2StoryPage() {
 
       {node && !preview && (
         <section className={`v2-card v2-story ${reviewItem ? "is-review-mode" : ""}`}>
-          <VisualStage node={node} visual={liveVisual} pageIndex={safePageIndex} />
-          <ParagraphText text={currentPageText} />
-          <VoicePlayer
-            key={`${activeKey}:${safePageIndex}`}
-            segments={displaySpeechSegments}
-            pageIndex={safePageIndex}
-            pageCount={pages.length}
-            fallbackText={currentPageText}
-            playbackKey={`${activeKey}:${safePageIndex}`}
-            ledger={ledger}
-            provider={voiceProvider}
-            forceStopSignal={voiceStopSignal}
-            autoPlayOnMount={autoPlayKey === `${activeKey}:${safePageIndex}`}
-            onPageComplete={pages.length > 1 ? handleAutoAdvance : undefined}
-          />
+          {galMode ? (
+            <GalStage
+              stageKey={activeKey}
+              segments={displaySpeechSegments ?? []}
+              scenes={node.visual_plan?.scenes ?? []}
+              bgUrls={galBgUrls}
+              portraits={galPortraits}
+              ledger={ledger}
+              voiceProvider={voiceProvider}
+              onProgress={(index, total) => setGalPos({ index, total })}
+              onDone={() => setGalDone(true)}
+            />
+          ) : (
+            <>
+              <VisualStage node={node} visual={liveVisual} pageIndex={safePageIndex} />
+              <ParagraphText text={currentPageText} />
+              <VoicePlayer
+                key={`${activeKey}:${safePageIndex}`}
+                segments={displaySpeechSegments}
+                pageIndex={safePageIndex}
+                pageCount={pages.length}
+                fallbackText={currentPageText}
+                playbackKey={`${activeKey}:${safePageIndex}`}
+                ledger={ledger}
+                provider={voiceProvider}
+                forceStopSignal={voiceStopSignal}
+                autoPlayOnMount={autoPlayKey === `${activeKey}:${safePageIndex}`}
+                onPageComplete={pages.length > 1 ? handleAutoAdvance : undefined}
+              />
 
-          {pages.length > 1 && (
-            <div className="v2-pager" aria-label="章节分页导航">
-              <button
-                type="button"
-                className="v2-pager-btn"
-                disabled={safePageIndex <= 0}
-                onClick={() => {
-                  setAutoPlayKey(null);
-                  setPageIndex((i) => Math.max(0, i - 1));
-                }}
-              >
-                ← 上一页
-              </button>
-              <div className="v2-page-dots">
-                {pages.map((_, idx) => (
+              {pages.length > 1 && (
+                <div className="v2-pager" aria-label="章节分页导航">
                   <button
-                    key={idx}
                     type="button"
-                    aria-label={`第 ${idx + 1} 页`}
-                    className={`v2-page-dot ${idx === safePageIndex ? "active" : ""}`}
+                    className="v2-pager-btn"
+                    disabled={safePageIndex <= 0}
                     onClick={() => {
                       setAutoPlayKey(null);
-                      setPageIndex(idx);
+                      setPageIndex((i) => Math.max(0, i - 1));
                     }}
-                  />
-                ))}
-              </div>
-              {!atLastPage ? (
-                <button
-                  type="button"
-                  className="v2-pager-btn primary"
-                  onClick={() => {
-                    setAutoPlayKey(null);
-                    setPageIndex((i) => Math.min(pages.length - 1, i + 1));
-                  }}
-                >
-                  下一页 →
-                </button>
-              ) : (
-                <span className="v2-page-status">本回合末页</span>
+                  >
+                    ← 上一页
+                  </button>
+                  <div className="v2-page-dots">
+                    {pages.map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        aria-label={`第 ${idx + 1} 页`}
+                        className={`v2-page-dot ${idx === safePageIndex ? "active" : ""}`}
+                        onClick={() => {
+                          setAutoPlayKey(null);
+                          setPageIndex(idx);
+                        }}
+                      />
+                    ))}
+                  </div>
+                  {!atLastPage ? (
+                    <button
+                      type="button"
+                      className="v2-pager-btn primary"
+                      onClick={() => {
+                        setAutoPlayKey(null);
+                        setPageIndex((i) => Math.min(pages.length - 1, i + 1));
+                      }}
+                    >
+                      下一页 →
+                    </button>
+                  ) : (
+                    <span className="v2-page-status">本回合末页</span>
+                  )}
+                </div>
               )}
-            </div>
+            </>
           )}
 
-          {(atLastPage || reviewItem) && (
+          {(galMode ? galDone : atLastPage || reviewItem) && (
             <>
               {!reviewItem && (
                 <div className="v2-sources">
