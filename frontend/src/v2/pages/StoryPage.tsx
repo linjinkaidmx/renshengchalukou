@@ -76,7 +76,10 @@ export function V2StoryPage() {
     let ticks = 0;
     const timer = window.setInterval(async () => {
       ticks += 1;
-      if (cancelled || ticks > 12) { window.clearInterval(timer); return; }
+      // 出图实测（3 并发批量背景+立绘）约 2~3 分钟才落库，60 秒窗口不够：
+      // 前端轮询提前停止，图 ready 后页面永远不刷新，表现为"开新局一直没图"。
+      // 延长到 4 分钟（每 5 秒一查，轻量 GET，单节点开销可忽略）。
+      if (cancelled || ticks > 48) { window.clearInterval(timer); return; }
       try {
         const { node: fresh } = await v2Api.getNode(runId, node.node_id);
         if (cancelled) return;
