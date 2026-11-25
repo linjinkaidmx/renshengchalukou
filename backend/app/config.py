@@ -52,7 +52,7 @@ class EngineSettings(BaseModel):
     # LLM 配置
     zhida_base_url: str = "https://developer.zhihu.com/v1"
     zhida_model: str = "zhida-fast-1p5"
-    llm_provider_order: str = "zhida,ark,deepseek"
+    llm_provider_order: str = "zhida,deepseek"
     deepseek_api_key: str = ""
     deepseek_api_keys: str = ""
     deepseek_base_url: str = "https://api.deepseek.com/v1"
@@ -96,7 +96,7 @@ class EngineSettings(BaseModel):
     def llm_endpoints(self) -> tuple[LLMEndpoint, ...]:
         """Return ordered provider/key candidates; one failed candidate never changes another service's credentials."""
         order = tuple(item.lower() for item in _split_env_values(self.llm_provider_order)) or (
-            "zhida", "ark", "deepseek"
+            "zhida", "deepseek"
         )
         endpoints: list[LLMEndpoint] = []
         for provider in order:
@@ -187,7 +187,7 @@ def get_settings() -> EngineSettings:
         ),
         zhida_base_url=os.getenv("ZHIDA_BASE_URL", "https://developer.zhihu.com/v1"),
         zhida_model=os.getenv("ZHIDA_MODEL", "zhida-fast-1p5"),
-        llm_provider_order=os.getenv("LLM_PROVIDER_ORDER", "zhida,ark,deepseek"),
+        llm_provider_order=os.getenv("LLM_PROVIDER_ORDER", "zhida,deepseek"),
         deepseek_api_key=os.getenv("DEEPSEEK_API_KEY", "") or (legacy_api_key if legacy_is_deepseek else ""),
         deepseek_api_keys=os.getenv("DEEPSEEK_API_KEYS", ""),
         deepseek_base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"),

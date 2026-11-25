@@ -66,8 +66,8 @@ try {
     [Environment]::SetEnvironmentVariable("ZHIHU_ACCESS_SECRET", $secret, "Process")
     [Environment]::SetEnvironmentVariable("ZHIHU_ACCESS_SECRETS", ($uniquePool -join ";"), "Process")
     if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable("LLM_PROVIDER_ORDER", "User"))) {
-        [Environment]::SetEnvironmentVariable("LLM_PROVIDER_ORDER", "zhida,ark,deepseek", "User")
-        $env:LLM_PROVIDER_ORDER = "zhida,ark,deepseek"
+        [Environment]::SetEnvironmentVariable("LLM_PROVIDER_ORDER", "zhida,deepseek", "User")
+        $env:LLM_PROVIDER_ORDER = "zhida,deepseek"
     }
 
     Write-Output "Access Secret 已通过知乎 CLI 在线验证。"
@@ -85,7 +85,7 @@ try {
     }
 
     Write-Output ""
-    Write-Output "配置完成。默认大模型顺序为：知乎直答 -> 火山方舟 -> DeepSeek。请重启 FastAPI 使新配置生效。"
+    Write-Output "配置完成。默认大模型顺序为：知乎直答 -> DeepSeek（可选）。请重启 FastAPI 使新配置生效。"
 }
 finally {
     if ($ptr -ne [IntPtr]::Zero) {

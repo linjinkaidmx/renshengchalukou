@@ -14,6 +14,7 @@ def test_provider_pool_order_and_multiple_keys() -> None:
     settings = EngineSettings(
         zhihu_access_secret="zhida-key-1",
         zhihu_access_secrets="zhida-key-2;zhida-key-1",
+        llm_provider_order="zhida,ark,deepseek",
         ark_api_key="ark-key-1",
         ark_api_keys="ark-key-2;ark-key-1",
         ark_model="ark-deployment",
@@ -54,6 +55,7 @@ def test_zhida_payload_uses_only_documented_fields() -> None:
         EngineSettings(
             strict_llm=True,
             zhihu_access_secret="zhida-key",
+            llm_provider_order="zhida,ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
         )
@@ -134,6 +136,7 @@ async def test_non_streaming_zhida_html_400_falls_back_to_ark(
         EngineSettings(
             strict_llm=True,
             zhihu_access_secret="zhida-key",
+            llm_provider_order="zhida,ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
         )
@@ -173,6 +176,7 @@ async def test_streaming_html_400_cascades_to_deepseek(
         EngineSettings(
             strict_llm=True,
             zhihu_access_secret="zhida-key",
+            llm_provider_order="zhida,ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
             deepseek_api_key="deepseek-key",
@@ -223,6 +227,7 @@ async def test_non_streaming_zhida_quota_falls_back_to_ark(
         EngineSettings(
             strict_llm=True,
             zhihu_access_secret="zhida-key",
+            llm_provider_order="zhida,ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
         )
@@ -262,6 +267,7 @@ async def test_non_retryable_bad_request_does_not_switch_provider(
         EngineSettings(
             strict_llm=True,
             zhihu_access_secret="zhida-key",
+            llm_provider_order="zhida,ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
         )
@@ -332,6 +338,7 @@ async def test_streaming_zhida_quota_falls_back_before_first_token(
         EngineSettings(
             strict_llm=True,
             zhihu_access_secret="zhida-key",
+            llm_provider_order="zhida,ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
         )
@@ -453,6 +460,7 @@ async def test_stream_does_not_switch_after_partial_output(
         EngineSettings(
             strict_llm=True,
             zhihu_access_secret="zhida-key",
+            llm_provider_order="zhida,ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
         )
@@ -500,6 +508,7 @@ async def test_content_filter_refusal_switches_provider_without_leaking(
         EngineSettings(
             strict_llm=True,
             zhihu_access_secret="zhida-key",
+            llm_provider_order="zhida,ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
         )
@@ -536,6 +545,7 @@ async def test_content_filter_mid_story_still_fails_closed(monkeypatch: pytest.M
         EngineSettings(
             strict_llm=True,
             zhihu_access_secret="zhida-key",
+            llm_provider_order="zhida,ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
         )
@@ -571,3 +581,15 @@ async def test_initial_local_corpus_still_fills_when_topic_detection_dies(
 
     sources = [getattr(it, "retrieval_source", "") for it in (list(top) + list(backup))]
     assert "local_corpus" in sources, f"本地兜底必须补位，实际 sources={sources}"
+
+def test_default_provider_order_never_uses_ark_credentials() -> None:
+    settings = EngineSettings(
+        zhihu_access_secret="zhida-key",
+        ark_api_key="ark-key",
+        ark_model="ark-deployment",
+        deepseek_api_key="deepseek-key",
+    )
+    assert [item.provider for item in settings.llm_endpoints] == ["zhida", "deepseek"]
+    assert [item.provider for item in EngineSettings(
+        ark_api_key="ark-key", ark_model="ark-deployment", llm_provider_order=""
+    ).llm_endpoints] == []

@@ -1383,6 +1383,7 @@ async def test_llm_gateway_ark_thinking_param_and_retry_expands_tokens(
     ark_gw = LLMGateway(
         EngineSettings(
             strict_llm=True,
+            llm_provider_order="zhida,ark,deepseek",
             ark_api_key="ark-fake",
             ark_model="doubao-seed-test",
         )
