@@ -103,7 +103,7 @@ try {
     [Environment]::SetEnvironmentVariable("ARK_MODEL", $model, "User")
     $providerOrder = [Environment]::GetEnvironmentVariable("LLM_PROVIDER_ORDER", "User")
     if ([string]::IsNullOrWhiteSpace($providerOrder)) {
-        $providerOrder = "zhida,ark,deepseek"
+        $providerOrder = "zhida,deepseek"
         [Environment]::SetEnvironmentVariable("LLM_PROVIDER_ORDER", $providerOrder, "User")
     }
 
@@ -122,7 +122,7 @@ try {
         Write-Host "Total tokens: $($payload.usage.total_tokens)"
     }
     Write-Host "Saved ARK_API_KEY / ARK_API_KEYS / ARK_BASE_URL / ARK_MODEL to the current Windows user environment."
-    Write-Host "Default LLM order: Zhida -> Ark -> DeepSeek. Restart FastAPI after configuration."
+    Write-Host "Ark text generation is opt-in. To use your own Ark credentials for text, explicitly add ark to LLM_PROVIDER_ORDER. Restart FastAPI after configuration."
 }
 finally {
     if ($bstr -ne [IntPtr]::Zero) {

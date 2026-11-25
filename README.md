@@ -50,9 +50,9 @@ cp backend/.env.example backend/.env
 
 按实际运行方式编辑 `backend/.env`：
 
-- **在线模式（推荐，连接知乎直答、火山方舟与真实检索）**：
-  - 填写 `ZHIHU_ACCESS_SECRET`：默认先调用知乎直答模型 `zhida-fast-1p5`；知乎直答额度耗尽、限流或服务不可用时，自动切换到火山方舟。
-  - 填写 `ARK_API_KEY` + `ARK_MODEL`：作为知乎直答之后的备用大模型；可选再配置 `DEEPSEEK_API_KEY` 作为第三线路。默认顺序由 `LLM_PROVIDER_ORDER=zhida,ark,deepseek` 控制。
+- **在线模式（推荐，连接知乎直答与真实检索）**：
+  - 填写 `ZHIHU_ACCESS_SECRET`：默认先调用知乎直答模型 `zhida-fast-1p5`；知乎直答额度耗尽、限流或服务不可用时，自动切换到已配置的 DeepSeek。
+  - 可选配置 `DEEPSEEK_API_KEY` 作为备用线路。默认顺序为 `LLM_PROVIDER_ORDER=zhida,deepseek`；火山方舟文本生成不再默认启用。若团队自行提供 Ark 凭证，需明确把 `ark` 加入供应商顺序并填写 `ARK_API_KEY` + `ARK_MODEL`。
   - 同一个知乎 Access Secret 也用于知乎帖子搜索，但 `zhida_openai`（直答）与 `zhihu_search`（搜索）是两项独立额度。需要多把知乎 Key 时，用分号配置 `ZHIHU_ACCESS_SECRETS`；Ark / DeepSeek 也分别支持 `ARK_API_KEYS`、`DEEPSEEK_API_KEYS`。
   - 如需知乎实时检索，可安装并登录 `zhihu-cli`；没有检索结果时仍会回退到本地 `data/` 语料。
   - 如需对接文生图服务，可在 `backend/.env` 中配置 `ARK_IMAGE_MODEL`（默认 `doubao-seedream-5-5-261028`）。
