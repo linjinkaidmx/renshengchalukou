@@ -60,6 +60,80 @@ class MockProvider(ImageProvider):
         )
 
 
+class SceneRoutingProvider(ImageProvider):
+    """按用途路由：场景图（16:9 不透明）走便宜供应商，立绘（3:4 透明）走方舟原生 RGBA。
+
+    便宜供应商失败时回落方舟，保证出图链路不中断。
+    """
+    def __init__(self, portrait_provider: ImageProvider,
+                 scene_provider: ImageProvider | None = None):
+        self.portrait_provider = portrait_provider
+        self.scene_provider = scene_provider
+
+    async def generate(self, req: GenRequest) -> GenResult:
+        if self.scene_provider and req.aspect == "16:9" and not req.transparent:
+            try:
+                return await self.scene_provider.generate(req)
+            except Exception:  # noqa: BLE001 - 便宜供应商挂了回落方舟
+                return await self.portrait_provider.generate(req)
+        return await self.portrait_provider.generate(req)
+
+
+class ZhipuProvider(ImageProvider):
+    """智谱 CogView 文生图 Provider（场景图省钱线，cogview-4 ¥0.06/张）。
+
+    OpenAI 风格接口，但 size 只支持官方尺寸集（无自定义宽高），
+    横图最大 1344x768；前端 object-fit: cover 全屏铺满，够用。
+    """
+    BASE = "https://open.bigmodel.cn/api/paas/v4"
+    ASPECT_SIZE = {"3:4": "864x1152", "16:9": "1344x768", "1:1": "1024x1024"}
+
+    def __init__(self, api_key: str | None = None,
+                 model: str = "cogview-4",
+                 base_url: str = BASE,
+                 assets_dir: str | Path | None = None):
+        self.api_key = api_key or os.environ.get("ZHIPU_API_KEY")
+        self.model = model
+        self.base_url = base_url
+        self.assets_dir = Path(assets_dir) if assets_dir is not None else Path("public/assets")
+        self.url_prefix = "/assets"
+
+    async def generate(self, req: GenRequest) -> GenResult:
+        if not self.api_key:
+            raise RuntimeError("未配置智谱 API key")
+
+        import httpx
+        import hashlib
+
+        payload = {
+            "model": self.model,
+            "prompt": req.prompt,
+            "size": self.ASPECT_SIZE.get(req.aspect, "1024x1024"),
+        }
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+
+        async with httpx.AsyncClient(timeout=180) as client:
+            r = await client.post(
+                f"{self.base_url}/images/generations", json=payload, headers=headers
+            )
+            r.raise_for_status()
+            data = r.json()
+            url = data["data"][0]["url"]
+
+            # 下载保存（智谱 URL 也是时效链接），文件名 = 内容哈希，天然去重
+            img_bytes = (await client.get(url)).content
+            h = hashlib.md5(img_bytes).hexdigest()[:16]
+            filename = f"{h}.png"
+            self.assets_dir.mkdir(parents=True, exist_ok=True)
+            with open(self.assets_dir / filename, "wb") as f:
+                f.write(img_bytes)
+
+            return GenResult(
+                image_url=f"{self.url_prefix}/{filename}", seed=req.seed or 0,
+                provider="zhipu", cost_ms=0,
+            )
+
+
 class HTTPProvider(ImageProvider):
     """豆包 / 火山方舟 Ark 文生图 Provider（OpenAI 兼容接口）
 

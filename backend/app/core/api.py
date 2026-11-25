@@ -51,14 +51,20 @@ def _build_image_gen():
     if not os.getenv("ARK_API_KEY", "").strip():
         return None
     try:
-        from image_assets import AssetService, CacheStore, HTTPProvider, StoryAssetGenerator
+        from image_assets import AssetService, CacheStore, StoryAssetGenerator
+        from image_assets.provider import HTTPProvider, SceneRoutingProvider, ZhipuProvider
 
         backend_dir = Path(__file__).resolve().parents[2]
         assets_dir = backend_dir / "public" / "assets"
         assets_dir.mkdir(parents=True, exist_ok=True)
         # 模型名可由环境变量覆盖，不再写死在代码里（旧版 ARK_IMAGE_MODEL 是死配置）。
         model = os.getenv("ARK_IMAGE_MODEL", "doubao-seedream-5-5-261028")
-        provider = HTTPProvider(model=model, assets_dir=str(assets_dir))
+        ark = HTTPProvider(model=model, assets_dir=str(assets_dir))
+        # 场景图省钱线：配了 ZHIPU_API_KEY 时场景走 CogView-4（¥0.06/张），立绘仍走方舟原生 RGBA。
+        scene = None
+        if os.getenv("ZHIPU_API_KEY", "").strip():
+            scene = ZhipuProvider(assets_dir=str(assets_dir))
+        provider = SceneRoutingProvider(ark, scene) if scene else ark
         store = CacheStore(db_path=str(backend_dir / "assets_cache.db"))
         # 超时给足：Seedream 单张 10~30 秒，12 秒几乎必超时被降级成占位图（2026-11-25 线上实锤）。
         service = AssetService(provider, timeout=float(os.getenv("IMAGE_TIMEOUT", "120")), store=store)

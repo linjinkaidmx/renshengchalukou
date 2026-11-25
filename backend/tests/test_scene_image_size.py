@@ -102,3 +102,78 @@ async def test_non_size_400_does_not_retry(monkeypatch: pytest.MonkeyPatch) -> N
     with pytest.raises(httpx.HTTPStatusError):
         await provider.generate(GenRequest(prompt="场景", aspect="16:9", key="k4"))
     assert len(quota_client.calls) == 1
+
+
+# ---------- 场景省钱线：智谱 CogView-4 路由（2026-11-25 成本决策） ----------
+
+from image_assets.provider import MockProvider, SceneRoutingProvider, ZhipuProvider
+
+
+@pytest.mark.asyncio
+async def test_routing_sends_scenes_to_cheap_provider_and_portraits_to_ark() -> None:
+    calls: list[tuple[str, str]] = []
+
+    class _Recorder:
+        def __init__(self, name: str):
+            self.name = name
+
+        async def generate(self, req):
+            calls.append((self.name, req.aspect))
+            from image_assets.provider import GenResult
+            return GenResult(image_url="mock://x", seed=1, provider=self.name, cost_ms=0)
+
+    router = SceneRoutingProvider(_Recorder("ark"), _Recorder("zhipu"))
+    await router.generate(GenRequest(prompt="场景", aspect="16:9", key="a"))
+    await router.generate(GenRequest(prompt="立绘", aspect="3:4", transparent=True, key="b"))
+    await router.generate(GenRequest(prompt="立绘16:9异常场景", aspect="16:9", transparent=True, key="c"))
+    assert calls == [("zhipu", "16:9"), ("ark", "3:4"), ("ark", "16:9")]
+
+
+@pytest.mark.asyncio
+async def test_routing_falls_back_to_ark_when_cheap_provider_fails() -> None:
+    from image_assets.provider import GenResult
+
+    class _Boom:
+        async def generate(self, req):
+            raise RuntimeError("zhipu down")
+
+    class _ArkOk:
+        async def generate(self, req):
+            return GenResult(image_url="mock://ark", seed=1, provider="ark", cost_ms=0)
+
+    router = SceneRoutingProvider(_ArkOk(), _Boom())
+    result = await router.generate(GenRequest(prompt="场景", aspect="16:9", key="a"))
+    assert result.provider == "ark"
+
+
+@pytest.mark.asyncio
+async def test_zhipu_payload_uses_official_size_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict] = []
+
+    class _ZhipuClient:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def post(self, _url: str, *, json: dict, headers: dict):
+            calls.append({"json": json, "headers": headers})
+            return _FakeResp(200, {"data": [{"url": "https://img.example/zp.png"}]})
+
+        async def get(self, _url: str):
+            class _Img:
+                content = b"zhipu-png"
+            return _Img()
+
+    monkeypatch.setattr("httpx.AsyncClient", lambda **kwargs: _ZhipuClient(**kwargs))
+    provider = ZhipuProvider(api_key="zp-key", assets_dir="/tmp/zp_test")
+    result = await provider.generate(GenRequest(prompt="水墨山门", aspect="16:9", key="k"))
+    assert calls[0]["json"]["size"] == "1344x768"
+    assert calls[0]["json"]["model"] == "cogview-4"
+    assert calls[0]["headers"]["Authorization"] == "Bearer zp-key"
+    assert result.image_url.startswith("/assets/")
+    assert result.provider == "zhipu"
