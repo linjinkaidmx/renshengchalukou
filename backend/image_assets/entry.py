@@ -111,6 +111,26 @@ class StoryAssetGenerator:
         result, _ = await self.service.ensure(key, req)
         return {"url": result.image_url, "fit": "cover", "focus": "center"}
 
+    async def ensure_scenes(self, scenes: list[tuple[str, str]]) -> list[dict]:
+        """批量并行出背景图。
+
+        为什么不循环串行调 ensure_scene：一个节点 8 个场景串行要 8×(10~30s)，
+        node.visual 十几分钟才回写，前端轮询 60s 早停了，玩家全程看不到图
+        （2026-11-25 线上实测 15 分钟）。走 ensure_batch 复用服务层 3 并发限流，
+        全批约 1~2 分钟完成。
+        """
+        pairs: list[tuple[str, GenRequest]] = []
+        for anchor_id, scene_desc in scenes:
+            key = self._scene_key(anchor_id)
+            pairs.append((key, GenRequest(
+                prompt=f"场景背景，{scene_desc}，无人物",
+                aspect="16:9",
+                transparent=False,
+                key=key,
+            )))
+        results = await self.service.ensure_batch(pairs)
+        return [{"url": r.image_url, "fit": "cover", "focus": "center"} for r in results]
+
     async def compose(self, node_id: str, background_anchor: str, scene_desc: str,
                       portraits: list[CharacterProfile]) -> LayeredAsset:
         """组装一屏的分层资产"""

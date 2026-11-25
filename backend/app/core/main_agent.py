@@ -1424,14 +1424,15 @@ class MainAgent:
             backgrounds: list[dict[str, Any]] = []
 
             # 背景：优先按分镜里的场景锚点出图；没有分镜时退回临时提取一句描述。
+            # 并行批量出（服务层 3 并发限流），全批 1~2 分钟；串行 8 张要十几分钟。
             scenes = plan.scenes if plan and plan.scenes else []
             if scenes:
-                for scene in scenes:
-                    bg = await self._image_gen.ensure_scene(scene.anchor_id, scene.prompt)
-                    backgrounds.append(bg)
+                backgrounds = await self._image_gen.ensure_scenes(
+                    [(s.anchor_id, s.prompt) for s in scenes]
+                )
             else:
                 scene_desc = await self._extract_scene(node.narrative, run)
-                backgrounds.append(await self._image_gen.ensure_scene(node_id, scene_desc))
+                backgrounds = [await self._image_gen.ensure_scene(node_id, scene_desc)]
 
             node.visual.background = backgrounds[0] if backgrounds else {}
             node.visual.extra_backgrounds = backgrounds[1:]
