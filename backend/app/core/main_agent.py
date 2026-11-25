@@ -1398,6 +1398,7 @@ class MainAgent:
             if p.visual is not None and p.visual.portrait_prompt:
                 # 已有定妆：把定稿提示词/种子同步给生图 profile，保证跨章同一张脸。
                 profile.appearance = p.visual.portrait_prompt
+                profile.seed = p.visual.face_seed
                 if p.visual.face_seed is not None:
                     profile.style_version = p.visual.style_version
                 return
@@ -1412,6 +1413,7 @@ class MainAgent:
                 style_version=run.visual_bible.style_version if run.visual_bible else 1,
             )
             profile.appearance = prompt
+            profile.seed = seed
             return
 
     async def _gen_node_assets(self, node_id: str, profiles, node: StoryNode, run: StoryRun) -> None:
@@ -1439,21 +1441,41 @@ class MainAgent:
 
             # 立绘：只对分镜里实际出场的人物出图；增量定妆保证跨章同一张脸。
             present_ids = set(plan.present_characters) if plan else set()
+            # 主角恒出场：纯旁白/动作页主角没说话，也会被 present 过滤掉，这里豁免主角。
+            protagonist_ids = {
+                p.person_id for p in run.ledger.persons
+                if p.role and PersonRecord.normalized_role(p.role) == "protagonist"
+            }
             portraits: list[dict[str, Any]] = []
-            for p in profiles:
-                if present_ids and p.character_id not in present_ids:
-                    continue
+            to_draw = [
+                p for p in profiles
+                if not (present_ids and p.character_id not in present_ids and p.character_id not in protagonist_ids)
+            ]
+            for p in to_draw:
                 self._ensure_character_visual(run, p)
-                states = ["idle", "speaking"]
-                for state in states:
+
+            async def _one_portrait(p, state):
+                portrait = await self._image_gen.ensure_portrait(p, state)
+                # 瞬时超时/限流会降级成占位图，这里即时重试一次（retry_count 记数）。
+                if portrait.url.startswith("placeholder://"):
+                    node.visual.retry_count += 1
                     portrait = await self._image_gen.ensure_portrait(p, state)
-                    portraits.append({
-                        "character_id": portrait.character_id,
-                        "url": portrait.url,
-                        "slot": portrait.slot,
-                        "state": portrait.state,
-                        "status": "ready" if not portrait.url.startswith("placeholder://") else "failed",
-                    })
+                return {
+                    "character_id": portrait.character_id,
+                    "url": portrait.url,
+                    "slot": portrait.slot,
+                    "state": portrait.state,
+                    "status": "ready" if not portrait.url.startswith("placeholder://") else "failed",
+                }
+
+            # 并行出立绘：先并发生成所有 idle，再并发生成所有 speaking。
+            # speaking 依赖 idle 基准图（图生图），但 idle 已缓存，第二波直接命中。
+            if to_draw:
+                idles = await asyncio.gather(*[_one_portrait(p, "idle") for p in to_draw])
+                speakings = await asyncio.gather(*[_one_portrait(p, "speaking") for p in to_draw])
+                for idle, speaking in zip(idles, speakings):
+                    portraits.append(idle)
+                    portraits.append(speaking)
             node.visual.portraits = portraits
             node.visual.status = "ready" if not node.visual.background.get("url", "").startswith("placeholder://") else "failed"
 

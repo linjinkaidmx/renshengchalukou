@@ -50,6 +50,7 @@ export function GalStage({
   const [speedIdx, setSpeedIdx] = useState(0);
   const [auto, setAuto] = useState(false);
   const [voiceOn, setVoiceOn] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
   const seg = queue[Math.min(idx, Math.max(0, queue.length - 1))];
   const text = seg?.text ?? "";
@@ -178,7 +179,7 @@ export function GalStage({
           <div
             key={url}
             className={`gal-bg ${url === currentBg.url ? "is-current" : ""}`}
-            style={{ backgroundImage: `url(${url})`, zIndex: bgUrls.length - i }}
+            style={{ backgroundImage: `url(${url})`, zIndex: 0 }}
           />
         ))}
         {!bgUrls.length && <div className="gal-bg is-current gal-bg-fallback" />}
@@ -213,9 +214,12 @@ export function GalStage({
             {voiceOn ? "🔊 朗读开" : "🔇 朗读关"}
           </button>
         )}
+        <button type="button" className={`gal-hud-btn ${collapsed ? "on" : ""}`} title="收起/展开文字" onClick={() => setCollapsed((v) => !v)}>
+          {collapsed ? "📖 展开文字" : "🖼 收起文字"}
+        </button>
       </div>
 
-      <div className="gal-dialog" onClick={(e) => e.stopPropagation()}>
+      <div className={`gal-dialog ${collapsed ? "is-collapsed" : ""}`} onClick={(e) => e.stopPropagation()}>
         {speakerName && <div className="gal-dialog-name">{speakerName}</div>}
         <p className={`gal-dialog-text ${isNarrator ? "is-narrator" : ""}`}>
           {text.slice(0, chars)}

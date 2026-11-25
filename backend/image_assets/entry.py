@@ -16,6 +16,7 @@ class CharacterProfile:
     gender: str
     appearance: str          # 外貌描述，用于 prompt
     style_version: int = 1
+    seed: int | None = None  # 定妆固定种子，同角色跨章同一张脸
 
 
 @dataclass
@@ -71,6 +72,7 @@ class StoryAssetGenerator:
             req = GenRequest(
                 prompt=f"{PORTRAIT_STYLE}，{profile.appearance}",
                 aspect="3:4", transparent=True, key=key,
+                seed=profile.seed,
             )
         else:
             # 表情差分：先确保基准立绘，再用它做参考图图生图（保持同一张脸）
@@ -90,6 +92,7 @@ class StoryAssetGenerator:
                 prompt=f"同一个角色，{profile.appearance}，表情改为{EXPRESSIONS[expr]}，保持长相、发型、服装完全不变",
                 aspect="3:4", transparent=True, key=key,
                 image=base_path,   # 参考图，图生图保持一致性
+                seed=profile.seed,
             )
 
         result, _ = await self.service.ensure(key, req)

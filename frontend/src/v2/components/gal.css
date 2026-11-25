@@ -40,6 +40,7 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
+  z-index: 1;
 }
 
 .gal-portrait {
@@ -78,6 +79,15 @@
   border: 1px solid rgba(120, 140, 190, 0.35);
   color: #e8ecf6;
   cursor: pointer;
+  z-index: 2;
+  transition: transform 0.3s ease, opacity 0.3s ease;
+}
+
+/* 收起文字：对话框滑出屏幕底部，露出完整画面（背景 + 立绘） */
+.gal-dialog.is-collapsed {
+  transform: translateY(120%);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .gal-dialog-name {

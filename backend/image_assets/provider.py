@@ -70,6 +70,11 @@ class SceneRoutingProvider(ImageProvider):
         self.portrait_provider = portrait_provider
         self.scene_provider = scene_provider
 
+    @property
+    def assets_dir(self):
+        """立绘走 portrait_provider（Ark），参考图（图生图）的 assets_dir 从其代理。"""
+        return getattr(self.portrait_provider, "assets_dir", None)
+
     async def generate(self, req: GenRequest) -> GenResult:
         if self.scene_provider and req.aspect == "16:9" and not req.transparent:
             try:

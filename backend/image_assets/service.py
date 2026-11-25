@@ -4,7 +4,10 @@
 缓存（内存 + 持久化）+ 并发去重（in-flight 合并）+ 队列限流 + 超时降级
 """
 import asyncio
+import logging
 from .provider import ImageProvider, GenRequest, GenResult
+
+logger = logging.getLogger("image_assets.service")
 
 
 class AssetService:
@@ -48,9 +51,11 @@ class AssetService:
             if self.store and result.status == "ok":
                 await asyncio.to_thread(self.store.set, key, result, req.prompt)
         except asyncio.TimeoutError:
+            logger.warning("[image] 生成超时 key=%s（%.0fs）→ 降级占位图", key, self.timeout)
             result = self._placeholder(key)
             tag = "timeout"
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[image] 生成失败 key=%s: %s: %s", key, type(exc).__name__, exc)
             result = self._placeholder(key)
             tag = "error"
 
