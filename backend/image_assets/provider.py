@@ -67,7 +67,11 @@ class HTTPProvider(ImageProvider):
     生成的图 URL 有 24 小时时效，故下载保存到本地 public/assets。
     """
     ARK_BASE = "https://ark.cn-beijing.volces.com/api/v3"
-    ASPECT_SIZE = {"3:4": "1024x1365", "16:9": "1365x768", "1:1": "1024x1024"}
+    # 场景图：优先 2048x1280（16:10，贴合 2560x1600 全屏），可用环境变量覆盖。
+    # 若 API 拒绝该尺寸，自动回落旧尺寸 1365x768，保证出图不中断。
+    SCENE_SIZE = os.environ.get("IMAGE_SCENE_SIZE", "2048x1280")
+    SCENE_SIZE_FALLBACK = "1365x768"
+    ASPECT_SIZE = {"3:4": "1024x1365", "16:9": SCENE_SIZE, "1:1": "1024x1024"}
 
     def __init__(self, api_key: str | None = None,
                  model: str = "doubao-seedream-5-5-261028",
@@ -91,26 +95,43 @@ class HTTPProvider(ImageProvider):
         import hashlib
         import os
 
-        payload = {
-            "model": self.model,
-            "prompt": req.prompt,
-            "size": self.ASPECT_SIZE.get(req.aspect, "1024x1024"),
-            # 立绘透明背景直出，场景不透明
-            "background": "transparent" if req.transparent else "opaque",
-            "watermark": False,
-        }
-        if req.seed is not None:
-            payload["seed"] = req.seed
-        # 图生图：传参考图保持角色一致性（表情差分等）
-        if req.image:
-            payload["image"] = self._encode_image(req.image)
+        size = self.ASPECT_SIZE.get(req.aspect, "1024x1024")
+
+        def _payload(s: str) -> dict:
+            payload = {
+                "model": self.model,
+                "prompt": req.prompt,
+                "size": s,
+                # 立绘透明背景直出，场景不透明
+                "background": "transparent" if req.transparent else "opaque",
+                "watermark": False,
+            }
+            if req.seed is not None:
+                payload["seed"] = req.seed
+            # 图生图：传参考图保持角色一致性（表情差分等）
+            if req.image:
+                payload["image"] = self._encode_image(req.image)
+            return payload
+
         headers = {"Authorization": f"Bearer {self.api_key}"}
 
         async with httpx.AsyncClient(timeout=180) as client:
-            r = await client.post(
-                f"{self.base_url}/images/generations", json=payload, headers=headers
-            )
-            r.raise_for_status()
+            try:
+                r = await client.post(
+                    f"{self.base_url}/images/generations", json=_payload(size), headers=headers
+                )
+                r.raise_for_status()
+            except httpx.HTTPStatusError as e:
+                # 新场景尺寸被 API 拒绝时回落旧尺寸重试一次（仅场景 16:9）
+                if (req.aspect == "16:9" and size != self.SCENE_SIZE_FALLBACK
+                        and e.response.status_code < 500 and "size" in e.response.text.lower()):
+                    r = await client.post(
+                        f"{self.base_url}/images/generations",
+                        json=_payload(self.SCENE_SIZE_FALLBACK), headers=headers,
+                    )
+                    r.raise_for_status()
+                else:
+                    raise
             data = r.json()
             url = data["data"][0]["url"]
 
