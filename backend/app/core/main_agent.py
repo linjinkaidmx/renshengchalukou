@@ -115,8 +115,12 @@ class MainAgent:
         self.max_sequel_rounds = max(1, max_sequel_rounds)
         self._on_run_mutated = on_run_mutated
         if enable_prefetch is None:
-            env_flag = os.getenv("V2_ENABLE_PREFETCH", "true").strip().lower()
-            self.enable_prefetch = env_flag not in ("0", "false", "no")
+            # 2026-11-25 成本决策：默认关闭分支预取——此前每个玩家步把 3 个
+            # 选项分支的整章正文+配套调用全部预生成，玩家只走 1 条，2/3 纯浪费
+            # （运行期 token ~66%）。玩家选定后走 _build_child_node 按需现场生成，
+            # 代价是点击后等待十几秒。要恢复秒开设 V2_ENABLE_PREFETCH=true。
+            env_flag = os.getenv("V2_ENABLE_PREFETCH", "false").strip().lower()
+            self.enable_prefetch = env_flag in ("1", "true", "yes")
         else:
             self.enable_prefetch = bool(enable_prefetch)
 
