@@ -186,7 +186,7 @@ export interface GuideAskQuestion {
   description?: string;
   options: Array<{ label: string; description?: string }>;
   multiSelect?: boolean;
-  /** 答案写回表一的字段名（story_wish/tone/time_budget）；__confirm__ 表示确认问题 */
+  /** 答案写回表一的字段名（story_wish/tone/time_budget/protagonist_gender）；__confirm__ 表示确认问题 */
   targetField: string;
   recap?: string;
   /** 氛围选项由 AI 现场生成（自定义题材）时前端打标 */
@@ -206,6 +206,7 @@ export interface BlueprintTables {
     story_wish: string;
     tone: string;
     time_budget: { tier: string; minutes: number | null; decisions: number | null };
+    protagonist_gender?: string;
     vibe: string;
     avoid: string[];
     mentioned: Record<string, string>;

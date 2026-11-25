@@ -141,7 +141,7 @@ async def guide_chat(payload: dict[str, Any]) -> dict[str, Any]:
 
     请求：{messages, tables?, confirmed?, answers?, meta?}
       - tables：PRD §6.4 三表草稿（user_facts/derived/locks），前端回传增量维护；首次不传则为空。
-      - answers：AskUser 卡片答案，按 targetField 键控（story_wish/tone/time_budget/__confirm__）。
+      - answers：AskUser 卡片答案，按 targetField 键控（story_wish/tone/time_budget/protagonist_gender/__confirm__）。
       - meta：字段来源与证据（reply.meta 原样回传），不进三表。
     兼容：仍接受 intent 字段作为三表别名（旧前端）。
     响应契约见 pipeline/guide_skill.py：

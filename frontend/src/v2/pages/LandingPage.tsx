@@ -1,10 +1,11 @@
 // 首页：一个开始按钮 → AI 对话 → 对话流内联 Ask User 卡逐问 → 三表确认 → 进故事。
 // 后端 Skill 严格三步：表一收集 → 表二推导 → 表三定死；确认表逐行可改。
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
 import { StoryAccountPanel } from "../components/StoryAccountPanel";
 import { LandingScene } from "../components/LandingScene";
+import heroArt from "../../assets/landing-original-hero.webp";
 import wordmark from "../../assets/landing-original-wordmark.webp";
 import { useV2Store } from "../store";
 import type {
@@ -34,6 +35,7 @@ const emptyTables = (): BlueprintTables => ({
   user_facts: {
     story_wish: "", tone: "",
     time_budget: { tier: "", minutes: null, decisions: null },
+    protagonist_gender: "",
     vibe: "", avoid: [], mentioned: {},
   },
   derived: {
@@ -48,6 +50,14 @@ const emptyTables = (): BlueprintTables => ({
   causality_ledger: [],
 });
 const emptyMeta = (): GuideMeta => ({ sources: {}, evidence: {} });
+
+function formatGenderLabel(raw?: string): string {
+  const value = (raw || "").trim().toLowerCase();
+  if (value === "male" || value === "男" || value === "男主") return "男主";
+  if (value === "female" || value === "女" || value === "女主") return "女主";
+  if (value === "any" || value === "都行" || value === "unspecified" || value === "不指定") return "都行";
+  return raw?.trim() ? raw.trim() : "都行";
+}
 
 const MINIGAME_PREF_KEY = "lks-v2-enable-minigames";
 
@@ -108,23 +118,230 @@ function MiniGameToggle({
   );
 }
 
-/** 单张 Ask User 卡：8 选项 + 末尾自定义。回答后就地固化，不悬浮、不遮挡历史。 */
+function GuideBrandIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 32 32" fill="none">
+      <rect
+        x="5.8"
+        y="5.8"
+        width="20.4"
+        height="20.4"
+        rx="5"
+        transform="rotate(45 16 16)"
+        stroke="currentColor"
+        strokeWidth="1.7"
+      />
+      <circle cx="16" cy="16" r="3" fill="currentColor" />
+    </svg>
+  );
+}
+
+function GuideSkyBackdrop() {
+  return (
+    <div className="lg-sky" aria-hidden="true">
+      <img className="lg-sky-art" src={heroArt} alt="" decoding="async" />
+      <div className="lg-sky-mist" />
+      <div className="lg-sky-stars">
+        <i /><i /><i /><i /><i /><i /><i /><i />
+      </div>
+    </div>
+  );
+}
+
+function GuideStepper({ stage, tables }: { stage: Stage; tables: BlueprintTables }) {
+  const u = tables.user_facts;
+  const hasWish = Boolean(u.story_wish?.trim());
+  const hasStyleAndRole = Boolean(
+    u.tone?.trim() &&
+    (u.time_budget?.tier || u.time_budget?.minutes) &&
+    u.protagonist_gender?.trim(),
+  );
+  const activeStep = stage === "confirm" ? 3 : !hasWish ? 1 : !hasStyleAndRole ? 2 : 3;
+  const steps = [
+    { num: 1, label: "主题" },
+    { num: 2, label: "风格与主角" },
+    { num: 3, label: "启程确认" },
+  ];
+  return (
+    <div className="lg-stepper" aria-label="向导进度">
+      {steps.map((step) => {
+        const done = step.num < activeStep;
+        const active = step.num === activeStep;
+        return (
+          <div
+            key={step.num}
+            className={`lg-stepper-item${done ? " is-done" : ""}${active ? " is-active" : ""}`}
+          >
+            <span className="lg-stepper-dot">{done ? "✓" : step.num}</span>
+            <span className="lg-stepper-label">{step.label}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function GuideHeader({
+  subtitle,
+  stepLabel,
+  onBack,
+  disableBack,
+}: {
+  subtitle: string;
+  stepLabel: string;
+  onBack: () => void;
+  disableBack?: boolean;
+}) {
+  return (
+    <header className="lg-top">
+      <div className="lg-brand-icon">
+        <GuideBrandIcon size={20} />
+      </div>
+      <div className="lg-top-copy">
+        <div className="t">人生岔路口 · 故事向导</div>
+        <div className="s">{subtitle}</div>
+      </div>
+      <div className="lg-top-right">
+        <button
+          type="button"
+          className="lg-back"
+          onClick={onBack}
+          disabled={disableBack}
+        >
+          返回首页
+        </button>
+        <div className="lg-step">{stepLabel}</div>
+      </div>
+    </header>
+  );
+}
+
+/** 已答问题的折叠态胶囊：默认收起为单行决策摘要，点击可展开回看原题。 */
+function LockedAskPill({
+  question,
+  locked,
+}: {
+  question?: GuideAskQuestion;
+  locked: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div className={`lg-ask locked ${expanded ? "is-expanded" : ""}`}>
+      <div className="lg-answered-pill">
+        <span className="tick" aria-hidden="true">✓</span>
+        {question?.header && <span className="lg-answered-tag">{question.header}</span>}
+        <span className="lg-answered-val">
+          你的回答：<b>{locked}</b>
+        </span>
+        {question?.question && (
+          <button
+            type="button"
+            className="lg-answered-toggle"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? "收起 ▴" : "原题 ▾"}
+          </button>
+        )}
+      </div>
+      {expanded && question?.question && (
+        <div className="lg-answered-detail">
+          <div className="lg-answered-q">{question.question}</div>
+          {question.description && <div className="lg-answered-desc">{question.description}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 单张问答卡：一问一卡聚焦 + 数字/方向键/回车快捷交互 + 自定义入口。 */
 function AskCard({
-  question, preset, onAnswer,
+  question,
+  preset,
+  isActive = true,
+  stepNumber,
+  onAnswer,
 }: {
   question: GuideAskQuestion;
   preset?: string;
+  isActive?: boolean;
+  stepNumber?: number;
   onAnswer: (value: string) => void;
 }) {
   const [picked, setPicked] = useState<string>(preset ?? "");
   const [custom, setCustom] = useState(false);
   const options = question.options ?? [];
 
+  useEffect(() => {
+    if (!isActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      if (target instanceof HTMLElement && target.closest("input, textarea, select")) {
+        if (e.key === "Escape" && custom) {
+          e.preventDefault();
+          setCustom(false);
+          setPicked("");
+        }
+        return;
+      }
+      if (target instanceof HTMLElement && target.closest("button:not(.lg-opt), a")) {
+        return;
+      }
+
+      if (/^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (idx < options.length) {
+          e.preventDefault();
+          setCustom(false);
+          setPicked(options[idx].label);
+        }
+        return;
+      }
+      if (e.key === "0") {
+        e.preventDefault();
+        setCustom(true);
+        setPicked("");
+        return;
+      }
+      if (
+        options.length > 0 &&
+        (e.key === "ArrowDown" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowLeft")
+      ) {
+        e.preventDefault();
+        const delta = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1;
+        const curIdx = options.findIndex((o) => o.label === picked);
+        const nextIdx =
+          curIdx < 0
+            ? delta > 0
+              ? 0
+              : options.length - 1
+            : (curIdx + delta + options.length) % options.length;
+        setCustom(false);
+        setPicked(options[nextIdx].label);
+        return;
+      }
+      if (e.key === "Enter" && !custom && picked.trim()) {
+        e.preventDefault();
+        onAnswer(picked.trim());
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isActive, options, custom, picked, onAnswer]);
+
+  const shortcutHint =
+    options.length > 0
+      ? `按 1–${Math.min(options.length, 9)} 快选 · 0 自定义 · Enter 确认`
+      : "输入后按 Enter 确认";
+
   return (
-    <div className="lg-ask">
+    <div className={`lg-ask ${isActive ? "is-active" : ""}`}>
       <div className="lg-ask-head">
         <span className="lg-spark">✦</span>
-        <b>Ask User</b>
+        <b>岔路问答</b>
+        {typeof stepNumber === "number" && <span className="lg-ask-step">第 {stepNumber} 问</span>}
         <span className="lg-tag">{question.header}</span>
         {question.aiGenerated && <span className="lg-tag ai">AI 现场生成</span>}
       </div>
@@ -132,35 +349,74 @@ function AskCard({
       {question.description && <div className="lg-ask-desc">{question.description}</div>}
       <div className="lg-opts">
         {options.map((o, i) => (
-          <button key={o.label} type="button"
-            className={`lg-opt ${picked === o.label ? "picked" : ""}`}
-            onClick={() => { setPicked(o.label); setCustom(false); }}>
+          <button
+            key={o.label}
+            type="button"
+            className={`lg-opt ${picked === o.label && !custom ? "picked" : ""}`}
+            aria-pressed={picked === o.label && !custom}
+            onClick={() => {
+              setPicked(o.label);
+              setCustom(false);
+            }}
+          >
             <div className="lbl">
-              <span className="idx">{String(i + 1).padStart(2, "0")}</span>
-              <span className="dot" />{o.label}
+              <kbd className="lg-kbd" aria-hidden="true">{i + 1}</kbd>
+              <span className="dot" />
+              <span>{o.label}</span>
             </div>
             {o.description && <div className="desc">{o.description}</div>}
           </button>
         ))}
-        <button type="button"
+        <button
+          type="button"
           className={`lg-opt custom ${custom ? "picked" : ""}`}
-          onClick={() => { setCustom(true); setPicked(""); }}>
+          aria-pressed={custom}
+          onClick={() => {
+            setCustom(true);
+            setPicked("");
+          }}
+        >
           <div className="lbl">
-            <span className="idx">＋</span><span className="dot" />自定义 · 我自己说
+            <kbd className="lg-kbd" aria-hidden="true">0</kbd>
+            <span className="dot" />
+            <span>自定义 · 我自己说</span>
           </div>
-          <div className="desc">都不合适？点这里自己写，一句话说多项也行</div>
+          <div className="desc">都不合适？点这里或按 0 自己写，一句话说多项也行</div>
           {custom && (
-            <input className="lg-custom-input" autoFocus value={picked}
+            <input
+              className="lg-custom-input"
+              autoFocus
+              value={picked}
               placeholder="例如：修仙爽文，一路打脸，二十分钟"
               onChange={(e) => setPicked(e.target.value)}
-              onClick={(e) => e.stopPropagation()} />
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && picked.trim()) {
+                  e.preventDefault();
+                  onAnswer(picked.trim());
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setCustom(false);
+                  setPicked("");
+                }
+              }}
+            />
           )}
         </button>
       </div>
       <div className="lg-actions">
-        <span className="hint">选项只是快捷入口，自由输入始终可用</span>
-        <button type="button" className="lg-ok" disabled={!picked.trim()}
-          onClick={() => onAnswer(picked.trim())}>确定</button>
+        <span className="hint">{shortcutHint}</span>
+        <button
+          type="button"
+          className="lg-ok"
+          disabled={!picked.trim()}
+          onClick={() => onAnswer(picked.trim())}
+        >
+          确定
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none">
+            <path d="M5 12h13m-5-5 5 5-5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
       </div>
     </div>
   );
@@ -205,17 +461,22 @@ function ReviewTables({
           <tr>
             <th>story_wish<small>故事题材</small></th>
             <td><span className="val">{u.story_wish}</span>{src("story_wish")}
-              <button className="lg-edit" onClick={() => onEdit("story_wish")}>改</button></td>
+              <button type="button" className="lg-edit" onClick={() => onEdit("story_wish")}>改</button></td>
           </tr>
           <tr>
             <th>tone<small>故事氛围</small></th>
             <td><span className="val">{u.tone}</span>{src("tone")}
-              <button className="lg-edit" onClick={() => onEdit("tone")}>改</button></td>
+              <button type="button" className="lg-edit" onClick={() => onEdit("tone")}>改</button></td>
           </tr>
           <tr>
             <th>time_budget<small>阅读时长</small></th>
             <td><span className="val">{budget.minutes ?? budget.tier} 分钟</span>{src("time_budget")}
-              <button className="lg-edit" onClick={() => onEdit("time_budget")}>改</button></td>
+              <button type="button" className="lg-edit" onClick={() => onEdit("time_budget")}>改</button></td>
+          </tr>
+          <tr>
+            <th>protagonist_gender<small>主角性别</small></th>
+            <td><span className="val">{formatGenderLabel(u.protagonist_gender || String(a.gender || ""))}</span>{src("protagonist_gender")}
+              <button type="button" className="lg-edit" onClick={() => onEdit("protagonist_gender")}>改</button></td>
           </tr>
           {(u.avoid ?? []).length > 0 && (
             <tr>
@@ -242,7 +503,7 @@ function ReviewTables({
             <th>retrieval_queries<small>检索方向</small></th>
             <td><span className="lg-kw">{(d.retrieval_queries ?? []).map((k) => <span key={k}>{k}</span>)}</span>
               {src("retrieval_queries")}
-              <button className="lg-edit" onClick={() => onEdit("retrieval_queries")}>改</button></td>
+              <button type="button" className="lg-edit" onClick={() => onEdit("retrieval_queries")}>改</button></td>
           </tr>
           <tr>
             <th>branch_budget<small>分支预算</small></th>
@@ -257,7 +518,7 @@ function ReviewTables({
           <tr>
             <th>anchored.genre<small>世界观</small></th>
             <td><span className="val">{worldValue}</span>{src("world")}
-              <button className="lg-edit" onClick={() => onEdit("world")}>改</button>
+              <button type="button" className="lg-edit" onClick={() => onEdit("world")}>改</button>
               <div className="desc">按题材定死的本格/变革，不对请点「改」</div></td>
           </tr>
           <tr>
@@ -281,8 +542,8 @@ function ReviewTables({
           这三张表就是最后交给故事生成器的设定。<br />
           表二是我推的、表三是按题材定死的；改表一会连带重算，其余保留。
         </span>
-        <button className="lg-confirm" onClick={onConfirm} disabled={busy}>
-          确认，准备开始 →
+        <button type="button" className="lg-confirm" onClick={onConfirm} disabled={busy}>
+          确认，开启这段人生 →
         </button>
       </div>
     </div>
@@ -298,6 +559,7 @@ export function V2LandingPage() {
   const [tables, setTables] = useState<BlueprintTables>(emptyTables());
   const [meta, setMeta] = useState<GuideMeta>(emptyMeta());
   const [editEntries, setEditEntries] = useState<Entry[]>([]);
+  const [guideLoading, setGuideLoading] = useState(false);
   const [enableMinigames, setEnableMinigames] = useState<boolean>(readEnableMinigamesPreference);
 
   const tablesRef = useRef<BlueprintTables>(emptyTables());
@@ -307,9 +569,16 @@ export function V2LandingPage() {
   const historyRef = useRef<HistoryItem[]>([]);
   const entriesRef = useRef<Entry[]>([]);
   const idRef = useRef(0);
+  const sessionTokenRef = useRef(0);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
   const cardResolvers = useRef<Record<number, (value: string) => void>>({});
   const editResolvers = useRef<Record<number, (value: string) => void>>({});
   const [, forceRender] = useState(0);
+
+  useEffect(() => {
+    if (stage === "landing") return;
+    bottomRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
+  }, [stage, entries.length, editEntries.length, guideLoading]);
 
   const toggleMinigames = () => {
     const next = !enableMinigamesRef.current;
@@ -338,6 +607,24 @@ export function V2LandingPage() {
     setMeta(reply.meta ?? emptyMeta());
   };
 
+  const resetToLanding = useCallback(() => {
+    if (busy) return;
+    sessionTokenRef.current += 1;
+    setGuideLoading(false);
+    setStage("landing");
+    tablesRef.current = emptyTables();
+    metaRef.current = emptyMeta();
+    gapRef.current = null;
+    historyRef.current = [];
+    entriesRef.current = [];
+    cardResolvers.current = {};
+    editResolvers.current = {};
+    setTables(emptyTables());
+    setMeta(emptyMeta());
+    setEntries([]);
+    setEditEntries([]);
+  }, [busy]);
+
   const goStory = useCallback(
     async (finalTables: BlueprintTables) => {
       const runId = await quickStartFromTables(
@@ -354,14 +641,33 @@ export function V2LandingPage() {
   const runTurn = useCallback(
     async (confirmed = false, answers?: Record<string, string>): Promise<GuideChatReply | null> => {
       const history = historyRef.current;
+      const turnSession = sessionTokenRef.current;
+      setGuideLoading(true);
+      let res: GuideChatReply;
       try {
-        const res = await v2Api.guideChat(
+        res = await v2Api.guideChat(
           history,
           tablesRef.current,
           confirmed,
           answers ?? null,
           metaRef.current,
         );
+      } catch (e) {
+        if (sessionTokenRef.current === turnSession) {
+          pushEntry({ kind: "error", text: `引导服务没能连上：${String((e as Error).message || e)}` });
+        }
+        return null;
+      } finally {
+        if (sessionTokenRef.current === turnSession) {
+          setGuideLoading(false);
+        }
+      }
+
+      if (sessionTokenRef.current !== turnSession) {
+        return null;
+      }
+
+      try {
         updateState(res);
         pushEntry({ kind: "ai", text: res.reply });
         historyRef.current = [...history, { role: "assistant", content: res.reply }];
@@ -371,7 +677,9 @@ export function V2LandingPage() {
           try {
             await goStory(res.tables);
           } catch (e) {
-            pushEntry({ kind: "error", text: `建局失败：${String((e as Error).message || e)}` });
+            if (sessionTokenRef.current === turnSession) {
+              pushEntry({ kind: "error", text: `建局失败：${String((e as Error).message || e)}` });
+            }
           }
           return res;
         }
@@ -407,7 +715,9 @@ export function V2LandingPage() {
         }
         return res;
       } catch (e) {
-        pushEntry({ kind: "error", text: `引导服务没能连上：${String((e as Error).message || e)}` });
+        if (sessionTokenRef.current === turnSession) {
+          pushEntry({ kind: "error", text: `引导服务没能连上：${String((e as Error).message || e)}` });
+        }
         return null;
       }
     },
@@ -415,6 +725,7 @@ export function V2LandingPage() {
   );
 
   const start = () => {
+    sessionTokenRef.current += 1;
     setStage("chat");
     void runTurn();
   };
@@ -454,6 +765,18 @@ export function V2LandingPage() {
           ],
         };
       }
+      if (field === "protagonist_gender") {
+        return {
+          header: "主角性别", question: "这一段人生里，你想以什么身份代入？",
+          description: "决定主角视角，也可以交给故事自由安排。",
+          targetField: "protagonist_gender",
+          options: [
+            { label: "男主", description: "男性主角视角" },
+            { label: "女主", description: "女性主角视角" },
+            { label: "都行", description: "不指定，按故事自然展开" },
+          ],
+        };
+      }
       return {
         header: "检索方向", question: "想换成哪些检索方向？",
         description: "用逗号隔开，最多 5 个。",
@@ -471,14 +794,24 @@ export function V2LandingPage() {
       setEditEntries((old) =>
         old.map((e) => (e.id === id ? { ...e, locked: value } : e)),
       );
+      const turnSession = sessionTokenRef.current;
       const answers: Record<string, string> = { [field]: value };
-      const res = await v2Api.guideChat(
-        historyRef.current,
-        tablesRef.current,
-        false,
-        answers,
-        metaRef.current,
-      );
+      setGuideLoading(true);
+      let res: GuideChatReply;
+      try {
+        res = await v2Api.guideChat(
+          historyRef.current,
+          tablesRef.current,
+          false,
+          answers,
+          metaRef.current,
+        );
+      } finally {
+        if (sessionTokenRef.current === turnSession) {
+          setGuideLoading(false);
+        }
+      }
+      if (sessionTokenRef.current !== turnSession) return;
       updateState(res);
       if (res.ask_user?.questions?.length && !res.need_confirm) {
         setEditEntries([]);
@@ -534,15 +867,15 @@ export function V2LandingPage() {
   if (stage === "confirm") {
     return (
       <main className="lg-page">
+        <GuideSkyBackdrop />
         <div className="lg-wrap">
-          <div className="lg-top">
-            <div className="mini" />
-            <div>
-              <div className="t">人生岔路口 · 故事向导</div>
-              <div className="s">最后确认一下三张表</div>
-            </div>
-            <div className="lg-step">信息确认</div>
-          </div>
+          <GuideHeader
+            subtitle="最后确认一下三张表"
+            stepLabel="信息确认"
+            onBack={resetToLanding}
+            disableBack={busy}
+          />
+          <GuideStepper stage={stage} tables={tables} />
           <ReviewTables
             tables={tables}
             meta={meta}
@@ -554,90 +887,143 @@ export function V2LandingPage() {
           {busy && <div className="lg-busy">{progress?.message || "正在准备故事…"}</div>}
           {error && <div className="lg-error">{error}</div>}
           <div className="lg-edit-log">
-            {editEntries.map((e) => (
-              <div className="lg-msg" key={e.id}>
-                <div className="lg-avatar">AI</div>
-                <div className="lg-body" style={{ maxWidth: "96%" }}>
-                  <div className="lg-who">故事向导 · 请确认修改</div>
-                  {e.locked !== undefined ? (
-                    <div className="lg-ask locked">
-                      <div className="lg-locked">
-                        <span className="tick">✓</span>你的回答：<b>{e.locked}</b>
-                      </div>
-                    </div>
-                  ) : (
-                    <AskCard question={e.question!} onAnswer={(v) => editResolvers.current[e.id]?.(v)} />
-                  )}
+            {(() => {
+              let activeEditAskIndex = -1;
+              for (let i = editEntries.length - 1; i >= 0; i -= 1) {
+                if (editEntries[i].kind === "ask" && editEntries[i].locked === undefined) {
+                  activeEditAskIndex = i;
+                  break;
+                }
+              }
+              return editEntries.map((e, idx) => (
+                <div className={`lg-msg ${e.locked !== undefined ? "is-collapsed-ask" : ""}`} key={e.id}>
+                  <div className="lg-avatar"><GuideBrandIcon size={16} /></div>
+                  <div className="lg-body" style={{ maxWidth: "96%" }}>
+                    {e.locked !== undefined ? (
+                      <LockedAskPill question={e.question} locked={e.locked} />
+                    ) : (
+                      <>
+                        <div className="lg-who">故事向导 · 请确认修改</div>
+                        <AskCard
+                          question={e.question!}
+                          isActive={idx === activeEditAskIndex}
+                          onAnswer={(v) => editResolvers.current[e.id]?.(v)}
+                        />
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ));
+            })()}
           </div>
+          <div ref={bottomRef} />
         </div>
       </main>
     );
   }
 
+  let activeAskIndex = -1;
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    if (entries[i].kind === "ask" && entries[i].locked === undefined) {
+      activeAskIndex = i;
+      break;
+    }
+  }
+  const hasActiveAsk = activeAskIndex >= 0;
+  let askCount = 0;
+
   return (
     <main className="lg-page">
+      <GuideSkyBackdrop />
       <div className="lg-wrap">
-        <div className="lg-top">
-          <div className="mini" />
-          <div>
-            <div className="t">人生岔路口 · 故事向导</div>
-            <div className="s">正在了解你想要的剧情</div>
-          </div>
-          <div className="lg-step">正在收集 · 表一</div>
-        </div>
-        <div className="lg-log">
-          {entries.map((e) => (
-            <div className={`lg-msg ${e.kind === "user" ? "user" : ""}`} key={e.id}>
-              {e.kind === "user" ? (
-                <>
-                  <div className="lg-body">
-                    <div className="lg-who">你</div>
-                    <div className="lg-bubble">{e.text}</div>
-                  </div>
-                  <div className="lg-uface">我</div>
-                </>
-              ) : e.kind === "ask" ? (
-                <>
-                  <div className="lg-avatar">AI</div>
-                  <div className="lg-body" style={{ maxWidth: "96%" }}>
-                    <div className="lg-who">故事向导 · 请你选一下</div>
-                    {e.locked !== undefined ? (
-                      <div className="lg-ask locked">
-                        <div className="lg-locked">
-                          <span className="tick">✓</span>你的回答：<b>{e.locked}</b>
-                        </div>
-                      </div>
-                    ) : (
-                      <AskCard question={e.question!} onAnswer={(v) => cardResolvers.current[e.id]?.(v)} />
-                    )}
-                  </div>
-                </>
-              ) : e.kind === "busy" ? (
-                <>
-                  <div className="lg-avatar">AI</div>
-                  <div className="lg-busy">{e.text}</div>
-                </>
-              ) : e.kind === "error" ? (
-                <>
-                  <div className="lg-avatar">AI</div>
-                  <div className="lg-error">{e.text}</div>
-                </>
-              ) : (
-                <>
-                  <div className="lg-avatar">AI</div>
-                  <div className="lg-body">
-                    <div className="lg-who">故事向导</div>
-                    <div className="lg-bubble">{e.text}</div>
-                  </div>
-                </>
-              )}
+        <GuideHeader
+          subtitle="正在了解你想要的剧情"
+          stepLabel="正在收集 · 表一"
+          onBack={resetToLanding}
+          disableBack={busy}
+        />
+        <GuideStepper stage={stage} tables={tables} />
+        <div className={`lg-log ${hasActiveAsk ? "has-active-ask" : ""}`}>
+          {entries.map((e, idx) => {
+            const isAsk = e.kind === "ask";
+            if (isAsk) askCount += 1;
+            const isHistory = hasActiveAsk && idx < activeAskIndex;
+            const isCollapsedAsk = isAsk && e.locked !== undefined;
+            const msgCls = [
+              "lg-msg",
+              e.kind === "user" ? "user" : "",
+              isHistory ? "is-history" : "",
+              isCollapsedAsk ? "is-collapsed-ask" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+
+            return (
+              <div className={msgCls} key={e.id}>
+                {e.kind === "user" ? (
+                  <>
+                    <div className="lg-body">
+                      <div className="lg-who">你</div>
+                      <div className="lg-bubble">{e.text}</div>
+                    </div>
+                    <div className="lg-uface">我</div>
+                  </>
+                ) : e.kind === "ask" ? (
+                  <>
+                    <div className="lg-avatar"><GuideBrandIcon size={16} /></div>
+                    <div className="lg-body" style={{ maxWidth: "96%" }}>
+                      {e.locked !== undefined ? (
+                        <LockedAskPill question={e.question} locked={e.locked} />
+                      ) : (
+                        <>
+                          <div className="lg-who">故事向导 · 请你选一下</div>
+                          <AskCard
+                            question={e.question!}
+                            isActive={idx === activeAskIndex}
+                            stepNumber={askCount}
+                            onAnswer={(v) => cardResolvers.current[e.id]?.(v)}
+                          />
+                        </>
+                      )}
+                    </div>
+                  </>
+                ) : e.kind === "busy" ? (
+                  <>
+                    <div className="lg-avatar"><GuideBrandIcon size={16} /></div>
+                    <div className="lg-busy">{e.text}</div>
+                  </>
+                ) : e.kind === "error" ? (
+                  <>
+                    <div className="lg-avatar"><GuideBrandIcon size={16} /></div>
+                    <div className="lg-error">{e.text}</div>
+                  </>
+                ) : (
+                  <>
+                    <div className="lg-avatar"><GuideBrandIcon size={16} /></div>
+                    <div className="lg-body">
+                      <div className="lg-who">故事向导</div>
+                      <div className="lg-bubble">{e.text}</div>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+          {guideLoading && (
+            <div className="lg-msg" aria-live="polite">
+              <div className="lg-avatar"><GuideBrandIcon size={16} /></div>
+              <div className="lg-body">
+                <div className="lg-who">故事向导</div>
+                <div className="lg-typing-bubble">
+                  <span className="lg-typing" aria-hidden="true"><i /><i /><i /></span>
+                  <span>故事向导正在斟酌下一问…</span>
+                </div>
+              </div>
             </div>
-          ))}
+          )}
           {busy && <div className="lg-busy">{progress?.message || "正在准备故事…"}</div>}
           {error && <div className="lg-error">{error}</div>}
+          <div ref={bottomRef} />
         </div>
       </div>
     </main>

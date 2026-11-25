@@ -256,9 +256,11 @@ export function V2StoryPage() {
   const galMode = (displaySpeechSegments?.length ?? 0) > 0;
   const [galDone, setGalDone] = useState(false);
   const [galPos, setGalPos] = useState<{ index: number; total: number }>({ index: 0, total: 0 });
+  const [customOpen, setCustomOpen] = useState(false);
   useEffect(() => {
     setGalDone(false);
     setGalPos({ index: 0, total: 0 });
+    setCustomOpen(false);
   }, [activeKey]);
   const galBgUrls = useMemo(() => {
     if (reviewItem) return [];
@@ -383,6 +385,7 @@ export function V2StoryPage() {
     setReviewNodeId(null);
     await chooseCustom(runId, node.node_id, txt);
     setCustomInput("");
+    setCustomOpen(false);
   };
 
   const onRewind = async (targetNodeId?: string) => {
@@ -402,6 +405,93 @@ export function V2StoryPage() {
   };
 
   const readyChoiceSet = new Set(node?.prefetch_ready_choice_ids ?? []);
+  const showLegacyPreview = Boolean(preview) && !galMode;
+
+  const galChoicesOverlay =
+    galMode && galDone && !reviewItem && !busy && !preview && node && !node.is_ending && node.choices.length > 0 ? (
+      <>
+        <div className="gal-choices-head">
+          <span>接下来，你走哪条路？</span>
+          {canRewindPrev && (
+            <button
+              type="button"
+              className="gal-choices-rewind"
+              disabled={busy}
+              onClick={() => void onRewind()}
+            >
+              ↩ 退回上一分支
+            </button>
+          )}
+        </div>
+        {node.choices.map((c) => {
+          const isReservedFallback = reservedFailureChoiceIds.has(c.choice_id);
+          return (
+            <button
+              key={c.choice_id}
+              type="button"
+              className={`gal-choice-strip ${c.minigame ? "has-minigame" : ""} ${isReservedFallback ? "is-minigame-fallback" : ""}`}
+              disabled={busy || minigameBusy || minigameRecovering || isReservedFallback}
+              onClick={() => onChoose(c.choice_id)}
+            >
+              <span className="gal-choice-icon" aria-hidden="true">✦</span>
+              <span className="gal-choice-body">
+                <span className="gal-choice-title">
+                  {c.label}
+                  {c.minigame && <em className="gal-choice-tag">🎮 挑战</em>}
+                  {isReservedFallback && <em className="gal-choice-tag">备用分支</em>}
+                </span>
+                {c.hint && <span className="gal-choice-hint">{c.hint}</span>}
+              </span>
+            </button>
+          );
+        })}
+        {!hasMinigameGate && (
+          <div className="gal-choice-custom">
+            {!customOpen ? (
+              <button
+                type="button"
+                className="gal-choice-custom-trigger"
+                disabled={busy || minigameBusy || minigameRecovering}
+                onClick={() => setCustomOpen(true)}
+              >
+                <span aria-hidden="true">✎</span>
+                <span>写下你自己的选择…</span>
+              </button>
+            ) : (
+              <div className="gal-choice-custom-box">
+                <input
+                  id="v2-custom-choice-input"
+                  type="text"
+                  className="gal-choice-custom-input"
+                  maxLength={120}
+                  autoFocus
+                  disabled={busy || minigameBusy || minigameRecovering}
+                  placeholder="输入你自己的选择…"
+                  value={customInput}
+                  onChange={(e) => setCustomInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void onChooseCustom();
+                    } else if (e.key === "Escape") {
+                      setCustomOpen(false);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="gal-choice-custom-submit"
+                  disabled={busy || minigameBusy || minigameRecovering || customInput.trim().length < 2}
+                  onClick={() => void onChooseCustom()}
+                >
+                  走这条路 →
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </>
+    ) : null;
 
   // Never render an empty reader or allow another choice while recovery is required.
   if (error || (!node && !preview) || (!preview && !pages.length)) {
@@ -447,20 +537,15 @@ export function V2StoryPage() {
           )}
           <button className="v2-link" onClick={() => nav(`/v2/tree/${runId}`)}>分支地图</button>
           <button className="v2-link" onClick={() => nav(`/v2/ledger/${runId}`)}>故事账本</button>
-        <BranchHistoryRail
-          history={history}
-          currentNodeId={node?.node_id}
-          reviewNodeId={reviewNodeId}
-          busy={busy || minigameBusy || minigameRecovering}
-          onSelectReview={(nid) => setReviewNodeId(nid)}
-          onRewind={onRewind}
-        />
         </div>
       </div>
 
+      <div className="v2-story-shell">
+        <div className="v2-story-main">
+
       {!activeMinigame && minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
-      {busy && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
-      {preview && (
+      {busy && (!galMode || !node) && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
+      {showLegacyPreview && preview && (
         <section className="v2-card v2-story" aria-label="正在生成的剧情">
           {preview.pages.length ? (
             <>
@@ -510,7 +595,7 @@ export function V2StoryPage() {
         </div>
       )}
 
-      {node && !preview && (
+      {node && !showLegacyPreview && (
         <section className={`v2-card v2-story ${reviewItem ? "is-review-mode" : ""}`}>
           {galMode ? (
             <GalStage
@@ -521,6 +606,8 @@ export function V2StoryPage() {
               portraits={galPortraits}
               ledger={ledger}
               voiceProvider={voiceProvider}
+              choicesOverlay={galChoicesOverlay}
+              loadingMessage={busy || preview ? (progress?.message || "正在推演下一幕剧情…") : null}
               onProgress={(index, total) => setGalPos({ index, total })}
               onDone={() => setGalDone(true)}
             />
@@ -639,7 +726,7 @@ export function V2StoryPage() {
                   })}
                 </div>
               ) : (
-                !node.is_ending && node.choices.length > 0 && (
+                !galMode && !node.is_ending && node.choices.length > 0 && (
                   <div className="v2-choices">
                     <div className="v2-choices-head">
                       <h3 className="v2-h3">接下来，你走哪条路？</h3>
@@ -775,6 +862,17 @@ export function V2StoryPage() {
             已发生 {ledger.timeline.length} 件事 · 已用 {ledger.events.length} 条事实</p>
         </details>
       )}
+        </div>
+
+        <BranchHistoryRail
+          history={history}
+          currentNodeId={node?.node_id}
+          reviewNodeId={reviewNodeId}
+          busy={busy || minigameBusy || minigameRecovering}
+          onSelectReview={(nid) => setReviewNodeId(nid)}
+          onRewind={onRewind}
+        />
+      </div>
 
       {activeMinigame && (
         <MiniGameHost

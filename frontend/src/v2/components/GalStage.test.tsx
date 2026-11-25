@@ -97,4 +97,80 @@ describe("GalStage", () => {
       expect(onProgress).toHaveBeenCalledWith(1, 3);
     });
   });
+
+  it("支持在舞台内叠加悬浮选项，点击不推进台词且可随文字收起", async () => {
+    const onPick = vi.fn();
+    const { onProgress } = renderStage({
+      choicesOverlay: (
+        <button type="button" className="gal-choice-strip" onClick={onPick}>
+          把新徽章别到衣领上
+        </button>
+      ),
+    });
+    const choiceBtn = screen.getByRole("button", { name: "把新徽章别到衣领上" });
+    expect(choiceBtn.closest(".gal")).toBeTruthy();
+
+    fireEvent.click(choiceBtn);
+    expect(onPick).toHaveBeenCalledTimes(1);
+    expect(onProgress).not.toHaveBeenCalledWith(1, 3);
+
+    fireEvent.click(screen.getByRole("button", { name: /收起文字/ }));
+    expect(choiceBtn.closest(".gal-choices-overlay")?.className).toContain("is-collapsed");
+  });
+
+  it("支持空格与回车键补全或跳到下一段对话，且不拦截输入框与按钮焦点", async () => {
+    renderStage({
+      choicesOverlay: <input aria-label="自定义选择输入框" />,
+    });
+    await waitFor(() => expect(screen.getByText(/深夜的出租屋/)).toBeTruthy());
+
+    // 焦点在输入框与按钮内时不触发舞台推进
+    const input = screen.getByLabelText("自定义选择输入框");
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: " ", code: "Space" });
+    const speedBtn = screen.getByTitle("打字机速度");
+    fireEvent.keyDown(speedBtn, { key: "Enter" });
+    expect(screen.queryByText("周砚秋")).toBeNull();
+
+    // 舞台区域按 Space 补全当前句，再按 Enter 推进到下一句
+    fireEvent.keyDown(window, { key: " ", code: "Space" });
+    await waitFor(() => expect(screen.getByText(/安静得只剩键盘声/)).toBeTruthy());
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() => expect(screen.getByText("周砚秋")).toBeTruthy());
+  });
+
+  it("加载下一幕时在舞台内显示提示并屏蔽推进", async () => {
+    renderStage({ loadingMessage: "正在推演下一幕剧情…" });
+    expect(screen.getByRole("status")).toHaveTextContent("正在推演下一幕剧情…");
+
+    const stage = screen.getByLabelText("剧情舞台");
+    fireEvent.click(stage);
+    fireEvent.click(stage);
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(screen.queryByText("周砚秋")).toBeNull();
+  });
+
+  it("超长旁白或对话段会自动按句切割，不会一屏塞满整段文字", async () => {
+    const longText = [
+      "你把红手套放回箱子，坐在储物间地板上，背靠着墙。外面天已经黑了，你还没开灯。",
+      "手机屏幕的光照在膝盖上，你翻到那条语音，又听了一遍。他描述路线的时候声音里带着风，好像已经骑在路上了。",
+      "再后来你们见面就少了。没有吵架，没有谁提分开，就是消息回得越来越短，约时间越来越难凑。",
+      "最后那通电话是他打来的。晚上十点多，你刚洗完澡，头发还滴着水。他问你睡了吗，你说没有。",
+    ].join("");
+    const onProgress = vi.fn();
+    renderStage({
+      segments: [{ segment_id: "long-1", page_index: 0, order: 1, speaker_type: "narrator", character_id: null, text: longText }],
+      onProgress,
+    });
+
+    await waitFor(() => expect(onProgress).toHaveBeenCalled());
+    const totalSegments = onProgress.mock.calls.at(-1)?.[1] ?? 0;
+    expect(totalSegments).toBeGreaterThanOrEqual(3);
+    // 首屏只展示切分后的前段，不直接把整段最后一句塞进首屏
+    expect(screen.queryByText(/最后那通电话/)).toBeNull();
+
+    fireEvent.keyDown(window, { key: "Enter" });
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() => expect(onProgress).toHaveBeenCalledWith(1, totalSegments));
+  });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Ledger, SpeechSegment, VisualScene } from "../types";
 import type { VoiceProvider } from "../voice/voice.types";
 import { DEFAULT_NARRATOR_VOICE_ID } from "../voice/voice.types";
@@ -22,12 +22,72 @@ interface GalStageProps {
   portraits: { character_id: string; url: string }[];
   ledger: Ledger | null;
   voiceProvider?: VoiceProvider | null;
+  choicesOverlay?: ReactNode;
+  loadingMessage?: string | null;
   onProgress?: (index: number, total: number) => void;
   onDone?: () => void;
 }
 
 const TYPE_SPEEDS = [30, 12, 60] as const; // 中 / 快 / 慢，逐字间隔毫秒
 const SPEED_LABELS = ["中速", "快速", "慢速"] as const;
+const GAL_SEGMENT_MAX_CHARS = 78;
+
+function packUnits(units: string[], maxChars: number): string[] {
+  const out: string[] = [];
+  let current = "";
+  for (const raw of units) {
+    const unit = raw.trim();
+    if (!unit) continue;
+    if (!current) {
+      current = unit;
+    } else if (current.length + unit.length <= maxChars) {
+      current += unit;
+    } else {
+      out.push(current);
+      current = unit;
+    }
+  }
+  if (current) out.push(current);
+  return out;
+}
+
+/** 将过长的单段对话按自然段、句末标点与逗号切分为适合 Gal 对话框阅读的短块。 */
+function splitGalText(raw: string, maxChars = GAL_SEGMENT_MAX_CHARS): string[] {
+  const normalized = raw.trim();
+  if (!normalized) return [];
+  if (normalized.length <= maxChars && !normalized.includes("\n")) return [normalized];
+
+  const chunks: string[] = [];
+  for (const para of normalized.split(/\n+/)) {
+    const trimmedPara = para.trim();
+    if (!trimmedPara) continue;
+    const sentences =
+      trimmedPara.match(/[^。！？!?…]+(?:[。！？!?…]+[”’」』】）)]*|$)/gu) ?? [trimmedPara];
+    const fineUnits: string[] = [];
+    for (const sentence of sentences) {
+      const s = sentence.trim();
+      if (!s) continue;
+      if (s.length <= maxChars) {
+        fineUnits.push(s);
+        continue;
+      }
+      const clauses = s.match(/[^，；,;、]+(?:[，；,;、]+[”’」』】）)]*|$)/gu) ?? [s];
+      for (const clause of clauses) {
+        const c = clause.trim();
+        if (!c) continue;
+        if (c.length <= maxChars) {
+          fineUnits.push(c);
+        } else {
+          for (let offset = 0; offset < c.length; offset += maxChars) {
+            fineUnits.push(c.slice(offset, offset + maxChars));
+          }
+        }
+      }
+    }
+    chunks.push(...packUnits(fineUnits, maxChars));
+  }
+  return chunks.length ? chunks : [normalized];
+}
 
 export function GalStage({
   stageKey,
@@ -37,13 +97,32 @@ export function GalStage({
   portraits,
   ledger,
   voiceProvider,
+  choicesOverlay,
+  loadingMessage,
   onProgress,
   onDone,
 }: GalStageProps) {
-  const queue = useMemo<SpeechSegment[]>(
-    () => segments.filter((seg) => seg.text.trim()).sort((a, b) => a.page_index - b.page_index || a.order - b.order),
-    [segments],
-  );
+  const queue = useMemo<SpeechSegment[]>(() => {
+    const sorted = segments
+      .filter((seg) => seg.text.trim())
+      .sort((a, b) => a.page_index - b.page_index || a.order - b.order);
+    const expanded: SpeechSegment[] = [];
+    for (const seg of sorted) {
+      const parts = splitGalText(seg.text);
+      if (parts.length <= 1) {
+        expanded.push(seg);
+      } else {
+        parts.forEach((part, partIdx) => {
+          expanded.push({
+            ...seg,
+            segment_id: `${seg.segment_id}#${partIdx}`,
+            text: part,
+          });
+        });
+      }
+    }
+    return expanded;
+  }, [segments]);
 
   const [idx, setIdx] = useState(0);
   const [chars, setChars] = useState(0);
@@ -89,12 +168,33 @@ export function GalStage({
 
   // 点击推进：打字中 → 立即补全；已完整 → 下一句
   const advance = useCallback(() => {
+    if (loadingMessage) return;
     if (typing) {
       setChars(text.length);
       return;
     }
     setIdx((i) => Math.min(i + 1, queue.length - 1));
-  }, [typing, text.length, queue.length]);
+  }, [loadingMessage, typing, text.length, queue.length]);
+
+  // 键盘快捷键：Enter / Space 补全当前句或跳到下一段对话（避开输入框与按钮焦点）
+  useEffect(() => {
+    if (!queue.length || done || loadingMessage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key !== "Enter" && e.key !== " " && e.code !== "Space") return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest("input, textarea, select, button, a, [contenteditable='true']")
+      ) {
+        return;
+      }
+      e.preventDefault();
+      advance();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [advance, done, loadingMessage, queue.length]);
 
   // 自动播放：本句打完停顿片刻自动下一句
   useEffect(() => {
@@ -175,7 +275,7 @@ export function GalStage({
   return (
     <section className="gal" aria-label="剧情舞台" onClick={advance}>
       <div className="gal-bg-stack" aria-hidden="true">
-        {bgUrls.map((url, i) => (
+        {bgUrls.map((url) => (
           <div
             key={url}
             className={`gal-bg ${url === currentBg.url ? "is-current" : ""}`}
@@ -218,6 +318,22 @@ export function GalStage({
           {collapsed ? "📖 展开文字" : "🖼 收起文字"}
         </button>
       </div>
+
+      {loadingMessage && (
+        <div className="gal-loading" role="status" onClick={(e) => e.stopPropagation()}>
+          <span className="gal-loading-dots" aria-hidden="true"><i /><i /><i /></span>
+          <span>{loadingMessage}</span>
+        </div>
+      )}
+
+      {choicesOverlay && (
+        <div
+          className={`gal-choices-overlay ${collapsed ? "is-collapsed" : ""}`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {choicesOverlay}
+        </div>
+      )}
 
       <div className={`gal-dialog ${collapsed ? "is-collapsed" : ""}`} onClick={(e) => e.stopPropagation()}>
         {speakerName && <div className="gal-dialog-name">{speakerName}</div>}

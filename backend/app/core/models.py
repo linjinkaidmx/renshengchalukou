@@ -90,10 +90,19 @@ class Intent(BaseModel):
             value = snapshot.get(key) or anchored.get(key)
             if isinstance(value, (str, int)) and str(value).strip():
                 hint[key] = str(value).strip()
-        # 性别不向用户收集：表三给的是 unspecified 时让开局按题材自己推断
-        gender = snapshot.get("gender") or anchored.get("gender")
-        if isinstance(gender, str) and gender.strip() and gender != "unspecified":
-            hint["gender"] = gender.strip()
+        # 若用户在表一选定了男主/女主，锁定 hint["gender"] 为 "男"/"女"；选「都行」或 unspecified 则留空交给开局推断
+        user_gender = user.get("protagonist_gender")
+        raw_gender = (
+            user_gender
+            if isinstance(user_gender, str) and user_gender.strip()
+            else (snapshot.get("gender") or anchored.get("gender"))
+        )
+        if isinstance(raw_gender, str):
+            norm_gender = raw_gender.strip().lower()
+            if norm_gender in {"male", "男", "男主", "男性"}:
+                hint["gender"] = "男"
+            elif norm_gender in {"female", "女", "女主", "女性"}:
+                hint["gender"] = "女"
         return cls(
             world=world,
             theme=str(user.get("story_wish") or ""),

@@ -63,6 +63,7 @@ class ProtagonistExtractorAgent(DynamicLLMAgent):
             )
             if not isinstance(data, dict) or not data.get("name"):
                 raise LLMCallError("ProtagonistExtractorAgent 未能从 LLM 获取合法 JSON")
+            locked_gender = hint.get("gender") if hint.get("gender") in ("男", "女") else None
             return ProtagonistPrototype(
                 # 玩家自定义优先，否则用模型现场取的名字；再兜底才按本局种子取，杜绝固定姓名。
                 name=str(
@@ -70,7 +71,7 @@ class ProtagonistExtractorAgent(DynamicLLMAgent):
                     or hint.get("name")
                     or pick_protagonist_name(seed=f"{base_post.content_id}|{intent.theme}")
                 ).strip()[:16],
-                gender=str(data.get("gender") or "不指定").strip(),
+                gender=locked_gender or str(data.get("gender") or "不指定").strip(),
                 age=str(data.get("age") or "26岁").strip(),
                 identity=str(data.get("identity") or "").strip(),
                 background=str(data.get("background") or "").strip(),

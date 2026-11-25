@@ -27,9 +27,9 @@ from .schemas import NarrativeGap
 SCHEMA_VERSION = "story-weaver.intent.v2"
 
 # 表一：向用户收集
-USER_FIELDS = ("story_wish", "tone", "time_budget", "vibe", "avoid", "mentioned")
-REQUIRED_FIELDS = ("story_wish", "tone", "time_budget")
-ACCEPT_USER_FIELDS = ("story_wish", "tone", "time_budget")  # 走证据闸门的三个必填
+USER_FIELDS = ("story_wish", "tone", "time_budget", "protagonist_gender", "vibe", "avoid", "mentioned")
+REQUIRED_FIELDS = ("story_wish", "tone", "time_budget", "protagonist_gender")
+ACCEPT_USER_FIELDS = ("story_wish", "tone", "time_budget", "protagonist_gender")  # 走证据闸门的四个必填
 
 # 表三：系统铁律（永不变）
 IMMUTABLE_LOCKS: dict[str, Any] = {
@@ -114,6 +114,7 @@ def empty_tables() -> dict[str, Any]:
             "story_wish": "",
             "tone": "",
             "time_budget": {"tier": "", "minutes": None, "decisions": None},
+            "protagonist_gender": "",
             "vibe": "",
             "avoid": [],
             "mentioned": {},
@@ -146,6 +147,71 @@ def empty_meta() -> dict[str, Any]:
     return {"sources": {}, "evidence": {}}
 
 
+_GENDER_ANY_WORDS = (
+    "都行", "随便", "不限", "都可以", "无所谓", "随机", "不指定", "男女都行",
+    "any", "either", "unspecified",
+)
+_GENDER_ANY_STRICT = ("男女都行", "男女都可以", "性别不限", "性别都行", "性别随便", "主角男女", "主角不限")
+_GENDER_FEMALE_STRICT = ("女主", "大女主", "女性主角", "女生视角", "女视角", "女人视角")
+_GENDER_MALE_STRICT = ("男主", "大男主", "男性主角", "男生视角", "男视角", "男人视角")
+_GENDER_FEMALE_LOOSE = ("女主", "女性", "女生", "女", "姑娘")
+_GENDER_MALE_LOOSE = ("男主", "男性", "男生", "男", "小伙")
+
+
+def _normalize_gender(
+    value: Any,
+    *,
+    strict_only: bool = False,
+    default_any: bool = True,
+) -> str:
+    """将主角性别偏好多写法归一为 male / female / any（无效返回空）。"""
+    raw = _clean(value, 40).lower()
+    if not raw:
+        return ""
+    if raw in {"male", "female", "any"}:
+        return raw
+    any_words = _GENDER_ANY_STRICT if strict_only else _GENDER_ANY_WORDS
+    if any(w in raw for w in any_words):
+        return "any"
+    female_words = _GENDER_FEMALE_STRICT if strict_only else _GENDER_FEMALE_LOOSE
+    male_words = _GENDER_MALE_STRICT if strict_only else _GENDER_MALE_LOOSE
+    has_f = any(w in raw for w in female_words) or (
+        not strict_only and bool(re.search(r"\bfemale\b", raw))
+    )
+    has_m = any(w in raw for w in male_words) or (
+        not strict_only and bool(re.search(r"\bmale\b", raw))
+    )
+    if has_f and has_m:
+        return "any"
+    if has_f:
+        return "female"
+    if has_m:
+        return "male"
+    return "any" if (default_any and not strict_only) else ""
+
+
+def _gender_display(code: Any) -> str:
+    norm = _normalize_gender(code, default_any=False)
+    if norm == "male":
+        return "男主"
+    if norm == "female":
+        return "女主"
+    if norm == "any":
+        return "都行"
+    return "未定"
+
+
+def _gender_anchor(code: Any) -> str:
+    norm = _normalize_gender(code, default_any=False)
+    if norm == "male":
+        return "男"
+    if norm == "female":
+        return "女"
+    if norm == "any":
+        return "unspecified"
+    return ""
+
+
 def validate_tables(raw: Any) -> dict[str, Any]:
     """不盲信前端回传：逐字段校验三表，非法值回退空。"""
     tables = empty_tables()
@@ -164,6 +230,8 @@ def validate_tables(raw: Any) -> dict[str, Any]:
     b["tier"] = _clean(budget.get("tier"), 20)
     b["minutes"] = _parse_int(budget.get("minutes"))
     b["decisions"] = _parse_int(budget.get("decisions"))
+    raw_gender = _clean(src_user.get("protagonist_gender"), 40)
+    user["protagonist_gender"] = _normalize_gender(raw_gender) if raw_gender else ""
     user["vibe"] = _clean(src_user.get("vibe"), 200)
     user["avoid"] = [_clean(x, 80) for x in (src_user.get("avoid") or []) if _clean(x, 80)][:10] if isinstance(src_user.get("avoid"), list) else []
     mentioned = src_user.get("mentioned")
@@ -330,8 +398,11 @@ def derive_tables(tables: dict[str, Any], *, force: bool = False) -> None:
     anch = locks["anchored"]
     if force or not anch["genre"]:
         anch["genre"] = derived["genre"]
-    if force or not anch["gender"]:
-        # 性别不向用户收集：按题材给初始值，开局 _anchor_opening 据此定死
+    user_gender = _clean(user.get("protagonist_gender"))
+    if user_gender:
+        anch["gender"] = _gender_anchor(user_gender) or anch["gender"] or "unspecified"
+    elif force or not anch["gender"]:
+        # 用户尚未选择主角性别前，暂按题材给初始值；选定后以用户选择为准
         anch["gender"] = "female" if derived["genre"] == "romance" else "unspecified"
     if force or not anch["era_place"]:
         m = re.search(r"(九十年代|八十年代|零几年|[12]\d{3}年|当代|古代|未来)", wish)
@@ -464,6 +535,8 @@ def _accept_user_field(
     value: Any,
     evidence: str,
     user_says: str,
+    *,
+    explicit_answer: bool = False,
 ) -> bool:
     """只接受有原话依据的表一必填字段。证据不合格直接丢弃。"""
     if field not in ACCEPT_USER_FIELDS:
@@ -474,6 +547,13 @@ def _accept_user_field(
     user = tables["user_facts"]
     if field == "time_budget":
         user["time_budget"] = _duration_budget(text)
+    elif field == "protagonist_gender":
+        norm = _normalize_gender(text, default_any=explicit_answer)
+        if not norm or (
+            not explicit_answer and not _normalize_gender(evidence, default_any=False)
+        ):
+            return False
+        user["protagonist_gender"] = norm
     else:
         user[field] = text[:400]
     meta["sources"][field] = "user"
@@ -514,11 +594,12 @@ def _accept_avoid(table: dict[str, Any], user_says: str) -> set[str]:
 _EXTRACT_SYSTEM = """你是《人生岔路口》的入口信息抽取 Skill。只输出 JSON，不要解释。
 
 任务：从用户这句话里抽取所有能填进「表一 · 用户事实」的字段，不做追问、不决定提问时机。
-可填字段只有三个必填：
+可填字段有四个必填：
 - story_wish：故事题材/主题方向（如"修仙爽文""回到2009年重新高考""职场转型"）
 - tone：情感基调（如"爽文打脸""克制真实""温暖""细思极恐"）
 - time_budget：预计体验时长，归一成"N分钟"
-另外两个字段用户主动提到才填：
+- protagonist_gender：主角性别偏好，仅用户明确提到时才填，归一成"男主"/"女主"/"都行"
+另外三个选填字段用户主动提到才填：
 - vibe：主角大概是什么人（点到为止）
 - mentioned：用户主动说的身份/职业/处境，形如 {"identity": "刚毕业的大学生"}
 - avoid：用户明确说的雷区（"不要XX""绝不XX"），数组
@@ -614,6 +695,13 @@ def apply_rule_fallback(
             meta["sources"]["time_budget"] = "user"
             meta["evidence"]["time_budget"] = raw[:40]
             written.add("time_budget")
+    if not user.get("protagonist_gender"):
+        parsed_gender = _normalize_gender(raw, strict_only=True, default_any=False)
+        if parsed_gender:
+            user["protagonist_gender"] = parsed_gender
+            meta["sources"]["protagonist_gender"] = "user"
+            meta["evidence"]["protagonist_gender"] = raw[:40]
+            written.add("protagonist_gender")
     return written
 
 
@@ -673,6 +761,20 @@ def duration_question() -> dict[str, Any]:
     )
 
 
+def gender_question() -> dict[str, Any]:
+    return _question(
+        "protagonist_gender",
+        "主角性别",
+        "这一段人生里，你想以什么身份代入？",
+        [
+            {"label": "男主", "description": "以男性主角视角展开故事"},
+            {"label": "女主", "description": "以女性主角视角展开故事"},
+            {"label": "都行", "description": "不限定性别，交给故事自然展开"},
+        ],
+        "选好后会在开局锁定主角性别；选「都行」则由剧情自由决定。",
+    )
+
+
 async def ai_tone_options(llm: Any, theme: str) -> list[str]:
     if llm is None or not _clean(theme):
         return list(TONE_FALLBACK["list"])
@@ -704,7 +806,8 @@ def confirm_ask(tables: dict[str, Any], meta: dict[str, Any], turn: int) -> dict
     recap = (
         f"【表一·你说的】题材「{_clean(user.get('story_wish'), 60) or '未定'}」，"
         f"氛围「{_clean(user.get('tone'), 40) or '未定'}」，"
-        f"时长「{(user.get('time_budget') or {}).get('minutes') or '未定'}分钟」。"
+        f"时长「{(user.get('time_budget') or {}).get('minutes') or '未定'}分钟」，"
+        f"主角「{_gender_display(user.get('protagonist_gender', ''))}」。"
         f"【表二·我推的】题材「{_clean(derived.get('genre'), 20)}」，"
         f"故事发动机「{_clean(derived.get('story_engine'), 60)}」，"
         f"检索方向「{'、'.join(derived.get('retrieval_queries') or []) or '未定'}」。"
@@ -784,7 +887,15 @@ async def chat_turn(
             continue
         text = value[0] if isinstance(value, list) and value else value
         if field in ACCEPT_USER_FIELDS:
-            if _accept_user_field(state, state_meta, field, text, str(text), user_says):
+            if _accept_user_field(
+                state,
+                state_meta,
+                field,
+                text,
+                str(text),
+                user_says,
+                explicit_answer=True,
+            ):
                 accepted[field] = "answer"
         elif field == "retrieval_queries":
             kws = [_clean(k, 60) for k in re.split(r"[,，、\s]+", str(text)) if _clean(k, 60)][:5]
@@ -854,10 +965,16 @@ async def chat_turn(
             ai_opts = await ai_tone_options(llm, theme_text) if not known else None
             q = tone_question(theme_text, ai_opts)
             q["aiGenerated"] = not known
-        else:
+        elif field == "time_budget":
             q = duration_question()
+        else:
+            q = gender_question()
         return {
-            "reply": "先花半分钟，把三件事定下来。" if len(missing) == 3 else "还差一点，就差这些了。",
+            "reply": (
+                "先花半分钟，把四件事定下来。"
+                if len(missing) == len(REQUIRED_FIELDS)
+                else "还差一点，就差这些了。"
+            ),
             "ready": False,
             "need_confirm": False,
             "missing_fields": missing,
