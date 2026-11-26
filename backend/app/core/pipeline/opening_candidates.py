@@ -55,6 +55,7 @@ class OpeningSelectorAgent(DynamicLLMAgent):
                     pages=(1, 2),
                     page_chars=(100, 160),
                     include_choices=False,
+                    writing_style=str(getattr(intent, "writing_style", "") or ""),
                 )
                 user_prompt = (
                     f"用户主题：{intent.theme}\n"
@@ -149,6 +150,7 @@ class OpeningSelectorAgent(DynamicLLMAgent):
                     pages=(1, 2),
                     page_chars=(100, 160),
                     include_choices=False,
+                    writing_style=str(getattr(intent, "writing_style", "") or ""),
                 )
                 user_prompt = (
                     f"当前未检索到与主题直接匹配的外部真实长帖，请结合用户设定直接预测并创作一个完整故事开局与后续脉络。\n"

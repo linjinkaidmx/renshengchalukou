@@ -18,6 +18,8 @@ export interface AskQuestion {
   options: AskOption[];
   /** 是否允许多选 */
   multiSelect?: boolean;
+  /** 是否显示底部自由输入（默认 true） */
+  allowCustom?: boolean;
 }
 
 /** 一次提问：一个 Agent 决策点，可含 1-4 个问题 */

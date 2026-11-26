@@ -122,18 +122,11 @@ export function V2EndingPage() {
           </button>
         )}
         <button className="v2-link" onClick={() => nav(`/v2/tree/${runId}`)}>分支地图</button>
-      <BranchHistoryRail
-        history={history}
-        currentNodeId={endingNode?.node_id}
-        reviewNodeId={reviewNodeId}
-        busy={busy}
-        onSelectReview={(nid) => setReviewNodeId(nid)}
-        onRewind={handleRewind}
-      />
         </div>
       </div>
       {!run ? <p>加载结局…</p> : (
-        <>
+        <div className="v2-story-shell">
+          <div className="v2-story-main">
           {reviewItem && (
             <div className="v2-review-banner" role="status">
               <div className="v2-review-text">
@@ -254,9 +247,21 @@ export function V2EndingPage() {
                 ↩ 回退到上一分支重选结局
               </button>
             )}
+            <button type="button" className="v2-secondary-btn" onClick={() => nav("/v2")}>
+              返回首页
+            </button>
             <button className="v2-primary" onClick={() => nav("/v2")}>再走一条路（新周目）</button>
           </div>
-        </>
+          </div>
+          <BranchHistoryRail
+            history={history}
+            currentNodeId={endingNode?.node_id}
+            reviewNodeId={reviewNodeId}
+            busy={busy}
+            onSelectReview={(nid) => setReviewNodeId(nid)}
+            onRewind={handleRewind}
+          />
+        </div>
       )}
 
     </main>

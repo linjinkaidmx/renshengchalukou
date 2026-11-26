@@ -69,10 +69,12 @@ export function useV2Store() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openingSelectionRequired, setOpeningSelectionRequired] = useState(false);
+  const [openingGateRunId, setOpeningGateRunId] = useState<string | null>(null);
 
   const [preview, setPreview] = useState<Preview | null>(null);
   const actionRef = useRef(false);
   const sideVersion = useRef(0);
+  const clearOpeningGate = useCallback(() => setOpeningGateRunId(null), []);
 
   const showEvent = useCallback((key: string, ev: GenerationEvent) => {
     if (ev.event === "progress") {
@@ -336,15 +338,22 @@ export function useV2Store() {
       }
       if (["intent", "opening", "running"].includes(fresh.status)) {
         const key = "opening:" + runId;
+        setOpeningGateRunId(runId);
         setPreview({ key, pages: [] });
         const result = await v2Api.quickOpenStream(runId, (ev) => showEvent(key, ev));
-        adoptRun(result.run); setNode(result.node); setPreview(null);
+        adoptRun(result.run);
+        setNode(result.node);
+        setPreview(null);
+        if (!((result.node.speech_segments?.length ?? 0) > 0)) {
+          setOpeningGateRunId(null);
+        }
         refreshSideState(runId, result.node.node_id);
         return result.run;
       }
       throw new Error("当前存档状态无法继续生成，已保留原进度。");
     } catch (e) {
       setPreview(null);
+      setOpeningGateRunId(null);
       setError(String((e as Error).message || e)); throw e;
     } finally { actionRef.current = false; setBusy(false); }
   }, [adoptRun, performChoice, refreshSideState, showEvent]);
@@ -367,6 +376,8 @@ export function useV2Store() {
     history,
     progress,
     preview,
+    openingGateRunId,
+    clearOpeningGate,
     busy,
     error,
     quickStartFromTables,

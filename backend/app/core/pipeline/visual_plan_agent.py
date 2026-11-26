@@ -95,6 +95,36 @@ def _anchor_id(
     return f"场景_{digest}"
 
 
+def _body_fragments_in_order(body: str, clean_source: str) -> bool:
+    if body in clean_source:
+        return True
+    parts = [p.strip() for p in re.split(r"[，,；;。！？!?]+", body) if p.strip()]
+    if len(parts) < 2:
+        return False
+    pos = 0
+    for part in parts:
+        found = clean_source.find(part, pos)
+        if found == -1:
+            return False
+        pos = found + len(part)
+    return True
+
+
+def _segment_matches_source(seg_text: str, clean_source: str) -> bool:
+    t = seg_text.strip()
+    if not t or t in clean_source:
+        return True
+    if "【" in clean_source and t in clean_source.replace("【", "").replace("】", ""):
+        return True
+    cue_match = re.match(r"^【([^】]{1,28})】[，,]?(.+)$", t, re.DOTALL)
+    if cue_match:
+        cue = cue_match.group(1).strip()
+        body = cue_match.group(2).strip()
+        if cue in clean_source and _body_fragments_in_order(body, clean_source):
+            return True
+    return _body_fragments_in_order(t, clean_source)
+
+
 class VisualPlanAgent(DynamicLLMAgent):
     """确定性拆镜头；不逐章调大模型，失败兜底也是纯规则。"""
 
@@ -155,17 +185,21 @@ class VisualPlanAgent(DynamicLLMAgent):
 
             # 用现成的说话人识别结果归类，text 逐字来自正文。
             segs = [s for s in speech_segments if s.page_index == page_index]
-            # 原文保真：每段 text 必须是这一页原文里连续出现的字串。
+            # 原文保真：每段 text 必须是这一页原文里连续出现的字串（从 ---SCENE:--- 提炼的环境卡除外）。
             # 注意 speech_segments 只取引号内的对话，会丢弃"他说"这类引导语，
             # 所以不能用"拼接等于原文"来校验，否则永远判失败。
             for seg in segs:
-                if seg.text and seg.text not in clean:
+                if seg.beat_type == "environment" and seg.text not in clean:
+                    continue
+                if not _segment_matches_source(seg.text, clean):
                     all_text_kept = False
                     break
 
             for seg in segs:
                 is_dialogue = bool(seg.character_id)
-                is_action = (not is_dialogue) and bool(_ACTION_START.match(seg.text.strip()))
+                is_action = (not is_dialogue) and (
+                    seg.beat_type == "action" or bool(_ACTION_START.match(seg.text.strip()))
+                )
                 mode = "dialogue" if is_dialogue else ("action" if is_action else "narration")
                 if seg.character_id and seg.character_id not in present:
                     present.append(seg.character_id)

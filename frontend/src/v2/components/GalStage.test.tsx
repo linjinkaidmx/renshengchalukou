@@ -58,11 +58,11 @@ describe("GalStage", () => {
     advanceTime(30);
     expect(body.textContent).toBe("深");
     fireEvent.click(body);
-    expect(body.textContent).toBe(segments[0].text);
-    expect(screen.getByText("第 1/3 句")).toBeInTheDocument();
+    expect(body.textContent).toBe("深夜的出租屋安静得只剩键盘声");
+    expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
 
     fireEvent.click(body);
-    expect(screen.getByText("第 2/3 句")).toBeInTheDocument();
+    expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
     expect(screen.getByText("周砚秋")).toBeInTheDocument();
     expect(body.textContent).toBe("");
     advanceTime(30);
@@ -78,7 +78,7 @@ describe("GalStage", () => {
     expect(next).toHaveAttribute("type", "button");
 
     fireEvent.click(next);
-    expect(screen.getByText("第 2/3 句")).toBeInTheDocument();
+    expect(screen.getByText("周砚秋")).toBeInTheDocument();
     // 如果点击又冒泡到舞台，第二句也会在同一次点击中被补全。
     expect(body.textContent).toBe("");
     advanceTime(30);
@@ -93,7 +93,7 @@ describe("GalStage", () => {
     fireEvent.click(body);
     screen.getByRole("button", { name: "继续下一句" }).focus();
     await user.keyboard(key);
-    expect(screen.getByText("第 2/3 句")).toBeInTheDocument();
+    expect(screen.getByText("周砚秋")).toBeInTheDocument();
     expect(body.textContent).toBe("");
   });
 
@@ -105,10 +105,10 @@ describe("GalStage", () => {
       fireEvent.click(body);
       fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
     }
-    expect(screen.getByText("第 3/3 句")).toBeInTheDocument();
+    expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
     expect(onDone).not.toHaveBeenCalled();
     fireEvent.click(body);
-    expect(body.textContent).toBe(segments[2].text);
+    expect(body.textContent).toBe("灯灭了");
     expect(screen.getAllByText("本回合完").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "继续下一句" })).not.toBeInTheDocument();
     fireEvent.click(body);
@@ -169,7 +169,7 @@ describe("GalStage", () => {
     expect(voiceProvider.speak).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: /收起文字/ }));
     fireEvent.click(screen.getByRole("button", { name: /展开文字/ }));
-    expect(screen.getByRole("paragraph").textContent).toBe(segments[0].text);
+    expect(screen.getByRole("paragraph").textContent).toBe("深夜的出租屋安静得只剩键盘声");
     expect(onProgress.mock.calls).toEqual([[0, segments.length]]);
   });
 
@@ -247,12 +247,350 @@ describe("GalStage", () => {
     fireEvent.click(next);
     fireEvent.click(body);
     advanceTime(2000);
-    expect(body.textContent).toBe(segments[0].text);
+    expect(body.textContent).toBe("深夜的出租屋安静得只剩键盘声");
     expect(onProgress.mock.calls).toEqual([[0, segments.length]]);
     rerender(<GalStage {...props} />);
     expect(next).toBeEnabled();
     advanceTime(1400);
-    expect(screen.getByText("第 2/3 句")).toBeInTheDocument();
+    expect(screen.getByText("周砚秋")).toBeInTheDocument();
+    expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
+  });
+
+  it("舞台底栏不渲染第 X/Y 句进度提示", () => {
+    vi.useFakeTimers();
+    renderStage();
+    expect(document.querySelector(".gal-progress")).toBeNull();
+    expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
+    const body = screen.getByRole("paragraph");
+    for (let i = 0; i < segments.length; i += 1) {
+      fireEvent.click(body);
+      expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
+      if (i + 1 < segments.length) {
+        fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+      }
+    }
+    expect(document.querySelector(".gal-progress")).toBeNull();
+    expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
+  });
+
+  it("主角台词名字牌始终标注「你」，配角标注对应姓名，旁白无名字牌", () => {
+    vi.useFakeTimers();
+    const customSegments = [
+      {
+        segment_id: "s-pro",
+        page_index: 0,
+        order: 1,
+        speaker_type: "character" as const,
+        character_id: "p_pro",
+        speaker_name: "你",
+        beat_type: "dialogue" as const,
+        text: "先把门窗关好。",
+      },
+      {
+        segment_id: "s-npc",
+        page_index: 0,
+        order: 2,
+        speaker_type: "character" as const,
+        character_id: "npc_unlisted",
+        speaker_name: "林晚",
+        beat_type: "dialogue" as const,
+        text: "钥匙不在抽屉里。",
+      },
+      {
+        segment_id: "s-nar",
+        page_index: 0,
+        order: 3,
+        speaker_type: "narrator" as const,
+        character_id: null,
+        beat_type: "narration" as const,
+        text: "两人同时停下动作。",
+      },
+    ];
+    const { container } = render(
+      <GalStage
+        stageKey="test-names"
+        scenes={[]}
+        bgUrls={[]}
+        portraits={[]}
+        segments={customSegments}
+        ledger={{
+          anchor: {
+            protagonist_name: "林舟",
+            gender: "男",
+            age: "24",
+            background: "",
+            identity: "档案员",
+            world: "realistic",
+            person: "second",
+            factual_source_only: false,
+            user_avoid: [],
+          },
+          persons: [
+            {
+              person_id: "p_pro",
+              name: "林舟",
+              aliases: [],
+              role: "protagonist",
+              gender: "男",
+              age: "24",
+              background: "",
+              identity: "档案员",
+              identity_hint: "",
+              traits: [],
+              locked: true,
+              path_scope: "shared",
+              path_scopes: ["shared"],
+              relationships: {},
+            },
+          ],
+          timeline: [],
+          events: [],
+          causality: [],
+        }}
+        onDone={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("你");
+    expect(screen.queryByText("林舟")).toBeNull();
+
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(body);
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("林晚");
+
+    fireEvent.click(body);
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    expect(container.querySelector(".gal-dialog-name")).toBeNull();
+  });
+
+  it("内联场景标记拆分为独立环境卡且不与人物对话混排", () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <GalStage
+        stageKey="test-scene-split"
+        scenes={[]}
+        bgUrls={[]}
+        portraits={[]}
+        segments={[
+          {
+            segment_id: "s-mix",
+            page_index: 0,
+            order: 1,
+            speaker_type: "character",
+            character_id: "npc_1",
+            speaker_name: "林晚",
+            beat_type: "dialogue",
+            text: "---SCENE:图书馆·清晨·晴---\n「先看借阅卡。」",
+          },
+        ]}
+        ledger={{
+          anchor: {
+            protagonist_name: "林舟",
+            gender: "男",
+            age: "24",
+            background: "",
+            identity: "档案员",
+            world: "realistic",
+            person: "second",
+            factual_source_only: false,
+            user_avoid: [],
+          },
+          persons: [],
+          timeline: [],
+          events: [],
+          causality: [],
+        }}
+        onDone={vi.fn()}
+      />,
+    );
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(body);
+    expect(container.querySelector(".gal-dialog")?.getAttribute("data-beat-type")).toBe("environment");
+    expect(body.textContent).toContain("图书馆 · 清晨 · 晴");
+    expect(body.textContent).not.toContain("先看借阅卡");
+    expect(container.querySelector(".gal-dialog-name")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("林晚");
+    expect(body.textContent).toContain("先看借阅卡");
+    expect(body.textContent).not.toContain("SCENE:");
+  });
+
+  it("第一类与第二类跨组并列卡展示【动作/神态】正文并在左上角标出归属人物", () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <GalStage
+        stageKey="test-paired-cards"
+        scenes={[]}
+        bgUrls={[]}
+        portraits={[]}
+        segments={[
+          {
+            segment_id: "pair-1",
+            page_index: 0,
+            order: 1,
+            speaker_type: "character",
+            character_id: "p_lw",
+            speaker_name: "林晚",
+            beat_type: "dialogue",
+            text: "【抬头看了眼时间】，时候不早了，我送你先回去吧。",
+          },
+          {
+            segment_id: "pair-2",
+            page_index: 0,
+            order: 2,
+            speaker_type: "character",
+            character_id: "p_pro",
+            speaker_name: "你",
+            beat_type: "inner",
+            text: "【攥紧衣角】，这下被看穿了。",
+          },
+          {
+            segment_id: "act-1",
+            page_index: 0,
+            order: 3,
+            speaker_type: "narrator",
+            character_id: null,
+            speaker_name: "林晚",
+            beat_type: "action",
+            text: "把伞柄往你手里塞了塞。",
+          },
+          {
+            segment_id: "expr-1",
+            page_index: 0,
+            order: 4,
+            speaker_type: "character",
+            character_id: "p_lw",
+            speaker_name: "林晚",
+            beat_type: "expression",
+            text: "耳根微微泛红。",
+          },
+        ]}
+        ledger={{
+          anchor: {
+            protagonist_name: "林舟",
+            gender: "男",
+            age: "24",
+            background: "",
+            identity: "档案员",
+            world: "realistic",
+            person: "second",
+            factual_source_only: false,
+            user_avoid: [],
+          },
+          persons: [],
+          timeline: [],
+          events: [],
+          causality: [],
+        }}
+        onDone={vi.fn()}
+      />,
+    );
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(body);
+    expect(container.querySelector(".gal-dialog")?.getAttribute("data-beat-type")).toBe("dialogue");
+    expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("林晚");
+    expect(body.textContent).toBe("【抬头看了眼时间】，时候不早了，我送你先回去吧");
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(container.querySelector(".gal-dialog")?.getAttribute("data-beat-type")).toBe("inner");
+    expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("你");
+    expect(body.textContent).toBe("【攥紧衣角】，这下被看穿了");
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(container.querySelector(".gal-dialog")?.getAttribute("data-beat-type")).toBe("action");
+    expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("林晚");
+    expect(body.textContent).toBe("【把伞柄往你手里塞了塞】");
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(container.querySelector(".gal-dialog")?.getAttribute("data-beat-type")).toBe("expression");
+    expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("林晚");
+    expect(body.textContent).toBe("【耳根微微泛红】");
+  });
+
+  it("同段简短连句保持舒适完整，不切出两字零碎卡", () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <GalStage
+        stageKey="test-cohesive-short"
+        scenes={[]}
+        bgUrls={[]}
+        portraits={[]}
+        segments={[
+          {
+            segment_id: "short-1",
+            page_index: 0,
+            order: 1,
+            speaker_type: "character",
+            character_id: "p_lw",
+            speaker_name: "林晚",
+            beat_type: "dialogue",
+            text: "行。那明天走侧门，别迟到。",
+          },
+        ]}
+        ledger={{
+          anchor: {
+            protagonist_name: "林舟",
+            gender: "男",
+            age: "24",
+            background: "",
+            identity: "档案员",
+            world: "realistic",
+            person: "second",
+            factual_source_only: false,
+            user_avoid: [],
+          },
+          persons: [],
+          timeline: [],
+          events: [],
+          causality: [],
+        }}
+        onDone={vi.fn()}
+      />,
+    );
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(body);
+    expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("林晚");
+    expect(body.textContent).toBe("行。那明天走侧门，别迟到");
+  });
+
+  it("卡片末尾去掉句号/逗号/冒号等陈述符号，仅保留语气符号（？！……）", () => {
+    vi.useFakeTimers();
+    render(
+      <GalStage
+        stageKey="test-punct-clean"
+        scenes={[]}
+        bgUrls={[]}
+        portraits={[]}
+        segments={[
+          { segment_id: "c1", page_index: 0, order: 1, speaker_type: "character", character_id: "p1", speaker_name: "林晚", beat_type: "dialogue", text: "什么要求？" },
+          { segment_id: "c2", page_index: 0, order: 2, speaker_type: "character", character_id: "p1", speaker_name: "林晚", beat_type: "dialogue", text: "比赛完再说！" },
+          { segment_id: "c3", page_index: 0, order: 3, speaker_type: "character", character_id: "p1", speaker_name: "林晚", beat_type: "dialogue", text: "上钩这词用得，" },
+          { segment_id: "c4", page_index: 0, order: 4, speaker_type: "narrator", character_id: null, beat_type: "narration", text: "照片底下跟了一行字：" },
+        ]}
+        ledger={ledger}
+        onDone={vi.fn()}
+      />,
+    );
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(body);
+    expect(body.textContent).toBe("什么要求？");
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(body.textContent).toBe("比赛完再说！");
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(body.textContent).toBe("上钩这词用得");
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(body.textContent).toBe("照片底下跟了一行字");
   });
 
   it("超长旁白或对话段会自动按句切割，不会一屏塞满整段文字", async () => {
@@ -339,5 +677,51 @@ describe("GalStage", () => {
     );
     await waitFor(() => expect(onDoneReenter).toHaveBeenCalledTimes(1));
     window.sessionStorage.clear();
+  });
+
+  it("支持在画面中上方叠加回看提示条，且点击其中按钮不推进台词", () => {
+    const onBack = vi.fn();
+    const { onProgress } = renderStage({
+      topBanner: (
+        <button type="button" onClick={onBack}>
+          回到当前进度 →
+        </button>
+      ),
+    });
+
+    const backBtn = screen.getByRole("button", { name: "回到当前进度 →" });
+    expect(backBtn.closest(".gal")).toBeTruthy();
+    expect(backBtn.closest(".gal-top-banner")).toBeTruthy();
+
+    fireEvent.click(backBtn);
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(onProgress).not.toHaveBeenCalledWith(1, 3);
+  });
+
+  it("在场景切换时通过 onSceneChange 通知父组件当前画面 URL", () => {
+    const onSceneChange = vi.fn();
+    const twoPageSegments: SpeechSegment[] = [
+      { segment_id: "p0", page_index: 0, order: 1, speaker_type: "narrator", character_id: null, text: "第一页画面。" },
+      { segment_id: "p1", page_index: 1, order: 2, speaker_type: "narrator", character_id: null, text: "第二页换场景了。" },
+    ];
+    const twoScenes: VisualScene[] = [
+      { scene_id: "sc-0", anchor_id: "a0", page_range: [0, 0] },
+      { scene_id: "sc-1", anchor_id: "a1", page_range: [1, 1] },
+    ];
+
+    renderStage({
+      segments: twoPageSegments,
+      scenes: twoScenes,
+      bgUrls: ["/scene-a.png", "/scene-b.png"],
+      onSceneChange,
+    });
+
+    expect(onSceneChange).toHaveBeenCalledWith("/scene-a.png");
+
+    // 第一次点击补全当前句打字，第二次点击推进到第 2 页触发切场景
+    const dialog = document.querySelector(".gal-dialog")!;
+    fireEvent.click(dialog);
+    fireEvent.click(dialog);
+    expect(onSceneChange).toHaveBeenLastCalledWith("/scene-b.png");
   });
 });

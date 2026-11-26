@@ -36,6 +36,7 @@ const emptyTables = (): BlueprintTables => ({
     story_wish: "", tone: "",
     time_budget: { tier: "", minutes: null, decisions: null },
     protagonist_gender: "",
+    writing_style: "",
     vibe: "", avoid: [], mentioned: {},
   },
   derived: {
@@ -57,6 +58,16 @@ function formatGenderLabel(raw?: string): string {
   if (value === "female" || value === "女" || value === "女主") return "女主";
   if (value === "any" || value === "都行" || value === "unspecified" || value === "不指定") return "都行";
   return raw?.trim() ? raw.trim() : "都行";
+}
+
+function formatWritingStyleLabel(raw?: string): string {
+  const value = (raw || "").trim().toLowerCase();
+  if (value === "ancient" || value === "古风") return "古风";
+  if (value === "webnovel" || value === "网文") return "网文";
+  if (value === "modern" || value === "现代") return "现代";
+  if (value === "light_novel" || value === "lightnovel" || value === "日轻" || value === "轻小说") return "日轻";
+  if (!value || value === "default" || value === "默认" || value === "默认（按主题）") return "默认（按主题）";
+  return raw?.trim() || "默认（按主题）";
 }
 
 const MINIGAME_PREF_KEY = "lks-v2-enable-minigames";
@@ -154,7 +165,8 @@ function GuideStepper({ stage, tables }: { stage: Stage; tables: BlueprintTables
   const hasStyleAndRole = Boolean(
     u.tone?.trim() &&
     (u.time_budget?.tier || u.time_budget?.minutes) &&
-    u.protagonist_gender?.trim(),
+    u.protagonist_gender?.trim() &&
+    u.writing_style?.trim(),
   );
   const activeStep = stage === "confirm" ? 3 : !hasWish ? 1 : !hasStyleAndRole ? 2 : 3;
   const steps = [
@@ -272,6 +284,7 @@ function AskCard({
   const [picked, setPicked] = useState<string>(preset ?? "");
   const [custom, setCustom] = useState(false);
   const options = question.options ?? [];
+  const allowCustom = options.length === 0 || question.allowCustom !== false;
 
   useEffect(() => {
     if (!isActive) return;
@@ -300,6 +313,7 @@ function AskCard({
         return;
       }
       if (e.key === "0") {
+        if (!allowCustom) return;
         e.preventDefault();
         setCustom(true);
         setPicked("");
@@ -329,11 +343,13 @@ function AskCard({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isActive, options, custom, picked, onAnswer]);
+  }, [isActive, options, allowCustom, custom, picked, onAnswer]);
 
   const shortcutHint =
     options.length > 0
-      ? `按 1–${Math.min(options.length, 9)} 快选 · 0 自定义 · Enter 确认`
+      ? allowCustom
+        ? `按 1–${Math.min(options.length, 9)} 快选 · 0 自定义 · Enter 确认`
+        : `按 1–${Math.min(options.length, 9)} 快选 · Enter 确认`
       : "输入后按 Enter 确认";
 
   return (
@@ -367,42 +383,44 @@ function AskCard({
             {o.description && <div className="desc">{o.description}</div>}
           </button>
         ))}
-        <button
-          type="button"
-          className={`lg-opt custom ${custom ? "picked" : ""}`}
-          aria-pressed={custom}
-          onClick={() => {
-            setCustom(true);
-            setPicked("");
-          }}
-        >
-          <div className="lbl">
-            <kbd className="lg-kbd" aria-hidden="true">0</kbd>
-            <span className="dot" />
-            <span>自定义 · 我自己说</span>
-          </div>
-          <div className="desc">都不合适？点这里或按 0 自己写，一句话说多项也行</div>
-          {custom && (
-            <input
-              className="lg-custom-input"
-              autoFocus
-              value={picked}
-              placeholder="例如：修仙爽文，一路打脸，二十分钟"
-              onChange={(e) => setPicked(e.target.value)}
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && picked.trim()) {
-                  e.preventDefault();
-                  onAnswer(picked.trim());
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  setCustom(false);
-                  setPicked("");
-                }
-              }}
-            />
-          )}
-        </button>
+        {allowCustom && (
+          <button
+            type="button"
+            className={`lg-opt custom ${custom ? "picked" : ""}`}
+            aria-pressed={custom}
+            onClick={() => {
+              setCustom(true);
+              setPicked("");
+            }}
+          >
+            <div className="lbl">
+              <kbd className="lg-kbd" aria-hidden="true">0</kbd>
+              <span className="dot" />
+              <span>自定义 · 我自己说</span>
+            </div>
+            <div className="desc">都不合适？点这里或按 0 自己写，一句话说多项也行</div>
+            {custom && (
+              <input
+                className="lg-custom-input"
+                autoFocus
+                value={picked}
+                placeholder="例如：修仙爽文，一路打脸，二十分钟"
+                onChange={(e) => setPicked(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && picked.trim()) {
+                    e.preventDefault();
+                    onAnswer(picked.trim());
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setCustom(false);
+                    setPicked("");
+                  }
+                }}
+              />
+            )}
+          </button>
+        )}
       </div>
       <div className="lg-actions">
         <span className="hint">{shortcutHint}</span>
@@ -477,6 +495,11 @@ function ReviewTables({
             <th>protagonist_gender<small>主角性别</small></th>
             <td><span className="val">{formatGenderLabel(u.protagonist_gender || String(a.gender || ""))}</span>{src("protagonist_gender")}
               <button type="button" className="lg-edit" onClick={() => onEdit("protagonist_gender")}>改</button></td>
+          </tr>
+          <tr>
+            <th>writing_style<small>小说文风</small></th>
+            <td><span className="val">{formatWritingStyleLabel(u.writing_style)}</span>{src("writing_style")}
+              <button type="button" className="lg-edit" onClick={() => onEdit("writing_style")}>改</button></td>
           </tr>
           {(u.avoid ?? []).length > 0 && (
             <tr>
@@ -782,6 +805,22 @@ export function V2LandingPage() {
             { label: "男主", description: "男性主角视角" },
             { label: "女主", description: "女性主角视角" },
             { label: "都行", description: "不指定，按故事自然展开" },
+          ],
+        };
+      }
+      if (field === "writing_style") {
+        return {
+          header: "小说文风",
+          question: "希望故事读起来是什么文风？",
+          description: "选「默认」则按所选主题自动匹配原定文风。",
+          targetField: "writing_style",
+          allowCustom: false,
+          options: [
+            { label: "古风", description: "古典意象与雅致语感，克制留白、对话带古韵" },
+            { label: "网文", description: "强节奏与密集钩子，冲突直接、推进干脆利落" },
+            { label: "现代", description: "当代都市白描口语，烟火气与真实生活质感" },
+            { label: "日轻", description: "轻小说 / Gal 感，高密对白与冷幽默内心吐槽" },
+            { label: "默认", description: "按所选主题自动匹配最贴合的原定文风" },
           ],
         };
       }

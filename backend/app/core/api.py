@@ -514,6 +514,10 @@ async def check_continuity(payload: dict[str, Any]) -> dict[str, Any]:
 @router.get("/stories/{run_id}/nodes/{node_id}")
 async def get_node(run_id: str, node_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     run = _get_run(run_id, actor)
+    target = run.tree.nodes.get(node_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="NODE_NOT_FOUND")
+    await _AGENT.ensure_node_visual(run, target)
     node = _AGENT.node_view(run, node_id)
     if not node:
         raise HTTPException(status_code=404, detail="NODE_NOT_FOUND")
@@ -785,6 +789,7 @@ async def mark_story_played(run_id: str, actor: Actor = Depends(get_actor)) -> d
 @router.get("/stories/{run_id}")
 async def get_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     run = _get_run(run_id, actor)
+    await _AGENT.ensure_node_visual(run)
     payload = run.public_dump()
     current = run.tree.nodes.get(run.tree.current_node_id or "")
     active_path = current.path_id if current else "root"

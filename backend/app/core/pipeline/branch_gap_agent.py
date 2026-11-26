@@ -67,9 +67,9 @@ class BranchGapAgent(DynamicLLMAgent):
             lines.append(f"  {i}. [{c.get('choice_id', f'c{i}')}] {c['label']} —— {c.get('hint', '')}")
         lines.append(
             "\n请输出 JSON：{\"gaps\":[{\"choice_id\":\"选项里的 choice_id\","
-            "\"missing\":\"接下来缺什么（1~2 句具体转折/代价/关系/信息）\","
+            "\"missing\":\"接下来缺什么（1~2 句贴合当前主题与基调的转折/代价/关系/信息，非悬疑题材不得要求查案/跟踪）\","
             "\"gap_type\":\"motivation/turn/cost/relationship/info/ending 之一\","
-            "\"retrieval_hints\":[\"2~3条贴着缺口、人物处境和具体行动的知乎真实经历搜索词，每条6~22字，含经历/后来/怎么办等叙事信号\"]}]}。"
+            "\"retrieval_hints\":[\"2~3条剥离具体虚构人名和道具名后的通用知乎真实经历搜索词，每条6~22字，贴合主题基调且含经历/后来/怎么办等信号\"]}]}。"
             "基调、时长不是缺口，不要写进 missing；每个选项的缺口必须互不相同。"
         )
         try:

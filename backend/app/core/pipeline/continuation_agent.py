@@ -27,6 +27,7 @@ from app.core.compose_agent import (
 )
 from app.core.genre_prompts import GenrePack, build_system_prompt, select_genre, stage_guidance
 from app.core.models import Choice, Intent, SourceDigest, TensionType
+from app.core.text_guards import looks_like_planning_outline, sanitize_story_prose
 from app.core.pipeline._base import DynamicLLMAgent
 from app.core.pipeline.schemas import (
     BranchPoint,
@@ -75,7 +76,9 @@ _DYNAMIC_NEXT_BP_TRIGGERS: dict[str, list[tuple[str, str]]] = {
 }
 
 # 全局结构使命（主 Agent 按 BudgetPlan.structure_role_for_depth 派发，反转硬性 ≤2 次）
-_STRUCTURE_PROMPTS: dict[str, str] = {
+# 按题材分流：只有 suspense/horror 才走线索探案/惊悚异常模板；
+# 言情/治愈/现实/虐心/逆袭/奇幻各自走符合题材本体的推进、转折与收束使命，防止把恋爱剧写成密室悬疑。
+_SUSPENSE_STRUCTURE_PROMPTS: dict[str, str] = {
     "hook": (
         "\n【本章结构使命·开局强钩子】第一句直接落在事件、异常或反常对话上，"
         "严禁任何背景铺垫式开场（「那是个普通的下午」「认识三年了」式开头一律禁止）；"
@@ -103,9 +106,159 @@ _STRUCTURE_PROMPTS: dict[str, str] = {
     ),
 }
 
+_ROMANCE_STRUCTURE_PROMPTS: dict[str, str] = {
+    "hook": (
+        "\n【本章结构使命·关系强开场（言情）】第一句直接落在两人具体互动、交锋或带潜台词的对话上，"
+        "严禁铺垫式开场；前 100 字内立住两人之间的拉扯感或心动火花（如狭路相逢、口是心非、被迫搭档、"
+        "不经意的偏爱细节），禁止硬塞「贵重物品神秘失踪」「深夜黑影」「门缝纸条」等悬疑惊悚套路。\n"
+    ),
+    "build": (
+        "\n【本章结构使命·推拉升温（言情）】围绕两人关系推进：每回合写实共同相处中的小摩擦、嘴硬软化、"
+        "试探与现实顾虑（如旧误会、去向分歧、各自顾及的自尊），通过小动作与对话潜台词拉近或推开距离；"
+        "严禁把剧情写成匿名威胁、跟踪潜伏、盗号或查案。\n"
+    ),
+    "twist": (
+        "\n【本章结构使命·情感认知反转（全篇唯一一次中段反转）】本章必须完成一次「情感与认知层面」的反转："
+        "必须回收【未回收伏笔】中的一根情感/日常细节，翻的是对「对方真正心意或当年某句话」的解读"
+        "（例如看似挑刺实则托底、表面退让实则在意，或现实顾虑突然摊在台面上），绝不翻案既定事实，"
+        "也不得靠黑手布局/悬疑诡计硬制造反转。\n"
+    ),
+    "double_twist": (
+        "\n【本章结构使命·结局双重情感兑现】大结局章：先按眼前的顾虑与推拉拆解开第一层误会/心结，"
+        "再翻出更深一层的双向奔赴或早就悄悄留好的温柔伏笔（必须有前文细节可循），"
+        "最后落在两人面对面把话说透的真实相处画面或坦诚告别上，不靠悬疑把戏收尾。\n"
+    ),
+    "settle": (
+        "\n【本章结构使命·情感收束】回收前文埋下的心动细节、约定或误会伏笔，写清一路试探与取舍"
+        "如何让两人走到此刻的关系落点；落到具体日常互动与对话，不开悬疑新线。\n"
+    ),
+}
 
-def structure_prompt_block(role: str) -> str:
-    return _STRUCTURE_PROMPTS.get(role, _STRUCTURE_PROMPTS["build"])
+_NON_THRILLER_GROUP_PROMPTS: dict[str, dict[str, str]] = {
+    "romance": _ROMANCE_STRUCTURE_PROMPTS,
+    "healing": {
+        "hook": (
+            "\n【本章结构使命·日常温度切入（治愈）】直接落在一个有烟火气的生活动作或家常对话上，"
+            "前 100 字通过一句没说透的关心、一件旧物或细微反常的情绪带出主角心结，不用悬疑恐吓。\n"
+        ),
+        "build": (
+            "\n【本章结构使命·日常蓄力（治愈）】用一顿饭、一通电话、一起处理一件生活小事推进关系松动，"
+            "让温柔与磕绊都落到普通人的动作细节里，避免悬疑阴谋套路。\n"
+        ),
+        "twist": (
+            "\n【本章结构使命·理解反转（治愈）】回收一条前期埋下的生活伏笔，揭开某段长久误解或沉默背后的"
+            "隐忍苦衷，让前文那些别扭或疏离一下子读出新的温度。\n"
+        ),
+        "double_twist": (
+            "\n【本章结构使命·双向体谅收束（治愈）】大结局章：先解开表面一层隔阂，再带出前文伏笔里"
+            "早已悄悄为对方留着的那份善意或等待，落地到平实而温暖的日常。\n"
+        ),
+        "settle": _SUSPENSE_STRUCTURE_PROMPTS["settle"],
+    },
+    "angst": {
+        "hook": (
+            "\n【本章结构使命·现实压强切入（虐心）】开场直击无法回避的情感拉扯或现实期限，"
+            "前 100 字用具体两难处境和停顿动作抓住读者，靠情绪张力而非惊悚吓人。\n"
+        ),
+        "build": (
+            "\n【本章结构使命·两难加压（虐心）】每一回合叠加一层彼此都有苦衷的现实限制或代价，"
+            "同时留出微小善意缝隙，不要编造反派陷害或匿名跟踪。\n"
+        ),
+        "twist": (
+            "\n【本章结构使命·代价反转（虐心）】回收一条前文伏笔，揭开对方退缩/强硬背后真正的不得已，"
+            "或让之前以为能兼顾的退路彻底失效，迫使人物直面取舍。\n"
+        ),
+        "double_twist": (
+            "\n【本章结构使命·双重余震收束（虐心）】大结局章：先呈现当前选择带来的直接结果，"
+            "再翻出另一方当时未说出口的成全或隐忍代价（呼应前文伏笔），诚实落定。\n"
+        ),
+        "settle": _SUSPENSE_STRUCTURE_PROMPTS["settle"],
+    },
+    "uplift": {
+        "hook": (
+            "\n【本章结构使命·憋屈破局切入（逆袭）】开场直落不公平刁难、利益受损或对峙现场，"
+            "前 100 字立住压迫感与手中暗藏底牌，立刻拉起反击期待。\n"
+        ),
+        "build": (
+            "\n【本章结构使命·暗中蓄力（逆袭）】一边应对现实打压一边攒证据、找盟友、稳现金流，"
+            "每个小进步都有现实逻辑支撑。\n"
+        ),
+        "twist": (
+            "\n【本章结构使命·亮牌反转（逆袭）】回收前期埋下的底牌、单据或人脉伏笔，"
+            "在对手以为胜券在握时完成一次有力反制或规则破局。\n"
+        ),
+        "double_twist": (
+            "\n【本章结构使命·终局翻盘（逆袭）】大结局章：先破掉表面障碍，再兑现前文铺垫好的关键后手，"
+            "完成彻底翻盘并交清这一路的真实代价。\n"
+        ),
+        "settle": _SUSPENSE_STRUCTURE_PROMPTS["settle"],
+    },
+    "fantasy": {
+        "hook": (
+            "\n【本章结构使命·规则异变切入（奇幻）】第一句直接落在普通困境被超现实规则打断的瞬间，"
+            "前 100 字立住异常规则与使用诱惑。\n"
+        ),
+        "build": (
+            "\n【本章结构使命·规则与代价推进（奇幻）】在真实生活细节里继续试探设定边界与累积代价，"
+            "保持设定前后自洽。\n"
+        ),
+        "twist": (
+            "\n【本章结构使命·规则真相反转（奇幻）】回收前期埋下的规则异常伏笔，揭示规则另一面或隐藏代价。\n"
+        ),
+        "double_twist": (
+            "\n【本章结构使命·双层闭环收束（奇幻）】大结局章：先收表层危机，再揭示前文伏笔对应的规则终极因果，"
+            "让超现实抉择稳稳落回主角真实人生。\n"
+        ),
+        "settle": _SUSPENSE_STRUCTURE_PROMPTS["settle"],
+    },
+    "realistic": {
+        "hook": (
+            "\n【本章结构使命·现实切面钩子（写实）】第一句直接落在具体的生活压力、对话僵局或突发决定上，"
+            "严禁闲笔铺垫；前 100 字抛出必须面对的真实利益、时间或关系冲突，不靠离奇失踪或惊悚噱头。\n"
+        ),
+        "build": (
+            "\n【本章结构使命·现实推进（写实）】围绕工作、钱、家庭或人际取舍往前推演，用具体数字、对话"
+            "和真实约束累积压力，保持日常烟火气，不写侦探追凶戏码。\n"
+        ),
+        "twist": (
+            "\n【本章结构使命·现实处境反转（写实）】本章必须完成一次基于【未回收伏笔】的反转："
+            "翻的是『解读』与局势判断而不是已确证事实，写出出乎意料却合乎人情与现实利益的立场翻转，让前文细节显现新含义。\n"
+        ),
+        "double_twist": (
+            "\n【本章结构使命·结局二次反转（写实）】大结局章：先交代当年选择最直接的现实结果，"
+            "再呼应前文未回收伏笔翻出第二层人情或代价真相（只重新解读已确证事实、不推翻），最终落回具体日常生活画面。\n"
+        ),
+        "settle": _SUSPENSE_STRUCTURE_PROMPTS["settle"],
+    },
+}
+
+_NON_THRILLER_GENRES = frozenset(_NON_THRILLER_GROUP_PROMPTS.keys())
+
+
+def structure_prompt_block(role: str, *, genre_id: str = "realistic", tone: str = "") -> str:
+    """按结构使命与题材返回章节写作指令；非悬疑/恐怖题材走各自对应的叙事节拍。"""
+    norm_genre = (genre_id or "realistic").strip().lower()
+    if norm_genre in ("suspense", "horror"):
+        return _SUSPENSE_STRUCTURE_PROMPTS.get(role, _SUSPENSE_STRUCTURE_PROMPTS["build"])
+    # 若基调/补充描述明确走悬疑，仅在不属于纯感情/治愈基调时允许略增悬念，否则严格走本题材模板
+    group = _NON_THRILLER_GROUP_PROMPTS.get(norm_genre, _NON_THRILLER_GROUP_PROMPTS["realistic"])
+    base = group.get(role, group["build"])
+    if tone and norm_genre == "romance" and any(w in tone for w in ("欢喜冤家", "甜", "暗恋", "破镜")):
+        base += f"（当前指定风味为「{tone}」，请把对话拌嘴、心理落差与情感拉扯写足。）\n"
+    return base
+
+
+def _genre_discipline_guard(pack: GenrePack, tone: str = "") -> str:
+    """非悬疑/恐怖题材的防偏航纪律：阻止模型惯性滑向密室查案/跟踪恐吓。"""
+    if pack.genre_id not in _NON_THRILLER_GENRES:
+        return ""
+    flavor = f"（风味：{tone}）" if tone else ""
+    return (
+        f"\n【题材纪律铁律（当前题材：{pack.label}{flavor}）】"
+        "剧情冲突必须紧扣本题材的情感、人际与现实抉择本身；严禁自发编造匿名威胁纸条、"
+        "盗号冒充发消息、门把手放头发测闯入、深夜黑影潜伏跟踪、翻查登记簿查案等悬疑惊悚套路，"
+        "也不要用「故意设局考验对方」把温柔/欢喜关系写成猜疑刑侦剧。\n"
+    )
 
 
 class ContinuationWriterAgent(DynamicLLMAgent):
@@ -164,6 +317,11 @@ class ContinuationWriterAgent(DynamicLLMAgent):
             f"- 第{ev.step_index}步选了「{ev.chosen_action}」" for ev in context.past_events[-6:]
         ) or "（刚到达第 1 个分支点）"
         fb_block = f"\n【严重警告：上轮选项触发了时间线/逻辑冲突，请务必规避】：\n{conflict_feedback}\n" if conflict_feedback else ""
+        genre_guard = (
+            f"当前故事题材是「{pack.label}」，选项必须推动人物关系或现实核心矛盾，严禁出现查案跟踪、盗号、匿名威胁纸条等悬疑惊悚套路；\n"
+            if pack.genre_id in _NON_THRILLER_GENRES
+            else ""
+        )
         user_prompt = (
             f"主题：{intent.theme}｜题材：{pack.label}\n"
             f"主角原型：{prototype.name}（{prototype.gender}，{prototype.age}，{prototype.identity}），性格：{'、'.join(prototype.personality_traits)}\n"
@@ -177,6 +335,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
             f"{fb_block}\n"
             f"请生成 2 到 3 个紧贴此刻处境、互不雷同且完全符合前文时间线逻辑的选择："
             f"此刻若只有一个明显分岔就给 2 个，有多个方向就给 3 个，由你按剧情决定。可选张力轴：\n{axes_desc}\n"
+            f"{genre_guard}"
             "要求：每条 label 12~28 字，以具体动作动词开头，绝不剧透结局，绝不重复前文已经发生过的动作，绝不违背主角性格。\n"
             '严格输出 JSON：{"choices":[{"choice_id":"c1","tension":"bold","label":"...","hint":"8~18字后果暗示"},{"choice_id":"c2","tension":"steady","label":"...","hint":"..."}]}（需要第 3 个时再加 c3）'
         )
@@ -308,38 +467,75 @@ class ContinuationWriterAgent(DynamicLLMAgent):
         work["stage"] = "writing"
         started = time.perf_counter()
         stream = getattr(self.llm, "stream_text", None)
-        raw = ""
-        first_token = False
-        if stream is None:
-            # Compatibility for injected legacy/mock gateways, not a live-path fallback.
-            raw = await self.llm.chat_text(
-                system, prompt, temperature=pack.temperature, max_tokens=max_tokens,
-                disable_thinking=True,
-            ) or ""
-        else:
-            async for chunk in stream(
-                system, prompt, temperature=pack.temperature, max_tokens=max_tokens,
-                disable_thinking=True, require_complete=True,
-            ):
-                if not chunk:
+        body = ""
+        for attempt in range(2):
+            cur_system = system
+            cur_prompt = prompt
+            if attempt > 0:
+                cur_system = system + "\n\n【重要纠偏】严禁输出创作方案、章节定位、大纲分析、Markdown标题（#）或写作思考过程。"
+                cur_prompt = prompt + "\n\n【重要纠偏】上一轮输出了非正文的策划/思考文本。请直接从第二人称故事正文第一句开始续写，禁止任何 # 标题或大纲列表！"
+            raw = ""
+            first_token = False
+            aborted_outline = False
+            pending_pages: list[str] = []
+            released = False
+            if stream is None:
+                # Compatibility for injected legacy/mock gateways, not a live-path fallback.
+                raw = await self.llm.chat_text(
+                    cur_system, cur_prompt, temperature=pack.temperature, max_tokens=max_tokens,
+                    disable_thinking=True,
+                ) or ""
+            else:
+                async for chunk in stream(
+                    cur_system, cur_prompt, temperature=pack.temperature, max_tokens=max_tokens,
+                    disable_thinking=True, require_complete=True,
+                ):
+                    if not chunk:
+                        continue
+                    if not first_token:
+                        first_token = True
+                        work["ttft_ms"] = (time.perf_counter() - started) * 1000
+                    raw += chunk
+                    if "<<<PLAN>>>" in raw and "<<<BODY>>>" in raw:
+                        work["plan"] = raw.split("<<<PLAN>>>", 1)[1].split("<<<BODY>>>", 1)[0].strip()
+                    body_so_far = raw.split("<<<BODY>>>", 1)[-1] if "<<<BODY>>>" in raw else raw
+                    in_private_plan = "<<<PLAN>>>" in raw and "<<<BODY>>>" not in raw
+                    if not released:
+                        if not in_private_plan and looks_like_planning_outline(body_so_far):
+                            aborted_outline = True
+                            break
+                        if not in_private_plan and (
+                            len(body_so_far) >= 180 or "---PAGE---" in body_so_far or "<<<BODY>>>" in raw
+                        ):
+                            released = True
+                        else:
+                            continue
+                    new_pages = completed_stream_pages(
+                        raw, pack, max(1, pages_range[1] - len(prefix))
+                    )
+                    if new_pages:
+                        pending_pages = [*prefix, *new_pages]
+                        work["pages"] = pending_pages
+                        work.setdefault("first_page_ms", (time.perf_counter() - started) * 1000)
+            if aborted_outline:
+                logging.getLogger(__name__).warning("continuation_agent detected planning outline in stream head; retrying cleanly")
+                continue
+            if not raw or len(raw.strip()) < (30 if prefix else 160):
+                if attempt == 0:
                     continue
-                if not first_token:
-                    first_token = True
-                    work["ttft_ms"] = (time.perf_counter() - started) * 1000
-                raw += chunk
-                if "<<<PLAN>>>" in raw and "<<<BODY>>>" in raw:
-                    work["plan"] = raw.split("<<<PLAN>>>", 1)[1].split("<<<BODY>>>", 1)[0].strip()
-                new_pages = completed_stream_pages(
-                    raw, pack, max(1, pages_range[1] - len(prefix))
-                )
-                if new_pages:
-                    work["pages"] = [*prefix, *new_pages]
-                    work.setdefault("first_page_ms", (time.perf_counter() - started) * 1000)
-        if not raw or len(raw.strip()) < (30 if prefix else 160):
-            raise LLMCallError("ContinuationWriterAgent 未获取有效完整正文")
-        body = raw.split("<<<BODY>>>", 1)[-1] if "<<<BODY>>>" in raw else raw
-        if "<<<PLAN>>>" in body:
-            raise LLMCallError("章节规划未完成，未获得有效正文")
+                raise LLMCallError("ContinuationWriterAgent 未获取有效完整正文")
+            candidate_body = raw.split("<<<BODY>>>", 1)[-1] if "<<<BODY>>>" in raw else raw
+            if "<<<PLAN>>>" in candidate_body:
+                raise LLMCallError("章节规划未完成，未获得有效正文")
+            if looks_like_planning_outline(candidate_body):
+                if attempt == 0:
+                    logging.getLogger(__name__).warning("continuation_agent output looked like planning outline; retrying cleanly")
+                    continue
+                raise LLMCallError("续写模型返回了创作大纲而非故事正文，未提交无效内容")
+            body = sanitize_story_prose(candidate_body)
+            break
+        else:
+            raise LLMCallError("续写模型连续返回创作大纲而非故事正文，未提交无效内容")
         explicit = "---PAGE---" in body
         if explicit:
             pages = completed_stream_pages(
@@ -399,6 +595,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 pages=pages_per_node,
                 page_chars=page_chars,
                 include_choices=False,
+                writing_style=str(getattr(intent, "writing_style", "") or ""),
             )
             pacing = stage_guidance(pack, self._stage_kind(step_index, total_rounds), step_index, total_rounds)
             plan_hint = (
@@ -472,7 +669,10 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"\n【未回收伏笔（本章择机呼应/回收）】{fs_open}\n"
                 if fs_open else ""
             )
-            structure_block = structure_prompt_block(structure_role)
+            structure_block = structure_prompt_block(
+                structure_role, genre_id=pack.genre_id, tone=intent.tone
+            )
+            discipline_block = _genre_discipline_guard(pack, intent.tone)
             user_prompt = (
                 f"固定主角原型（全程严禁 OOC）：{prototype.name}，{prototype.gender}，{prototype.age}，{prototype.identity}\n"
                 f"性格特征：{'、'.join(prototype.personality_traits)}｜决策风格：{prototype.decision_style}\n"
@@ -483,6 +683,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"{fs_block}"
                 f"{gap_block}"
                 f"{structure_block}"
+                f"{discipline_block}"
                 f"上一段停在：{context_before.current_narrative[-360:]}\n"
                 f"{continuity_ban}"
                 f"【玩家刚刚{'自由输入自定义' if is_custom_choice else '真实做出的'}选择】：{chosen_label}\n"
@@ -498,6 +699,27 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 16384,  # 正文顶拉满模型级上限：反转章任务重，防止写满旧顶(4K)被截断拒收
                 draft,
             )
+            drifted, drift_hits = self.validator.check_narrative_genre_drift(
+                narrative, genre_id=pack.genre_id, theme=intent.theme
+            )
+            if drifted and not (draft or {}).get("drift_retried"):
+                logging.getLogger(__name__).warning(
+                    "narrative_genre_drift_detected genre=%s hits=%s -> rewriting chapter",
+                    pack.genre_id,
+                    drift_hits,
+                )
+                if draft is not None:
+                    draft["drift_retried"] = True
+                corrective_prompt = (
+                    user_prompt
+                    + f"\n\n【严重偏航纠偏】上一稿误入了「{'、'.join(drift_hits)}」等悬疑惊悚套路，"
+                      f"已严重偏离当前「{pack.label}」题材！请彻底删掉匿名纸条、跟踪潜伏、盗号消息或侦探查案桥段，"
+                      "围绕主角人设与真实情感/现实生活矛盾重写这一章，仍严格按 `---PAGE---` 分页。\n"
+                )
+                pages, narrative = await self._stream_chapter(
+                    system, corrective_prompt, pack, pages_per_node, page_chars,
+                    16384, {"drift_retried": True},
+                )
         else:
             pages, narrative = self._heuristic_continue_pages(
                 chosen_label=chosen_label,
@@ -571,6 +793,7 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 pages=pages_per_node,
                 page_chars=page_chars,
                 include_choices=False,
+                writing_style=str(getattr(intent, "writing_style", "") or ""),
             )
             trail = "\n".join(
                 f"- 第{e.step_index}步 选择「{e.chosen_action}」：{e.narrative_excerpt[:100]}"
@@ -592,7 +815,8 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 f"- 最终决定：{chosen_label}\n\n"
                 f"写 {pages_per_node[0]}~{pages_per_node[1]} 页因果大结局（每页严格控制在 {page_chars[1]} 字以内，超过即违规；完整自然段优先），写清当年那些抉择如何把主角带到今天，"
                 "以 `---PAGE---` 分页。"
-                + structure_prompt_block(structure_role)
+                + structure_prompt_block(structure_role, genre_id=pack.genre_id, tone=intent.tone)
+                + _genre_discipline_guard(pack, intent.tone)
             )
             return await self._stream_chapter(
                 system, user_prompt, pack, pages_per_node, page_chars,

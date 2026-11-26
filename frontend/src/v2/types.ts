@@ -186,8 +186,10 @@ export interface GuideAskQuestion {
   description?: string;
   options: Array<{ label: string; description?: string }>;
   multiSelect?: boolean;
-  /** 答案写回表一的字段名（story_wish/tone/time_budget/protagonist_gender）；__confirm__ 表示确认问题 */
+  /** 答案写回表一的字段名（story_wish/tone/time_budget/protagonist_gender/writing_style）；__confirm__ 表示确认问题 */
   targetField: string;
+  /** 是否允许底部「自定义」自由输入（默认为 true；部分固定枚举题如文风设为 false） */
+  allowCustom?: boolean;
   recap?: string;
   /** 氛围选项由 AI 现场生成（自定义题材）时前端打标 */
   aiGenerated?: boolean;
@@ -207,6 +209,7 @@ export interface BlueprintTables {
     tone: string;
     time_budget: { tier: string; minutes: number | null; decisions: number | null };
     protagonist_gender?: string;
+    writing_style?: string;
     vibe: string;
     avoid: string[];
     mentioned: Record<string, string>;
@@ -436,6 +439,8 @@ export interface SpeechSegment {
   order: number;
   speaker_type: "narrator" | "character";
   character_id: string | null;
+  speaker_name?: string | null;
+  beat_type?: "dialogue" | "action" | "expression" | "inner" | "environment" | "narration" | null;
   voice_id?: string | null;
   text: string;
 }
@@ -549,6 +554,9 @@ export interface BranchHistoryItem {
   summary: string;
   narrative: string;
   pages: string[];
+  genre?: string;
+  visual?: VisualAssetView | null;
+  visual_plan?: VisualPlanView | null;
   speech_segments?: SpeechSegment[];
   choices: Choice[];
   next_chosen_label: string;

@@ -656,6 +656,180 @@ def list_genres() -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# 写作风格叠加约束（默认走题材包原定文风；显式选择时追加约束 + Few-shot 示例）
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class WritingStylePack:
+    style_id: str
+    label: str
+    voice_directive: str
+    craft_rules: tuple[str, ...]
+    paragraph_override: str
+    banned: tuple[str, ...]
+    few_shot: str
+
+
+WRITING_STYLE_PACKS: dict[str, WritingStylePack] = {
+    "ancient": WritingStylePack(
+        style_id="ancient",
+        label="古风",
+        voice_directive=(
+            "古典雅致叙事感：半文微白、句式凝练，用器物（烛花、茶烟、青砖、袖口）与礼仪分寸烘托情绪；"
+            "保持第二人称「你」，人物称谓与对白带有古韵和留白，避免现代口语与网络词。"
+        ),
+        craft_rules=(
+            "语感守古：人物称谓、动作细节与日常物件贴合古代/仙侠语境，严禁出现现代职场词、网络热词与现代物品。",
+            "含蓄留白：情绪靠搁盏、垂眸、拂袖或一句点到即止的反问传达，不用现代心理剖析长句。",
+            "对白雅炼：台词简短节制、讲究分寸与弦外之音。",
+        ),
+        paragraph_override="叙述凝练有停顿感，短景与对白交替，对话段落前后空行。",
+        banned=("尴尬", "内卷", "微信", "手机", "心理博弈", "氛围感", "社死", "情绪价值", "性价比"),
+        few_shot=(
+            "檐角残雪化作水珠滴在青砖上。你将温过的瓷盏推到桌案对面，指腹还留着半点炭火余温。\n\n"
+            "「这桩旧案，你真要亲手翻出来？」\n\n"
+            "对面茶烟袅袅散开，他垂眼没接你的视线，只将袖口那半截褪色流苏往里收了收：「既来了，总不好空手回姑苏。」"
+        ),
+    ),
+    "webnovel": WritingStylePack(
+        style_id="webnovel",
+        label="网文",
+        voice_directive=(
+            "强节奏网文连载质感：开句直接抛冲突、筹码或反常动作，反馈干脆利落；"
+            "多用短句和强动词推进局势，每页结尾保留清晰推进感或小钩子。"
+        ),
+        craft_rules=(
+            "节拍凌厉：砍掉冗长背景铺垫，直接把冲突、底牌与他人反应推到台面，每 1~2 页必有信息差或局势反转。",
+            "对白锋利：说话干脆直接、有压迫感或博弈感，不写客套废话。",
+            "爽点落到实证与反应：用众人的神情失守、关键数字或当场破局的动作兑现效果，禁止空喊口号。",
+        ),
+        paragraph_override="冲突点与反击句可独立成短段突出冲击感，对白前后保持空行。",
+        banned=("岁月静好", "平平淡淡才是真", "或许这就是人生吧", "莫名涌起一阵感伤", "一切都显得那么苍白"),
+        few_shot=(
+            "会议室玻璃门外还有几个同事探头往里看，你却连文件袋的封条都没拆，直接把它拍在了长桌正中。\n\n"
+            "「备份都在云端，原件少了一页。」主管的笑容僵在脸上，「你什么时候——」\n\n"
+            "「十分钟前。」你抽出最后那张签字页转过去，正好对着他工牌的方向，「现在还要按您的流程走吗？」"
+        ),
+    ),
+    "modern": WritingStylePack(
+        style_id="modern",
+        label="现代",
+        voice_directive=(
+            "当代都市现代小说质感：贴近现实生活的口语与白描，细节落到具体时间、手机消息、交通工具与真实对话停顿上，自然松弛不端着。"
+        ),
+        craft_rules=(
+            "现代口语：对话像身边的真实年轻人/职场人说话——会有短应答、打断、半截话与克制停顿，不念书面台词。",
+            "日常锚点：把情绪藏进未读红点、外卖小票、电梯楼层、地铁广播等现代生活细节和手上小动作里。",
+            "平实不装腔：少用夸张比喻和强行抒情，像真正在生活里发生过的那一刻。",
+        ),
+        paragraph_override="口语短段与动作白描自然衔接，对话前后严格空行隔开。",
+        banned=("唇角微勾", "眼神一凛", "周身气压骤降", "可恶", "宿命的安排", "此情此景"),
+        few_shot=(
+            "九点零五分，便利店门口只剩最后一把透明雨伞。你刚伸手去拿，伞柄另一头已经被一双凉手指按住。\n\n"
+            "「先说好，我只剩两站路。」\n\n"
+            "「巧了，我还有三站。」对方摘下一边耳机，晃了晃手机上的打车排队界面，「前面八十七位，合撑还是竞拍？」"
+        ),
+    ),
+    "light_novel": WritingStylePack(
+        style_id="light_novel",
+        label="日轻",
+        voice_directive=(
+            "日本轻小说 / 视觉小说（Galgame）质感：节奏轻巧明快、对话密度极高，在第二人称「你」里穿插一句以内的冷幽默或自嘲感内心吐槽，"
+            "用生动日常互动和人物反差感推进剧情，绝不用生硬日语翻译腔。"
+        ),
+        craft_rules=(
+            "高密对白驱动：每页 50% 以上篇幅为直接对话，人物会抢话、装傻、反问和接梗；严禁连续两页没有角色开口说话。",
+            "短促吐槽节拍：允许在叙述中插入一句不超过 25 字的反差感内心吐槽，吐槽完立刻被对方的下一句或小动作打断。",
+            "轻巧物象与角色反差：多用半价便当、便利贴、旧耳机、自动贩卖机等小物制造互动，每回合至少写出一次「嘴硬心软」或「正经人犯傻」的反差感。",
+            "自然中文零翻译腔：学习轻小说的空气感与对话节奏，但用词必须地道自然，严禁日漫式尬词。",
+        ),
+        paragraph_override=(
+            "【轻小说节奏优先】允许「1 句动作或冷吐槽 + 换段 + 高频短对白」的轻快排版，不必硬凑长段，保持视野留白与对话呼吸感。"
+        ),
+        banned=(
+            "可恶", "纳尼", "笨蛋", "哼，才不是呢", "喂喂喂", "真是拿你没办法",
+            "脸红得像", "傲娇", "眼神一凛", "唇角微勾", "周身气压", "成年人的世界",
+        ),
+        few_shot=(
+            "走廊自动贩卖机的白炽灯嗡嗡作响。你想买的那罐热玉米浓汤，正稳稳躺在对面男生掌心里。\n\n"
+            "「刚才谁信誓旦旦说今晚绝不吃夜宵来着？」\n\n"
+            "「人到了十一点，消化系统的法律是不作数的。」你面不改色地伸手去够另一罐，「再说这叫人道主义热饮救援。」"
+        ),
+    ),
+}
+
+_WRITING_STYLE_ALIASES: dict[str, str] = {
+    "古风": "ancient",
+    "古韵": "ancient",
+    "古言": "ancient",
+    "ancient": "ancient",
+    "网文": "webnovel",
+    "爽文风": "webnovel",
+    "webnovel": "webnovel",
+    "现代": "modern",
+    "现代风": "modern",
+    "现代都市": "modern",
+    "modern": "modern",
+    "日轻": "light_novel",
+    "轻小说": "light_novel",
+    "light_novel": "light_novel",
+    "lightnovel": "light_novel",
+}
+
+
+def resolve_writing_style(raw: str | None) -> WritingStylePack | None:
+    """解析用户显式指定的文风；默认/未指定返回 None（完全沿用题材包原定文风）。"""
+    key = (raw or "").strip().lower()
+    if not key or key in ("default", "默认"):
+        return None
+    style_id = _WRITING_STYLE_ALIASES.get(key) or _WRITING_STYLE_ALIASES.get((raw or "").strip())
+    if not style_id:
+        return None
+    return WRITING_STYLE_PACKS.get(style_id)
+
+
+def paragraph_guidance_for(writing_style: str | None = None) -> str:
+    """按文风返回段落排版指南；日轻/显式文风下不与短段对话节奏冲突。"""
+    pack = resolve_writing_style(writing_style)
+    if pack is None:
+        return NOVEL_PARAGRAPH_GUIDANCE
+    base = NOVEL_PARAGRAPH_GUIDANCE
+    if pack.style_id in ("light_novel", "webnovel"):
+        base = base.replace(
+            "避免频繁一句话一段、碎片化抒情或每句强行换行；人物对话是合理的短段例外。",
+            pack.paragraph_override,
+        )
+    else:
+        base = base + "\n" + pack.paragraph_override
+    return base
+
+
+def format_writing_style_block(writing_style: str | None = None) -> str:
+    """生成追加在系统提示词里的「指定文风约束 + Few-shot 示范片段」；默认文风返回空串。"""
+    pack = resolve_writing_style(writing_style)
+    if pack is None:
+        return ""
+    rules = "\n".join(f"{i + 1}. {r}" for i, r in enumerate(pack.craft_rules))
+    banned = "、".join(f"「{w}」" for w in pack.banned)
+    return (
+        f"\n【指定文风硬性限制：{pack.label}（在守住本题材剧情逻辑的基础上，行文质感必须服从本节要求）】\n"
+        f"文风质感：{pack.voice_directive}\n"
+        f"{rules}\n"
+        f"本风格额外违禁词：{banned}\n"
+        f"【{pack.label}文风示范微片段（只学习其断句密度、对白节奏与语感，严禁照抄其中人物与事件）】\n"
+        f"{pack.few_shot}\n"
+    )
+
+
+def merge_banned_words(genre_pack: GenrePack, writing_style: str | None = None) -> tuple[str, ...]:
+    style = resolve_writing_style(writing_style)
+    base = genre_pack.all_banned()
+    if style is None:
+        return base
+    return tuple(dict.fromkeys([*base, *style.banned]))
+
+
+# ---------------------------------------------------------------------------
 # 提示词拼装
 # ---------------------------------------------------------------------------
 
@@ -678,8 +852,13 @@ NOVEL_PARAGRAPH_GUIDANCE = (
     "像成熟网络小说一样按情节、时间、场景、人物行动与叙述重心的变化自然分段；"
     "同一场景中连贯的动作、心理和细节可以留在一个完整长段，段落长短随内容决定，不限制句数。"
     "避免频繁一句话一段、碎片化抒情或每句强行换行；人物对话是合理的短段例外。"
-    "【对白排版】完整的直接对白（当面说话、电话、语音等）单独起一个自然段，前后用空行隔开；同一人连续说的几句放在同段，换说话人必须另起一段。"
-    "简短的说话动作、语气提示可以和该人物的对白同段；结束对白后再自然回到叙述。"
+    "【六类描写纯净分句铁律】正文由「语言（直接对白）、动作、神态、心理、旁白、环境」六类描写构成，按以下分区组织：\n"
+    "① 【两类表达边界与逻辑】第一类为【动作描写、神态描写】，第二类为【语言描写（直接对白）、心理描写】。\n"
+    "   - 两类各自内部严禁并列：绝不在同一句话里把独立动作和独立神态揉在一起（如不写「皱眉抬头看表」，拆开写），绝不把心理活动和直接对白混写在同一句。\n"
+    "   - 动作与神态描写必须主谓完整、具象可感、符合日常语言逻辑：**严禁写「【数着】」「【伸手】」「【看着】」「【开口】」「【很认真地】」这类缺宾语、缺动作依托部位或悬空副词的残缺表述**；必须写出完整具体的动作对象或神态画面（如「掰着手指头数着」「伸出手把水杯推过去」「偏过头看向窗外」「抬起头认真看着你」）。\n"
+    "   - 第一类与第二类之间允许跨类并列在同一张对白/心理片段里：无论动作/神态在语言/心理之前还是之后，只允许「单一动作或单一神态」与「语言对白或心理独白」并列呈现为 `人物名【动作/神态】「语言」` 或 `【动作/神态】，心理`（如 `林晚【抬头看了眼时间】「时候不早了，我送你先回去吧。」`），独立成句的动作/神态也用【】标明，直接对白一律必须用「」括起、不省引号，且左上角必须明确标注归属人物姓名，绝不掺入环境背景。\n"
+    "② 【环境与旁白独立】环境背景（地点、时间、天气、光线、场景氛围，如「图书馆外阳光正晴。」）必须单独写在一句话里独立成行，绝不与人物动作、神态、心理或对白混写；一般叙述旁白同样独立成句。\n"
+    "③ 【人物姓名与对白排版】除主角固定用第二人称「你」外，凡参与核心互动、说出台词或作出动作神态的配角（包括同事、前同事、老板、房东、对象、同学、邻居、医生等），首次出场即必须直接起一个自然真实的中文姓名（如「许知意」「陆则衍」「周予安」），**严禁整段只写「她/他」「前同事」「老板」「对象」等无名代称**；同一场面有多人时，动作、神态、心理与对白句也必须明确写出归属人名（如「温知许把杯子推了过来」「你忽然想起来……」），不在同一段内连续混淆「她/他」指代；不单独切出「好。」「嗯。」「哦。」这类 <=3 字的超短台词或超短心理独白，简短应答需并入同一人上下句或配以动作/神态描写（如 `林晚【点了点头】「好。」`）；完整的直接对白（当面说话、电话、语音等）单独起一个自然段，前后用空行隔开，直接用「人物名：「……」 / 人物名【动作/神态】「……」」或自然动作衔接标明是谁说的、谁做的（少写「……你说。」「……她问。」这类干瘪冗长的尾注谓词，也不要把同一句对白从中间撕开写成「前半句，」她歪头「后半句。」），不连续堆叠无归属的裸引号对话；同一人连续说的几句放在同段，换说话人必须另起一段。"
     "连续问答尽量用清晰的直接对白写出，避免把多个来回都挤在一大段间接转述里，但不得虚构新事实或强行把所有转述改成对白。"
     "【引用例外】引号并不代表对白。时间、数字、房号、姓名、词语、术语、标题、纸条或屏幕上的文字及作为谈论对象的引语，随原叙述留在同段；"
     "例如：纸上原有「8:47」，现在「7」和「2」之间多了一个点。"
@@ -699,15 +878,18 @@ def build_system_prompt(
     pages: tuple[int, int] = (8, 10),
     page_chars: tuple[int, int] = (70, 110),
     include_choices: bool = True,
+    writing_style: str = "",
 ) -> str:
-    """拼一份完整的 system prompt：题材规范 + 通用铁律 + 分页节拍 + 输出格式。"""
+    """拼一份完整的 system prompt：题材规范 + 可选指定文风/Few-shot + 通用铁律 + 分页节拍 + 输出格式。"""
     lo, hi = pages
     c_lo, c_hi = page_chars
     beats_src = {"opening": pack.opening_beats, "ending": pack.ending_beats}.get(kind, pack.page_beats)
     beats = _pick_beats(beats_src, hi)
     beat_lines = "\n".join(f"  第 {i + 1} 页 · {b}" for i, b in enumerate(beats))
     rules = "\n".join(f"{i + 1}. {r}" for i, r in enumerate(pack.craft_rules))
-    banned = "、".join(f"「{w}」" for w in pack.all_banned())
+    banned = "、".join(f"「{w}」" for w in merge_banned_words(pack, writing_style))
+    style_block = format_writing_style_block(writing_style)
+    paragraph_guide = paragraph_guidance_for(writing_style)
 
     role_line = {
         "opening": "现在你要写的是全篇的【开局回合】。",
@@ -722,8 +904,8 @@ def build_system_prompt(
 {pack.voice}
 
 【小说正文分段】
-{NOVEL_PARAGRAPH_GUIDANCE}
-
+{paragraph_guide}
+{style_block}
 【{pack.label} · 题材写作铁律】
 {rules}
 

@@ -98,3 +98,72 @@ def test_placeholder_url_is_not_ready(monkeypatch):
     asset = VisualAsset(background={"url": "placeholder://scene:x"}, status="failed")
     assert asset.background["url"].startswith("placeholder://")
     assert asset.status == "failed"
+
+
+def test_ensure_node_visual_reschedules_and_persists_without_version_collision(tmp_path):
+    from app.core.models import Choice, Intent, SceneSpec, StoryNode, VisualPlan
+    from app.core.run_store import StoryRunStore
+
+    async def _run():
+        store = StoryRunStore(db_path=tmp_path / "runs.db")
+        calls = {"scenes": 0}
+
+        class FakeImageGen:
+            async def ensure_scenes(self, scenes):
+                calls["scenes"] += 1
+                await asyncio.sleep(0.01)
+                return [{"url": f"/assets/scenes/{aid}.png", "status": "ready"} for aid, _ in scenes]
+
+            async def ensure_character(self, profile, states):
+                return []
+
+        agent = MainAgent(image_gen=FakeImageGen(), on_run_mutated=store.save)
+        run = agent.create_run(Intent(theme="恋爱", genre="romance"), entry_mode="direct")
+        node = StoryNode(
+            node_id="node-1",
+            run_id=run.run_id,
+            parent_id=None,
+            depth=0,
+            path_id="root",
+            narrative="你站在出租屋门口，屋里亮着一盏灯。\n\n「进来再说吧。」",
+            pages=["你站在出租屋门口，屋里亮着一盏灯。\n\n「进来再说吧。」"],
+            genre="romance",
+            choices=[Choice(choice_id="c1", label="推门进去", hint="看看里面怎么回事")],
+            visual_plan=VisualPlan(scenes=[SceneSpec(scene_id="sc1", anchor_id="sc1", place="出租屋", prompt="都市夜色")]),
+            visual=VisualAsset(status="pending"),
+        )
+        run.tree.root_id = node.node_id
+        run.tree.current_node_id = node.node_id
+        run.tree.add(node)
+        agent._mark_entered_node(run, node.node_id)
+        store.save(run)
+
+        # 模拟暂停退出并重启后重新打开存档（两次并发打开不重复生图）
+        await asyncio.gather(
+            agent.ensure_node_visual(run, node),
+            agent.ensure_node_visual(run, node),
+        )
+        pending_task = agent._image_tasks.get((run.run_id, node.node_id))
+        if pending_task is not None:
+            await pending_task
+
+        assert calls["scenes"] == 1
+        assert node.visual is not None
+        assert node.visual.status == "ready"
+        assert node.visual.background == {"url": "/assets/scenes/sc1.png", "status": "ready"}
+
+        # 从全新 StoryRunStore 实例重载，确认图片没有丢失
+        reopened = StoryRunStore(db_path=tmp_path / "runs.db").get(run.run_id)
+        assert reopened is not None
+        reopened_node = reopened.tree.nodes[node.node_id]
+        assert reopened_node.visual is not None
+        assert reopened_node.visual.status == "ready"
+        assert reopened_node.visual.background["url"] == "/assets/scenes/sc1.png"
+
+        history = agent.path_history(reopened)
+        assert len(history) == 1
+        assert history[0]["genre"] == "romance"
+        assert history[0]["visual"]["background"]["url"] == "/assets/scenes/sc1.png"
+        assert history[0]["visual_plan"]["scenes"][0]["anchor_id"] == "sc1"
+
+    asyncio.run(_run())

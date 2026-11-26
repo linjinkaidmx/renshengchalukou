@@ -14,6 +14,7 @@ from typing import Any, AsyncIterator
 import httpx
 
 from app.config import EngineSettings, get_settings
+from app.core.text_guards import ThinkTagStreamFilter, strip_think_tags
 
 logger = logging.getLogger("app.llm")
 
@@ -491,7 +492,7 @@ class LLMGateway:
                 finish_reason = choice.get("finish_reason")
                 if choice["message"].get("reasoning_content"):
                     self._model_is_thinking = True
-                content = choice["message"].get("content") or ""
+                content = strip_think_tags(choice["message"].get("content") or "")
                 if content.strip():
                     return content
                 last_err = f"LLM chat_text 返回空内容 (finish_reason={finish_reason})"
@@ -694,6 +695,7 @@ class LLMGateway:
                             truncated = False
                             stream_error = ""
                             finish_reason_seen = ""
+                            think_filter = ThinkTagStreamFilter()
                             # 小缓冲：拒答文本（"抱歉，我无法回答…"）通常几十字内就完结，
                             # 缓冲头部期间若识别出风控拒答，直接当空流换下一供应商重试，
                             # 拒答文本不外泄、开局不报废（2026-11-25 线上开局 502 实锤）。
@@ -722,11 +724,14 @@ class LLMGateway:
                                             break
                                     delta = choice.get("delta", {}).get("content")
                                     if delta:
+                                        clean_delta = think_filter.feed(delta)
+                                        if not clean_delta:
+                                            continue
                                         if released:
                                             emitted_any = True
-                                            yield delta
+                                            yield clean_delta
                                         else:
-                                            head_buf.append(delta)
+                                            head_buf.append(clean_delta)
                                             if sum(len(d) for d in head_buf) >= _STREAM_HEAD_LIMIT:
                                                 emitted_any = True
                                                 for d in head_buf:
@@ -735,6 +740,14 @@ class LLMGateway:
                                                 released = True
                                 except (KeyError, IndexError, TypeError, json.JSONDecodeError):
                                     continue
+
+                            rem = think_filter.flush()
+                            if rem:
+                                if released:
+                                    emitted_any = True
+                                    yield rem
+                                else:
+                                    head_buf.append(rem)
 
                             # 风控拒答识别：缓冲未放行 + content_filter + 拒答话术 → 当空流换供应商重试。
                             # 注意此分支下 head_buf 里的拒答文本一个字都没 yield 出去，切换是安全的。
