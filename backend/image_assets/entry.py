@@ -17,6 +17,7 @@ class CharacterProfile:
     appearance: str          # 外貌描述，用于 prompt
     style_version: int = 1
     seed: int | None = None  # 定妆固定种子，同角色跨章同一张脸
+    age: int | None = None   # 年龄（用于人物库匹配）
 
 
 @dataclass
@@ -58,9 +59,11 @@ EXPRESSIONS = {
 
 
 class StoryAssetGenerator:
-    def __init__(self, service: AssetService, style_version: int = 1):
+    def __init__(self, service: AssetService, style_version: int = 1,
+                 portrait_library=None):
         self.service = service
         self.style_version = style_version
+        self.portrait_library = portrait_library  # PortraitLibrary | None
 
     def _portrait_key(self, character_id: str) -> str:
         return f"char:{character_id}:v{self.style_version}"
@@ -68,11 +71,37 @@ class StoryAssetGenerator:
     def _scene_key(self, anchor_id: str) -> str:
         return f"scene:{anchor_id}:v{self.style_version}"
 
+    def _from_library(self, entry) -> str | None:
+        """把人物库立绘复制到 assets 目录，返回 /assets/xxx.png；失败返回 None。"""
+        provider = getattr(self.service, "provider", None)
+        assets_dir = getattr(provider, "assets_dir", None)
+        if not assets_dir:
+            return None
+        from pathlib import Path
+        import shutil
+        dest = Path(assets_dir) / entry.filename
+        try:
+            if not dest.exists():
+                shutil.copy2(entry.path, dest)
+        except OSError:
+            return None
+        return f"/assets/{entry.filename}"
+
     async def ensure_portrait(self, profile: CharacterProfile, expression: str = "idle") -> Portrait:
         """生成角色立绘；expression 非 idle 时用图生图做表情差分，保持脸一致"""
         expr = expression if expression in EXPRESSIONS else "idle"
 
         if expr == "idle":
+            # 优先从人物库挑立绘（省钱 + 稳定）；没匹配到再走文生图
+            if self.portrait_library is not None:
+                entry = self.portrait_library.match(profile.gender, profile.age, profile.appearance)
+                if entry is not None:
+                    url = self._from_library(entry)
+                    if url:
+                        return Portrait(
+                            character_id=profile.character_id,
+                            url=url, slot="right", state="idle",
+                        )
             # 基准立绘：文生图
             key = self._portrait_key(profile.character_id)
             req = GenRequest(

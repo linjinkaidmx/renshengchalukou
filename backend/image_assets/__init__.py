@@ -24,9 +24,11 @@ from .service import AssetService
 from .storage import CacheStore
 from .transparent import make_transparent, TransparentResult
 from .entry import StoryAssetGenerator, LayeredAsset, Portrait, CharacterProfile
+from .portrait_library import PortraitLibrary, PortraitEntry
 
 __all__ = [
     "ImageProvider", "MockProvider", "HTTPProvider", "GenRequest", "GenResult",
     "AssetService", "CacheStore", "make_transparent", "TransparentResult",
     "StoryAssetGenerator", "LayeredAsset", "Portrait", "CharacterProfile",
+    "PortraitLibrary", "PortraitEntry",
 ]

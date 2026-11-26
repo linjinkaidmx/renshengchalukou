@@ -1359,6 +1359,14 @@ class MainAgent:
     def _collect_portrait_profiles(self, run: StoryRun, node: StoryNode) -> list:
         """收集出场角色：主角（账本 protagonist 的 AppearanceProfile）+ 配角（CharacterCard 的 appearance_hints）。"""
         from image_assets.entry import CharacterProfile
+        import re
+
+        def _age_of(text) -> int | None:
+            if not text:
+                return None
+            m = re.search(r"(\d+)", str(text))
+            return int(m.group(1)) if m else None
+
         profiles = []
         for p in run.ledger.persons:
             if p.role and PersonRecord.normalized_role(p.role) == "protagonist":
@@ -1367,6 +1375,7 @@ class MainAgent:
                     name=p.name or "主角",
                     gender=p.gender or "不指定",
                     appearance=self._appearance_to_text(p.appearance),
+                    age=_age_of(getattr(p.appearance, "age_range", None)),
                 ))
                 break
         for card in (node.character_cards or []):
@@ -1376,6 +1385,7 @@ class MainAgent:
                 name=card.name,
                 gender="不指定",
                 appearance=appearance,
+                age=_age_of(card.age_hint),
             ))
         return profiles
 
