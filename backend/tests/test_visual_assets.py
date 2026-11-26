@@ -73,6 +73,47 @@ def test_incremental_visual_locked_by_person_id():
     assert p.visual.face_seed == first.face_seed
 
 
+def test_collect_portrait_profiles_falls_back_to_present_characters():
+    """character_cards 为空时，台词里出场的配角也要收进生图队列。
+
+    2026-11-26 线上 bug：规则怪谈局房东周予安说话 5 次、present_characters
+    也在场，却因为 character_cards 为空而只有主角一张立绘。
+    """
+    run = StoryRun(run_id="r1")
+    hero = PersonRecord(person_id="p-protagonist", name="主角", role="protagonist",
+                        appearance=AppearanceProfile(hairstyle="短发"))
+    landlord = PersonRecord(person_id="p-landlord", name="房东", role="配角",
+                            appearance=AppearanceProfile(hairstyle="灰发"))
+    run.ledger = Ledger(persons=[hero, landlord])
+    # character_cards 为空；visual_plan.present_characters 两个人都在场
+    node = SimpleNamespace(
+        character_cards=[],
+        visual_plan=SimpleNamespace(present_characters=["p-protagonist", "p-landlord"]),
+    )
+    agent = MainAgent()
+    profiles = agent._collect_portrait_profiles(run, node)
+    ids = [p.character_id for p in profiles]
+    assert ids == ["p-protagonist", "p-landlord"]
+    assert "灰发" in profiles[1].appearance
+
+
+def test_collect_portrait_profiles_dedupes_card_and_present():
+    """character_card 已收录的配角不因 present_characters 兜底而重复生成。"""
+    run = StoryRun(run_id="r1")
+    hero = PersonRecord(person_id="p-hero", name="主角", role="protagonist",
+                        appearance=AppearanceProfile())
+    run.ledger = Ledger(persons=[hero])
+    card = SimpleNamespace(character_id="p-landlord", name="房东",
+                           appearance_hints=["灰发"], age_hint="40多岁")
+    node = SimpleNamespace(
+        character_cards=[card],
+        visual_plan=SimpleNamespace(present_characters=["p-hero", "p-landlord"]),
+    )
+    agent = MainAgent()
+    profiles = agent._collect_portrait_profiles(run, node)
+    assert [p.character_id for p in profiles] == ["p-hero", "p-landlord"]
+
+
 def test_visual_seed_stable_across_instances():
     def seed_for(person_id: str) -> int:
         import hashlib

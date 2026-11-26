@@ -119,6 +119,9 @@ class ZhipuProvider(ImageProvider):
     # 智谱水印固定在右下角（约 y∈[91%,100%], x∈[74%,100%]），裁掉底部 10% 即物理去除
     WATERMARK_CROP_H = 0.90
     WATERMARK_CROP_W = 0.97
+    # 免费模型场景图只有 1344x768（裁后 1303x691），2560 宽屏全屏要放大 2 倍会糊。
+    # 本地 Lanczos 放大 + 轻度锐化到 2048 宽，零 API 成本，观感明显提升。
+    SCENE_TARGET_W = 2048
     _matting_session = None  # 类级共享，首次抠图时惰性加载
 
     def __init__(self, api_key: str | None = None,
@@ -185,12 +188,50 @@ class ZhipuProvider(ImageProvider):
         if transparent:
             # 2) rembg 本地 AI 抠图（白底立绘 -> 真透明）
             out = self._remove_background(img)
+            # 3) 裁掉抠图后的大片透明留白：实测模型常把人物挤在画面右侧 50%，
+            #    object-fit: contain 会把留白一起缩放，人物显得又小又糊。
+            out = self._tighten_portrait(out)
         else:
-            out = img
+            out = self._upscale_scene(img)
 
         buf = io.BytesIO()
         out.save(buf, format="PNG")
         return buf.getvalue()
+
+    @staticmethod
+    def _tighten_portrait(img):
+        """按 alpha 主体包围盒裁掉透明留白，四周留 3% 呼吸边距。"""
+        import numpy as np
+
+        arr = np.array(img)
+        alpha = arr[..., 3]
+        ys, xs = np.where(alpha > 24)
+        if xs.size == 0:
+            return img
+        x0, x1 = int(xs.min()), int(xs.max())
+        y0, y1 = int(ys.min()), int(ys.max())
+        pad_x = max(4, int((x1 - x0) * 0.03))
+        pad_y = max(4, int((y1 - y0) * 0.03))
+        w, h = img.size
+        box = (
+            max(0, x0 - pad_x), max(0, y0 - pad_y),
+            min(w, x1 + pad_x + 1), min(h, y1 + pad_y + 1),
+        )
+        return img.crop(box)
+
+    @classmethod
+    def _upscale_scene(cls, img):
+        """本地 Lanczos 放大 + 轻度锐化，补免费模型分辨率不足（不调 API、不花钱）。"""
+        from PIL import Image, ImageFilter
+
+        if img.width >= cls.SCENE_TARGET_W:
+            return img
+        scale = cls.SCENE_TARGET_W / img.width
+        out = img.resize(
+            (cls.SCENE_TARGET_W, round(img.height * scale)),
+            Image.Resampling.LANCZOS,
+        )
+        return out.filter(ImageFilter.UnsharpMask(radius=1.4, percent=65, threshold=3))
 
     @classmethod
     def _remove_background(cls, img):

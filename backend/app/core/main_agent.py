@@ -1482,6 +1482,7 @@ class MainAgent:
             return int(m.group(1)) if m else None
 
         profiles = []
+        seen_ids: set[str] = set()
         for p in run.ledger.persons:
             if p.role and PersonRecord.normalized_role(p.role) == "protagonist":
                 profiles.append(CharacterProfile(
@@ -1491,16 +1492,40 @@ class MainAgent:
                     appearance=self._appearance_to_text(p.appearance),
                     age=_age_of(getattr(p.appearance, "age_range", None)),
                 ))
+                seen_ids.add(p.person_id)
                 break
         for card in (node.character_cards or []):
+            cid = card.character_id or f"char-{card.name}"
             appearance = "，".join(card.appearance_hints) if card.appearance_hints else "普通外貌"
             profiles.append(CharacterProfile(
-                character_id=card.character_id or f"char-{card.name}",
+                character_id=cid,
                 name=card.name,
                 gender="不指定",
                 appearance=appearance,
                 age=_age_of(card.age_hint),
             ))
+            seen_ids.add(cid)
+
+        # 兜底：台词里出场、但没写进 character_cards 的配角，用账本外貌定妆。
+        # 2026-11-26 线上实锤：规则怪谈局房东说话 5 次、present_characters 也在场，
+        # 却因 character_cards 为空而从没进入生图队列——只有主角一张立绘。
+        plan = node.visual_plan
+        present = set(getattr(plan, "present_characters", None) or [])
+        persons_by_id = {p.person_id: p for p in run.ledger.persons}
+        for cid in present:
+            if cid in seen_ids:
+                continue
+            person = persons_by_id.get(cid)
+            if person is None:
+                continue
+            profiles.append(CharacterProfile(
+                character_id=cid,
+                name=person.name or "配角",
+                gender=person.gender or "不指定",
+                appearance=self._appearance_to_text(person.appearance),
+                age=_age_of(getattr(person.appearance, "age_range", None)),
+            ))
+            seen_ids.add(cid)
         return profiles
 
     @staticmethod

@@ -92,8 +92,11 @@ body:has(.gal) {
   right: 8px;
 }
 
+/* 2026-11-26：旧值 0.38 让非说话人几乎消失（玩家反馈"另一个人说话时
+   立绘是淡淡出的"）。改成轻微压暗，保留层次但不让人物凭空消失。 */
 .gal-portrait.is-dim {
-  opacity: 0.38;
+  opacity: 0.72;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.45)) saturate(0.9);
 }
 
 /* 对话框 */
