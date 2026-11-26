@@ -395,6 +395,23 @@
   align-items: center;
   z-index: var(--z-dropdown);
 }
+/* 全屏 Gal 舞台模式下：去掉右侧占位让画面居中铺满视口，圆点贴在图片最右边缘 */
+.v2-story-shell:has(.gal) {
+  display: block;
+}
+.v2-story-shell:has(.gal) .v2-rail-wrap {
+  position: fixed;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-top: 0;
+  z-index: var(--z-dropdown);
+}
+@media (min-width: 881px) {
+  .v2-story-shell:has(.gal):has(.v2-rail-wrap) .gal-choices-overlay {
+    right: 56px;
+  }
+}
 .v2-rail-dots {
   display: flex;
   flex-direction: column;
@@ -531,7 +548,8 @@
   .v2-page-with-rail { max-width: var(--container-guide); }
   .v2-story-shell { flex-direction: column; gap: 10px; }
   .v2-story-main { width: 100%; }
-  .v2-rail-wrap { position: static; flex: 0 0 auto; width: 100%; }
+  .v2-rail-wrap,
+  .v2-story-shell:has(.gal) .v2-rail-wrap { position: static; transform: none; flex: 0 0 auto; width: 100%; margin-top: 10px; }
   .v2-rail-dots { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 12px; padding: 8px 14px; }
   .v2-rail-tooltip {
     right: auto;

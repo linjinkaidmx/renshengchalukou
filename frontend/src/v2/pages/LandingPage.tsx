@@ -969,13 +969,10 @@ export function V2LandingPage() {
             return (
               <div className={msgCls} key={e.id}>
                 {e.kind === "user" ? (
-                  <>
-                    <div className="lg-body">
-                      <div className="lg-who">你</div>
-                      <div className="lg-bubble">{e.text}</div>
-                    </div>
-                    <div className="lg-uface">我</div>
-                  </>
+                  <div className="lg-body">
+                    <div className="lg-who">你</div>
+                    <div className="lg-bubble">{e.text}</div>
+                  </div>
                 ) : e.kind === "ask" ? (
                   <>
                     <div className="lg-avatar"><GuideBrandIcon size={16} /></div>

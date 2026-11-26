@@ -76,6 +76,26 @@ interface StoredMiniGameResume {
   sessionId?: string;
 }
 
+function readPageProgress(key?: string): number {
+  if (!key) return 0;
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writePageProgress(key: string | undefined, index: number): void {
+  if (!key) return;
+  try {
+    window.sessionStorage.setItem(key, String(index));
+  } catch {
+    // ignore storage access errors
+  }
+}
+
 export function V2StoryPage() {
   const { runId = "" } = useParams();
   const nav = useNavigate();
@@ -112,7 +132,9 @@ export function V2StoryPage() {
     ? history.find((item) => item.node_id === reviewNodeId && item.node_id !== node?.node_id) ?? null
     : null;
   const activeKey = reviewItem ? `rev:${reviewItem.node_id}` : (node?.node_id ?? runId);
-  const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: activeKey, index: 0 });
+  const galPersistKey = runId && activeKey ? `lks-v2-gal:${runId}:${activeKey}` : undefined;
+  const pagePersistKey = runId && activeKey ? `lks-v2-page:${runId}:${activeKey}` : undefined;
+  const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: "", index: 0 });
   const [draftPage, setDraftPage] = useState<{ key: string; index: number }>({ key: "", index: 0 });
   const draftReadRef = useRef<{ key: string; index: number } | null>(null);
   const draftIndex = preview?.key === draftPage.key ? Math.min(draftPage.index, Math.max(0, preview.pages.length - 1)) : 0;
@@ -137,13 +159,18 @@ export function V2StoryPage() {
   const recoveryKeyRef = useRef<string | null>(null);
   const minigameStorageKey = `lks-v2-minigame:${runId}`;
   const currentNodeId = node?.node_id;
-  const pageIndex = pageState.key === activeKey ? pageState.index : 0;
+  const pageIndex = pageState.key === activeKey ? pageState.index : readPageProgress(pagePersistKey);
   const setPageIndex = (updater: number | ((prev: number) => number)) =>
     setPageState((prev) => {
-      const cur = prev.key === activeKey ? prev.index : 0;
+      const cur = prev.key === activeKey ? prev.index : readPageProgress(pagePersistKey);
       const next = typeof updater === "function" ? updater(cur) : updater;
       return { key: activeKey, index: next };
     });
+  useEffect(() => {
+    if (pageIndex > 0) {
+      writePageProgress(pagePersistKey, pageIndex);
+    }
+  }, [pagePersistKey, pageIndex]);
 
   useEffect(() => {
     return () => {
@@ -271,14 +298,13 @@ export function V2StoryPage() {
   // Galgame 模式：节点带逐句说话人结构就走全屏舞台 + 点击逐句推进；
   // 老节点缺数据时回退整页显示。读完整章后才浮现选项区。
   const galMode = (displaySpeechSegments?.length ?? 0) > 0;
-  const [galDone, setGalDone] = useState(false);
-  const [galPos, setGalPos] = useState<{ index: number; total: number }>({ index: 0, total: 0 });
-  const [customOpen, setCustomOpen] = useState(false);
-  useEffect(() => {
-    setGalDone(false);
-    setGalPos({ index: 0, total: 0 });
-    setCustomOpen(false);
-  }, [activeKey]);
+  const [galDoneKey, setGalDoneKey] = useState<string | null>(null);
+  const galDone = galDoneKey === activeKey;
+  const [galPosState, setGalPosState] = useState<{ key: string; index: number; total: number }>({ key: "", index: 0, total: 0 });
+  const galPos = galPosState.key === activeKey ? { index: galPosState.index, total: galPosState.total } : { index: 0, total: 0 };
+  const [customOpenKey, setCustomOpenKey] = useState<string | null>(null);
+  const customOpen = customOpenKey === activeKey;
+  const setCustomOpen = (open: boolean) => setCustomOpenKey(open ? activeKey : null);
   // 题材默认背景：出图服务全部失败（placeholder）时的兜底静态图，按题材自适应氛围。
   const galBgUrls = useMemo(() => {
     if (reviewItem) return [];
@@ -621,6 +647,7 @@ export function V2StoryPage() {
           {galMode ? (
             <GalStage
               stageKey={activeKey}
+              persistKey={galPersistKey}
               segments={displaySpeechSegments ?? []}
               scenes={node.visual_plan?.scenes ?? []}
               bgUrls={galBgUrls}
@@ -629,8 +656,8 @@ export function V2StoryPage() {
               voiceProvider={voiceProvider}
               choicesOverlay={galChoicesOverlay}
               loadingMessage={busy || preview ? (progress?.message || "正在推演下一幕剧情…") : null}
-              onProgress={(index, total) => setGalPos({ index, total })}
-              onDone={() => setGalDone(true)}
+              onProgress={(index, total) => setGalPosState({ key: activeKey, index, total })}
+              onDone={() => setGalDoneKey(activeKey)}
             />
           ) : (
             <>

@@ -33,15 +33,80 @@ function StoryCover({ genre }: { genre: string }) {
   );
 }
 
-function ArchiveItem({ run }: { run: StoryRun }) {
+function clearRunLocalState(runId: string): void {
+  try {
+    window.localStorage.removeItem(`lks-v2-minigame:${runId}`);
+    const galPrefix = `lks-v2-gal:${runId}:`;
+    const pagePrefix = `lks-v2-page:${runId}:`;
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const k = window.sessionStorage.key(i);
+      if (k && (k.startsWith(galPrefix) || k.startsWith(pagePrefix))) {
+        toRemove.push(k);
+      }
+    }
+    toRemove.forEach((k) => window.sessionStorage.removeItem(k));
+  } catch {
+    // ignore storage access errors
+  }
+}
+
+function ArchiveItem({
+  run,
+  confirming,
+  deleting,
+  onAskDelete,
+  onCancelDelete,
+  onConfirmDelete,
+}: {
+  run: StoryRun;
+  confirming: boolean;
+  deleting: boolean;
+  onAskDelete: () => void;
+  onCancelDelete: () => void;
+  onConfirmDelete: () => void;
+}) {
   const currentId = run.tree?.current_node_id;
   const current = currentId ? run.tree?.nodes?.[currentId] : undefined;
   const genreId = current?.genre || run.intent?.genre || run.story_type || "realistic";
+  const label = run.title || run.run_id;
   return (
     <li className="sw-archive-item">
       <div className="sw-archive-layout">
         <StoryCover genre={genreId} />
         <StoryArchiveCard run={run} href={runLink(run)} />
+        <div className="sw-archive-tools" onClick={(e) => e.stopPropagation()}>
+          {confirming ? (
+            <>
+              <button
+                type="button"
+                className="sw-archive-del-confirm"
+                disabled={deleting}
+                onClick={onConfirmDelete}
+              >
+                {deleting ? "删除中…" : "确认删除"}
+              </button>
+              <button
+                type="button"
+                className="sw-archive-del-cancel"
+                disabled={deleting}
+                onClick={onCancelDelete}
+              >
+                取消
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="sw-archive-del"
+              aria-label={`删除档案 ${label}`}
+              disabled={deleting}
+              onClick={onAskDelete}
+            >
+              删除
+            </button>
+          )}
+        </div>
       </div>
     </li>
   );
@@ -56,6 +121,8 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
   const [error, setError] = useState("");
   const [accountOpen, setAccountOpen] = useState(false);
   const [showAll, setShowAll] = useState(() => window.location.hash === "#story-archives");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const refresh = async () => {
     const [who, stories] = await Promise.all([v2Api.authMe(), v2Api.listRuns()]);
@@ -111,6 +178,21 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
     Date.parse(b.last_played_at || b.updated_at) - Date.parse(a.last_played_at || a.updated_at)
   );
 
+  const handleDeleteRun = async (runId: string) => {
+    setDeletingId(runId);
+    setError("");
+    try {
+      await v2Api.deleteRun(runId);
+      setRuns((prev) => prev.filter((item) => item.run_id !== runId));
+      setConfirmDeleteId((prev) => (prev === runId ? null : prev));
+      clearRunLocalState(runId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "删除存档失败");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <>
       <header className="sw-topbar">
@@ -160,7 +242,17 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
         {error && !accountOpen && <p role="alert" className="sw-error">{error}</p>}
         {sortedRuns.length ? (
           <ul className={`sw-archive-list${showAll ? "" : " is-collapsed"}`} id="sw-archive-list">
-            {sortedRuns.map((run) => <ArchiveItem key={run.run_id} run={run} />)}
+            {sortedRuns.map((run) => (
+              <ArchiveItem
+                key={run.run_id}
+                run={run}
+                confirming={confirmDeleteId === run.run_id}
+                deleting={deletingId === run.run_id}
+                onAskDelete={() => setConfirmDeleteId(run.run_id)}
+                onCancelDelete={() => setConfirmDeleteId(null)}
+                onConfirmDelete={() => void handleDeleteRun(run.run_id)}
+              />
+            ))}
           </ul>
         ) : (
           <p className="sw-empty">{loading ? "正在打开人生档案…" : error ? "稍后再来查看你的档案。" : "还没有故事档案。开启旅程，留下你的第一段人生。"}</p>

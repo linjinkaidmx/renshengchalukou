@@ -170,14 +170,6 @@ body:has(.gal) {
   50% { transform: translateY(4px); }
 }
 
-.gal-scene-label {
-  position: absolute;
-  left: 20px;
-  bottom: 10px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
 /* HUD：右上角常驻小按钮 */
 .gal-hud {
   position: absolute;

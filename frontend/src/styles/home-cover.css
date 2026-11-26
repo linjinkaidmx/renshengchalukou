@@ -93,9 +93,9 @@
 .sw-archive-list { display:grid; gap:calc(var(--sw-u) * 24); padding:0; margin:0; list-style:none; min-width:0; }
 .sw-archive-list.is-collapsed > li:not(:first-child) { display:none; }
 .sw-archive-item { min-width:0; }
-.sw-archive-layout { position:relative; display:grid; grid-template-columns:calc(var(--sw-u) * 160) minmax(0,1fr); align-items:center; gap:calc(var(--sw-u) * 34); box-sizing:border-box; min-height:calc(var(--sw-u) * 252); padding:calc(var(--sw-u) * 32) calc(var(--sw-u) * 62) calc(var(--sw-u) * 32) calc(var(--sw-u) * 32); border:1px solid var(--border-default); border-radius:calc(var(--sw-u) * 29); background:var(--surface-glass); transition:background var(--duration-base),border-color var(--duration-base); }
+.sw-archive-layout { position:relative; display:grid; grid-template-columns:calc(var(--sw-u) * 160) minmax(0,1fr); align-items:center; column-gap:calc(var(--sw-u) * 34); row-gap:calc(var(--sw-u) * 14); box-sizing:border-box; min-height:calc(var(--sw-u) * 252); padding:calc(var(--sw-u) * 32) calc(var(--sw-u) * 62) calc(var(--sw-u) * 28) calc(var(--sw-u) * 32); border:1px solid var(--border-default); border-radius:calc(var(--sw-u) * 29); background:var(--surface-glass); transition:background var(--duration-base),border-color var(--duration-base); }
 .sw-archive-layout:hover { background:var(--surface-hover); border-color:var(--border-strong); }
-.sw-cover { display:block; width:100%; aspect-ratio:160/182; border-radius:calc(var(--sw-u) * 15); overflow:hidden; background:#233c58; }
+.sw-cover { display:block; grid-row:1 / span 2; width:100%; aspect-ratio:160/182; border-radius:calc(var(--sw-u) * 15); overflow:hidden; background:#233c58; }
 .sw-cover img { display:block; width:100%; height:100%; object-fit:cover; }
 .sw-cover.is-warm img { filter:sepia(.25) saturate(.8); }
 .sw-archive-layout .story-archive-card { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:6px; row-gap:calc(var(--sw-u) * 11); min-width:0; padding:0; color:var(--text-primary); background:none; border:0; border-radius:0; box-shadow:none; line-height:1.4; }
@@ -116,6 +116,44 @@
 .sw-archive-layout .story-archive-action { position:absolute; z-index:1; top:50%; right:calc(var(--sw-u) * 20); transform:translateY(-50%); display:grid; place-items:center; min-width:30px; min-height:42px; padding:0; color:#aec7e2; background:none; font-size:0; text-decoration:none; }
 .sw-archive-layout .story-archive-action span { font-size:clamp(21px,calc(var(--sw-u) * 42),32px); font-weight:400; line-height:1; }
 .sw-archive-layout .story-archive-action:hover { background:transparent; color:#fff; }
+.sw-archive-tools { position:relative; z-index:2; grid-column:2; justify-self:end; display:flex; align-items:center; gap:8px; }
+.sw-archive-del,
+.sw-archive-del-cancel,
+.sw-archive-del-confirm {
+  border-radius:var(--radius-pill);
+  padding:4px 11px;
+  font-size:11.5px;
+  font-weight:500;
+  line-height:1.4;
+  cursor:pointer;
+  transition:background var(--duration-fast),border-color var(--duration-fast),color var(--duration-fast);
+}
+.sw-archive-del,
+.sw-archive-del-cancel {
+  border:1px solid var(--border-subtle);
+  background:var(--surface-subtle);
+  color:var(--sw-muted);
+}
+.sw-archive-del:hover:not(:disabled) {
+  border-color:var(--semantic-danger-border);
+  background:var(--semantic-danger-bg);
+  color:var(--semantic-danger-text);
+}
+.sw-archive-del-cancel:hover:not(:disabled) {
+  border-color:var(--border-default);
+  background:var(--surface-hover);
+  color:var(--text-strong);
+}
+.sw-archive-del-confirm {
+  border:1px solid var(--semantic-danger-border);
+  background:var(--semantic-danger-bg);
+  color:var(--semantic-danger-text);
+  font-weight:600;
+}
+.sw-archive-del-confirm:hover:not(:disabled) {
+  background:rgba(204, 72, 72, 0.36);
+  color:#fff;
+}
 .sw-empty { color:var(--sw-muted); background:var(--surface-subtle); border:1px solid var(--border-subtle); padding:20px; font-size:13px; line-height:1.65; border-radius:var(--radius-md); text-align:center; margin:0; }
 .sw-error { color:var(--semantic-danger-text); font-size:12px; line-height:1.5; margin:10px 0 0; }
 .lg-home button:focus-visible,.lg-home a:focus-visible,.lg-home input:focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px; }

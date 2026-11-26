@@ -16,6 +16,7 @@ import "./gal.css";
 
 interface GalStageProps {
   stageKey: string;
+  persistKey?: string;
   segments: SpeechSegment[];
   scenes: VisualScene[];
   bgUrls: string[];
@@ -89,8 +90,50 @@ function splitGalText(raw: string, maxChars = GAL_SEGMENT_MAX_CHARS): string[] {
   return chunks.length ? chunks : [normalized];
 }
 
+function readGalProgress(key?: string): { idx: number; done: boolean } | null {
+  if (!key) return null;
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { idx?: unknown; done?: unknown };
+    if (typeof parsed.idx === "number" && Number.isInteger(parsed.idx) && parsed.idx >= 0) {
+      return { idx: parsed.idx, done: Boolean(parsed.done) };
+    }
+  } catch {
+    // ignore storage access errors
+  }
+  return null;
+}
+
+function writeGalProgress(key: string | undefined, idx: number, done: boolean): void {
+  if (!key) return;
+  try {
+    window.sessionStorage.setItem(key, JSON.stringify({ idx, done }));
+  } catch {
+    // ignore storage access errors
+  }
+}
+
+function buildInitialCursor(
+  stageKey: string,
+  persistKey: string | undefined,
+  queue: SpeechSegment[],
+): { key: string; idx: number; chars: number } {
+  const saved = readGalProgress(persistKey);
+  if (saved && queue.length > 0 && (saved.idx > 0 || saved.done)) {
+    const clampedIdx = Math.min(saved.idx, queue.length - 1);
+    return {
+      key: stageKey,
+      idx: clampedIdx,
+      chars: queue[clampedIdx]?.text.length ?? 0,
+    };
+  }
+  return { key: stageKey, idx: 0, chars: 0 };
+}
+
 export function GalStage({
   stageKey,
+  persistKey,
   segments,
   scenes,
   bgUrls,
@@ -124,35 +167,45 @@ export function GalStage({
     return expanded;
   }, [segments]);
 
-  const [idx, setIdx] = useState(0);
-  const [chars, setChars] = useState(0);
+  const [cursor, setCursor] = useState<{ key: string; idx: number; chars: number }>(() =>
+    buildInitialCursor(stageKey, persistKey, queue),
+  );
   const [speedIdx, setSpeedIdx] = useState(0);
   const [auto, setAuto] = useState(false);
   const [voiceOn, setVoiceOn] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 
-  const seg = queue[Math.min(idx, Math.max(0, queue.length - 1))];
+  const effectiveCursor =
+    cursor.key === stageKey ? cursor : buildInitialCursor(stageKey, persistKey, queue);
+  const idx = Math.min(effectiveCursor.idx, Math.max(0, queue.length - 1));
+  const chars = effectiveCursor.chars;
+
+  const seg = queue[idx];
   const text = seg?.text ?? "";
   const typing = chars < text.length;
   const done = !typing && idx >= queue.length - 1;
-
-  // 换节点/换句时重置打字机进度
-  useEffect(() => {
-    setIdx(0);
-    setChars(0);
-  }, [stageKey]);
-  useEffect(() => {
-    setChars(0);
-  }, [idx]);
 
   // 打字机
   useEffect(() => {
     if (!typing) return;
     const timer = window.setInterval(() => {
-      setChars((c) => Math.min(c + 1, text.length));
+      setCursor((prev) => {
+        const base =
+          prev.key === stageKey ? prev : buildInitialCursor(stageKey, persistKey, queue);
+        const safeIdx = Math.min(base.idx, Math.max(0, queue.length - 1));
+        const curText = queue[safeIdx]?.text ?? "";
+        return { key: stageKey, idx: safeIdx, chars: Math.min(base.chars + 1, curText.length) };
+      });
     }, TYPE_SPEEDS[speedIdx]);
     return () => window.clearInterval(timer);
-  }, [typing, text, speedIdx]);
+  }, [typing, speedIdx, stageKey, persistKey, queue]);
+
+  // 持久化当前句进度（切去分支地图/故事账本后回来续看）
+  useEffect(() => {
+    if (queue.length > 0 && (idx > 0 || done)) {
+      writeGalProgress(persistKey, idx, done);
+    }
+  }, [persistKey, idx, done, queue.length]);
 
   // 进度与完成回调
   const onProgressRef = useRef(onProgress);
@@ -160,7 +213,7 @@ export function GalStage({
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
   useEffect(() => {
-    onProgressRef.current?.(Math.min(idx, Math.max(0, queue.length - 1)), queue.length);
+    onProgressRef.current?.(idx, queue.length);
   }, [idx, queue.length]);
   useEffect(() => {
     if (done) onDoneRef.current?.();
@@ -169,12 +222,18 @@ export function GalStage({
   // 点击推进：打字中 → 立即补全；已完整 → 下一句
   const advance = useCallback(() => {
     if (loadingMessage) return;
-    if (typing) {
-      setChars(text.length);
-      return;
-    }
-    setIdx((i) => Math.min(i + 1, queue.length - 1));
-  }, [loadingMessage, typing, text.length, queue.length]);
+    setCursor((prev) => {
+      const base =
+        prev.key === stageKey ? prev : buildInitialCursor(stageKey, persistKey, queue);
+      const safeIdx = Math.min(base.idx, Math.max(0, queue.length - 1));
+      const curText = queue[safeIdx]?.text ?? "";
+      if (base.chars < curText.length) {
+        return { key: stageKey, idx: safeIdx, chars: curText.length };
+      }
+      if (safeIdx >= queue.length - 1) return base;
+      return { key: stageKey, idx: safeIdx + 1, chars: 0 };
+    });
+  }, [loadingMessage, stageKey, persistKey, queue]);
 
   // 键盘快捷键：Enter / Space 补全当前句或跳到下一段对话（避开输入框与按钮焦点）
   useEffect(() => {
@@ -199,9 +258,19 @@ export function GalStage({
   // 自动播放：本句打完停顿片刻自动下一句
   useEffect(() => {
     if (!auto || typing || idx >= queue.length - 1) return;
-    const timer = window.setTimeout(() => setIdx((i) => i + 1), 1400);
+    const timer = window.setTimeout(
+      () =>
+        setCursor((prev) => {
+          const base =
+            prev.key === stageKey ? prev : buildInitialCursor(stageKey, persistKey, queue);
+          const safeIdx = Math.min(base.idx, Math.max(0, queue.length - 1));
+          if (safeIdx >= queue.length - 1) return base;
+          return { key: stageKey, idx: safeIdx + 1, chars: 0 };
+        }),
+      1400,
+    );
     return () => window.clearTimeout(timer);
-  }, [auto, typing, idx, queue.length]);
+  }, [auto, typing, idx, queue.length, stageKey, persistKey, queue]);
 
   // —— 背景：scenes 与背景资产按下标对应，按当前句所在页定位场景 ——
   const currentBg = useMemo(() => {
@@ -266,9 +335,6 @@ export function GalStage({
 
   const speakerName = nameFor(seg);
   const isNarrator = !speakerName;
-  const sceneLabel = currentBg.scene
-    ? [currentBg.scene.place, currentBg.scene.time_of_day, currentBg.scene.weather].filter(Boolean).join(" · ")
-    : "";
 
   if (!queue.length) return null;
 
@@ -343,7 +409,6 @@ export function GalStage({
         </p>
         {!typing && !done && <span className="gal-next-hint" aria-hidden="true">▼</span>}
         {done && <span className="gal-next-hint is-end">本回合完</span>}
-        {sceneLabel && <span className="gal-scene-label">{sceneLabel}</span>}
       </div>
     </section>
   );

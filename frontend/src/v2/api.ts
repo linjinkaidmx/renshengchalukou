@@ -369,6 +369,11 @@ export const v2Api = {
 
   listRuns: () => request<{ runs: StoryRun[] }>(`/stories`),
 
+  deleteRun: (runId: string) =>
+    request<{ deleted: boolean; run_id: string }>(`/stories/${encodeURIComponent(runId)}`, {
+      method: "DELETE",
+    }),
+
   markPlayed: (runId: string) => request<{ last_played_at: string }>(
     `/stories/${encodeURIComponent(runId)}/played`, { method: "POST", keepalive: true },
   ),

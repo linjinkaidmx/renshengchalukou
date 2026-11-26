@@ -1,4 +1,4 @@
-import { cleanup, render, within, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StoryAccountPanel } from "./StoryAccountPanel";
 import { v2Api } from "../api";
@@ -30,5 +30,25 @@ describe("story archive cards", () => {
     expect(within(cards[2]).getByRole("link", { name: /继续游玩/, hidden: true })).toHaveAttribute("href", "/v2/story/a");
     expect(within(cards[2]).getByText("创建于")).toBeTruthy();
     expect(within(cards[2]).getByText("最后游玩")).toBeTruthy();
+  });
+
+  it("supports inline confirmation and deletes an archive card", async () => {
+    vi.spyOn(v2Api, "authMe").mockResolvedValue({ authenticated: false, user: null, auth_mode: "mock", mock_login_available: false });
+    vi.spyOn(v2Api, "listRuns").mockResolvedValue({ runs: [
+      run("a", "消失的第十三号房间", "2026-11-24T02:00:00Z", "running", 2),
+      run("b", "午夜图书馆的失踪者", "2026-11-24T04:00:00Z", "completed", 5),
+    ] });
+    const deleteSpy = vi.spyOn(v2Api, "deleteRun").mockResolvedValue({ deleted: true, run_id: "b" });
+
+    render(<StoryAccountPanel />);
+    await waitFor(() => expect(document.querySelectorAll(".story-archive-card")).toHaveLength(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "删除档案 午夜图书馆的失踪者" }));
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("b"));
+    await waitFor(() => expect(document.querySelectorAll(".story-archive-card")).toHaveLength(1));
+    expect(screen.queryByText("午夜图书馆的失踪者")).toBeNull();
   });
 });

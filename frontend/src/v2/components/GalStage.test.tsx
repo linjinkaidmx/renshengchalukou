@@ -173,4 +173,66 @@ describe("GalStage", () => {
     fireEvent.keyDown(window, { key: "Enter" });
     await waitFor(() => expect(onProgress).toHaveBeenCalledWith(1, totalSegments));
   });
+
+  it("传入 persistKey 时离开页面再返回能恢复到上次阅读句与完成态", async () => {
+    window.sessionStorage.clear();
+    const persistKey = "test-gal-resume";
+    const first = render(
+      <GalStage
+        stageKey="node-1"
+        persistKey={persistKey}
+        segments={segments}
+        scenes={[] as VisualScene[]}
+        bgUrls={[]}
+        portraits={[]}
+        ledger={ledger}
+      />,
+    );
+    const stage = screen.getByLabelText("剧情舞台");
+    await waitFor(() => expect(screen.getByText(/深夜的出租屋/)).toBeTruthy());
+    fireEvent.click(stage); // 补全第 1 句
+    fireEvent.click(stage); // 进到第 2 句（周砚秋）
+    await waitFor(() => expect(screen.getByText("周砚秋")).toBeTruthy());
+    first.unmount();
+
+    // 模拟切去故事账本后重新挂载 GalStage
+    const onDone = vi.fn();
+    render(
+      <GalStage
+        stageKey="node-1"
+        persistKey={persistKey}
+        segments={segments}
+        scenes={[] as VisualScene[]}
+        bgUrls={[]}
+        portraits={[]}
+        ledger={ledger}
+        onDone={onDone}
+      />,
+    );
+    expect(screen.getByText("周砚秋")).toBeTruthy();
+    expect(screen.getByText(/这份方案/)).toBeTruthy();
+
+    // 推进到末句完成并卸载后再次挂载，直接恢复完成态并回调 onDone
+    const stage2 = screen.getByLabelText("剧情舞台");
+    fireEvent.click(stage2);
+    fireEvent.click(stage2);
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    cleanup();
+
+    const onDoneReenter = vi.fn();
+    render(
+      <GalStage
+        stageKey="node-1"
+        persistKey={persistKey}
+        segments={segments}
+        scenes={[] as VisualScene[]}
+        bgUrls={[]}
+        portraits={[]}
+        ledger={ledger}
+        onDone={onDoneReenter}
+      />,
+    );
+    await waitFor(() => expect(onDoneReenter).toHaveBeenCalledTimes(1));
+    window.sessionStorage.clear();
+  });
 });

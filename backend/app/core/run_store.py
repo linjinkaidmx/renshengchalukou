@@ -56,6 +56,7 @@ class StoryRunStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(path), timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA temp_store=MEMORY;")
         key = str(path.resolve())
         if key not in self._ready_paths:
             conn.execute("PRAGMA journal_mode=WAL;")
@@ -257,7 +258,10 @@ class StoryRunStore:
             try:
                 rows = conn.execute(
                     f"SELECT run_id, version, payload_json FROM story_runs "
-                    f"WHERE {where} ORDER BY COALESCE(json_extract(payload_json, '$.last_played_at'), updated_at) DESC LIMIT ?",
+                    f"WHERE run_id IN ("
+                    f"  SELECT run_id FROM story_runs WHERE {where} "
+                    f"  ORDER BY COALESCE(json_extract(payload_json, '$.last_played_at'), updated_at) DESC LIMIT ?"
+                    f")",
                     (owner, max(1, limit)),
                 ).fetchall()
             finally:

@@ -68,6 +68,7 @@ async def test_guest_identity_cannot_be_forged_or_shared_by_run_id(app):
             ("POST", f"/api/v2/stories/{rid}/rewind", {}),
             ("POST", f"/api/v2/stories/{rid}/finish", {}),
             ("PATCH", f"/api/v2/stories/{rid}/characters/any/voice", {"voice_id": "x"}),
+            ("DELETE", f"/api/v2/stories/{rid}", None),
         ]
         for method, path, data in requests:
             resp = await bob.request(method, path, json=data)
@@ -231,3 +232,24 @@ async def test_stream_choice_api_duplicate_and_rewind(app, monkeypatch):
         assert "STALE_NODE" in (await client.post(endpoint, json=payload)).text
         payload.update(request_id="after-rewind", navigation_epoch=1)
         assert done(await client.post(endpoint, json=payload))["node"]["node_id"] == first
+
+
+@pytest.mark.asyncio
+async def test_owner_can_delete_story_and_cannot_delete_others(app):
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as alice, \
+            AsyncClient(transport=transport, base_url="http://testserver") as bob:
+        mine = await create_story(alice)
+        other = await create_story(bob)
+        my_rid, other_rid = mine["run_id"], other["run_id"]
+
+        # 非本人不可删
+        assert (await alice.delete(f"/api/v2/stories/{other_rid}")).status_code == 403
+        # 本人可删
+        del_resp = await alice.delete(f"/api/v2/stories/{my_rid}")
+        assert del_resp.status_code == 200, del_resp.text
+        assert del_resp.json() == {"deleted": True, "run_id": my_rid}
+        assert [r["run_id"] for r in (await alice.get("/api/v2/stories")).json()["runs"]] == []
+        # 删除后再次查询或删除均返回 404
+        assert (await alice.get(f"/api/v2/stories/{my_rid}")).status_code == 404
+        assert (await alice.delete(f"/api/v2/stories/{my_rid}")).status_code == 404

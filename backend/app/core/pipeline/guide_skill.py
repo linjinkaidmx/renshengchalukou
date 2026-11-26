@@ -734,18 +734,18 @@ def tone_question(theme: str, ai_options: list[str] | None = None) -> dict[str, 
         return _question(
             "tone", "故事氛围", f"「{_clean(theme, 30)}」你想要什么味道？",
             [{"label": x, "description": ""} for x in ai_options[:8]],
-            "按你写的题材现场配的 8 个氛围，也可以自己写。",
+            "",
         )
     if cfg:
         return _question(
             "tone", "故事氛围", str(cfg["ask"]),
             [{"label": x, "description": ""} for x in cfg["list"]],
-            "这道跟着你刚选的题材来，选一个味道，也可以自己写。",
+            "",
         )
     return _question(
         "tone", "故事氛围", str(TONE_FALLBACK["ask"]),
         [{"label": x, "description": ""} for x in TONE_FALLBACK["list"]],
-        "先给你几个通用味道，也可以自己写。",
+        "",
     )
 
 

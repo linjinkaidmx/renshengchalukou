@@ -205,3 +205,24 @@ async def test_api_v2_responses_exclude_internal_post_caches(monkeypatch):
         assert "candidate_posts" not in bp
         assert "pending_branch_posts" not in bp
         assert all("candidate_posts" not in (r.get("blueprint") or {}) for r in listed)
+
+
+def test_list_owned_runs_handles_large_payloads(tmp_path):
+    db_path = tmp_path / "large_runs.db"
+    store = StoryRunStore(db_path)
+    t0 = utc_now()
+    big_text = "夜雨落在街角。" * 20000
+    for i in range(6):
+        r = StoryRun(
+            run_id=f"run_big_{i}",
+            anon_token="tok-1",
+            ending_text=big_text,
+            created_at=t0,
+            updated_at=t0 + timedelta(seconds=i),
+            last_played_at=t0 + timedelta(seconds=10 - i),
+        )
+        store.save(r)
+
+    fresh = StoryRunStore(db_path)
+    owned = fresh.list_owned_runs(anon_token="tok-1", limit=100)
+    assert [r.run_id for r in owned] == [f"run_big_{i}" for i in range(6)]

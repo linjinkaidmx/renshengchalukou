@@ -768,6 +768,17 @@ async def list_stories(actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     return {"runs": [r.public_dump() for r in runs]}
 
 
+@router.delete("/stories/{run_id}")
+async def delete_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    _get_run(run_id, actor)
+    job = _OPEN_JOBS.pop(run_id, None)
+    if job and not job[0].done():
+        job[0].cancel()
+    async with _AGENT.run_lock(run_id):
+        deleted = _RUNS.delete(run_id)
+    return {"deleted": deleted, "run_id": run_id}
+
+
 @router.get("/minigames/catalog")
 async def get_minigame_catalog() -> dict[str, Any]:
     """返回全部可游玩过场小游戏目录（供小游戏实验室展示与直接试玩）。"""

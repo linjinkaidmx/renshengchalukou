@@ -331,19 +331,6 @@
   border-radius: var(--radius-lg) 4px var(--radius-lg) var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
-.lg-uface {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  border: 1px solid rgba(206, 226, 250, 0.34);
-  background: rgba(205, 224, 248, 0.16);
-  color: #dce9f9;
-  font-size: 12.5px;
-  font-weight: 700;
-}
 
 /* 向导思考呼吸动画 */
 .lg-typing-bubble {
@@ -466,6 +453,9 @@
   margin: 0 0 6px;
   line-height: 1.5;
   color: #f3f8ff;
+}
+.lg-ask-q:has(+ .lg-opts) {
+  margin-bottom: 14px;
 }
 .lg-ask-desc {
   font-size: 12.5px;
