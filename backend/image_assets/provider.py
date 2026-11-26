@@ -219,12 +219,16 @@ class ZhipuProvider(ImageProvider):
 
     @staticmethod
     def _load_matting_session():
-        """优先用仓库自带 u2netp 模型（离线部署），找不到再让 rembg 自行下载。"""
+        """用仓库自带 u2netp 模型（离线部署，不依赖服务器联网下载）。
+
+        rembg 通过 U2NET_HOME 环境变量定位模型目录（pooch 校验 md5 一致即直接复用，
+        不会重新下载）；目录不存在时回退 rembg 默认行为（首次自动下载到 ~/.u2net）。
+        """
+        bundled_dir = Path(__file__).resolve().parent / "models"
+        if (bundled_dir / "u2netp.onnx").exists():
+            os.environ.setdefault("U2NET_HOME", str(bundled_dir))
         from rembg import new_session
 
-        bundled = Path(__file__).resolve().parent / "models" / "u2netp.onnx"
-        if bundled.exists():
-            return new_session("u2netp", model_path=str(bundled))
         return new_session("u2netp")
 
 
