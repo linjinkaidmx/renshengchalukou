@@ -187,7 +187,7 @@ export function GalStage({
 
   // 打字机
   useEffect(() => {
-    if (!typing) return;
+    if (!typing || loadingMessage) return;
     const timer = window.setInterval(() => {
       setCursor((prev) => {
         const base =
@@ -198,7 +198,7 @@ export function GalStage({
       });
     }, TYPE_SPEEDS[speedIdx]);
     return () => window.clearInterval(timer);
-  }, [typing, speedIdx, stageKey, persistKey, queue]);
+  }, [typing, loadingMessage, speedIdx, stageKey, persistKey, queue]);
 
   // 持久化当前句进度（切去分支地图/故事账本后回来续看）
   useEffect(() => {
@@ -257,20 +257,10 @@ export function GalStage({
 
   // 自动播放：本句打完停顿片刻自动下一句
   useEffect(() => {
-    if (!auto || typing || idx >= queue.length - 1) return;
-    const timer = window.setTimeout(
-      () =>
-        setCursor((prev) => {
-          const base =
-            prev.key === stageKey ? prev : buildInitialCursor(stageKey, persistKey, queue);
-          const safeIdx = Math.min(base.idx, Math.max(0, queue.length - 1));
-          if (safeIdx >= queue.length - 1) return base;
-          return { key: stageKey, idx: safeIdx + 1, chars: 0 };
-        }),
-      1400,
-    );
+    if (!auto || typing || done || loadingMessage) return;
+    const timer = window.setTimeout(advance, 1400);
     return () => window.clearTimeout(timer);
-  }, [auto, typing, idx, queue.length, stageKey, persistKey, queue]);
+  }, [auto, typing, done, loadingMessage, advance]);
 
   // —— 背景：scenes 与背景资产按下标对应，按当前句所在页定位场景 ——
   const currentBg = useMemo(() => {
@@ -395,20 +385,34 @@ export function GalStage({
       {choicesOverlay && (
         <div
           className={`gal-choices-overlay ${collapsed ? "is-collapsed" : ""}`}
+          inert={collapsed}
           onClick={(e) => e.stopPropagation()}
         >
           {choicesOverlay}
         </div>
       )}
 
-      <div className={`gal-dialog ${collapsed ? "is-collapsed" : ""}`} onClick={(e) => e.stopPropagation()}>
+      <div className={`gal-dialog ${collapsed ? "is-collapsed" : ""}`} inert={collapsed}>
         {speakerName && <div className="gal-dialog-name">{speakerName}</div>}
         <p className={`gal-dialog-text ${isNarrator ? "is-narrator" : ""}`}>
           {text.slice(0, chars)}
           {typing && <span className="gal-caret" />}
         </p>
-        {!typing && !done && <span className="gal-next-hint" aria-hidden="true">▼</span>}
-        {done && <span className="gal-next-hint is-end">本回合完</span>}
+        {!typing && !done && (
+          <button
+            type="button"
+            className="gal-next-hint"
+            aria-label="继续下一句"
+            disabled={Boolean(loadingMessage)}
+            onClick={(event) => {
+              event.stopPropagation();
+              advance();
+            }}
+          >
+            <span aria-hidden="true">▼</span>
+          </button>
+        )}
+        {done && <span className="gal-end">本回合完</span>}
       </div>
     </section>
   );

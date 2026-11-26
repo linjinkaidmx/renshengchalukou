@@ -20,6 +20,13 @@ body:has(.gal) {
   overflow-x: hidden;
 }
 
+.gal,
+.gal button,
+.gal input {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
 .gal {
   position: relative;
   width: 100%;
@@ -29,6 +36,7 @@ body:has(.gal) {
   border-radius: 0;
   overflow: hidden;
   background: var(--bg-canvas-deep);
+  -webkit-user-select: none;
   user-select: none;
   cursor: pointer;
   margin-bottom: 0;
@@ -93,7 +101,7 @@ body:has(.gal) {
   right: 16px;
   bottom: 16px;
   min-height: 118px;
-  padding: 14px 20px 30px;
+  padding: 14px 20px 44px;
   border-radius: var(--radius-md);
   background: rgba(12, 22, 37, 0.86);
   border: 1px solid var(--border-default);
@@ -152,17 +160,31 @@ body:has(.gal) {
   50% { opacity: 0; }
 }
 
-.gal-next-hint {
+.gal-next-hint,
+.gal-end {
   position: absolute;
-  right: 20px;
-  bottom: 12px;
   color: var(--text-muted);
   font-size: 14px;
+}
+
+.gal-next-hint {
+  right: 5px;
+  bottom: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.gal-next-hint > span {
+  display: inline-block;
   animation: gal-float 1.4s ease-in-out infinite;
 }
 
-.gal-next-hint.is-end {
-  animation: none;
+.gal-end {
+  right: 20px;
+  bottom: 12px;
 }
 
 @keyframes gal-float {
@@ -405,6 +427,8 @@ body:has(.gal) {
   font: inherit;
   font-size: 13px;
   outline: none;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .gal-choice-custom-input::placeholder {
@@ -493,7 +517,7 @@ body:has(.gal) {
     right: 8px;
     bottom: 8px;
     min-height: 104px;
-    padding: 12px 14px 28px;
+    padding: 12px 14px 44px;
   }
 
   .gal-dialog-text {

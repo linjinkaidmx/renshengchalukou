@@ -1,10 +1,12 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ledger, SpeechSegment, VisualScene } from "../types";
 import { GalStage } from "./GalStage";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -21,21 +23,26 @@ const ledger = {
 const renderStage = (overrides: Partial<Parameters<typeof GalStage>[0]> = {}) => {
   const onDone = vi.fn();
   const onProgress = vi.fn();
-  render(
-    <GalStage
-      stageKey="node-1"
-      segments={segments}
-      scenes={[] as VisualScene[]}
-      bgUrls={[]}
-      portraits={[]}
-      ledger={ledger}
-      onProgress={onProgress}
-      onDone={onDone}
-      {...overrides}
-    />,
-  );
-  return { onDone, onProgress };
+  const props = {
+    stageKey: "node-1",
+    segments,
+    scenes: [],
+    bgUrls: [],
+    portraits: [],
+    ledger,
+    onProgress,
+    onDone,
+    ...overrides,
+  };
+  const { rerender } = render(<GalStage {...props} />);
+  return { onDone, onProgress, props, rerender };
 };
+
+function advanceTime(ms: number) {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
 
 describe("GalStage", () => {
   it("旁白句无名字牌，台词句显示说话人名字", async () => {
@@ -44,24 +51,68 @@ describe("GalStage", () => {
     expect(screen.queryByText("周砚秋")).toBeNull();
   });
 
-  it("点击补全本句、再点推进下一句并显示名字牌", async () => {
+  it("点正文立即补全当前句，再点正文从下一句开头打字", () => {
+    vi.useFakeTimers();
     renderStage();
-    const stage = screen.getByLabelText("剧情舞台");
-    await waitFor(() => expect(screen.getByText(/深夜的出租屋/)).toBeTruthy());
-    fireEvent.click(stage); // 补全打字机
-    await waitFor(() => expect(screen.getByText(/安静得只剩键盘声/)).toBeTruthy());
-    fireEvent.click(stage); // 下一句
-    await waitFor(() => expect(screen.getByText("周砚秋")).toBeTruthy());
-    await waitFor(() => expect(screen.getByText(/这份方案/)).toBeTruthy());
+    const body = screen.getByRole("paragraph");
+    advanceTime(30);
+    expect(body.textContent).toBe("深");
+    fireEvent.click(body);
+    expect(body.textContent).toBe(segments[0].text);
+    expect(screen.getByText("第 1/3 句")).toBeInTheDocument();
+
+    fireEvent.click(body);
+    expect(screen.getByText("第 2/3 句")).toBeInTheDocument();
+    expect(screen.getByText("周砚秋")).toBeInTheDocument();
+    expect(body.textContent).toBe("");
+    advanceTime(30);
+    expect(body.textContent).toBe(segments[1].text[0]);
   });
 
-  it("读完最后一句后回调 onDone 并显示本回合完", async () => {
+  it("点对话框空白处可补全，单击继续按钮只推进一次", () => {
+    vi.useFakeTimers();
+    renderStage();
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(body.closest(".gal-dialog")!);
+    const next = screen.getByRole("button", { name: "继续下一句" });
+    expect(next).toHaveAttribute("type", "button");
+
+    fireEvent.click(next);
+    expect(screen.getByText("第 2/3 句")).toBeInTheDocument();
+    // 如果点击又冒泡到舞台，第二句也会在同一次点击中被补全。
+    expect(body.textContent).toBe("");
+    advanceTime(30);
+    expect(body.textContent).toBe(segments[1].text[0]);
+  });
+
+  it.each(["{Enter}", "[Space]"])("聚焦的继续按钮可用 %s 键推进一次", async (key) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const user = userEvent.setup();
+    renderStage();
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(body);
+    screen.getByRole("button", { name: "继续下一句" }).focus();
+    await user.keyboard(key);
+    expect(screen.getByText("第 2/3 句")).toBeInTheDocument();
+    expect(body.textContent).toBe("");
+  });
+
+  it("读完最后一句显示本回合完，继续点正文只回调一次 onDone", () => {
+    vi.useFakeTimers();
     const { onDone } = renderStage();
-    const stage = screen.getByLabelText("剧情舞台");
-    await waitFor(() => expect(screen.getByText(/深夜的出租屋/)).toBeTruthy());
-    for (let i = 0; i < 8; i += 1) fireEvent.click(stage);
-    await waitFor(() => expect(onDone).toHaveBeenCalled(), { timeout: 3000 });
+    const body = screen.getByRole("paragraph");
+    for (let i = 1; i < segments.length; i += 1) {
+      fireEvent.click(body);
+      fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    }
+    expect(screen.getByText("第 3/3 句")).toBeInTheDocument();
+    expect(onDone).not.toHaveBeenCalled();
+    fireEvent.click(body);
+    expect(body.textContent).toBe(segments[2].text);
     expect(screen.getAllByText("本回合完").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "继续下一句" })).not.toBeInTheDocument();
+    fireEvent.click(body);
+    expect(onDone).toHaveBeenCalledTimes(1);
   });
 
   it("两位立绘按首次出场定左右，不说话的人压暗", async () => {
@@ -98,21 +149,48 @@ describe("GalStage", () => {
     });
   });
 
-  it("支持在舞台内叠加悬浮选项，点击不推进台词且可随文字收起", async () => {
+  it("自动、速度、朗读和收起展开按钮各自生效，点击时台词停在原句", () => {
+    vi.useFakeTimers();
+    const voiceProvider = {
+      listVoices: vi.fn(),
+      speak: vi.fn().mockResolvedValue(undefined),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      stop: vi.fn(),
+    };
+    const { onProgress } = renderStage({ voiceProvider });
+    advanceTime(30 * segments[0].text.length);
+    fireEvent.click(screen.getByRole("button", { name: /自动/ }));
+    expect(screen.getByRole("button", { name: /自动/ })).toHaveClass("on");
+    fireEvent.click(screen.getByRole("button", { name: "中速" }));
+    expect(screen.getByText("快速")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /朗读关/ }));
+    expect(screen.getByRole("button", { name: /朗读开/ })).toBeInTheDocument();
+    expect(voiceProvider.speak).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /收起文字/ }));
+    fireEvent.click(screen.getByRole("button", { name: /展开文字/ }));
+    expect(screen.getByRole("paragraph").textContent).toBe(segments[0].text);
+    expect(onProgress.mock.calls).toEqual([[0, segments.length]]);
+  });
+
+  it("支持在舞台内叠加悬浮选项，点击不推进台词且可随文字收起", () => {
+    vi.useFakeTimers();
     const onPick = vi.fn();
     const { onProgress } = renderStage({
       choicesOverlay: (
         <button type="button" className="gal-choice-strip" onClick={onPick}>
-          把新徽章别到衣领上
+          <span>把新徽章别到衣领上</span>
         </button>
       ),
     });
     const choiceBtn = screen.getByRole("button", { name: "把新徽章别到衣领上" });
     expect(choiceBtn.closest(".gal")).toBeTruthy();
 
-    fireEvent.click(choiceBtn);
+    advanceTime(30);
+    fireEvent.click(screen.getByText("把新徽章别到衣领上"));
     expect(onPick).toHaveBeenCalledTimes(1);
-    expect(onProgress).not.toHaveBeenCalledWith(1, 3);
+    expect(screen.getByRole("paragraph").textContent).toBe("深");
+    expect(onProgress.mock.calls).toEqual([[0, segments.length]]);
 
     fireEvent.click(screen.getByRole("button", { name: /收起文字/ }));
     expect(choiceBtn.closest(".gal-choices-overlay")?.className).toContain("is-collapsed");
@@ -139,15 +217,42 @@ describe("GalStage", () => {
     await waitFor(() => expect(screen.getByText("周砚秋")).toBeTruthy());
   });
 
-  it("加载下一幕时在舞台内显示提示并屏蔽推进", async () => {
-    renderStage({ loadingMessage: "正在推演下一幕剧情…" });
+  it("加载时点击提示或正文、按快捷键、等待打字都不会提前完成末句", () => {
+    vi.useFakeTimers();
+    const { onDone, props, rerender } = renderStage({ segments: segments.slice(-1) });
+    const body = screen.getByRole("paragraph");
+    advanceTime(30);
+    rerender(<GalStage {...props} loadingMessage="正在推演下一幕剧情…" />);
     expect(screen.getByRole("status")).toHaveTextContent("正在推演下一幕剧情…");
-
-    const stage = screen.getByLabelText("剧情舞台");
-    fireEvent.click(stage);
-    fireEvent.click(stage);
+    fireEvent.click(screen.getByText("正在推演下一幕剧情…"));
+    fireEvent.click(body);
     fireEvent.keyDown(window, { key: "Enter" });
-    expect(screen.queryByText("周砚秋")).toBeNull();
+    advanceTime(2000);
+    expect(body.textContent).toBe("灯");
+    expect(onDone).not.toHaveBeenCalled();
+    rerender(<GalStage {...props} />);
+    fireEvent.click(body);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("加载时继续按钮和已排定的自动播放都不能换句，加载结束后恢复播放", () => {
+    vi.useFakeTimers();
+    const { onProgress, props, rerender } = renderStage();
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(screen.getByRole("button", { name: /自动/ }));
+    advanceTime(30 * segments[0].text.length);
+    rerender(<GalStage {...props} loadingMessage="正在推演下一幕剧情…" />);
+    const next = screen.getByRole("button", { name: "继续下一句" });
+    expect(next).toBeDisabled();
+    fireEvent.click(next);
+    fireEvent.click(body);
+    advanceTime(2000);
+    expect(body.textContent).toBe(segments[0].text);
+    expect(onProgress.mock.calls).toEqual([[0, segments.length]]);
+    rerender(<GalStage {...props} />);
+    expect(next).toBeEnabled();
+    advanceTime(1400);
+    expect(screen.getByText("第 2/3 句")).toBeInTheDocument();
   });
 
   it("超长旁白或对话段会自动按句切割，不会一屏塞满整段文字", async () => {
