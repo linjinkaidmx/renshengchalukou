@@ -150,6 +150,16 @@ async def test_routing_falls_back_to_ark_when_cheap_provider_fails() -> None:
 async def test_zhipu_payload_uses_official_size_set(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict] = []
 
+    def _tiny_png() -> bytes:
+        import io
+
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGBA", (8, 8), (255, 255, 255, 255)).save(buf, format="PNG")
+        return buf.getvalue()
+
+
     class _ZhipuClient:
         def __init__(self, **_kwargs) -> None:
             pass
@@ -166,7 +176,8 @@ async def test_zhipu_payload_uses_official_size_set(monkeypatch: pytest.MonkeyPa
 
         async def get(self, _url: str):
             class _Img:
-                content = b"zhipu-png"
+                # generate 现在会对下载结果做本地后处理（裁水印），必须是真实 PNG
+                content = _tiny_png()
             return _Img()
 
     monkeypatch.setattr("httpx.AsyncClient", lambda **kwargs: _ZhipuClient(**kwargs))

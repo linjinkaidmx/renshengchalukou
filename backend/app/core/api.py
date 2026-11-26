@@ -45,26 +45,53 @@ def _build_image_gen():
 
     为什么带开关：出图按张计费且依赖外部供应商，出问题要能一键退回纯文字版本，
     玩家无感。没配 key 或开关关闭时返回 None，主 Agent 直接跳过出图。
+    2026-11-26：方舟 key 撤除后不再强依赖 ARK_API_KEY——只配智谱也能跑全量生图。
     """
     if os.getenv("ENABLE_IMAGE_GEN", "false").lower() not in ("1", "true", "yes"):
         return None
-    if not os.getenv("ARK_API_KEY", "").strip():
-        return None
     try:
-        from image_assets import AssetService, CacheStore, StoryAssetGenerator, PortraitLibrary
-        from image_assets.provider import HTTPProvider, SceneRoutingProvider, ZhipuProvider
+        from image_assets import (
+            AssetService,
+            CacheStore,
+            StoryAssetGenerator,
+            PortraitLibrary,
+        )
+        from image_assets.provider import (
+            HTTPProvider,
+            SceneRoutingProvider,
+            ZhipuProvider,
+            resolve_image_roles,
+        )
+
+        roles = resolve_image_roles(
+            os.getenv("ZHIPU_API_KEY", ""), os.getenv("ARK_API_KEY", "")
+        )
+        if roles is None:
+            return None
+        portrait_role, scene_role = roles
 
         backend_dir = Path(__file__).resolve().parents[2]
         assets_dir = backend_dir / "public" / "assets"
         assets_dir.mkdir(parents=True, exist_ok=True)
-        # 模型名可由环境变量覆盖，不再写死在代码里（旧版 ARK_IMAGE_MODEL 是死配置）。
-        model = os.getenv("ARK_IMAGE_MODEL", "doubao-seedream-5-5-261028")
-        ark = HTTPProvider(model=model, assets_dir=str(assets_dir))
-        # 场景图省钱线：配了 ZHIPU_API_KEY 时场景走 CogView-4（¥0.06/张），立绘仍走方舟原生 RGBA。
+        # 立绘：方舟在位时优先方舟原生 RGBA；否则免费 cogview-3-flash 顶上。
+        if portrait_role == "ark":
+            # 模型名可由环境变量覆盖，不再写死在代码里（旧版 ARK_IMAGE_MODEL 是死配置）。
+            ark_model = os.getenv("ARK_IMAGE_MODEL", "doubao-seedream-5-5-261028")
+            portrait: Any = HTTPProvider(model=ark_model, assets_dir=str(assets_dir))
+        else:
+            portrait = ZhipuProvider(
+                model=os.getenv("ZHIPU_PORTRAIT_MODEL", "cogview-3-flash"),
+                assets_dir=str(assets_dir),
+            )
+        # 场景省钱线：默认走免费 cogview-3-flash（2026-11-26 实测画质够用，一局生图成本≈0）；
+        # 想升画质时把环境变量 ZHIPU_IMAGE_MODEL 设回 cogview-4 即可（¥0.06/张）。
         scene = None
-        if os.getenv("ZHIPU_API_KEY", "").strip():
-            scene = ZhipuProvider(assets_dir=str(assets_dir))
-        provider = SceneRoutingProvider(ark, scene) if scene else ark
+        if scene_role == "zhipu":
+            scene = ZhipuProvider(
+                model=os.getenv("ZHIPU_IMAGE_MODEL", "cogview-3-flash"),
+                assets_dir=str(assets_dir),
+            )
+        provider = SceneRoutingProvider(portrait, scene)
         store = CacheStore(db_path=str(backend_dir / "assets_cache.db"))
         # 超时给足：Seedream 单张 10~30 秒，12 秒几乎必超时被降级成占位图（2026-11-25 线上实锤）。
         service = AssetService(provider, timeout=float(os.getenv("IMAGE_TIMEOUT", "120")), store=store)
@@ -74,9 +101,9 @@ def _build_image_gen():
             str(backend_dir / "portrait_library")
         if lib_dir and os.path.isdir(lib_dir):
             library = PortraitLibrary(lib_dir)
-        # style_version=2：立绘 prompt 强禁场景元素后必须升版本号，否则缓存永远命中
-        # 带场景的旧立绘（2026-11-25 线上实锤立绘连水墨背景一起画）。
-        return StoryAssetGenerator(service, style_version=2, portrait_library=library)
+        # style_version=3：生图供应商从方舟切到智谱，立绘 prompt 与出图风格都变了，
+        # 必须升版本号换缓存 key，否则供应商切换前后的旧缓存（含失败占位图）挡住新图。
+        return StoryAssetGenerator(service, style_version=3, portrait_library=library)
     except Exception:  # noqa: BLE001 - 装配失败一律退回纯文字，不影响开局
         return None
 

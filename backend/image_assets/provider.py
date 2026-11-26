@@ -60,6 +60,22 @@ class MockProvider(ImageProvider):
         )
 
 
+def resolve_image_roles(zhipu_key: str, ark_key: str) -> tuple[str, str | None] | None:
+    """按 key 组合决定 (立绘供应商, 场景供应商) 选型；两者皆无时返回 None。
+
+    - 方舟在位：立绘走方舟原生 RGBA（透明底直出），场景配了智谱就走省钱线。
+    - 只有智谱：立绘用免费模型 cogview-3-flash 顶上（无透明底，白底凑合），
+      场景走 cogview-4。
+    2026-11-26：方舟 key 撤除后，生图链路不再强依赖方舟——只配智谱也能全量出图。
+    """
+    zhipu_key, ark_key = zhipu_key.strip(), ark_key.strip()
+    if not zhipu_key and not ark_key:
+        return None
+    portrait = "ark" if ark_key else "zhipu-free"
+    scene = "zhipu" if zhipu_key else None
+    return portrait, scene
+
+
 class SceneRoutingProvider(ImageProvider):
     """按用途路由：场景图（16:9 不透明）走便宜供应商，立绘（3:4 透明）走方舟原生 RGBA。
 
@@ -85,13 +101,25 @@ class SceneRoutingProvider(ImageProvider):
 
 
 class ZhipuProvider(ImageProvider):
-    """智谱 CogView 文生图 Provider（场景图省钱线，cogview-4 ¥0.06/张）。
+    """智谱 CogView 文生图 Provider（cogview-4 ¥0.06/张，cogview-3-flash 免费）。
 
     OpenAI 风格接口，但 size 只支持官方尺寸集（无自定义宽高），
     横图最大 1344x768；前端 object-fit: cover 全屏铺满，够用。
+
+    智谱全系模型强制带"AI生成"水印（watermark:false 参数不生效，2026-11-26 实测），
+    所以生成后必须本地后处理：
+    - 场景（16:9）：裁掉底部水印条带即可（object-fit: cover 无损感知）。
+    - 立绘（transparent=True）：裁水印条带 -> rembg(u2netp) 本地 AI 抠图 -> 连通域
+      清理孤立杂块，输出真透明 PNG。rembg 模型文件随仓库分发
+      （image_assets/models/u2netp.onnx，4.5MB），服务器部署无需联网下载。
     """
+
     BASE = "https://open.bigmodel.cn/api/paas/v4"
     ASPECT_SIZE = {"3:4": "864x1152", "16:9": "1344x768", "1:1": "1024x1024"}
+    # 智谱水印固定在右下角（约 y∈[91%,100%], x∈[74%,100%]），裁掉底部 10% 即物理去除
+    WATERMARK_CROP_H = 0.90
+    WATERMARK_CROP_W = 0.97
+    _matting_session = None  # 类级共享，首次抠图时惰性加载
 
     def __init__(self, api_key: str | None = None,
                  model: str = "cogview-4",
@@ -127,16 +155,77 @@ class ZhipuProvider(ImageProvider):
 
             # 下载保存（智谱 URL 也是时效链接），文件名 = 内容哈希，天然去重
             img_bytes = (await client.get(url)).content
-            h = hashlib.md5(img_bytes).hexdigest()[:16]
+            processed = await asyncio.to_thread(
+                self._postprocess, img_bytes, req.transparent
+            )
+            h = hashlib.md5(processed).hexdigest()[:16]
             filename = f"{h}.png"
             self.assets_dir.mkdir(parents=True, exist_ok=True)
             with open(self.assets_dir / filename, "wb") as f:
-                f.write(img_bytes)
+                f.write(processed)
 
             return GenResult(
                 image_url=f"{self.url_prefix}/{filename}", seed=req.seed or 0,
                 provider="zhipu", cost_ms=0,
             )
+
+    # ---------- 本地后处理（去水印 / 抠透明） ----------
+
+    def _postprocess(self, img_bytes: bytes, transparent: bool) -> bytes:
+        import io
+
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
+        w, h = img.size
+        # 1) 物理裁掉底部水印条带
+        img = img.crop((0, 0, int(w * self.WATERMARK_CROP_W),
+                        int(h * self.WATERMARK_CROP_H)))
+
+        if transparent:
+            # 2) rembg 本地 AI 抠图（白底立绘 -> 真透明）
+            out = self._remove_background(img)
+        else:
+            out = img
+
+        buf = io.BytesIO()
+        out.save(buf, format="PNG")
+        return buf.getvalue()
+
+    @classmethod
+    def _remove_background(cls, img):
+        import numpy as np
+        from scipy import ndimage
+
+        session = cls._matting_session
+        if session is None:
+            session = cls._matting_session = cls._load_matting_session()
+
+        from rembg import remove
+
+        raw = np.array(remove(img, session=session))
+        # 3) 连通域清理：只保留最大主体，清掉孤立水印残块/漂浮杂点
+        mask = raw[..., 3] > 0
+        labels, n = ndimage.label(mask)
+        if n > 1:
+            sizes = ndimage.sum(mask, labels, range(1, n + 1))
+            keep = int(np.argmax(sizes)) + 1
+            for i in range(1, n + 1):
+                if i != keep:
+                    raw[labels == i, 3] = 0
+        from PIL import Image as _Image
+
+        return _Image.fromarray(raw)
+
+    @staticmethod
+    def _load_matting_session():
+        """优先用仓库自带 u2netp 模型（离线部署），找不到再让 rembg 自行下载。"""
+        from rembg import new_session
+
+        bundled = Path(__file__).resolve().parent / "models" / "u2netp.onnx"
+        if bundled.exists():
+            return new_session("u2netp", model_path=str(bundled))
+        return new_session("u2netp")
 
 
 class HTTPProvider(ImageProvider):

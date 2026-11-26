@@ -29,10 +29,28 @@ def test_image_gen_disabled_by_default(monkeypatch):
     assert _build_image_gen() is None
 
 
-def test_image_gen_disabled_without_key(monkeypatch):
+def test_image_gen_disabled_without_any_key(monkeypatch):
+    """2026-11-26 新契约：方舟 key 撤除后，只配智谱也能启用生图；
+    只有当 ARK 与 ZHIPU 两把 key 都缺失时才整体禁用。"""
     monkeypatch.setenv("ENABLE_IMAGE_GEN", "true")
     monkeypatch.delenv("ARK_API_KEY", raising=False)
+    monkeypatch.delenv("ZHIPU_API_KEY", raising=False)
     assert _build_image_gen() is None
+
+
+def test_image_gen_enabled_with_zhipu_only(monkeypatch):
+    """只有智谱 key：生图链路照常装配（立绘走免费模型顶上）。"""
+    monkeypatch.setenv("ENABLE_IMAGE_GEN", "true")
+    monkeypatch.delenv("ARK_API_KEY", raising=False)
+    monkeypatch.setenv("ZHIPU_API_KEY", "zp-test-key")
+    gen = _build_image_gen()
+    assert gen is not None
+    provider = getattr(getattr(gen, "service", None), "provider", None)
+    assert provider is not None
+    # 立绘 provider 应是智谱免费模型（非方舟）
+    assert getattr(provider.portrait_provider, "model", "") == "cogview-3-flash"
+    # 场景 provider 默认也是免费模型（2026-11-26 起场景默认 cogview-3-flash）
+    assert getattr(provider.scene_provider, "model", "") == "cogview-3-flash"
 
 
 def test_incremental_visual_locked_by_person_id():
