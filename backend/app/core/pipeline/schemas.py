@@ -14,6 +14,7 @@ ConflictType = Literal[
     "context_contradiction",
     "ooc_violation",
     "sibling_overlap",
+    "genre_drift",
 ]
 
 

@@ -193,7 +193,7 @@ def test_speech_segments_bind_character_voice_and_default_to_narrator():
     )
     segments = build_speech_segments(
         node_id="node-1",
-        pages=["小林轻声说：“我会留下。”你听完后点了点头。"],
+        pages=["小林轻声说：“我会留下。”\n\n窗外的路灯亮着，风轻轻吹过走廊。"],
         narrative="",
         ledger=ledger,
         path_id="root",
@@ -201,7 +201,7 @@ def test_speech_segments_bind_character_voice_and_default_to_narrator():
     character = next(segment for segment in segments if segment.speaker_type == "character")
     narrator = next(segment for segment in segments if segment.speaker_type == "narrator")
     assert character.character_id == "character-xiaolin"
-    assert character.text == "我会留下。"
+    assert character.text == "我会留下"
     assert narrator.character_id is None
 
 
@@ -467,11 +467,10 @@ def test_speech_segments_supports_protagonist_colon_continuation_and_proximity()
     )
     char_segments = [(seg.page_index, seg.character_id, seg.text) for seg in segments if seg.speaker_type == "character"]
     assert char_segments == [
-        (0, "p-protagonist", "我也这么想。"),
-        (0, "character-xiaolin", "今天别加班了。"),
-        (1, "character-xiaolin", "其实是我。"),
-        (1, "character-xiaolin", "先等等，"),
-        (1, "character-xiaolin", "别急。"),
+        (0, "p-protagonist", "我也这么想"),
+        (0, "character-xiaolin", "今天别加班了"),
+        (1, "character-xiaolin", "其实是我"),
+        (1, "character-xiaolin", "【停顿了片刻】，先等等，别急"),
     ]
 
 
@@ -583,8 +582,7 @@ def test_speech_segments_does_not_misattribute_possessive_or_recipient_you():
     )
     char_segments = [(seg.character_id, seg.text) for seg in segments if seg.speaker_type == "character"]
     assert char_segments == [
-        ("character-xiaolin", "不是这样的。"),
-        ("character-xiaolin", "到了。"),
+        ("character-xiaolin", "不是这样的，到了"),
     ]
 
 

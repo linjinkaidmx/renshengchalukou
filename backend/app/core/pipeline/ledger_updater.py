@@ -17,6 +17,7 @@ from app.core.models import PersonRecord
 from app.core.pipeline._base import DynamicLLMAgent
 from app.core.pipeline.schemas import LedgerDelta, ProtagonistPrototype, RawPostItem
 from app.core.pipeline.story_validator_agent import extract_delta_tags
+from app.core.protagonist_name import is_placeholder_character_name, pick_character_name
 
 logger = logging.getLogger("app.core.pipeline.ledger_updater")
 
@@ -97,7 +98,7 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                     '严格输出 JSON：{"time_marker":"故事内时间点","timeline_summary":"15~38字时间线摘要",'
                     '"facts":["客观事实1","客观事实2"],"cause_effect":"因A故B的一句话因果",'
                     '"protagonist_behavior":"主角本步表现出的行动风格",'
-                    '"new_characters":[{"name":"人物称谓/姓名","role":"配角","identity":"身份",'
+                    '"new_characters":[{"name":"具体中文姓名（若正文中只写了前同事/老板/房东/对象/她/他而未点出真名，必须现场起一个2~3字自然中文人名，严禁用称谓/代词充当name）","aliases":["原文称谓如前同事"],"role":"配角","identity":"身份",'
                     '"relationship":"与主角关系","traits":["特征"],"behavior":"本步举动"}]}'
                 )
                 data = await self.llm.chat_json(
@@ -112,11 +113,36 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                         for x in (data.get("facts") or [])
                         if str(x).strip()
                     ][:3]
-                    raw_chars = [
-                        item
-                        for item in (data.get("new_characters") or [])
-                        if isinstance(item, dict) and str(item.get("name") or "").strip()
-                    ][:4]
+                    used_names = {prototype.name, *(p.name for p in existing_persons if p.name)}
+                    raw_chars: list[dict[str, Any]] = []
+                    for item in (data.get("new_characters") or []):
+                        if not isinstance(item, dict):
+                            continue
+                        raw_name = str(item.get("name") or "").strip()
+                        if not raw_name:
+                            continue
+                        item_copy = dict(item)
+                        aliases = [str(a).strip() for a in (item_copy.get("aliases") or []) if str(a).strip()]
+                        if is_placeholder_character_name(raw_name):
+                            hint = f"{raw_name} {item_copy.get('identity') or ''} {item_copy.get('relationship') or ''}"
+                            real_name = pick_character_name(
+                                seed=f"{prototype.name}:{raw_name}",
+                                gender_hint=hint,
+                                existing_names=used_names,
+                            )
+                            used_names.add(real_name)
+                            if raw_name not in aliases:
+                                aliases.append(raw_name)
+                            if not str(item_copy.get("identity") or "").strip():
+                                item_copy["identity"] = raw_name
+                            item_copy["name"] = real_name
+                        else:
+                            used_names.add(raw_name)
+                        if aliases:
+                            item_copy["aliases"] = aliases
+                        raw_chars.append(item_copy)
+                        if len(raw_chars) >= 4:
+                            break
                     return LedgerDelta(
                         time_marker=str(data.get("time_marker") or det_delta.time_marker).strip()[:20],
                         timeline_summary=_clean_sentence(
@@ -213,20 +239,47 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                 }
             )
 
+        seen_names = {prototype.name, *(p.name for p in existing_persons if p.name and not is_placeholder_character_name(p.name))}
         for keyword, role_label, relation in _ROLE_SPECS:
             if keyword not in (narrative or ""):
                 continue
-            if role_label in seen_names or any(role_label in n for n in seen_names):
-                continue
-            seen_names.add(role_label)
+            existing_match = next(
+                (
+                    p
+                    for p in existing_persons
+                    if p.name == role_label
+                    or role_label in p.aliases
+                    or keyword in p.aliases
+                    or p.identity == keyword
+                ),
+                None,
+            )
+            if existing_match is not None:
+                assigned_name = existing_match.name
+                if is_placeholder_character_name(assigned_name):
+                    assigned_name = pick_character_name(
+                        seed=f"{prototype.name}:{role_label}",
+                        gender_hint=f"{existing_match.gender} {keyword} {relation}",
+                        existing_names=seen_names,
+                    )
+            else:
+                if any(role_label in n for n in seen_names):
+                    continue
+                assigned_name = pick_character_name(
+                    seed=f"{prototype.name}:{role_label}",
+                    gender_hint=f"{keyword} {relation}",
+                    existing_names=seen_names,
+                )
+            seen_names.add(assigned_name)
             idx = (narrative or "").find(keyword)
             ctx_window = (narrative or "")[max(0, idx - 22) : min(len(narrative or ""), idx + 45)]
             traits = [t for t in _TRAIT_KEYWORDS if t in ctx_window]
-            # 即使角色已存在，也可记录其新行为以支持人物演化回写
-            exists_already = any(p.name == role_label for p in existing_persons)
+            exists_already = existing_match is not None
+            aliases = list(dict.fromkeys([role_label, keyword]))
             new_characters.append(
                 {
-                    "name": role_label,
+                    "name": assigned_name,
+                    "aliases": aliases,
                     "role": "配角" if not exists_already else "已有配角演化",
                     "identity": keyword,
                     "relationship": relation,

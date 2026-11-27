@@ -23,8 +23,10 @@ interface GalStageProps {
   portraits: { character_id: string; url: string }[];
   ledger: Ledger | null;
   voiceProvider?: VoiceProvider | null;
+  topBanner?: ReactNode;
   choicesOverlay?: ReactNode;
   loadingMessage?: string | null;
+  onSceneChange?: (url: string | null) => void;
   onProgress?: (index: number, total: number) => void;
   onDone?: () => void;
 }
@@ -32,6 +34,21 @@ interface GalStageProps {
 const TYPE_SPEEDS = [30, 12, 60] as const; // 中 / 快 / 慢，逐字间隔毫秒
 const SPEED_LABELS = ["中速", "快速", "慢速"] as const;
 const GAL_SEGMENT_MAX_CHARS = 78;
+const SCENE_MARK_INLINE_RE = /---SCENE:([^-\n]{1,40})---/g;
+
+function stripCardTrailingPunct(raw: string): string {
+  let out = raw.trim();
+  while (out) {
+    if (/[。，,;；：:、]$/.test(out)) {
+      out = out.slice(0, -1).trimEnd();
+    } else if (out.endsWith(".") && !out.endsWith("..") && !/\d\.$/.test(out)) {
+      out = out.slice(0, -1).trimEnd();
+    } else {
+      break;
+    }
+  }
+  return out;
+}
 
 function packUnits(units: string[], maxChars: number): string[] {
   const out: string[] = [];
@@ -44,19 +61,23 @@ function packUnits(units: string[], maxChars: number): string[] {
     } else if (current.length + unit.length <= maxChars) {
       current += unit;
     } else {
-      out.push(current);
+      out.push(stripCardTrailingPunct(current));
       current = unit;
     }
   }
-  if (current) out.push(current);
-  return out;
+  if (current) out.push(stripCardTrailingPunct(current));
+  return out.filter(Boolean);
 }
 
-/** 将过长的单段对话按自然段、句末标点与逗号切分为适合 Gal 对话框阅读的短块。 */
+/**
+ * 将同类型单段正文按自然段与句末标点分组：
+ * - 环境/动作/心理/不同说话人已在 SpeechSegment 层切分，绝不跨段粘连；
+ * - 同一段内过短的连续句子按 maxChars 舒适合并，避免“行。”“嗯。”单字成卡过碎；
+ * - 超长段落仍按句末/分句边界平滑翻页。
+ */
 function splitGalText(raw: string, maxChars = GAL_SEGMENT_MAX_CHARS): string[] {
   const normalized = raw.trim();
   if (!normalized) return [];
-  if (normalized.length <= maxChars && !normalized.includes("\n")) return [normalized];
 
   const chunks: string[] = [];
   for (const para of normalized.split(/\n+/)) {
@@ -87,7 +108,55 @@ function splitGalText(raw: string, maxChars = GAL_SEGMENT_MAX_CHARS): string[] {
     }
     chunks.push(...packUnits(fineUnits, maxChars));
   }
-  return chunks.length ? chunks : [normalized];
+  if (chunks.length) return chunks;
+  const stripped = stripCardTrailingPunct(normalized);
+  return stripped ? [stripped] : [normalized];
+}
+
+function formatStageSegmentText(seg: SpeechSegment, text: string): string {
+  const cleaned = stripCardTrailingPunct(text);
+  if (!cleaned) return "";
+  if (seg.beat_type === "action" || seg.beat_type === "expression") {
+    if (cleaned.startsWith("【") && cleaned.endsWith("】")) {
+      return cleaned;
+    }
+    return `【${cleaned.replace(/^【+|】+$/g, "")}】`;
+  }
+  return cleaned;
+}
+
+function expandSegmentWithSceneSplit(seg: SpeechSegment): SpeechSegment[] {
+  const matches = [...seg.text.matchAll(SCENE_MARK_INLINE_RE)];
+  if (!matches.length) {
+    return [seg];
+  }
+  const envLabel = matches
+    .map((m) =>
+      m[1]
+        .split(/[·・/|]/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(" · "),
+    )
+    .find(Boolean);
+  const body = seg.text.replace(SCENE_MARK_INLINE_RE, "").trim();
+  const out: SpeechSegment[] = [];
+  if (envLabel) {
+    out.push({
+      ...seg,
+      segment_id: `${seg.segment_id}#env`,
+      speaker_type: "narrator",
+      character_id: null,
+      speaker_name: null,
+      beat_type: "environment",
+      text: envLabel,
+    });
+  }
+  if (body) {
+    out.push({ ...seg, text: body });
+  }
+  return out;
 }
 
 function readGalProgress(key?: string): { idx: number; done: boolean } | null {
@@ -140,8 +209,10 @@ export function GalStage({
   portraits,
   ledger,
   voiceProvider,
+  topBanner,
   choicesOverlay,
   loadingMessage,
+  onSceneChange,
   onProgress,
   onDone,
 }: GalStageProps) {
@@ -150,18 +221,21 @@ export function GalStage({
       .filter((seg) => seg.text.trim())
       .sort((a, b) => a.page_index - b.page_index || a.order - b.order);
     const expanded: SpeechSegment[] = [];
-    for (const seg of sorted) {
-      const parts = splitGalText(seg.text);
-      if (parts.length <= 1) {
-        expanded.push(seg);
-      } else {
-        parts.forEach((part, partIdx) => {
-          expanded.push({
-            ...seg,
-            segment_id: `${seg.segment_id}#${partIdx}`,
-            text: part,
+    for (const rawSeg of sorted) {
+      for (const seg of expandSegmentWithSceneSplit(rawSeg)) {
+        const parts = splitGalText(seg.text);
+        if (parts.length === 0) continue;
+        if (parts.length === 1) {
+          expanded.push({ ...seg, text: formatStageSegmentText(seg, parts[0]) });
+        } else {
+          parts.forEach((part, partIdx) => {
+            expanded.push({
+              ...seg,
+              segment_id: `${seg.segment_id}#${partIdx}`,
+              text: formatStageSegmentText(seg, part),
+            });
           });
-        });
+        }
       }
     }
     return expanded;
@@ -274,6 +348,12 @@ export function GalStage({
     return { scene: scenes[0] ?? null, url: bgUrls[0] ?? null };
   }, [seg?.page_index, scenes, bgUrls]);
 
+  const onSceneChangeRef = useRef(onSceneChange);
+  onSceneChangeRef.current = onSceneChange;
+  useEffect(() => {
+    onSceneChangeRef.current?.(currentBg.url ?? null);
+  }, [currentBg.url]);
+
   // —— 立绘：按首次出场顺序定左右站位，跨句不跳变 ——
   const portraitById = useMemo(() => new Map(portraits.map((p) => [p.character_id, p.url])), [portraits]);
   const slots = useMemo(() => {
@@ -289,13 +369,28 @@ export function GalStage({
   }, [queue, portraitById]);
   const speakerId = seg?.speaker_type === "character" ? seg.character_id : null;
 
-  // —— 名字与语音 ——
+  // —— 名字与语音：主角一律标注「你」，其余人物标注对应姓名；四大角色描写卡均展示对应人名 ——
   const nameFor = useCallback(
     (s: SpeechSegment | undefined): string | null => {
-      if (!s || s.speaker_type !== "character" || !s.character_id) return null;
+      if (!s) return null;
+      const isCharBeat =
+        s.speaker_type === "character" ||
+        Boolean(s.speaker_name?.trim()) ||
+        s.beat_type === "dialogue" ||
+        s.beat_type === "action" ||
+        s.beat_type === "expression" ||
+        s.beat_type === "inner";
+      if (!isCharBeat && !s.character_id) return null;
+      if (s.speaker_name === "你") return "你";
+      const person = s.character_id
+        ? ledger?.persons?.find((item) => item.person_id === s.character_id)
+        : undefined;
+      const role = (person?.role || "").trim().toLowerCase();
+      if (role === "protagonist" || role === "主角") return "你";
+      if (s.speaker_name) return s.speaker_name;
+      if (!s.character_id) return null;
       const profile = ledger?.characterProfiles?.find((item) => item.characterId === s.character_id);
       if (profile?.name) return profile.name;
-      const person = ledger?.persons?.find((item) => item.person_id === s.character_id);
       return person?.name ?? "？？？";
     },
     [ledger],
@@ -353,7 +448,6 @@ export function GalStage({
       </div>
 
       <div className="gal-hud" onClick={(e) => e.stopPropagation()}>
-        <span className="gal-progress">{done ? "本回合完" : `第 ${idx + 1}/${queue.length} 句`}</span>
         <button type="button" className={`gal-hud-btn ${auto ? "on" : ""}`} title="自动播放" onClick={() => setAuto((v) => !v)}>
           {auto ? "⏸ 自动" : "▶ 自动"}
         </button>
@@ -375,6 +469,12 @@ export function GalStage({
         </button>
       </div>
 
+      {topBanner && (
+        <div className="gal-top-banner" onClick={(e) => e.stopPropagation()}>
+          {topBanner}
+        </div>
+      )}
+
       {loadingMessage && (
         <div className="gal-loading" role="status" onClick={(e) => e.stopPropagation()}>
           <span className="gal-loading-dots" aria-hidden="true"><i /><i /><i /></span>
@@ -392,7 +492,11 @@ export function GalStage({
         </div>
       )}
 
-      <div className={`gal-dialog ${collapsed ? "is-collapsed" : ""}`} inert={collapsed}>
+      <div
+        className={`gal-dialog ${collapsed ? "is-collapsed" : ""}`}
+        data-beat-type={seg?.beat_type ?? undefined}
+        inert={collapsed}
+      >
         {speakerName && <div className="gal-dialog-name">{speakerName}</div>}
         <p className={`gal-dialog-text ${isNarrator ? "is-narrator" : ""}`}>
           {text.slice(0, chars)}

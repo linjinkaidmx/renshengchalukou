@@ -5,6 +5,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .genre_prompts import select_genre
+from .text_guards import clean_markdown_title, looks_like_planning_outline, sanitize_story_prose
 
 if TYPE_CHECKING:
     from .models import StoryRun, Intent
@@ -26,16 +27,24 @@ def genre_label(run: StoryRun) -> str:
 
 
 def _is_placeholder(title: str, intent: Intent | None) -> bool:
-    key = _key(title)
+    cleaned = clean_markdown_title(title)
+    key = _key(cleaned)
     generic = {_key(v) for v in _GENERIC}
     if intent:
         pack = select_genre(intent)
         generic.update(_key(v) for v in (intent.theme, intent.theme[:24], intent.tone, pack.label, pack.genre_id))
-    return not key or key in generic or "待生成" in title or bool(re.fullmatch(r"开局路线\s*\d+", title))
+    return (
+        not key
+        or key in generic
+        or "待生成" in cleaned
+        or bool(re.search(r"创作方案|写作方案|写作大纲|章节定位", cleaned))
+        or bool(re.fullmatch(r"开局路线\s*\d+", cleaned))
+    )
 
 
 def clean_opening(text: str) -> str:
-    text = re.sub(r"---PAGE---|<<<[^>]+>>>", " ", text or "")
+    text = sanitize_story_prose(text or "")
+    text = re.sub(r"---PAGE---|<<<[^>]+>>>", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -48,11 +57,12 @@ def committed_opening(run: StoryRun) -> str:
 
 def opening_title(proposed: str, opening: str, intent: Intent | None) -> str:
     """Validate model titles; missing/old titles use an actual opening phrase, never new fiction."""
-    title = ((proposed or "").strip().splitlines() or [""])[0].strip("《》「」『』\"' **：:")
+    raw_line = clean_markdown_title(((proposed or "").strip().splitlines() or [""])[0])
+    title = raw_line.strip("《》「」『』\"' **：:")
     title = re.sub(r"^(?:故事)?标题[：:]\s*", "", title).strip("《》")
     if 6 <= len(title) <= 18 and not _is_placeholder(title, intent):
         return title
-    clean = clean_opening(opening)
+    clean = "" if looks_like_planning_outline(opening) else clean_opening(opening)
     clauses = [s.strip(" ，。！？；：、\"“”‘’《》") for s in re.split(r"[。！？；\n，：]", clean)]
     for phrase in clauses:
         if len(phrase) >= 6 and not _is_placeholder(phrase, intent):

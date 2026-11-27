@@ -13,6 +13,7 @@ import logging
 import re
 from typing import Any, Literal
 
+from app.core.genre_prompts import select_genre
 from app.core.models import Intent
 from app.core.pipeline._base import DynamicLLMAgent
 from app.core.pipeline.schemas import (
@@ -22,7 +23,9 @@ from app.core.pipeline.schemas import (
     ProtagonistPrototype,
     RawPostItem,
 )
-from app.core.search_agent import _STOP_TOKENS, infer_topic, search_sequel_posts
+from app.core.search_agent import _STOP_TOKENS, _TOPIC_ALIASES, infer_topic, search_sequel_posts
+
+_NON_THRILLER_GENRES = {"romance", "healing", "realistic", "angst", "uplift"}
 
 logger = logging.getLogger("app.core.pipeline.branch_retrieval")
 
@@ -91,6 +94,12 @@ class BranchRetrievalAgent(DynamicLLMAgent):
 
     role_name = "BranchRetrievalAgent"
 
+    @staticmethod
+    def _sanitize_query_tokens(tokens: list[str], prototype: ProtagonistPrototype | None) -> list[str]:
+        """剔除虚构主角姓名等过窄专名，保留可跨帖匹配的通用处境与动作实词。"""
+        name = (getattr(prototype, "name", "") or "").strip()
+        return [t for t in tokens if t and (not name or name not in t)]
+
     async def build_branch_queries(
         self,
         chosen_label: str,
@@ -98,8 +107,10 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         intent: Intent,
         *,
         is_custom: bool = False,
+        prototype: ProtagonistPrototype | None = None,
     ) -> list[str]:
-        """根据上文梗概与当前选择/自定义分支梗概生成 2~3 条知乎检索词。"""
+        """根据上文梗概与当前选择/自定义分支梗概生成 2~3 条抽象后的真实经历检索词。"""
+        pack = select_genre(intent)
         recent_steps = "\n".join(
             f"- 第{ev.step_index}步「{ev.chosen_action}」：{ev.narrative_excerpt[-90:]}"
             for ev in context_before.past_events[-3:]
@@ -107,20 +118,25 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         )
         facts_line = "；".join(context_before.established_facts[-4:])
         tail_excerpt = context_before.current_narrative[-180:].replace("\n", " ").strip()
+        p_name = (getattr(prototype, "name", "") or "").strip()
 
         if self.llm.is_live and callable(getattr(self.llm, "chat_json", None)):
             try:
                 user_prompt = (
-                    f"故事主题：{intent.theme}（题材：{context_before.genre}）\n"
+                    f"故事主题：{intent.theme}（题材：{pack.label}｜基调：{intent.tone or pack.tone_hint}）\n"
                     f"已发生上文轨迹：\n{recent_steps or '（开局阶段）'}\n"
                     f"已确证事实：{facts_line or '暂无'}\n"
                     f"刚发生的情节停在：{tail_excerpt}\n"
                     f"【主角即将执行的{'自由自定义' if is_custom else '分支'}抉择】：{chosen_label}\n\n"
-                    "请生成 2~3 条适合在知乎搜索【做了这个决定之后真实经历会怎么发展】的口语化中文搜索词（每条 6~22 字）。\n"
+                    "请生成 2~3 条适合在知乎搜索【做了这类决定之后真实经历会怎么发展】的口语化中文搜索词（每条 6~22 字）。\n"
+                    "重要抽象要求：\n"
+                    f"1. 严禁把本文虚构人名（如「{p_name or '主角名'}」）或超具体小道具/场景名词（如某张卡、设备间、钥匙单、门缝纸片等）直接写进搜索词；\n"
+                    "2. 请把此刻行为抽象成普通人在该题材里共同的真实处境与关系冲突（例如「欢喜冤家 熬夜合作 心动」「怀疑喜欢的人隐瞒心事 怎么摊牌 经历」）；\n"
+                    f"3. 必须紧扣「{pack.label}」题材与「{intent.tone or pack.tone_hint}」基调，不得跑偏到无关题材。\n"
                     '严格输出 JSON：{"queries": ["搜索词1", "搜索词2"]}'
                 )
                 data = await self.llm.chat_json(
-                    "你是《人生岔路口》的游玩期动态检索词设计师，擅长把上文梗概与当前抉择转成真实知乎经历搜索词。",
+                    "你是《人生岔路口》的游玩期动态检索词设计师，擅长把具体情节抽象成可命中知乎真实经历的通用搜索词。",
                     user_prompt,
                     temperature=0.3,
                     max_tokens=320,
@@ -129,30 +145,36 @@ class BranchRetrievalAgent(DynamicLLMAgent):
                     llm_qs = [
                         str(q).strip()
                         for q in data["queries"]
-                        if isinstance(q, str) and len(str(q).strip()) >= 4
+                        if isinstance(q, str)
+                        and len(str(q).strip()) >= 4
+                        and (not p_name or p_name not in str(q))
                     ][:3]
                     if llm_qs:
                         return llm_qs
             except Exception as exc:  # noqa: BLE001
                 logger.debug("BranchRetrievalAgent LLM 造词回退确定性路径: %s", exc)
 
-        # 确定性构造：上文核心锚点词 + 当前分支实词 + 知乎亲历后缀
-        branch_tokens = _extract_tokens(chosen_label)
+        # 确定性构造：题材锚点 + 抽象行为词 + 真实经历后缀（过滤主角人名等过窄词）
+        branch_tokens = self._sanitize_query_tokens(_extract_tokens(chosen_label), prototype)
         branch_core = " ".join(branch_tokens[:3]) or chosen_label[:16].strip()
 
-        ctx_blob = f"{intent.theme} {' '.join(intent.keywords)} {' '.join(context_before.established_facts[-2:])} {tail_excerpt[:100]}"
-        ctx_tokens = _extract_tokens(ctx_blob)
+        ctx_blob = f"{intent.theme} {' '.join(intent.keywords)} {' '.join(pack.retrieval_words)}"
+        ctx_tokens = self._sanitize_query_tokens(_extract_tokens(ctx_blob), prototype)
         ctx_core = " ".join(ctx_tokens[:2])
 
         queries: list[str] = []
-        if branch_core:
-            queries.append(f"{branch_core} 真实经历".strip())
         if ctx_core and branch_core:
-            q2 = f"{ctx_core} {branch_core} 后来怎么样".strip()
-            if q2 not in queries:
-                queries.append(q2)
-        if chosen_label.strip():
-            q3 = f"{chosen_label.strip()[:18]} 经历"
+            queries.append(f"{ctx_core} {branch_core} 真实经历".strip())
+        elif branch_core:
+            queries.append(f"{branch_core} 真实经历".strip())
+        # 同题材生活/情感经历兜底词，防止微观动作过窄导致后续全军脱靶
+        genre_anchor = " ".join(pack.retrieval_words[:2]).strip() or intent.theme[:12].strip()
+        if genre_anchor:
+            q_genre = f"{genre_anchor} {intent.tone[:8].strip()} 后来怎么样".strip()
+            if q_genre not in queries:
+                queries.append(q_genre)
+        if branch_core:
+            q3 = f"{branch_core} 后来怎么样".strip()
             if q3 not in queries:
                 queries.append(q3)
         if not queries:
@@ -170,19 +192,32 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         is_custom: bool = False,
         topic_hint: str | None = None,
     ) -> tuple[bool, float, str]:
-        """评估搜到的原帖是否适合作为当前分支后续的行文素材。"""
+        """评估搜到的原帖是否适合作为当前分支后续的「情感/处境事件节拍」素材。"""
         text = (post.content_text or "").strip()
         if len(text) < 160:
             return False, 0.1, "原帖有效篇幅过短（不足 160 字），改由续写 Agent 直接推演"
         if post.story_signal < 0.35:
             return False, 0.15, "原帖真实叙事信号不足，改由续写 Agent 直接推演"
 
-        topic_source = f"{intent.theme} {' '.join(intent.keywords)}".strip()
+        pack = select_genre(intent)
+        topic_source = f"{intent.theme} {' '.join(intent.keywords)} {' '.join(pack.retrieval_words)}".strip()
         # 开局锁定的主题优先：不能用某一章的分支文字临时改写整局题材，
         # 否则修仙局里一个"现实抉择"分支就会把考研帖判成同题材。
         intent_topic = topic_hint or infer_topic(topic_source, intent.theme)
         branch_topic = infer_topic(chosen_label, chosen_label)
         raw_topic = infer_topic(f"{post.title} {text[:600]}", post.title)
+
+        # 非悬疑/恐怖题材防混入恐怖悬疑原帖（除非开局主题本身就是悬疑/恐怖）
+        if (
+            pack.genre_id in _NON_THRILLER_GENRES
+            and raw_topic in ("horror", "suspense")
+            and intent_topic not in ("horror", "suspense")
+        ):
+            return (
+                False,
+                0.14,
+                f"原帖偏向「{raw_topic}」，会带偏当前「{pack.label}」主线基调，拒绝引入",
+            )
 
         # 话题硬防线：防止恐怖/言情等主线误混进毫不相干的帖子，但允许玩家自定义/转向新话题命中对应帖子
         if (
@@ -197,7 +232,15 @@ class BranchRetrievalAgent(DynamicLLMAgent):
                 f"原帖话题（{raw_topic}）与当前故事主线或分支方向偏离，拒绝强行拼接",
             )
 
-        branch_tokens = _extract_tokens(chosen_label)
+        post_theme = (getattr(post, "theme", "") or "").strip()
+        alias_themes = _TOPIC_ALIASES.get(intent_topic or "", set()) | _TOPIC_ALIASES.get(pack.genre_id, set())
+        same_topic_or_theme = bool(
+            (intent_topic is not None and raw_topic in {intent_topic, branch_topic})
+            or (raw_topic is not None and raw_topic == pack.genre_id)
+            or (post_theme and post_theme in alias_themes)
+        )
+
+        branch_tokens = self._sanitize_query_tokens(_extract_tokens(chosen_label), prototype)
         # 加入 2 字切分增强中文短动作与原帖正文的重合度判定（如“开咖啡馆”能匹配“咖啡”）
         expanded_branch = list(branch_tokens)
         for tok in branch_tokens:
@@ -207,8 +250,12 @@ class BranchRetrievalAgent(DynamicLLMAgent):
                     if sub not in _STOP_TOKENS and sub not in expanded_branch:
                         expanded_branch.append(sub)
 
-        ctx_tokens = _extract_tokens(
-            f"{intent.theme} {' '.join(intent.keywords)} {' '.join(context_before.established_facts[-3:])} {context_before.current_narrative[-180:]}"
+        ctx_tokens = self._sanitize_query_tokens(
+            _extract_tokens(
+                f"{intent.theme} {' '.join(intent.keywords)} {' '.join(pack.retrieval_words)} "
+                f"{' '.join(context_before.established_facts[-2:])}"
+            ),
+            prototype,
         )
         post_blob = f"{post.title} {text[:1000]}"
 
@@ -217,26 +264,22 @@ class BranchRetrievalAgent(DynamicLLMAgent):
 
         branch_ratio = min(1.0, branch_hits / max(1, min(len(expanded_branch), 3)))
         ctx_ratio = min(1.0, ctx_hits / max(1, min(len(ctx_tokens), 5)))
-        topic_bonus = (
-            0.2
-            if (raw_topic is not None and raw_topic in {intent_topic, branch_topic})
-            else 0.0
-        )
+        topic_bonus = 0.28 if same_topic_or_theme else 0.0
         signal_bonus = min(0.2, post.story_signal * 0.2)
-        score = round(min(1.0, 0.15 + branch_ratio * 0.38 + ctx_ratio * 0.25 + topic_bonus + signal_bonus), 3)
+        score = round(min(1.0, 0.15 + branch_ratio * 0.34 + ctx_ratio * 0.23 + topic_bonus + signal_bonus), 3)
 
-        # 如果明确未命中分支关键动作也没有上文/同话题支撑，不能凑数硬用
-        if is_custom and branch_hits == 0 and raw_topic != branch_topic:
+        # 如果明确未命中分支关键动作也没有同题材支撑，不能凑数硬用
+        if is_custom and branch_hits == 0 and not same_topic_or_theme:
             return (
                 False,
                 min(score, 0.35),
                 "搜到的原帖未能覆盖你的自定义分支核心设定，由续写 Agent 按自由意图承接",
             )
 
-        deterministic_ok = score >= 0.42 and (
-            branch_hits >= 1
-            or (raw_topic is not None and raw_topic in {intent_topic, branch_topic})
-            or ctx_hits >= 2
+        # 同题材且具备完整亲历叙事信号的原帖，允许「借关系节拍/情绪转折」嫁接，
+        # 不苛求原帖也出现虚构道具名。
+        deterministic_ok = (score >= 0.42 and (branch_hits >= 1 or same_topic_or_theme or ctx_hits >= 2)) or (
+            same_topic_or_theme and score >= 0.38 and post.story_signal >= 0.45
         )
         if not deterministic_ok:
             return (
@@ -248,15 +291,18 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         if self.llm.is_live and callable(getattr(self.llm, "chat_json", None)):
             try:
                 user_prompt = (
+                    f"故事题材与基调：{pack.label}（{intent.tone or pack.tone_hint}）\n"
                     f"主角：{prototype.name}（{prototype.identity}），OOC 红线：{prototype.ooc_redlines}\n"
                     f"已发生事实：{context_before.established_facts[-4:]}\n"
                     f"当前选择：「{chosen_label}」\n"
                     f"搜到的知乎原帖《{post.title}》前段内容：\n{text[:600]}\n\n"
-                    "判断这条原帖的剧情走向能否顺理成章融合到「你」做了上述选择后的下一段故事里，且不推翻已发生事实或主角人设。\n"
+                    "请从「事件节拍与关系转折嫁接」角度评估：\n"
+                    "1. 原帖无需出现当前故事的具体物件名或地名；只要里面的关系变化、心理挣扎或现实阻力能自然嫁接到主角上述选择之后（不推翻已发生事实与人设），即可判 suitable: true；\n"
+                    f"2. 若原帖明显与题材「{pack.label}」背道而驰（如恐怖悬疑/说教攻略混入言情局），或彻底无关无法嫁接，则判 suitable: false。\n"
                     '严格输出 JSON：{"suitable": true, "score": 0.78, "reason": "简短说明"}'
                 )
                 llm_res = await self.llm.chat_json(
-                    "你是严谨的互动叙事编辑，负责判定补充检索到的真实原帖是否适配当前剧情分叉。",
+                    "你是严谨的互动叙事编辑，负责判定补充检索到的真实原帖是否适合作为事件节拍嫁接到当前剧情分叉。",
                     user_prompt,
                     temperature=0.1,
                     max_tokens=220,
@@ -265,7 +311,7 @@ class BranchRetrievalAgent(DynamicLLMAgent):
                     llm_ok = bool(llm_res.get("suitable"))
                     llm_score = float(llm_res.get("score") or score)
                     llm_reason = str(llm_res.get("reason") or "").strip() or (
-                        "原帖与当前分叉方向契合" if llm_ok else "原帖与前文语境存在偏差"
+                        "原帖情绪/事件节拍可自然嫁接" if llm_ok else "原帖与当前题材或语境存在偏差"
                     )
                     return llm_ok, round(max(0.0, min(1.0, llm_score)), 3), llm_reason
             except Exception as exc:  # noqa: BLE001
@@ -289,22 +335,22 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         gap_override: Any | None = None,
         topic_hint: str | None = None,
     ) -> BranchRetrievalDecision:
-        """执行「上文+分支梗概造词 -> 站内/素材库搜 Top1 -> 适配评估 -> 给出融合或回退决策」。
+        """执行「上文+分支梗概抽象造词 -> 站内/素材库搜 Top2 -> 节拍嫁接评估 -> 决策」。
 
         `topic_hint` 是开局锁定的主题，检索与适配两处都用它，保证整局一把尺子。
         """
-        # A live per-choice gap already knows the narrative and the concrete choice.
-        # Reuse only qualified story-oriented search terms, otherwise retain the old planner.
+        p_name = (getattr(prototype, "name", "") or "").strip()
         hints = list(dict.fromkeys(
             q.strip() for q in (getattr(gap_override, "retrieval_hints", []) or [])
             if isinstance(q, str) and 6 <= len(q.strip()) <= 22
             and any(word in q for word in ("经历", "后来", "怎么办", "真实", "故事", "怎么样"))
+            and (not p_name or p_name not in q)
         ))
         if not is_custom and getattr(gap_override, "source", "") == "branch_gap_llm" and len(hints) >= 2:
             queries = hints[:3]
         else:
             queries = await self.build_branch_queries(
-                chosen_label, context_before, intent, is_custom=is_custom
+                chosen_label, context_before, intent, is_custom=is_custom, prototype=prototype
             )
         # 主 Agent 读故事后派生的本选项缺口优先；否则规则派生
         gap = gap_override if gap_override is not None else derive_branch_gap(chosen_label, context_before, queries)

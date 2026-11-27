@@ -1,0 +1,189 @@
+"""正文纯净度与防模型思考/创作方案外泄回归测试。"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.core.archive_metadata import opening_title
+from app.core.llm_gateway import LLMCallError
+from app.core.models import Intent
+from app.core.pipeline.continuation_agent import ContinuationWriterAgent
+from app.core.pipeline.story_compose_agent import StoryComposeAgent
+from app.core.text_guards import (
+    ThinkTagStreamFilter,
+    clean_markdown_title,
+    looks_like_planning_outline,
+    sanitize_story_prose,
+    strip_think_tags,
+)
+
+
+def test_text_guards_strip_think_and_detect_planning_outline():
+    # 跨 chunk 边界的 <think> 标签剥离
+    flt = ThinkTagStreamFilter()
+    chunks = ["<thi", "nk>先梳理大纲\n1. 设定\n", "</th", "ink>\n\n你推开图书馆", "厚重的木门。"]
+    emitted = "".join(flt.feed(c) for c in chunks) + flt.flush()
+    assert emitted == "你推开图书馆厚重的木门。"
+
+    assert strip_think_tags("<think>思考</think>故事正文。") == "故事正文。"
+    assert looks_like_planning_outline(
+        "## 言情小说创作方案：欢喜冤家\n\n"
+        "### 一、章节定位与情感基调\n\n"
+        "本章是全书开篇。\n\n"
+        "### 六、本章结束时读者应获得的信号\n\n1. 先开口"
+    )
+    assert not looks_like_planning_outline(
+        "你站在图书馆公告栏前，手指还停在打印纸边缘。\n\n「这数据有问题。」"
+    )
+    assert sanitize_story_prose("# 第一章 忙\n\n电话是周三下午打来的。") == "电话是周三下午打来的。"
+    assert clean_markdown_title("## **书单上的名字**") == "书单上的名字"
+    assert opening_title("## 言情小说创作方案", "你低头核对那份借阅清单上的签名。", Intent(theme="恋爱")) == "你低头核对那份借阅清单上的签名"
+
+
+def test_compose_opening_rejects_outline_and_retries_cleanly():
+    bad_outline = (
+        "## 言情小说创作方案：欢喜冤家·借阅记录对账开局\n\n"
+        "### 一、章节定位与情感基调\n\n用一次现实麻烦把胜负欲逼出来。\n\n"
+        "### 二、开场事件设计（补齐缺口）\n\n- **核心现实理由：**系统合并了学号。"
+    )
+    good_story = (
+        "你盯着公告栏最上面那个刺眼的名字，指节把借阅清单捏出了折痕。\n\n"
+        "---PAGE---\n\n"
+        "身后传来一声轻笑：「第一名先生，需要我给你念一下排名吗？」\n\n"
+        "<<<CHOICES>>>\n"
+        "当场拍出明细表｜直接要求核对原始借阅记录\n"
+        "冷着脸收起清单｜先找管理员问清并档原因\n"
+        "<<<FORESHADOW>>>\n"
+        "埋｜借书卡背面夹着半张写了一半的纸条\n"
+        "<<<TITLE>>>\n"
+        "排名掉到第二的那天"
+    )
+
+    class OutlineThenStoryLLM:
+        is_live = True
+        calls = 0
+        flags: list[bool] = []
+
+        async def chat_json(self, system, user, **_kwargs):
+            return {
+                "strategy": "create",
+                "fit_score": 0.4,
+                "use_points": [],
+                "drop_points": [],
+                "fill_plan": "从对账冲突切入",
+                "foreshadow_seed": ["半张纸条"],
+                "reason": "直接写",
+            }
+
+        async def stream_text(self, system, user, **kwargs):
+            self.calls += 1
+            self.flags.append(bool(kwargs.get("disable_thinking")))
+            payload = bad_outline if self.calls == 1 else good_story
+            for i in range(0, len(payload), 25):
+                yield payload[i : i + 25]
+
+    async def _run():
+        llm = OutlineThenStoryLLM()
+        agent = StoryComposeAgent(llm)
+        events = [ev async for ev in agent.compose_opening_stream(
+            Intent(theme="恋爱", tone="欢喜冤家", genre="romance"), None, [],
+        )]
+        assert llm.calls == 2
+        assert llm.flags == [True, True]
+        streamed_deltas = "".join(ev["text"] for ev in events if ev.get("event") == "delta")
+        assert "创作方案" not in streamed_deltas
+        assert "章节定位" not in streamed_deltas
+        composed = next(ev for ev in events if ev.get("event") == "composed")
+        assert "你盯着公告栏" in composed["body"]
+        assert "创作方案" not in composed["body"]
+        assert composed["title"] == "排名掉到第二的那天"
+        assert composed["choices"][0]["label"] == "当场拍出明细表"
+
+    asyncio.run(_run())
+
+
+def test_compose_opening_raises_if_retry_still_returns_outline():
+    outline = (
+        "## 言情小说创作方案\n\n### 一、章节定位与情感基调\n\n测试\n\n"
+        "### 三、本章情节推进\n\n第一段"
+    )
+
+    class AlwaysOutlineLLM:
+        is_live = True
+
+        async def chat_json(self, system, user, **_kwargs):
+            return {"strategy": "create", "fit_score": 0.2, "reason": "test"}
+
+        async def stream_text(self, system, user, **_kwargs):
+            yield outline
+
+    async def _run():
+        agent = StoryComposeAgent(AlwaysOutlineLLM())
+        with pytest.raises(RuntimeError, match="大纲"):
+            _ = [ev async for ev in agent.compose_opening_stream(Intent(theme="恋爱", genre="romance"), None, [])]
+
+    asyncio.run(_run())
+
+
+def test_continuation_stream_rejects_outline_and_retries():
+    outline = (
+        "## 本章写作方案\n\n### 一、章节定位与情感基调\n\n铺垫悬念。\n\n"
+        "### 五、明确弃用的素材\n\n- **原因：**无关"
+    )
+    prose = (
+        "<think>思考过程不应出现</think>"
+        "你推开档案室虚掩的门，门轴发出一声细微的轻响，桌面摊着半份没有盖章的移交表。\n\n"
+        "---PAGE---\n\n"
+        "对方抬头看你一眼，把钢笔扣回笔帽：「这么快就找过来了？我还以为你要拖到明天。」\n\n"
+        "---PAGE---\n\n"
+        "你没有接话，只是把带来的借阅回执放到他手边，纸角刚好压住那行被涂改过的日期。"
+    )
+
+    class RetryContinuationLLM:
+        is_live = True
+        calls = 0
+
+        async def stream_text(self, system, user, **_kwargs):
+            self.calls += 1
+            text = outline if self.calls == 1 else prose
+            for i in range(0, len(text), 20):
+                yield text[i : i + 20]
+
+        async def chat_text(self, *_args, **_kwargs):
+            return prose
+
+    async def _run():
+        from app.core.genre_prompts import select_genre
+
+        llm = RetryContinuationLLM()
+        writer = ContinuationWriterAgent(llm)
+        pack = select_genre(Intent(theme="恋爱", genre="romance"))
+        pages, narrative = await writer._stream_chapter(
+            "请以第二人称续写。",
+            "续写这一章",
+            pack,
+            (2, 5),
+            (40, 120),
+            4000,
+            None,
+        )
+        assert llm.calls == 2
+        assert pages and "写作方案" not in narrative
+        assert "思考过程" not in narrative
+        assert "你推开档案室虚掩的门" in narrative
+
+        # 两次都返回大纲时应抛 LLMCallError
+        class BadLLM:
+            is_live = True
+
+            async def stream_text(self, *_args, **_kwargs):
+                yield outline
+
+        with pytest.raises(LLMCallError):
+            await ContinuationWriterAgent(BadLLM())._stream_chapter(
+                "sys", "usr", pack, (2, 5), (40, 120), 4000, None,
+            )
+
+    asyncio.run(_run())

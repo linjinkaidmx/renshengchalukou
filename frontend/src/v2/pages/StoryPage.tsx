@@ -24,10 +24,17 @@ function ParagraphText({ text }: { text: string }) {
   return <div className="v2-narrative">{formatReadingParagraphs(text).map((p, i) => <p key={i}>{p}</p>)}</div>;
 }
 
-/** 背景 + 立绘层：图还没生成好就显示占位框，正文照常可读；不引入破图。 */
-function VisualStage({ node, visual, pageIndex }: { node: StoryNode; visual: StoryNode["visual"]; pageIndex: number }) {
-  if (!visual) return null;
-  if (visual.status === "pending") {
+/** 背景 + 立绘层：图还没生成好就显示占位框，正文照常可读；缺图或回看时展示题材默认氛围图。 */
+function VisualStage({
+  visual,
+  beats = [],
+  fallbackBgUrl = null,
+}: {
+  visual: StoryNode["visual"];
+  beats?: Array<{ page_index: number; mode: string; speaker_id?: string | null }>;
+  fallbackBgUrl?: string | null;
+}) {
+  if (visual?.status === "pending") {
     return (
       <div className="v2-visual-stage" aria-hidden="true" style={{ position: "relative", margin: "0 0 12px" }}>
         <div className="v2-visual-placeholder">
@@ -37,11 +44,11 @@ function VisualStage({ node, visual, pageIndex }: { node: StoryNode; visual: Sto
     );
   }
 
-  const bg = visual.background?.url && !visual.background.url.startsWith("placeholder://")
+  const rawBg = visual?.background?.url && !visual.background.url.startsWith("placeholder://")
     ? visual.background.url : null;
-  const beats = node.visual_plan?.beats?.filter((b) => b.page_index === pageIndex) ?? [];
+  const bg = rawBg || fallbackBgUrl || null;
   const speakerId = beats.find((b) => b.mode === "dialogue")?.speaker_id ?? null;
-  const portraits = (visual.portraits ?? []).filter(
+  const portraits = (visual?.portraits ?? []).filter(
     (p) => p.url && !p.url.startsWith("placeholder://"),
   );
   // 说话的人优先显示开口脸，其余人显示平静脸；同屏最多 2 个。
@@ -100,7 +107,38 @@ function writePageProgress(key: string | undefined, index: number): void {
 export function V2StoryPage() {
   const { runId = "" } = useParams();
   const nav = useNavigate();
-  const { run, node, ledger, history, busy, error, progress, preview, choose, chooseCustom, rewind, resume, applyCommittedNode, openingSelectionRequired } = useV2Store();
+  const {
+    run,
+    node,
+    ledger,
+    history,
+    busy,
+    error,
+    progress,
+    preview,
+    openingGateRunId,
+    clearOpeningGate,
+    choose,
+    chooseCustom,
+    rewind,
+    resume,
+    applyCommittedNode,
+    openingSelectionRequired,
+  } = useV2Store();
+  const [introState, setIntroState] = useState<{ runId: string; phase: "idle" | "exiting" | "entered" }>({
+    runId: "",
+    phase: "idle",
+  });
+  const introPhase = introState.runId === runId ? introState.phase : "idle";
+  const fadeTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (fadeTimerRef.current !== null) {
+        window.clearTimeout(fadeTimerRef.current);
+        fadeTimerRef.current = null;
+      }
+    };
+  }, [runId]);
   const { labelOf } = useV2Genres();
   // 图片是后台异步生成的：节点落定时 visual=pending，这里轮询到 ready 就补显示，
   // 期间正文照常可读；拿不到也无所谓，纯文字始终可用。
@@ -127,7 +165,7 @@ export function V2StoryPage() {
       } catch { /* 轮询失败静默退回纯文字 */ }
     }, 5000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [node?.node_id, node?.visual?.status, runId]);
+  }, [node?.node_id, node?.visual, runId]);
   const [reviewNodeId, setReviewNodeId] = useState<string | null>(null);
   const reviewItem = reviewNodeId
     ? history.find((item) => item.node_id === reviewNodeId && item.node_id !== node?.node_id) ?? null
@@ -295,7 +333,6 @@ export function V2StoryPage() {
     window.scrollTo?.({ top: 0, behavior: "instant" });
   }, [activeKey, safePageIndex]);
   const atLastPage = safePageIndex >= Math.max(0, pages.length - 1);
-  const totalRounds = run?.budget?.target_nodes ?? 10;
   const genreId = node?.genre || run?.intent?.genre || "realistic";
   const genreLabel = labelOf(genreId);
   const displayChoices = reviewItem ? reviewItem.choices : (node?.choices ?? []);
@@ -305,29 +342,28 @@ export function V2StoryPage() {
   const galMode = (displaySpeechSegments?.length ?? 0) > 0;
   const [galDoneKey, setGalDoneKey] = useState<string | null>(null);
   const galDone = galDoneKey === activeKey;
-  const [galPosState, setGalPosState] = useState<{ key: string; index: number; total: number }>({ key: "", index: 0, total: 0 });
-  const galPos = galPosState.key === activeKey ? { index: galPosState.index, total: galPosState.total } : { index: 0, total: 0 };
   const [customOpenKey, setCustomOpenKey] = useState<string | null>(null);
   const customOpen = customOpenKey === activeKey;
   const setCustomOpen = (open: boolean) => setCustomOpenKey(open ? activeKey : null);
+  const [ambientBgState, setAmbientBgState] = useState<{ key: string; url: string | null }>({ key: "", url: null });
   // 题材默认背景：出图服务全部失败（placeholder）时的兜底静态图，按题材自适应氛围。
+  const reviewBgUrls = reviewItem?.visual;
   const galBgUrls = useMemo(() => {
-    if (reviewItem) return [];
-    const visual = liveVisual ?? node?.visual ?? null;
+    const visual = reviewItem ? (reviewBgUrls ?? null) : (liveVisual ?? node?.visual ?? null);
     const urls = [visual?.background, ...(visual?.extra_backgrounds ?? [])]
       .filter((bg): bg is { url: string } => Boolean(bg?.url && !bg.url.startsWith("placeholder://")))
       .map((bg) => bg.url);
     if (urls.length) return urls;
-    const bgGenre = GENRE_BG_IDS.has(genreId) ? genreId : "realistic";
+    const rawGenre = (reviewItem ? reviewItem.genre : undefined) || genreId;
+    const bgGenre = GENRE_BG_IDS.has(rawGenre) ? rawGenre : "realistic";
     return [`/bg-fallback/${bgGenre}.png`];
-  }, [reviewItem, liveVisual, node?.visual, genreId]);
+  }, [reviewItem, reviewBgUrls, liveVisual, node?.visual, genreId]);
   const galPortraits = useMemo(() => {
-    if (reviewItem) return [];
-    const visual = liveVisual ?? node?.visual ?? null;
+    const visual = reviewItem ? (reviewBgUrls ?? null) : (liveVisual ?? node?.visual ?? null);
     return (visual?.portraits ?? [])
       .filter((p) => p.url && !p.url.startsWith("placeholder://") && (p.status ?? "ready") !== "failed")
       .map((p) => ({ character_id: p.character_id, url: p.url }));
-  }, [reviewItem, liveVisual, node?.visual]);
+  }, [reviewItem, reviewBgUrls, liveVisual, node?.visual]);
   const reservedFailureChoiceIds = new Set(
     (node?.choices ?? [])
       .map((item) => item.minigame?.failure_choice_id)
@@ -457,7 +493,34 @@ export function V2StoryPage() {
   };
 
   const readyChoiceSet = new Set(node?.prefetch_ready_choice_ids ?? []);
-  const showLegacyPreview = Boolean(preview) && !galMode;
+  const openingStreaming = Boolean(preview?.key === `opening:${runId}`);
+  const openingActReady = Boolean(node && galMode && !openingStreaming);
+  const showOpeningGate =
+    openingStreaming ||
+    (Boolean(node) && galMode && openingGateRunId === runId && introPhase !== "entered");
+  const showLegacyPreview = Boolean(preview) && !showOpeningGate && !galMode;
+  const handleStartStory = () => {
+    if (!openingActReady || introPhase !== "idle") return;
+    setIntroState({ runId, phase: "exiting" });
+    if (fadeTimerRef.current !== null) window.clearTimeout(fadeTimerRef.current);
+    fadeTimerRef.current = window.setTimeout(() => {
+      fadeTimerRef.current = null;
+      setIntroState({ runId, phase: "entered" });
+      clearOpeningGate();
+    }, 420);
+  };
+  const activeGenreForBg = (reviewItem ? reviewItem.genre : undefined) || genreId;
+  const fallbackGenreBg = `/bg-fallback/${GENRE_BG_IDS.has(activeGenreForBg) ? activeGenreForBg : "realistic"}.png`;
+  const activeVisual = reviewItem ? (reviewItem.visual ?? null) : (liveVisual ?? node?.visual ?? null);
+  const fallbackVisualBg = activeVisual?.background?.url;
+  const nonGalBgUrl =
+    (fallbackVisualBg && !fallbackVisualBg.startsWith("placeholder://") ? fallbackVisualBg : null) ?? fallbackGenreBg;
+  const ambientBgUrl =
+    (showOpeningGate
+      ? null
+      : galMode
+        ? (ambientBgState.key === activeKey ? ambientBgState.url : null) ?? galBgUrls[0]
+        : nonGalBgUrl) ?? null;
 
   const galChoicesOverlay =
     galMode && galDone && !reviewItem && !busy && !preview && node && !node.is_ending && node.choices.length > 0 ? (
@@ -559,21 +622,22 @@ export function V2StoryPage() {
   }
 
   return (
-    <main className="v2-page v2-page-with-rail">
+    <main className={`v2-page v2-page-with-rail ${ambientBgUrl ? "has-ambient" : ""}`}>
+      {ambientBgUrl && (
+        <div
+          className={`v2-ambient-backdrop ${introPhase === "entered" ? "is-entering" : ""}`}
+          aria-hidden="true"
+          style={{ backgroundImage: `url(${ambientBgUrl})` }}
+        />
+      )}
       <div className="v2-topbar v2-reader-topbar">
         <div className="v2-reader-heading">
           <button className="v2-link" onClick={() => nav("/v2")}>← 首页</button>
-          <span className="v2-meta v2-reader-progress">
-            <span>回合 {((reviewItem?.depth ?? node?.depth ?? 0)) + 1}/{totalRounds}</span>
-            <span aria-hidden="true">·</span>
-            {galMode ? (
-              <span aria-live="polite">
-                {galPos.total > 0 ? `第 ${Math.min(galPos.index + 1, galPos.total)}/${galPos.total} 句` : "逐句阅读"}
-              </span>
-            ) : (
-              <span aria-live="polite">第 {safePageIndex + 1}/{Math.max(1, pages.length)} 页</span>
-            )}
-          </span>
+          {!galMode && pages.length > 1 && (
+            <span className="v2-meta v2-reader-progress" aria-live="polite">
+              第 {safePageIndex + 1}/{Math.max(1, pages.length)} 页
+            </span>
+          )}
           <span className="v2-genre-badge" title={genreLabel}>{genreLabel}</span>
         </div>
         <div className="v2-reader-links">
@@ -596,7 +660,53 @@ export function V2StoryPage() {
         <div className="v2-story-main">
 
       {!activeMinigame && minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
-      {busy && (!galMode || !node) && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
+      {!showOpeningGate && busy && (!galMode || !node) && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
+      {showOpeningGate && (
+        <section
+          className={`v2-card v2-story v2-opening-gate ${introPhase === "exiting" ? "is-exiting" : ""}`}
+          aria-label="第一幕正文准备"
+        >
+          <div className="v2-opening-gate-head">
+            <span className="v2-genre-badge">{openingActReady ? "✨ 第一幕已就绪" : "第一幕序章"}</span>
+            <span className="v2-meta">
+              {openingActReady ? "场景、人物与对白已备妥" : "正在为你寻找并梳理第一幕正文"}
+            </span>
+          </div>
+          <p className="v2-opening-gate-status" role="status" aria-live="polite">
+            {openingActReady
+              ? "第一幕正文已生成完成，随时可以步入故事舞台。"
+              : progress?.message || "正在准备第一幕正文…"}
+          </p>
+          {preview?.pages.length ? (
+            <>
+              <ParagraphText text={preview.pages[draftIndex] ?? ""} />
+              <div className="v2-pager">
+                <button type="button" className="v2-pager-btn" disabled={draftIndex === 0}
+                  onClick={() => setDraftPage({ key: preview.key, index: draftIndex - 1 })}>上一页</button>
+                <span aria-live="polite">第 {draftIndex + 1} / 已生成 {preview.pages.length} 页</span>
+                <button type="button" className="v2-pager-btn primary"
+                  disabled={draftIndex >= preview.pages.length - 1}
+                  onClick={() => setDraftPage({ key: preview.key, index: draftIndex + 1 })}>下一页</button>
+              </div>
+            </>
+          ) : null}
+          <div className="v2-opening-gate-actions">
+            <button
+              type="button"
+              className="v2-primary v2-start-story-btn"
+              disabled={!openingActReady || introPhase === "exiting"}
+              onClick={handleStartStory}
+            >
+              开始你的故事
+            </button>
+            <p className="v2-opening-gate-hint">
+              {openingActReady
+                ? "点击后将渐出提示页并渐入 Galgame 画面"
+                : "等待第一幕正文准备完成后即可点击开启"}
+            </p>
+          </div>
+        </section>
+      )}
       {showLegacyPreview && preview && (
         <section className="v2-card v2-story" aria-label="正在生成的剧情">
           {preview.pages.length ? (
@@ -618,7 +728,7 @@ export function V2StoryPage() {
         </section>
       )}
 
-      {reviewItem && (
+      {reviewItem && !galMode && (
         <div className="v2-review-banner" role="status">
           <div className="v2-review-text">
             <b>📖 正在回看第 {reviewItem.depth + 1} 幕（只读模式）</b>
@@ -647,26 +757,60 @@ export function V2StoryPage() {
         </div>
       )}
 
-      {node && !showLegacyPreview && (
-        <section className={`v2-card v2-story ${reviewItem ? "is-review-mode" : ""}`}>
+      {node && !showLegacyPreview && !showOpeningGate && (
+        <section className={`v2-card v2-story ${reviewItem ? "is-review-mode" : ""} ${introPhase === "entered" ? "gal-stage-enter" : ""}`}>
           {galMode ? (
             <GalStage
               stageKey={activeKey}
               persistKey={galPersistKey}
               segments={displaySpeechSegments ?? []}
-              scenes={node.visual_plan?.scenes ?? []}
+              scenes={reviewItem ? (reviewItem.visual_plan?.scenes ?? []) : (node.visual_plan?.scenes ?? [])}
               bgUrls={galBgUrls}
               portraits={galPortraits}
               ledger={ledger}
               voiceProvider={voiceProvider}
+              topBanner={
+                reviewItem ? (
+                  <>
+                    <div className="v2-review-text" role="status">
+                      <b>📖 正在回看第 {reviewItem.depth + 1} 幕（只读模式）</b>
+                      <span>
+                        {reviewItem.time_marker}
+                        {reviewItem.next_chosen_label ? ` · 当时选择：「${reviewItem.next_chosen_label}」` : ""}
+                      </span>
+                    </div>
+                    <div className="v2-review-actions">
+                      <button
+                        type="button"
+                        className="v2-pager-btn"
+                        onClick={() => setReviewNodeId(null)}
+                      >
+                        回到当前进度 →
+                      </button>
+                      <button
+                        type="button"
+                        className="v2-pager-btn primary"
+                        disabled={busy}
+                        onClick={() => void onRewind(reviewItem.node_id)}
+                      >
+                        ↩ 回退到此分支重选
+                      </button>
+                    </div>
+                  </>
+                ) : null
+              }
               choicesOverlay={galChoicesOverlay}
               loadingMessage={busy || preview ? (progress?.message || "正在推演下一幕剧情…") : null}
-              onProgress={(index, total) => setGalPosState({ key: activeKey, index, total })}
+              onSceneChange={(url) => setAmbientBgState({ key: activeKey, url })}
               onDone={() => setGalDoneKey(activeKey)}
             />
           ) : (
             <>
-              <VisualStage node={node} visual={liveVisual} pageIndex={safePageIndex} />
+              <VisualStage
+                visual={activeVisual}
+                beats={(reviewItem ? reviewItem.visual_plan?.beats : node.visual_plan?.beats)?.filter((b) => b.page_index === safePageIndex) ?? []}
+                fallbackBgUrl={fallbackGenreBg}
+              />
               <ParagraphText text={currentPageText} />
               <VoicePlayer
                 key={`${activeKey}:${safePageIndex}`}

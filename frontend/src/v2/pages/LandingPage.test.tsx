@@ -370,4 +370,106 @@ describe("V2LandingPage minigame switch", () => {
     fireEvent.click(screen.getByRole("button", { name: /原题/ }));
     expect(screen.getByText("你想体验哪一段人生故事？")).toBeInTheDocument();
   });
+
+  it("renders writing_style question without custom input, puts 默认 last, and displays it in confirm table", async () => {
+    const styleAskReply = {
+      reply: "最后选个文风吧。",
+      ready: false,
+      need_confirm: false,
+      missing_fields: ["writing_style"],
+      tables: {
+        schema_version: "story-weaver.intent.v2",
+        user_facts: {
+          story_wish: "校园恋爱",
+          tone: "欢喜冤家",
+          time_budget: { tier: "standard", minutes: 20, decisions: 6 },
+          protagonist_gender: "female",
+          writing_style: "",
+          vibe: "",
+          avoid: [],
+          mentioned: {},
+        },
+        derived: {
+          genre: "romance",
+          story_engine: "欢喜冤家校园日常",
+          element_blacklist: [],
+          retrieval_queries: ["欢喜冤家"],
+          tone_directives: "欢喜冤家",
+          branch_budget: 6,
+        },
+        locks: { immutable: {}, anchored: { gender: "女", genre: "romance", era_place: "当代" }, evolvable: [] },
+        causality_ledger: [],
+      },
+      ask_user: {
+        requestId: "req-style",
+        questions: [
+          {
+            header: "小说文风",
+            question: "希望故事读起来是什么文风？",
+            description: "选「默认」则按主题匹配。",
+            targetField: "writing_style",
+            allowCustom: false,
+            options: [
+              { label: "古风", description: "古典雅致语感" },
+              { label: "网文", description: "强节奏与密集钩子" },
+              { label: "现代", description: "都市白描口语" },
+              { label: "日轻", description: "高密对白与吐槽" },
+              { label: "默认", description: "按所选主题自动匹配原定文风" },
+            ],
+          },
+        ],
+      },
+      meta: { sources: {}, evidence: {} },
+      narrative_gap: null,
+    };
+    const confirmReply = {
+      ...styleAskReply,
+      reply: "三张表都齐了，跟你核对一下。",
+      need_confirm: true,
+      missing_fields: [],
+      ask_user: null,
+      tables: {
+        ...styleAskReply.tables,
+        user_facts: { ...styleAskReply.tables.user_facts, writing_style: "light_novel" },
+      },
+      meta: { sources: { writing_style: "user" }, evidence: {} },
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => styleAskReply })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => confirmReply });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter>
+        <V2LandingPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /开启另一段人生/ }));
+    expect(await screen.findByText("希望故事读起来是什么文风？")).toBeInTheDocument();
+
+    // 不渲染自定义选项，且按 0 不会打开自定义输入框
+    expect(screen.queryByRole("button", { name: /自定义/ })).toBeNull();
+    fireEvent.keyDown(window, { key: "0" });
+    expect(screen.queryByPlaceholderText(/例如：修仙爽文/)).toBeNull();
+
+    const optLabels = Array.from(document.querySelectorAll(".lg-opt .lbl span:last-child")).map(
+      (el) => el.textContent,
+    );
+    expect(optLabels).toEqual(["古风", "网文", "现代", "日轻", "默认"]);
+
+    fireEvent.click(screen.getByRole("button", { name: /日轻/ }));
+    fireEvent.click(screen.getByRole("button", { name: /确定/ }));
+
+    expect(await screen.findByText("故事设定确认表")).toBeInTheDocument();
+    const styleRow = screen.getByText("小说文风").closest("tr");
+    expect(styleRow).not.toBeNull();
+    expect(styleRow).toHaveTextContent("日轻");
+
+    fireEvent.click(styleRow!.querySelector("button.lg-edit") as HTMLButtonElement);
+    expect(await screen.findByText("希望故事读起来是什么文风？")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /自定义/ })).toBeNull();
+  });
 });

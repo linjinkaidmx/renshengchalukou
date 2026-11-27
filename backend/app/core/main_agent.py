@@ -18,6 +18,7 @@ from datetime import timezone
 import inspect
 import logging
 import os
+import re
 import time
 import uuid
 from typing import Any, AsyncIterator, Callable
@@ -44,13 +45,14 @@ from .models import (
     StageKind,
     StoryNode,
     SourceDigest,
+    SpeechSegment,
     StoryRun,
     StoryTree,
     TimelineRecord,
     utc_now,
 )
-from .speech_segments import build_speech_segments
-from .protagonist_name import pick_protagonist_name
+from .speech_segments import attribute_speech_segments_with_llm, build_speech_segments
+from .protagonist_name import ensure_ledger_persons_named, pick_protagonist_name
 from .source_trace import source_card, unverified_source
 from .pipeline.topic_agent import TopicInferAgent
 from .pipeline.visual_bible_agent import VisualBibleAgent
@@ -166,6 +168,7 @@ class MainAgent:
         self._node_assets: dict[str, dict] = {}   # node_id -> {background, portraits}
         # 曲库管理员（可选，注入 MusicService；未配置或曲库为空则整幕静默，不影响叙事）
         self._music = music_service
+        self._image_tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
 
     def run_lock(self, run_id: str) -> asyncio.Lock:
         lock = self._run_locks.get(run_id)
@@ -589,10 +592,19 @@ class MainAgent:
             self._mark_entered_node(run, node.node_id)
             if node.ledger_delta:
                 self._commit_ledger_delta(run, node)
+            else:
+                node.speech_segments = build_speech_segments(
+                    node_id=node.node_id,
+                    pages=node.pages,
+                    narrative=node.narrative,
+                    ledger=run.ledger,
+                    path_id=node.path_id or "root",
+                )
             run.status = "running"
             run.opening_draft = {}
             run.updated_at = utc_now()
             await self._persist_run(run)
+        await self._enrich_node_speech_segments(run, node)
         # 开局节点也要出图：批次3只在选分支后的子节点调 _schedule_image，
         # 开局 root 的 visual 永远停在 pending（2026-11-25 本地实测发现）。
         self._schedule_image(run, node)
@@ -1002,6 +1014,7 @@ class MainAgent:
             run.status = "running"
             run.updated_at = utc_now()
             await self._persist_run(run)
+        await self._enrich_node_speech_segments(run, root)
         # 同上：旧开局路径的 root 节点也要出图，否则 visual 永远 pending。
         self._schedule_image(run, root)
         self._apply_bgm(run, root)
@@ -1398,8 +1411,109 @@ class MainAgent:
         """
         if self._image_gen is None:
             return
+        task_key = (run.run_id, node.node_id)
+        existing = self._image_tasks.get(task_key)
+        if existing is not None and not existing.done():
+            return
         profiles = self._collect_portrait_profiles(run, node)
-        asyncio.create_task(self._gen_node_assets(node.node_id, profiles, node, run))
+        task = asyncio.create_task(self._gen_node_assets(node.node_id, profiles, node, run))
+        self._image_tasks[task_key] = task
+
+        def _cleanup(done_task: asyncio.Task[None], key: tuple[str, str] = task_key) -> None:
+            if self._image_tasks.get(key) is done_task:
+                self._image_tasks.pop(key, None)
+
+        task.add_done_callback(_cleanup)
+
+    async def ensure_node_visual(self, run: StoryRun, node: StoryNode | None = None) -> None:
+        """重开存档或轮询节点时，自动修复未落地的分镜计划并续跑中断的配图任务。"""
+        target = node or (run.tree.nodes.get(run.tree.current_node_id) if run.tree.current_node_id else None)
+        if target is None:
+            return
+        mutated = False
+        if ensure_ledger_persons_named(run.ledger, seed_prefix=run.run_id):
+            mutated = True
+        needs_segment_refresh = bool(
+            (target.pages or target.narrative)
+            and self._needs_segment_upgrade(target.speech_segments)
+        )
+        if needs_segment_refresh:
+            prev_voices = {
+                seg.character_id: seg.voice_id
+                for seg in target.speech_segments
+                if seg.character_id and seg.voice_id
+            }
+            rebuilt = build_speech_segments(
+                node_id=target.node_id,
+                pages=target.pages,
+                narrative=target.narrative,
+                ledger=run.ledger,
+                path_id=target.path_id or "root",
+            )
+            for seg in rebuilt:
+                if seg.character_id and seg.character_id in prev_voices and not seg.voice_id:
+                    seg.voice_id = prev_voices[seg.character_id]
+            target.speech_segments = rebuilt
+            mutated = bool(target.speech_segments)
+            llm = getattr(self, "llm", None)
+            if llm is not None and getattr(llm, "is_live", False) and target.speech_segments:
+                try:
+                    await attribute_speech_segments_with_llm(
+                        llm,
+                        pages=target.pages,
+                        segments=target.speech_segments,
+                        ledger=run.ledger,
+                        path_id=target.path_id or "root",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("存档升级卡片人物归属失败 node=%s: %s", target.node_id, exc)
+        if target.pages and target.visual_plan is None:
+            try:
+                plan = self.visual_plan_agent.build_plan(
+                    node_id=target.node_id,
+                    pages=target.pages,
+                    speech_segments=target.speech_segments,
+                    bible=run.visual_bible,
+                    scene_registry=run.scene_registry,
+                    ledger=run.ledger,
+                    path_id=target.path_id or "root",
+                )
+                target.visual_plan = plan
+                for scene in plan.scenes:
+                    if scene.anchor_id not in run.scene_registry:
+                        run.scene_registry[scene.anchor_id] = {
+                            "place": scene.place,
+                            "time_of_day": scene.time_of_day,
+                            "weather": scene.weather,
+                            "prompt": scene.prompt,
+                        }
+                mutated = True
+            except Exception as exc:  # noqa: BLE001 - 分镜修复失败不影响正文阅读
+                logger.warning("恢复节点分镜失败 node=%s: %s", target.node_id, exc)
+
+        need_schedule = False
+        if self._image_gen is not None and target.pages:
+            vis = target.visual
+            bg_url = str((vis.background or {}).get("url") or "") if vis is not None else ""
+            bg_missing = not bg_url or bg_url.startswith("placeholder://")
+            if vis is None:
+                from app.core.models import VisualAsset
+                target.visual = VisualAsset(status="pending")
+                mutated = True
+                need_schedule = True
+            elif vis.status in ("pending", "partial") or (
+                vis.status == "failed" and bg_missing and (vis.retry_count or 0) < 1
+            ):
+                if vis.status == "failed":
+                    vis.status = "pending"
+                    mutated = True
+                need_schedule = True
+
+        if mutated:
+            async with self.run_lock(run.run_id):
+                await self._persist_run(run)
+        if need_schedule:
+            self._schedule_image(run, target)
 
     def _collect_portrait_profiles(self, run: StoryRun, node: StoryNode) -> list:
         """收集出场角色：主角（账本 protagonist 的 AppearanceProfile）+ 配角（CharacterCard 的 appearance_hints）。"""
@@ -1413,6 +1527,7 @@ class MainAgent:
             return int(m.group(1)) if m else None
 
         profiles = []
+        seen_ids: set[str] = set()
         for p in run.ledger.persons:
             if p.role and PersonRecord.normalized_role(p.role) == "protagonist":
                 profiles.append(CharacterProfile(
@@ -1422,16 +1537,40 @@ class MainAgent:
                     appearance=self._appearance_to_text(p.appearance),
                     age=_age_of(getattr(p.appearance, "age_range", None)),
                 ))
+                seen_ids.add(p.person_id)
                 break
         for card in (node.character_cards or []):
+            cid = card.character_id or f"char-{card.name}"
             appearance = "，".join(card.appearance_hints) if card.appearance_hints else "普通外貌"
             profiles.append(CharacterProfile(
-                character_id=card.character_id or f"char-{card.name}",
+                character_id=cid,
                 name=card.name,
                 gender="不指定",
                 appearance=appearance,
                 age=_age_of(card.age_hint),
             ))
+            seen_ids.add(cid)
+
+        # 兜底：台词里出场、但没写进 character_cards 的配角，用账本外貌定妆。
+        # 2026-11-26 线上实锤：规则怪谈局房东说话 5 次、present_characters 也在场，
+        # 却因 character_cards 为空而从没进入生图队列——只有主角一张立绘。
+        plan = node.visual_plan
+        present = set(getattr(plan, "present_characters", None) or [])
+        persons_by_id = {p.person_id: p for p in run.ledger.persons}
+        for cid in present:
+            if cid in seen_ids:
+                continue
+            person = persons_by_id.get(cid)
+            if person is None:
+                continue
+            profiles.append(CharacterProfile(
+                character_id=cid,
+                name=person.name or "配角",
+                gender=person.gender or "不指定",
+                appearance=self._appearance_to_text(person.appearance),
+                age=_age_of(getattr(person.appearance, "age_range", None)),
+            ))
+            seen_ids.add(cid)
         return profiles
 
     @staticmethod
@@ -1535,16 +1674,20 @@ class MainAgent:
                 for idle, speaking in zip(idles, speakings):
                     portraits.append(idle)
                     portraits.append(speaking)
-            node.visual.portraits = portraits
-            node.visual.status = "ready" if not node.visual.background.get("url", "").startswith("placeholder://") else "failed"
-
-            # 图片生成在异步任务里完成，写回节点后触发一次持久化，前端刷新即可看到。
-            run.version += 1
-            await self._persist_run(run)
+            async with self.run_lock(run.run_id):
+                node.visual.portraits = portraits
+                node.visual.status = "ready" if not node.visual.background.get("url", "").startswith("placeholder://") else "failed"
+                run.updated_at = utc_now()
+                # 图片生成在异步任务里完成，走 run_lock + _persist_run 由 StoryRunStore 统一递增版本，
+                # 避免手动 run.version += 1 在并发写库时触发版本冲突并覆写刚生成的配图。
+                await self._persist_run(run)
         except Exception as exc:  # noqa: BLE001 - 出图失败只影响配图，不挡阅读
             logger.warning("[image] 节点生图失败 node=%s: %s", node_id, exc)
-            if node.visual is not None:
-                node.visual.status = "failed"
+            async with self.run_lock(run.run_id):
+                if node.visual is not None:
+                    node.visual.status = "failed"
+                    run.updated_at = utc_now()
+                    await self._persist_run(run)
 
     async def _extract_scene(self, narrative: str, run: StoryRun) -> str:
         """用 LLM 从正文精准提取场景（复用 llm 网关）；降级用正文开头。"""
@@ -1973,6 +2116,7 @@ class MainAgent:
                 await self._persist_run(run)
 
         self._branch_drafts.pop((run.run_id, node_id, effective_choice_id), None)
+        await self._enrich_node_speech_segments(run, child)
         self._schedule_image(run, child)
         self._apply_bgm(run, child)
         logger.info("choice_latency run=%s node=%s prefetch_hit=%s ms=%.1f",
@@ -2173,6 +2317,9 @@ class MainAgent:
                     "summary": summary,
                     "narrative": node.narrative,
                     "pages": list(node.pages),
+                    "genre": node.genre,
+                    "visual": node.visual.model_dump(mode="json") if node.visual else None,
+                    "visual_plan": node.visual_plan.model_dump(mode="json") if node.visual_plan else None,
                     "speech_segments": [seg.model_dump(mode="json") for seg in node.speech_segments],
                     "choices": [c.model_dump() for c in node.choices],
                     "next_chosen_label": next_node.chosen_from_label if next_node else "",
@@ -2469,6 +2616,7 @@ class MainAgent:
                 cname = str(char_info.get("name") or "").strip()
                 if not cname or cname == protag_name:
                     continue
+                aliases = [str(a).strip() for a in (char_info.get("aliases") or []) if str(a).strip()]
                 traits = [str(t) for t in (char_info.get("traits") or []) if str(t).strip()]
                 behavior = str(char_info.get("behavior") or "").strip()
                 rel = str(char_info.get("relationship") or "").strip()
@@ -2476,11 +2624,15 @@ class MainAgent:
                     (
                         p
                         for p in run.ledger.persons
-                        if p.name == cname and run.ledger.scope_matches(p.path_scope, path)
+                        if (p.name == cname or cname in p.aliases or any(a in p.aliases or a == p.name for a in aliases))
+                        and run.ledger.scope_matches(p.path_scope, path)
                     ),
                     None,
                 )
                 if existing is not None:
+                    for al in aliases:
+                        if al and al != existing.name and al not in existing.aliases:
+                            existing.aliases.append(al)
                     for tr in traits:
                         if tr not in existing.traits:
                             existing.traits.append(tr)
@@ -2492,6 +2644,7 @@ class MainAgent:
                     run.ledger.persons.append(PersonRecord(
                         person_id=_new_id("p"),
                         name=cname,
+                        aliases=aliases,
                         role=str(char_info.get("role") or "supporting"),
                         identity=str(char_info.get("identity") or cname),
                         identity_hint=str(char_info.get("identity") or cname),
@@ -2518,6 +2671,13 @@ class MainAgent:
             card.source_node_id = card.source_node_id or node.node_id
             person = registry.register(card, path_id=path)
             card.character_id = person.person_id
+
+        ensure_ledger_persons_named(run.ledger, seed_prefix=run.run_id)
+        for card in node.character_cards:
+            if card.character_id:
+                p = next((item for item in run.ledger.persons if item.person_id == card.character_id), None)
+                if p is not None and p.name:
+                    card.name = p.name
 
         node.speech_segments = build_speech_segments(
             node_id=node.node_id,
@@ -2566,6 +2726,89 @@ class MainAgent:
         if pending_post is not None and run.blueprint is not None:
             if not any(p.content_id == pending_post.content_id for p in run.blueprint.branch_fetched_posts):
                 run.blueprint.branch_fetched_posts.append(pending_post)
+
+    @staticmethod
+    def _needs_segment_upgrade(segments: list[SpeechSegment]) -> bool:
+        from .protagonist_name import is_placeholder_character_name
+        from .speech_segments import group2_core_char_len
+
+        if not segments or all(seg.beat_type is None for seg in segments):
+            return True
+        prev_seg: SpeechSegment | None = None
+        for seg in segments:
+            if seg.beat_type in ("dialogue", "action", "expression", "inner") and (
+                not seg.speaker_name or not seg.character_id or is_placeholder_character_name(seg.speaker_name)
+            ):
+                if not seg.text.strip().startswith(("你的", "我的", "他的", "她的", "你们", "我们", "他们", "她们")):
+                    return True
+            if seg.speaker_name and seg.speaker_name != "你" and is_placeholder_character_name(seg.speaker_name):
+                return True
+            if seg.beat_type == "narration" and "【" in seg.text:
+                return True
+            if seg.beat_type in ("action", "expression") and not (
+                seg.text.startswith("【") and seg.text.endswith("】")
+            ):
+                return True
+            if re.search(
+                r"【(?:数着|数了数|默默数着|伸手|回头|抬头|停下|顿了顿|歪头|点头|摇头|忽然开口|突然开口|(?:很|极|略微|微微)?(?:认真|平静|含糊|很快|轻声|小声|冷冷|淡淡|无奈)地)】",
+                seg.text,
+            ):
+                return True
+            if seg.text.endswith(("。", "，", ",", "；", ";", "：", ":", "、")):
+                return True
+            if (
+                prev_seg is not None
+                and prev_seg.page_index == seg.page_index
+                and prev_seg.beat_type == seg.beat_type
+                and prev_seg.beat_type in ("dialogue", "inner")
+                and prev_seg.character_id
+                and prev_seg.character_id == seg.character_id
+                and not ("【" in prev_seg.text and "【" in seg.text)
+                and min(group2_core_char_len(prev_seg.text), group2_core_char_len(seg.text)) <= 3
+            ):
+                return True
+            prev_seg = seg
+        return False
+
+    async def _enrich_node_speech_segments(self, run: StoryRun, node: StoryNode) -> None:
+        llm = getattr(self, "llm", None)
+        if llm is None or not getattr(llm, "is_live", False) or not node.speech_segments:
+            return
+        try:
+            snapshot = [seg.model_copy(deep=True) for seg in node.speech_segments]
+            changed = await attribute_speech_segments_with_llm(
+                llm,
+                pages=node.pages,
+                segments=snapshot,
+                ledger=run.ledger,
+                path_id=node.path_id or "root",
+            )
+            if not changed:
+                return
+            async with self.run_lock(run.run_id):
+                prev_voices = {
+                    s.segment_id: s.voice_id
+                    for s in node.speech_segments
+                    if s.voice_id
+                }
+                for s in snapshot:
+                    if s.segment_id in prev_voices and not s.voice_id:
+                        s.voice_id = prev_voices[s.segment_id]
+                node.speech_segments = snapshot
+                if node.pages:
+                    node.visual_plan = self.visual_plan_agent.build_plan(
+                        node_id=node.node_id,
+                        pages=node.pages,
+                        speech_segments=node.speech_segments,
+                        bible=run.visual_bible,
+                        scene_registry=run.scene_registry,
+                        ledger=run.ledger,
+                        path_id=node.path_id or "root",
+                    )
+                run.updated_at = utc_now()
+                await self._persist_run(run)
+        except Exception as exc:  # noqa: BLE001 - 生成期署名补全失败不阻断剧情保存
+            logger.warning("生成期卡片人物归属补全失败 node=%s: %s", node.node_id, exc)
 
     def _write_back_ledger(self, run: StoryRun, node: StoryNode) -> None:
         self._commit_ledger_delta(run, node)
@@ -2650,6 +2893,7 @@ class MainAgent:
             self._commit_ledger_delta(run, ending)
             self._finalize_ending(run, ending)
             await self._persist_run(run)
+        await self._enrich_node_speech_segments(run, ending)
         return ending.narrative
 
     def collect_sources(self, run: StoryRun) -> list[dict[str, Any]]:

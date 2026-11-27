@@ -26,13 +26,19 @@
     radial-gradient(ellipse at 50% 10%, rgba(76, 114, 160, 0.34) 0%, transparent 52%),
     linear-gradient(180deg, #1b2c43 0%, #223651 48%, #1c2e47 78%, #253b58 100%);
 
-  --surface-subtle: rgba(169, 199, 235, 0.08);
-  --surface-hover: rgba(169, 199, 235, 0.16);
-  --surface-glass: linear-gradient(135deg, rgba(169, 199, 235, 0.11), rgba(132, 169, 214, 0.16));
-  --surface-bar: linear-gradient(135deg, rgba(24, 41, 65, 0.74), rgba(30, 50, 78, 0.58));
-  --surface-elevated: linear-gradient(150deg, rgba(28, 47, 72, 0.9), rgba(20, 36, 56, 0.95));
-  --surface-recessed: rgba(16, 30, 49, 0.85);
-  --surface-overlay: rgba(11, 20, 34, 0.66);
+  --surface-subtle: rgba(255, 255, 255, 0.08);
+  --surface-hover: rgba(255, 255, 255, 0.15);
+  --surface-glass: linear-gradient(145deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 52%, rgba(180, 214, 255, 0.09) 100%);
+  --surface-bar: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(16, 26, 44, 0.44) 100%);
+  --surface-elevated: linear-gradient(155deg, rgba(255, 255, 255, 0.13) 0%, rgba(18, 29, 48, 0.62) 42%, rgba(12, 20, 36, 0.74) 100%);
+  --surface-recessed: rgba(10, 18, 32, 0.5);
+  --surface-overlay: rgba(8, 14, 26, 0.62);
+
+  /* 液态玻璃折射与高光 */
+  --glass-backdrop: blur(22px) saturate(180%);
+  --glass-backdrop-sm: blur(16px) saturate(165%);
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+  --glass-rim-soft: inset 0 1px 0 rgba(255, 255, 255, 0.22);
 
   /* 3. 文字层级（Text Ink） */
   --text-strong: #f3f8ff;
@@ -69,11 +75,11 @@
   --semantic-danger-border: rgba(244, 152, 146, 0.36);
 
   /* 5. 边框与焦点环（Borders & Focus） */
-  --border-subtle: rgba(185, 209, 236, 0.15);
-  --border-default: rgba(185, 209, 236, 0.24);
-  --border-strong: rgba(212, 230, 252, 0.45);
+  --border-subtle: rgba(255, 255, 255, 0.15);
+  --border-default: rgba(255, 255, 255, 0.24);
+  --border-strong: rgba(255, 255, 255, 0.42);
   --focus-ring: #d8e8ff;
-  --focus-glow: rgba(173, 208, 250, 0.22);
+  --focus-glow: rgba(173, 208, 250, 0.24);
 
   /* 6. 间距、圆角、阴影、模糊、动效与布局（Scale & Motion） */
   --space-1: 4px;
@@ -94,13 +100,13 @@
   --radius-xl: 22px;
   --radius-pill: 999px;
 
-  --shadow-sm: 0 8px 22px rgba(7, 17, 30, 0.24);
-  --shadow-md: 0 14px 36px rgba(7, 17, 30, 0.32);
-  --shadow-lg: 0 18px 54px rgba(7, 17, 30, 0.38);
-  --shadow-cta: 0 8px 24px rgba(8, 20, 36, 0.34);
+  --shadow-sm: 0 8px 24px rgba(4, 10, 22, 0.24), var(--glass-rim-soft);
+  --shadow-md: 0 16px 40px rgba(4, 10, 22, 0.32), var(--glass-rim);
+  --shadow-lg: 0 24px 60px rgba(4, 10, 22, 0.42), var(--glass-rim);
+  --shadow-cta: 0 8px 24px rgba(6, 16, 30, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.65);
 
-  --blur-sm: 10px;
-  --blur-md: 12px;
+  --blur-sm: 16px;
+  --blur-md: 22px;
 
   --duration-fast: 160ms;
   --duration-base: 200ms;

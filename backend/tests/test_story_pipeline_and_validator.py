@@ -865,12 +865,14 @@ async def test_api_v2_guide_chat_multiturn_collection(
     app.include_router(core_api.router)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-        # 第 1 轮：AI 开场，需收集表一四项必填（story_wish / tone / time_budget / protagonist_gender）
+        # 第 1 轮：AI 开场，需收集表一五项必填（story_wish / tone / time_budget / protagonist_gender / writing_style）
         r1 = await client.post("/api/v2/guide/chat", json={"messages": []})
         assert r1.status_code == 200
         d1 = r1.json()
         assert d1["ready"] is False
-        assert d1["missing_fields"] == ["story_wish", "tone", "time_budget", "protagonist_gender"]
+        assert d1["missing_fields"] == [
+            "story_wish", "tone", "time_budget", "protagonist_gender", "writing_style",
+        ]
         assert set(d1["tables"]) == {"schema_version", "user_facts", "derived", "locks", "causality_ledger"}
         assert "intent" not in d1  # 五字段 Intent 已从入口删除
         assert d1["tables"]["schema_version"] == "story-weaver.intent.v2"
@@ -878,7 +880,7 @@ async def test_api_v2_guide_chat_multiturn_collection(
         assert len(d1["ask_user"]["questions"][0]["options"]) == 8  # 题材八项
         assert d1["meta"]["sources"] is not None
 
-        # 第 2 轮：用户一句话把前三项说完 → 仅剩第 4 题 protagonist_gender
+        # 第 2 轮：用户一句话把前三项说完 → 仅剩 protagonist_gender 和 writing_style
         msgs2 = [
             {"role": "user", "content": "修仙爽文，一路打脸，二十分钟"},
         ]
@@ -888,22 +890,41 @@ async def test_api_v2_guide_chat_multiturn_collection(
         )
         assert r2.status_code == 200
         d2 = r2.json()
-        assert d2["missing_fields"] == ["protagonist_gender"]
+        assert d2["missing_fields"] == ["protagonist_gender", "writing_style"]
         assert d2["need_confirm"] is False
         assert d2["ready"] is False
         assert d2["ask_user"]["questions"][0]["targetField"] == "protagonist_gender"
         assert [o["label"] for o in d2["ask_user"]["questions"][0]["options"]] == ["男主", "女主", "都行"]
         assert d2["meta"]["sources"]["time_budget"] == "user"
 
-        # 第 3 轮：用户回答第 4 题「女主」 → 四项齐备进入确认表
+        # 第 3 轮：用户回答第 4 题「女主」 → 进入第 5 题 writing_style（无自定义，默认在最后）
         msgs3 = [*msgs2, {"role": "user", "content": "女主"}]
-        r3 = await client.post(
+        r3_gender = await client.post(
             "/api/v2/guide/chat",
             json={
                 "messages": msgs3,
                 "tables": d2["tables"],
                 "meta": d2["meta"],
                 "answers": {"protagonist_gender": "女主"},
+            },
+        )
+        assert r3_gender.status_code == 200
+        d3_gender = r3_gender.json()
+        assert d3_gender["missing_fields"] == ["writing_style"]
+        style_q = d3_gender["ask_user"]["questions"][0]
+        assert style_q["targetField"] == "writing_style"
+        assert style_q["allowCustom"] is False
+        assert [o["label"] for o in style_q["options"]] == ["古风", "网文", "现代", "日轻", "默认"]
+
+        # 第 4 轮：用户选择「日轻」 → 五项齐备进入确认表
+        msgs3b = [*msgs3, {"role": "user", "content": "日轻"}]
+        r3 = await client.post(
+            "/api/v2/guide/chat",
+            json={
+                "messages": msgs3b,
+                "tables": d3_gender["tables"],
+                "meta": d3_gender["meta"],
+                "answers": {"writing_style": "日轻"},
             },
         )
         assert r3.status_code == 200
@@ -915,6 +936,7 @@ async def test_api_v2_guide_chat_multiturn_collection(
         assert t3["user_facts"]["story_wish"] and t3["user_facts"]["tone"]
         assert t3["user_facts"]["time_budget"]["minutes"] == 20
         assert t3["user_facts"]["protagonist_gender"] == "female"
+        assert t3["user_facts"]["writing_style"] == "light_novel"
         # 表二：从表一推导出的检索方向与故事发动机
         assert t3["derived"]["retrieval_queries"]
         assert t3["derived"]["story_engine"]
@@ -924,9 +946,10 @@ async def test_api_v2_guide_chat_multiturn_collection(
         assert t3["locks"]["anchored"]["gender"] == "女"
         assert t3["locks"]["immutable"]["narrative_person"] == "second_person"
         assert d3["meta"]["sources"]["protagonist_gender"] == "user"
+        assert d3["meta"]["sources"]["writing_style"] == "user"
 
-        # 第 4 轮：用户确认 → ready，三表作为唯一契约交给下游
-        msgs4 = [*msgs3, {"role": "user", "content": "确认"}]
+        # 第 5 轮：用户确认 → ready，三表作为唯一契约交给下游
+        msgs4 = [*msgs3b, {"role": "user", "content": "确认"}]
         r4 = await client.post(
             "/api/v2/guide/chat",
             json={
@@ -949,6 +972,7 @@ async def test_api_v2_guide_chat_multiturn_collection(
         assert intent.duration_estimate == "20分钟"
         assert intent.world == "surreal"  # 表三锚定项 fantasy → 超现实
         assert intent.protagonist_hint["gender"] == "女"
+        assert intent.writing_style == "light_novel"
 
         # 验证选「都行」时不锁定性别，选「男主」时锁定为男
         r_any = await client.post(

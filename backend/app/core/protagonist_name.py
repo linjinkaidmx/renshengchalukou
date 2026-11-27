@@ -8,6 +8,12 @@
 from __future__ import annotations
 
 import hashlib
+import re
+from collections.abc import Collection
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .models import Ledger
 
 # 中性偏中性的常见中文姓名，避免连续几局撞名；不用生僻字，方便阅读与 TTS。
 _NAMES: tuple[str, ...] = (
@@ -16,6 +22,124 @@ _NAMES: tuple[str, ...] = (
     "郑遥", "孙澈", "方觉", "白桦", "程野", "江迟", "林越", "许墨", "顾盼", "沈舟",
     "苏禾", "陈屿", "周明", "叶宁", "陆沉", "温言", "宋辞", "唐舟", "何川", "梁月",
 )
+
+_FEMALE_CHAR_NAMES: tuple[str, ...] = (
+    "许知意", "林微", "沈清禾", "周南音", "陈安然", "唐映雪", "江语宁", "宋明舒",
+    "程夏至", "方初晴", "叶听白", "姜可颂", "陆星遥", "顾思源", "谢云舒", "裴知暖",
+    "秦思若", "白露", "夏知秋", "苏念安", "温浅", "何清越", "贺初霁", "钟意",
+)
+_MALE_CHAR_NAMES: tuple[str, ...] = (
+    "陆则衍", "顾清晏", "陈景澄", "周予安", "沈怀川", "唐叙言", "林致远", "宋知礼",
+    "江砚白", "程嘉树", "方闻", "叶时安", "谢明朗", "姜澈", "秦风", "裴景行",
+    "白牧", "夏长青", "贺迟", "钟岳", "苏远", "韩凛", "徐行舟", "孟泽",
+)
+
+_PLACEHOLDER_EXACT_NAMES = frozenset({
+    "", "你", "我", "他", "她", "它", "对方", "自己", "大家", "众人", "别人", "旁人",
+    "陌生人", "路人", "神秘人", "未知", "人物", "匿名",
+    "同事", "前同事", "老板", "店老板", "书店老板", "旧书店老板", "主管", "部门主管",
+    "领导", "经理", "总监", "合伙人", "HR", "人事", "房东", "前任", "前男友", "前女友",
+    "对象", "伴侣", "老同学", "同学", "闺蜜", "室友", "朋友", "邻居", "老保安", "保安",
+    "老住户", "住户", "物业", "民警", "警察", "辅导员", "班主任", "老师", "客户",
+    "医生", "护士", "司机", "前台", "客服", "店员", "服务员", "值日生",
+    "男生", "女生", "别班男生", "别班女生", "同校男生", "同校女生",
+    "男子", "女子", "青年", "老人", "大叔", "阿姨", "师兄", "师姐", "学长", "学姐", "学弟", "学妹",
+    "妻子", "丈夫", "男友", "女友", "母亲", "父亲", "妈妈", "爸爸", "家人",
+})
+_PLACEHOLDER_SUFFIX_RE = re.compile(
+    r"(?:同事|老板|房东|男生|女生|男子|女子|陌生人|路人|邻居|住户|保安|客户|对象|前任|店员|服务员|司机|室友|闺蜜|同学)$"
+)
+_FEMALE_HINT_WORDS_RE = re.compile(r"(?:女|姐|妹|妈|母|妻|嫂|姑|姨|娘|闺蜜|女友|前女友|学姐|学妹|女生|女子|她)")
+_MALE_HINT_WORDS_RE = re.compile(r"(?:男|兄|弟|哥|叔|爸|父|夫|爷|大叔|男友|前男友|学长|学弟|男生|男子|保安|他)")
+
+
+def is_placeholder_character_name(name: str | None) -> bool:
+    """判断名字是否属于代词或职业/关系占位称谓（如 她/他/前同事/旧书店老板/对象）。"""
+    t = str(name or "").strip()
+    if not t:
+        return True
+    if t.startswith(("pronoun:", "role:")):
+        return True
+    if t in _PLACEHOLDER_EXACT_NAMES:
+        return True
+    if len(t) >= 2 and _PLACEHOLDER_SUFFIX_RE.search(t):
+        return True
+    return False
+
+
+def pick_character_name(
+    *,
+    seed: str = "",
+    gender_hint: str = "",
+    existing_names: Collection[str] = (),
+) -> str:
+    """为无名/泛称配角确定性分配一个自然真实的中文姓名，避开重名与泛称，并严格匹配性别。"""
+    used = {str(n).strip() for n in existing_names if str(n or "").strip()}
+    hint = str(gender_hint or "").strip()
+    tokens = {tok.lower() for tok in re.split(r"[\s,/|]+", hint) if tok}
+    explicit_f = bool(tokens & {"女", "f", "female", "woman", "girl", "她"})
+    explicit_m = bool(tokens & {"男", "m", "male", "man", "boy", "他"})
+    if explicit_f and not explicit_m:
+        is_f, is_m = True, False
+    elif explicit_m and not explicit_f:
+        is_f, is_m = False, True
+    else:
+        is_f = bool(_FEMALE_HINT_WORDS_RE.search(hint))
+        is_m = bool(_MALE_HINT_WORDS_RE.search(hint))
+
+    if is_f and not is_m:
+        primary: tuple[str, ...] = _FEMALE_CHAR_NAMES
+        fallback: tuple[str, ...] = _MALE_CHAR_NAMES
+    elif is_m and not is_f:
+        primary = _MALE_CHAR_NAMES
+        fallback = _FEMALE_CHAR_NAMES
+    else:
+        primary = tuple(item for pair in zip(_FEMALE_CHAR_NAMES, _MALE_CHAR_NAMES) for item in pair)
+        fallback = ()
+
+    digest = hashlib.sha256((seed or "char-default").encode("utf-8")).digest()
+    start = int.from_bytes(digest[:8], "big") % len(primary)
+    for offset in range(len(primary)):
+        cand = primary[(start + offset) % len(primary)]
+        if cand not in used:
+            return cand
+    for cand in fallback:
+        if cand not in used:
+            return cand
+    return primary[start]
+
+
+def ensure_ledger_persons_named(ledger: "Ledger", *, seed_prefix: str = "") -> bool:
+    """将账本中误用为「她/他/前同事/对象/旧书店老板」等占位名的配角替换为真实中文姓名，并把原称谓保留到 aliases。"""
+    changed = False
+    used: set[str] = set()
+    for p in ledger.persons:
+        nm = (p.name or "").strip()
+        if nm and not is_placeholder_character_name(nm):
+            used.add(nm)
+    for p in ledger.persons:
+        role_norm = type(p).normalized_role(p.role)
+        if role_norm == "protagonist":
+            continue
+        old_name = (p.name or "").strip()
+        if not is_placeholder_character_name(old_name):
+            continue
+        hint = " ".join(x for x in (p.gender, old_name, p.identity, p.identity_hint) if x)
+        real_name = pick_character_name(
+            seed=f"{seed_prefix}:{p.person_id}:{old_name}",
+            gender_hint=hint,
+            existing_names=used,
+        )
+        used.add(real_name)
+        if old_name and old_name not in p.aliases:
+            p.aliases.append(old_name)
+        if old_name in ("她", "他") and not (p.gender or "").strip():
+            p.gender = "女" if old_name == "她" else "男"
+        if not (p.identity or "").strip() and old_name not in ("她", "他", ""):
+            p.identity = old_name
+        p.name = real_name
+        changed = True
+    return changed
 
 
 def pick_protagonist_name(*, hint: dict[str, str] | None = None, seed: str = "") -> str:

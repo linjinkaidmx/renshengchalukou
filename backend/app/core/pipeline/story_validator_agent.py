@@ -43,6 +43,24 @@ _UNCOMMITTED_SUFFIX_RE = re.compile(
 
 _PREMATURE_LABEL_RE = re.compile(r"大结局|终于上岸|尘埃落定|彻底结束|几年后")
 
+# 非悬疑/恐怖题材防偏航拦截规则（阻止言情/治愈/现实等题材滑入密室惊悚、跟踪、盗号套路）
+_NON_THRILLER_GENRES = frozenset({"romance", "healing", "realistic", "angst", "uplift"})
+_CHOICE_THRILLER_DRIFT_RE = re.compile(
+    r"(?:匿名(?:便签|纸条|短信|字条|来信)|威胁(?:便签|纸条|信)|"
+    r"门缝.{0,8}(?:纸片|纸条|便签|光|影)|盗号|冒充.{0,4}发(?:消息|短信)|"
+    r"门把手.{0,6}(?:头发|丝线)|黑影|潜伏|尾随|跟踪.{0,6}(?:查|确认|拍)|"
+    r"偷窥|调取?监控|监控死角|反锁.{0,6}听(?:脚步|动静|余音)|"
+    r"登记簿.{0,6}缺页|消防通道.{0,6}(?:追|堵|查)|从消防梯绕|凶手|作案|鬼影)"
+)
+_NARRATIVE_THRILLER_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("门缝塞入匿名纸片/便签", re.compile(r"门缝底下(?:推|塞|卡着).{0,16}(?:纸|便签|东西)|匿名(?:便签|纸条)")),
+    ("门把放头发防闯入", re.compile(r"门把手上.{0,10}头发|夹过一根头发")),
+    ("盗号/冒充发送消息", re.compile(r"有人用你的号|冒充.{0,4}发.{0,6}(?:消息|短信)|信号掉.{0,4}格")),
+    ("走廊黑影/门外无人敲门潜伏", re.compile(r"(?:走廊|门外)没人.{0,12}(?:敲了|停住)|站在门外.{0,8}又没敲门|袖口.{0,10}徽章.{0,12}身影")),
+    ("笔迹压痕/撕口刑侦比对", re.compile(r"撕口方向.{0,10}相反|压痕.{0,10}对得上|登记簿.{0,10}缺了一页")),
+    ("关灯反锁监听门外动静", re.compile(r"把台灯拧灭.{0,20}门缝底下|锁舌孔.{0,10}光|贴近门板听.{0,6}(?:脚步|呼吸)")),
+)
+
 # 通用不可逆物件处置匹配：把/将 <物件> 烧了/扔了/删了/退了/卖了/送走/毁掉
 _DISPOSED_OBJECT_RE = re.compile(
     r"(?:已经?|彻底|亲手|当场|连夜|直接|顺手)?(?:把|将)"
@@ -424,6 +442,24 @@ class StoryValidatorAgent(DynamicLLMAgent):
 
     role_name = "StoryValidatorAgent"
 
+    def check_narrative_genre_drift(
+        self,
+        narrative: str,
+        *,
+        genre_id: str,
+        theme: str = "",
+    ) -> tuple[bool, list[str]]:
+        """检测非悬疑/恐怖题材的单章正文是否偏航成密室惊悚/侦探潜伏桥段。"""
+        norm = (genre_id or "realistic").strip().lower()
+        text = (narrative or "").strip()
+        if norm not in _NON_THRILLER_GENRES or not text:
+            return False, []
+        hits: list[str] = []
+        for label, pattern in _NARRATIVE_THRILLER_MARKERS:
+            if pattern.search(text) and label not in (theme or ""):
+                hits.append(label)
+        return len(hits) >= 2, hits
+
     def _extract_state_snapshot(
         self, context: ContinuityContext
     ) -> tuple[dict[str, str], dict[str, tuple[str, str]]]:
@@ -653,6 +689,25 @@ class StoryValidatorAgent(DynamicLLMAgent):
                 seen_choices.append(ch)
                 continue
 
+            # 检查 6.5：非悬疑/恐怖题材防偏航（拦截跟踪、盗号、匿名威胁纸条等悬疑惊悚套路）
+            genre_id = (context.genre or "realistic").strip().lower()
+            if genre_id in _NON_THRILLER_GENRES and context.world != "surreal":
+                drift_m = _CHOICE_THRILLER_DRIFT_RE.search(combined_text)
+                if drift_m is not None:
+                    issues.append(
+                        ValidationIssue(
+                            choice_id=ch.choice_id,
+                            choice_label=ch.label,
+                            slice_id=ch.slice_id,
+                            conflict_type="genre_drift",
+                            severity="critical",
+                            evidence_from_story=f"当前题材为「{genre_id}」，命中偏航词「{drift_m.group(0)}」",
+                            reason=f"当前故事并非悬疑/恐怖题材，选项「{ch.label}」滑向查案/跟踪/盗号等偏航套路，需拉回人际关系或现实核心冲突",
+                        )
+                    )
+                    seen_choices.append(ch)
+                    continue
+
             # 检查 7：同层选项高度雷同
             overlap_sib = next(
                 (prev for prev in seen_choices if _text_similarity(ch.label, prev.label) >= 0.68),
@@ -708,15 +763,16 @@ class StoryValidatorAgent(DynamicLLMAgent):
             "3. duplicate_action: 与已选过的动作实质重复；\n"
             "4. context_contradiction: 与人物去向、地点、资金、关系现状矛盾；\n"
             "5. ooc_violation: 严重违背主角原型性格或 OOC 红线；\n"
-            "6. sibling_overlap: 同层选项实质雷同。\n"
+            "6. sibling_overlap: 同层选项实质雷同；\n"
+            "7. genre_drift: 当题材为言情(romance)/治愈(healing)/现实(realistic)/虐心(angst)/逆袭(uplift)等非悬疑恐怖类型时，选项严重偏离情感或生活主线、滑向跟踪偷窥/盗号伪造短信/匿名威胁纸条/刑侦查案等套路。\n"
             "严格返回 JSON："
             '{"passed": true/false, "irreversible_states": ["..."], "issues": ['
-            '{"choice_id": "c1", "conflict_type": "irreversible_state_violation|timeline_regression|duplicate_action|context_contradiction|ooc_violation|sibling_overlap", '
+            '{"choice_id": "c1", "conflict_type": "irreversible_state_violation|timeline_regression|duplicate_action|context_contradiction|ooc_violation|sibling_overlap|genre_drift", '
             '"severity": "critical|warning", "evidence_from_story": "...", "reason": "...", "suggested_label": "14~32字合理替代选项", "suggested_hint": "8~16字后果暗示"}]}'
         )
         system = (
             "你是《人生岔路口》的故事时间线与上下文逻辑校验官 StoryValidatorAgent。"
-            "只在前文已明确坐实发生而选项与之矛盾时判不通过；若前文只是心理犹豫或计划未执行，应予放行。"
+            "只在前文已明确坐实发生而选项与之矛盾、或选项严重偏离所属题材本体时判不通过；若前文只是心理犹豫或计划未执行，应予放行。"
         )
         try:
             data = await self.llm.chat_json(system, user_prompt, temperature=0.1, max_tokens=900)
@@ -735,6 +791,7 @@ class StoryValidatorAgent(DynamicLLMAgent):
             "context_contradiction",
             "ooc_violation",
             "sibling_overlap",
+            "genre_drift",
         }
         choice_map = {c.choice_id: c for c in choices}
         llm_issues: list[ValidationIssue] = []

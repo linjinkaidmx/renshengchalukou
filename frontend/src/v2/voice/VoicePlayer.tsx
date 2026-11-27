@@ -160,15 +160,21 @@ export function VoicePlayer({
 
   const speakerLabelFor = useCallback(
     (segment: SpeechSegment): string => {
-      if (segment.speaker_type === "character" && segment.character_id) {
-        const profile = ledger?.characterProfiles?.find(
-          (item) => item.characterId === segment.character_id,
-        );
-        if (profile?.name) return profile.name;
-        const person = ledger?.persons?.find(
-          (item) => item.person_id === segment.character_id,
-        );
-        if (person?.name) return person.name;
+      if (segment.speaker_type === "character") {
+        if (segment.speaker_name === "你") return "你";
+        const person = segment.character_id
+          ? ledger?.persons?.find((item) => item.person_id === segment.character_id)
+          : undefined;
+        const role = (person?.role || "").trim().toLowerCase();
+        if (role === "protagonist" || role === "主角") return "你";
+        if (segment.speaker_name) return segment.speaker_name;
+        if (segment.character_id) {
+          const profile = ledger?.characterProfiles?.find(
+            (item) => item.characterId === segment.character_id,
+          );
+          if (profile?.name) return profile.name;
+          if (person?.name) return person.name;
+        }
         return "人物";
       }
       return "旁白";

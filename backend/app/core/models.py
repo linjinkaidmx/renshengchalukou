@@ -53,6 +53,8 @@ class Intent(BaseModel):
     # 题材（决定整套写作提示词）：realistic/romance/healing/angst/uplift/suspense/horror/fantasy；
     # 留空则由 genre_prompts.select_genre 按 tone/theme 自动推断
     genre: str = ""
+    # 指定文风（留空或 default 时按题材 pack 默认文风；可选 ancient/webnovel/modern/light_novel）
+    writing_style: str = ""
     keywords: list[str] = Field(default_factory=list)
 
     # 前半段可选直接给出的主角提示；不给则由主 Agent 开局定死
@@ -103,6 +105,8 @@ class Intent(BaseModel):
                 hint["gender"] = "男"
             elif norm_gender in {"female", "女", "女主", "女性"}:
                 hint["gender"] = "女"
+        user_style = str(user.get("writing_style") or "").strip().lower()
+        writing_style = "" if user_style in ("", "default", "默认") else user_style
         return cls(
             world=world,
             theme=str(user.get("story_wish") or ""),
@@ -110,6 +114,7 @@ class Intent(BaseModel):
             takeaway=str(user.get("vibe") or ""),
             duration_estimate=minutes_text,
             genre=str(derived.get("genre") or world_raw),
+            writing_style=writing_style,
             keywords=keywords,
             protagonist_hint=hint,
         )
@@ -169,6 +174,9 @@ class Intent(BaseModel):
         if str(legacy.get("protagonist_description") or "").strip() and "description" not in protagonist_hint:
             protagonist_hint["description"] = str(legacy.get("protagonist_description") or "")
 
+        legacy_style = str(legacy.get("writing_style") or "").strip().lower()
+        writing_style = "" if legacy_style in ("", "default", "默认") else legacy_style
+
         return cls(
             world=world,
             theme=theme,
@@ -181,6 +189,7 @@ class Intent(BaseModel):
                 or "medium"
             ),
             genre=genre,
+            writing_style=writing_style,
             keywords=keywords[:8],
             protagonist_hint=protagonist_hint,
         )
@@ -882,6 +891,8 @@ class SpeechSegment(BaseModel):
     order: int = 0
     speaker_type: Literal["narrator", "character"] = "narrator"
     character_id: str | None = None
+    speaker_name: str | None = None
+    beat_type: Literal["dialogue", "action", "expression", "inner", "environment", "narration"] | None = None
     voice_id: str | None = None
     text: str
 

@@ -44,6 +44,36 @@
   opacity: 0.62;
   mask-image: linear-gradient(transparent 0%, #000 42%), linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
   mask-composite: intersect;
+  transition: opacity var(--duration-slow) ease;
+}
+
+.v2-page.has-ambient::before {
+  opacity: 0.22;
+}
+.v2-page.has-ambient::after {
+  display: none;
+}
+
+/* 以当前回合场景图片色系为基调的全屏动态氛围模糊背景 */
+.v2-ambient-backdrop {
+  position: fixed;
+  inset: -12%;
+  z-index: -1;
+  pointer-events: none;
+  background-position: center center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  filter: blur(58px) saturate(1.55) brightness(0.56);
+  transform: scale(1.08);
+  transition: background-image 0.9s var(--ease-out), opacity 0.6s ease;
+}
+.v2-ambient-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(12, 20, 36, 0.14) 0%, rgba(8, 14, 26, 0.62) 100%),
+    linear-gradient(180deg, rgba(10, 18, 32, 0.34) 0%, rgba(8, 14, 24, 0.5) 100%);
 }
 .v2-page button:focus-visible,
 .v2-page a:focus-visible,
@@ -63,13 +93,14 @@
   border-radius: var(--radius-sm); padding: 9px 13px; text-align: left;
 }
 .v2-card {
-  background: var(--surface-elevated);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.08) 0%, var(--surface-elevated) 100%);
   border: 1px solid var(--v2-border);
   border-radius: var(--radius-xl);
   padding: 22px 24px;
   margin: 16px 0;
-  backdrop-filter: blur(var(--blur-md));
-  box-shadow: var(--shadow-lg), inset 0 1px 0 rgba(232, 243, 255, 0.1);
+  backdrop-filter: var(--glass-backdrop);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--shadow-lg), var(--glass-rim);
 }
 .v2-label { display: block; font-size: 13px; font-weight: 600; color: var(--text-primary); margin: 16px 0 6px; }
 .v2-label:first-child { margin-top: 0; }
@@ -110,11 +141,12 @@
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 10px 14px;
   margin-bottom: 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
   background: var(--surface-bar);
-  backdrop-filter: blur(var(--blur-md));
-  box-shadow: var(--shadow-sm);
+  backdrop-filter: var(--glass-backdrop);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--shadow-sm), var(--glass-rim);
 }
 .v2-meta { font-size: 12px; color: var(--v2-muted); flex: 1; }
 
@@ -144,7 +176,10 @@
   display: block; width: 100%; text-align: left; margin: 9px 0; padding: 13px 16px;
   border: 1px solid var(--border-default); border-radius: var(--radius-md);
   background: var(--surface-subtle); cursor: pointer;
-  font-size: 14.5px; color: var(--text-strong); transition: transform var(--duration-fast), border-color var(--duration-fast), background var(--duration-fast);
+  backdrop-filter: var(--glass-backdrop-sm);
+  -webkit-backdrop-filter: var(--glass-backdrop-sm);
+  box-shadow: var(--glass-rim-soft);
+  font-size: 14.5px; color: var(--text-strong); transition: transform var(--duration-fast), border-color var(--duration-fast), background var(--duration-fast), box-shadow var(--duration-fast);
 }
 .v2-choice:hover:not(:disabled) {
   border-color: var(--v2-border-strong);
@@ -190,8 +225,11 @@
   border-radius: 8px; padding: 6px 10px; margin: 10px 0 0;
 }
 .v2-genre-badge {
-  font-size: 11px; color: #dcebff; background: rgba(124, 163, 214, 0.22);
-  border: 1px solid rgba(185, 211, 245, 0.28); border-radius: 999px; padding: 3px 10px; font-weight: 600;
+  font-size: 11px; color: #e2efff; background: rgba(154, 194, 244, 0.16);
+  border: 1px solid var(--border-default); border-radius: var(--radius-pill); padding: 3px 10px; font-weight: 600;
+  backdrop-filter: var(--glass-backdrop-sm);
+  -webkit-backdrop-filter: var(--glass-backdrop-sm);
+  box-shadow: var(--glass-rim-soft);
 }
 .v2-pager {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -201,8 +239,11 @@
   font-size: 12.5px; color: var(--v2-muted); font-variant-numeric: tabular-nums;
 }
 .v2-pager-btn {
-  border: 1px solid rgba(185, 209, 236, 0.28); background: rgba(169, 199, 235, 0.1);
-  color: #e4eefb; border-radius: 10px; padding: 7px 14px; font-size: 13px; cursor: pointer;
+  border: 1px solid var(--border-default); background: rgba(255, 255, 255, 0.08);
+  color: #ecf4ff; border-radius: var(--radius-sm); padding: 7px 14px; font-size: 13px; cursor: pointer;
+  backdrop-filter: var(--glass-backdrop-sm);
+  -webkit-backdrop-filter: var(--glass-backdrop-sm);
+  box-shadow: var(--glass-rim-soft);
   transition: background .16s, border-color .16s, transform .16s;
 }
 .v2-pager-btn:hover:not(:disabled) {
@@ -228,13 +269,16 @@
 
 .v2-opening-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 16px 0; }
 .v2-opening-card {
-  border: 1px solid rgba(185, 209, 236, 0.22); border-radius: 14px; padding: 16px 18px;
-  background: rgba(169, 199, 235, 0.08); cursor: pointer; transition: all .16s;
+  border: 1px solid var(--border-default); border-radius: 14px; padding: 16px 18px;
+  background: var(--surface-glass); cursor: pointer; transition: all .16s;
+  backdrop-filter: var(--glass-backdrop-sm);
+  -webkit-backdrop-filter: var(--glass-backdrop-sm);
+  box-shadow: var(--shadow-sm), var(--glass-rim-soft);
 }
-.v2-opening-card:hover { border-color: var(--v2-border-strong); background: rgba(169, 199, 235, 0.14); }
+.v2-opening-card:hover { border-color: var(--v2-border-strong); background: var(--surface-hover); }
 .v2-opening-card.selected {
-  border-color: #d4e6fd; background: rgba(154, 191, 238, 0.18);
-  box-shadow: 0 0 0 1px rgba(214, 232, 255, 0.35), 0 10px 28px rgba(7, 17, 30, 0.28);
+  border-color: #d4e6fd; background: var(--accent-picked-bg);
+  box-shadow: 0 0 0 1px rgba(214, 232, 255, 0.35), 0 10px 28px rgba(7, 17, 30, 0.28), var(--glass-rim);
 }
 .v2-opening-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .v2-opening-title { font-family: var(--v2-serif); font-size: 16.5px; margin: 8px 0 4px; color: #f3f8ff; }
@@ -243,7 +287,10 @@
 .v2-opening-body p { margin: 0 0 8px; }
 .v2-progress-box {
   margin: 16px 0; padding: 14px 16px; border-radius: 12px;
-  background: rgba(169, 199, 235, 0.1); border: 1px solid rgba(185, 211, 245, 0.26);
+  background: var(--surface-glass); border: 1px solid var(--border-default);
+  backdrop-filter: var(--glass-backdrop-sm);
+  -webkit-backdrop-filter: var(--glass-backdrop-sm);
+  box-shadow: var(--shadow-sm), var(--glass-rim-soft);
 }
 .v2-progress-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: #e2eeff; margin-bottom: 8px; }
 .v2-progress-bar { height: 8px; background: rgba(15, 27, 46, 0.65); border-radius: 999px; overflow: hidden; margin-bottom: 10px; }
@@ -353,8 +400,11 @@
 .v2-rewind-btn:hover:not(:disabled) { background: rgba(245, 193, 114, 0.24); }
 .v2-review-banner {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  background: rgba(245, 193, 114, 0.14); border: 1px solid rgba(245, 193, 114, 0.36); color: #fce3b8;
+  background: rgba(245, 193, 114, 0.16); border: 1px solid rgba(245, 193, 114, 0.42); color: #fce3b8;
   border-radius: 14px; padding: 11px 15px; margin: 12px 0;
+  backdrop-filter: var(--glass-backdrop);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--shadow-sm), var(--glass-rim-soft);
 }
 .v2-review-text { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .v2-review-text span { font-size: 12px; color: #f2cb8a; }
@@ -368,10 +418,90 @@
 .v2-choice.past-picked { border-color: rgba(121, 224, 193, 0.55); background: rgba(102, 208, 174, 0.16); }
 .v2-ending-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 .v2-secondary-btn {
-  width: 100%; border: 1px solid rgba(185, 209, 236, 0.28); background: rgba(169, 199, 235, 0.1);
-  color: #e4eefb; border-radius: 12px; padding: 11px; font-size: 14px; cursor: pointer; font-weight: 500;
+  width: 100%; border: 1px solid var(--border-default); background: var(--surface-glass);
+  color: var(--text-strong); border-radius: var(--radius-md); padding: 11px; font-size: 14px; cursor: pointer; font-weight: 500;
+  backdrop-filter: var(--glass-backdrop-sm);
+  -webkit-backdrop-filter: var(--glass-backdrop-sm);
+  box-shadow: var(--glass-rim-soft);
+  transition: background var(--duration-fast), border-color var(--duration-fast);
 }
-.v2-secondary-btn:hover:not(:disabled) { background: rgba(169, 199, 235, 0.2); border-color: var(--v2-border-strong); }
+.v2-secondary-btn:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--v2-border-strong); }
+
+/* 第一幕寻找正文与「开始你的故事」过场：居中从纸内渐退，再由纸内居中浮现 Galgame 舞台 */
+.v2-opening-gate {
+  opacity: 1;
+  transform: scale(1);
+  transform-origin: center center;
+  transition: opacity 0.42s ease, transform 0.42s ease;
+}
+.v2-opening-gate.is-exiting {
+  opacity: 0;
+  transform: scale(0.965);
+  pointer-events: none;
+}
+.v2-opening-gate-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.v2-opening-gate-status {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text-primary);
+}
+.v2-opening-gate-actions {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px dashed rgba(185, 209, 236, 0.22);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.v2-start-story-btn {
+  margin-top: 0;
+}
+.v2-opening-gate-hint {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--v2-muted);
+}
+
+@keyframes v2-gal-opacity-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes v2-gal-depth-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 只做纯透明度渐显，绝不覆写 gal.css 中 .v2-card.v2-story:has(.gal) 的 transform: translateX(-50%) 居中定位 */
+.v2-story.gal-stage-enter {
+  animation: v2-gal-opacity-in 0.72s ease both;
+}
+.v2-story.gal-stage-enter .gal {
+  transform-origin: center center;
+  animation: v2-gal-depth-in 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.v2-ambient-backdrop.is-entering {
+  animation: v2-gal-opacity-in 0.8s ease both;
+}
 
 /* 对话/剧情右侧极简圆点历程轨（仿 Antigravity 对话历史导航） */
 .v2-page-with-rail {
@@ -388,7 +518,8 @@
 }
 .v2-rail-wrap {
   position: sticky;
-  top: min(38vh, 260px);
+  top: clamp(120px, calc(50vh - 140px), 260px);
+  margin-top: clamp(72px, 16vh, 140px);
   flex: 0 0 32px;
   display: flex;
   flex-direction: column;
@@ -419,9 +550,11 @@
   gap: 11px;
   padding: 10px 6px;
   border-radius: var(--radius-pill);
-  background: rgba(18, 32, 51, 0.42);
-  border: 1px solid var(--border-subtle);
-  backdrop-filter: blur(8px);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(14, 24, 42, 0.44));
+  border: 1px solid var(--border-default);
+  backdrop-filter: var(--glass-backdrop);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--shadow-sm), var(--glass-rim);
 }
 .v2-rail-node {
   position: relative;
@@ -467,10 +600,11 @@
   width: 280px;
   padding: 12px 14px;
   border-radius: var(--radius-md);
-  background: var(--surface-elevated);
+  background: linear-gradient(160deg, rgba(28, 46, 74, 0.68), rgba(14, 24, 42, 0.8));
   border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(var(--blur-md));
+  box-shadow: var(--shadow-lg), var(--glass-rim);
+  backdrop-filter: var(--glass-backdrop);
+  -webkit-backdrop-filter: var(--glass-backdrop);
   text-align: left;
   animation: v2-tooltip-in 0.16s var(--ease-out);
   z-index: var(--z-dropdown);

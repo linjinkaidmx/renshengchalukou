@@ -27,9 +27,12 @@ from .schemas import NarrativeGap
 SCHEMA_VERSION = "story-weaver.intent.v2"
 
 # 表一：向用户收集
-USER_FIELDS = ("story_wish", "tone", "time_budget", "protagonist_gender", "vibe", "avoid", "mentioned")
-REQUIRED_FIELDS = ("story_wish", "tone", "time_budget", "protagonist_gender")
-ACCEPT_USER_FIELDS = ("story_wish", "tone", "time_budget", "protagonist_gender")  # 走证据闸门的四个必填
+USER_FIELDS = (
+    "story_wish", "tone", "time_budget", "protagonist_gender", "writing_style",
+    "vibe", "avoid", "mentioned",
+)
+REQUIRED_FIELDS = ("story_wish", "tone", "time_budget", "protagonist_gender", "writing_style")
+ACCEPT_USER_FIELDS = ("story_wish", "tone", "time_budget", "protagonist_gender", "writing_style")  # 走证据闸门的五个必填
 
 # 表三：系统铁律（永不变）
 IMMUTABLE_LOCKS: dict[str, Any] = {
@@ -115,6 +118,7 @@ def empty_tables() -> dict[str, Any]:
             "tone": "",
             "time_budget": {"tier": "", "minutes": None, "decisions": None},
             "protagonist_gender": "",
+            "writing_style": "",
             "vibe": "",
             "avoid": [],
             "mentioned": {},
@@ -212,6 +216,57 @@ def _gender_anchor(code: Any) -> str:
     return ""
 
 
+WRITING_STYLE_OPTIONS: list[dict[str, str]] = [
+    {"label": "古风", "description": "古典意象与雅致语感，克制留白、对话带古韵"},
+    {"label": "网文", "description": "强节奏与密集钩子，冲突直接、推进干脆利落"},
+    {"label": "现代", "description": "当代都市白描口语，烟火气与真实生活质感"},
+    {"label": "日轻", "description": "轻小说 / Gal 感，高密对白与冷幽默内心吐槽"},
+    {"label": "默认", "description": "按所选主题自动匹配最贴合的原定文风"},
+]
+
+_WRITING_STYLE_STRICT: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("light_novel", ("日轻", "轻小说", "日系轻小说")),
+    ("ancient", ("古风", "古言风", "古韵文风")),
+    ("webnovel", ("网文风", "网文写法", "网文感")),
+    ("modern", ("现代文风", "现代风", "都市白描")),
+    ("default", ("默认文风", "按主题文风")),
+)
+
+_WRITING_STYLE_LOOSE: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("light_novel", ("日轻", "轻小说", "light_novel", "lightnovel")),
+    ("ancient", ("古风", "古言", "古韵", "ancient")),
+    ("webnovel", ("网文", "爽文风", "webnovel")),
+    ("modern", ("现代", "现代都市", "modern")),
+    ("default", ("默认", "default", "按主题", "默认（按主题）")),
+)
+
+_WRITING_STYLE_LABELS: dict[str, str] = {
+    "ancient": "古风",
+    "webnovel": "网文",
+    "modern": "现代",
+    "light_novel": "日轻",
+    "default": "默认（按主题）",
+}
+
+
+def _normalize_writing_style(value: Any, *, strict_only: bool = False) -> str:
+    """将文风选项归一为 ancient / webnovel / modern / light_novel / default（无效返回空）。"""
+    raw = _clean(value, 40)
+    if not raw:
+        return ""
+    low = raw.lower()
+    table = _WRITING_STYLE_STRICT if strict_only else _WRITING_STYLE_LOOSE
+    for code, words in table:
+        if any(w in raw or w in low for w in words):
+            return code
+    return ""
+
+
+def _writing_style_display(code: Any) -> str:
+    norm = _normalize_writing_style(code)
+    return _WRITING_STYLE_LABELS.get(norm, "未定")
+
+
 def validate_tables(raw: Any) -> dict[str, Any]:
     """不盲信前端回传：逐字段校验三表，非法值回退空。"""
     tables = empty_tables()
@@ -232,6 +287,8 @@ def validate_tables(raw: Any) -> dict[str, Any]:
     b["decisions"] = _parse_int(budget.get("decisions"))
     raw_gender = _clean(src_user.get("protagonist_gender"), 40)
     user["protagonist_gender"] = _normalize_gender(raw_gender) if raw_gender else ""
+    raw_style = _clean(src_user.get("writing_style"), 40)
+    user["writing_style"] = _normalize_writing_style(raw_style) if raw_style else ""
     user["vibe"] = _clean(src_user.get("vibe"), 200)
     user["avoid"] = [_clean(x, 80) for x in (src_user.get("avoid") or []) if _clean(x, 80)][:10] if isinstance(src_user.get("avoid"), list) else []
     mentioned = src_user.get("mentioned")
@@ -554,6 +611,13 @@ def _accept_user_field(
         ):
             return False
         user["protagonist_gender"] = norm
+    elif field == "writing_style":
+        norm_style = _normalize_writing_style(text, strict_only=not explicit_answer)
+        if not norm_style or (
+            not explicit_answer and not _normalize_writing_style(evidence, strict_only=True)
+        ):
+            return False
+        user["writing_style"] = norm_style
     else:
         user[field] = text[:400]
     meta["sources"][field] = "user"
@@ -594,11 +658,12 @@ def _accept_avoid(table: dict[str, Any], user_says: str) -> set[str]:
 _EXTRACT_SYSTEM = """你是《人生岔路口》的入口信息抽取 Skill。只输出 JSON，不要解释。
 
 任务：从用户这句话里抽取所有能填进「表一 · 用户事实」的字段，不做追问、不决定提问时机。
-可填字段有四个必填：
+可填字段有五个必填：
 - story_wish：故事题材/主题方向（如"修仙爽文""回到2009年重新高考""职场转型"）
 - tone：情感基调（如"爽文打脸""克制真实""温暖""细思极恐"）
 - time_budget：预计体验时长，归一成"N分钟"
 - protagonist_gender：主角性别偏好，仅用户明确提到时才填，归一成"男主"/"女主"/"都行"
+- writing_style：小说文风偏好，仅用户明确说出特定文风（"古风"/"网文风"/"现代文风"/"日轻"/"轻小说"/"默认文风"）时才填，不得脑补
 另外三个选填字段用户主动提到才填：
 - vibe：主角大概是什么人（点到为止）
 - mentioned：用户主动说的身份/职业/处境，形如 {"identity": "刚毕业的大学生"}
@@ -702,13 +767,26 @@ def apply_rule_fallback(
             meta["sources"]["protagonist_gender"] = "user"
             meta["evidence"]["protagonist_gender"] = raw[:40]
             written.add("protagonist_gender")
+    if not user.get("writing_style"):
+        parsed_style = _normalize_writing_style(raw, strict_only=True)
+        if parsed_style:
+            user["writing_style"] = parsed_style
+            meta["sources"]["writing_style"] = "user"
+            meta["evidence"]["writing_style"] = raw[:40]
+            written.add("writing_style")
     return written
 
 
 # ---------------- ask_user 问题生成 ----------------
 
 def _question(
-    field: str, header: str, question: str, options: list[dict[str, str]], desc: str = ""
+    field: str,
+    header: str,
+    question: str,
+    options: list[dict[str, str]],
+    desc: str = "",
+    *,
+    allow_custom: bool = True,
 ) -> dict[str, Any]:
     return {
         "header": header,
@@ -717,6 +795,7 @@ def _question(
         "options": copy.deepcopy(options),
         "multiSelect": False,
         "targetField": field,
+        "allowCustom": allow_custom,
     }
 
 
@@ -775,6 +854,17 @@ def gender_question() -> dict[str, Any]:
     )
 
 
+def writing_style_question() -> dict[str, Any]:
+    return _question(
+        "writing_style",
+        "小说文风",
+        "希望故事读起来是什么文风？",
+        WRITING_STYLE_OPTIONS,
+        "选定后会在相应提示词与示范片段里强化对应行文节奏；选「默认」则完全按主题匹配。",
+        allow_custom=False,
+    )
+
+
 async def ai_tone_options(llm: Any, theme: str) -> list[str]:
     if llm is None or not _clean(theme):
         return list(TONE_FALLBACK["list"])
@@ -807,7 +897,8 @@ def confirm_ask(tables: dict[str, Any], meta: dict[str, Any], turn: int) -> dict
         f"【表一·你说的】题材「{_clean(user.get('story_wish'), 60) or '未定'}」，"
         f"氛围「{_clean(user.get('tone'), 40) or '未定'}」，"
         f"时长「{(user.get('time_budget') or {}).get('minutes') or '未定'}分钟」，"
-        f"主角「{_gender_display(user.get('protagonist_gender', ''))}」。"
+        f"主角「{_gender_display(user.get('protagonist_gender', ''))}」，"
+        f"文风「{_writing_style_display(user.get('writing_style', ''))}」。"
         f"【表二·我推的】题材「{_clean(derived.get('genre'), 20)}」，"
         f"故事发动机「{_clean(derived.get('story_engine'), 60)}」，"
         f"检索方向「{'、'.join(derived.get('retrieval_queries') or []) or '未定'}」。"
@@ -967,11 +1058,13 @@ async def chat_turn(
             q["aiGenerated"] = not known
         elif field == "time_budget":
             q = duration_question()
-        else:
+        elif field == "protagonist_gender":
             q = gender_question()
+        else:
+            q = writing_style_question()
         return {
             "reply": (
-                "先花半分钟，把四件事定下来。"
+                "先花半分钟，把几件事定下来。"
                 if len(missing) == len(REQUIRED_FIELDS)
                 else "还差一点，就差这些了。"
             ),

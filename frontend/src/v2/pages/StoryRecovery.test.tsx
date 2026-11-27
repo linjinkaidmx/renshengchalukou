@@ -9,7 +9,9 @@ import { V2EndingPage } from "./EndingPage";
 import { V2OpeningPage } from "./OpeningPage";
 
 vi.mock("../voice/VoicePlayer", () => ({ VoicePlayer: () => null }));
-vi.mock("../voice/voiceProviderFactory", () => ({ createVoiceProvider: () => ({ dispose: () => {} }) }));
+vi.mock("../voice/voiceProviderFactory", () => ({
+  createVoiceProvider: () => ({ stop: () => {}, dispose: () => {} }),
+}));
 const root = {
   node_id: "root", run_id: "saved", parent_id: null, depth: 0, path_id: "root",
   narrative: "这是原来已保存的正文。", pages: ["这是原来已保存的正文。"],
@@ -153,5 +155,151 @@ describe("P0 archived story recovery", () => {
     expect(quick).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "返回故事存档" }));
     expect(await screen.findByText("故事存档列表")).toBeInTheDocument();
+  });
+
+  it("keeps fallback visual backdrop when reopening a paused non-gal story without visual assets", async () => {
+    current = run("running", { ...root, visual: null, speech_segments: [] });
+    const { container } = openPage();
+    expect(await screen.findByText(root.narrative)).toBeInTheDocument();
+    const ambient = container.querySelector(".v2-ambient-backdrop");
+    expect(ambient).toHaveAttribute("style", expect.stringContaining("/bg-fallback/realistic.png"));
+    expect(container.querySelector(".v2-visual-stage")?.innerHTML).toContain("/bg-fallback/realistic.png");
+  });
+
+  it("preserves scene backgrounds after reopening a paused gal story and entering review mode", async () => {
+    const segRoot = {
+      ...root,
+      genre: "romance",
+      speech_segments: [
+        { segment_id: "s1", page_index: 0, order: 1, speaker_type: "narrator" as const, character_id: null, text: root.narrative },
+      ],
+      visual: { background: { url: "/assets/scenes/prev.png" }, portraits: [], status: "ready" as const },
+    };
+    const segChild = {
+      ...child,
+      genre: "romance",
+      speech_segments: [
+        { segment_id: "s2", page_index: 0, order: 1, speaker_type: "narrator" as const, character_id: null, text: child.narrative },
+      ],
+      visual: { background: { url: "/assets/scenes/cur.png" }, portraits: [], status: "ready" as const },
+    };
+    current = run("running", segChild);
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "saved",
+      current_node_id: segChild.node_id,
+      history: [
+        {
+          node_id: segRoot.node_id,
+          depth: 0,
+          stage_kind: "intro",
+          chosen_from_label: "",
+          is_custom_choice: false,
+          is_ending: false,
+          is_current: false,
+          time_marker: "开局",
+          summary: segRoot.narrative,
+          narrative: segRoot.narrative,
+          pages: segRoot.pages ?? [],
+          genre: "romance",
+          visual: segRoot.visual,
+          visual_plan: null,
+          speech_segments: segRoot.speech_segments,
+          choices: segRoot.choices,
+          next_chosen_label: "继续调查",
+          next_choice_id: "c1",
+        },
+        {
+          node_id: segChild.node_id,
+          depth: 1,
+          stage_kind: "development",
+          chosen_from_label: "继续调查",
+          is_custom_choice: false,
+          is_ending: false,
+          is_current: true,
+          time_marker: "第2幕",
+          summary: segChild.narrative,
+          narrative: segChild.narrative,
+          pages: segChild.pages ?? [],
+          genre: "romance",
+          visual: segChild.visual,
+          visual_plan: null,
+          speech_segments: segChild.speech_segments,
+          choices: segChild.choices,
+          next_chosen_label: "",
+          next_choice_id: "",
+        },
+      ],
+    });
+    const { container } = openPage();
+    await waitFor(() => {
+      const curBg = container.querySelector(".gal-bg.is-current");
+      expect(curBg).toHaveAttribute("style", expect.stringContaining("/assets/scenes/cur.png"));
+    });
+    expect(screen.queryByText(/回合\s*\d+\/\d+/)).toBeNull();
+    expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "第 1 幕 开局定基文" }));
+    await waitFor(() => {
+      const revBg = container.querySelector(".gal-bg.is-current");
+      expect(revBg).toHaveAttribute("style", expect.stringContaining("/assets/scenes/prev.png"));
+    });
+    expect(screen.queryByText(/回合\s*\d+\/\d+/)).toBeNull();
+    expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
+  });
+
+  it("shows 开始你的故事 gate during first-act generation and cross-fades into GalStage on click", async () => {
+    current = run("opening");
+    let finishOpening!: (val: { run: StoryRun; node: StoryNode; choices: StoryNode["choices"] }) => void;
+    vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+      (_id, onEvent) =>
+        new Promise((resolve) => {
+          onEvent?.({
+            event: "progress",
+            data: { stage: "digesting", progress: 45, message: "已选定《校园甜文》，正在精读拆分..." },
+          });
+          finishOpening = resolve;
+        }),
+    );
+
+    const { container } = openPage();
+    expect(await screen.findByText("已选定《校园甜文》，正在精读拆分...")).toBeInTheDocument();
+    const startBtn = screen.getByRole("button", { name: "开始你的故事" });
+    expect(startBtn).toBeDisabled();
+    expect(container.querySelector(".gal")).toBeNull();
+
+    const firstActGalNode: StoryNode = {
+      ...root,
+      speech_segments: [
+        {
+          segment_id: "seg-1",
+          page_index: 0,
+          order: 1,
+          speaker_type: "character",
+          character_id: "p_npc",
+          speaker_name: "林晚",
+          beat_type: "dialogue",
+          text: "【抬头看了眼时间】时候不早了，我送你先回去吧。",
+        },
+      ],
+      visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
+    };
+    current = run("running", firstActGalNode);
+    finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "开始你的故事" })).toBeEnabled());
+    // 未点击「开始你的故事」前仍停留在开场过场卡片，尚未切入 Galgame 舞台
+    expect(container.querySelector(".gal")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "开始你的故事" }));
+    expect(container.querySelector(".v2-opening-gate")).toHaveClass("is-exiting");
+
+    await waitFor(
+      () => {
+        expect(container.querySelector(".gal")).not.toBeNull();
+      },
+      { timeout: 1500 },
+    );
+    expect(container.querySelector(".v2-story.gal-stage-enter")).not.toBeNull();
+    expect(screen.getByText("林晚")).toBeInTheDocument();
   });
 });

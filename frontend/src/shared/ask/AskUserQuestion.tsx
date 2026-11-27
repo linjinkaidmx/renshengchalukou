@@ -56,14 +56,16 @@ function QuestionCard({ question, value, onChange }: QuestionCardProps) {
             <span className="ask-option-desc">{opt.description}</span>
           </button>
         ))}
-        <div className="ask-other">
-          <input
-            type="text"
-            placeholder="或输入你自己的答案…"
-            value={customText}
-            onChange={(e) => handleOtherChange(e.target.value)}
-          />
-        </div>
+        {question.allowCustom !== false && (
+          <div className="ask-other">
+            <input
+              type="text"
+              placeholder="或输入你自己的答案…"
+              value={customText}
+              onChange={(e) => handleOtherChange(e.target.value)}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

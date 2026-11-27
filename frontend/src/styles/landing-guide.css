@@ -373,14 +373,15 @@
 .lg-ask {
   width: 100%;
   box-sizing: border-box;
-  background: var(--surface-elevated);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.09) 0%, var(--surface-elevated) 100%);
   border: 1px solid var(--border-default);
   border-radius: 4px var(--radius-lg) var(--radius-lg) var(--radius-lg);
   padding: 18px 20px;
-  backdrop-filter: blur(var(--blur-md));
+  backdrop-filter: var(--glass-backdrop);
+  -webkit-backdrop-filter: var(--glass-backdrop);
   box-shadow:
     var(--shadow-md),
-    inset 0 1px 0 rgba(232, 243, 255, 0.12);
+    var(--glass-rim);
 }
 .lg-ask.is-active {
   border-color: var(--accent-sky-border);

@@ -18,9 +18,16 @@ import time
 import logging
 
 from ..compose_agent import _de_ai, completed_stream_pages
-from ..genre_prompts import NOVEL_PARAGRAPH_GUIDANCE, select_genre
+from ..genre_prompts import (
+    format_writing_style_block,
+    merge_banned_words,
+    paragraph_guidance_for,
+    resolve_writing_style,
+    select_genre,
+)
 from ..llm_gateway import LLMGateway
 from ..models import Intent, SourceDigest
+from ..text_guards import clean_markdown_title, looks_like_planning_outline, sanitize_story_prose
 from ._base import DynamicLLMAgent
 from .schemas import ComposeDecision
 
@@ -41,6 +48,51 @@ _DECIDE_SYSTEM = (
     "决定这一章用哪些事件、弃哪些、缺口怎么补、埋什么伏笔。"
     "只输出严格合法 JSON，不要 Markdown、不要解释。"
 )
+
+
+_OPENING_HOOK_RULES: dict[str, str] = {
+    "romance": (
+        "【首幕开场铁律（言情）】第一句直接落在两人具体互动、交锋或带潜台词的对白上，严禁背景铺垫式开场"
+        "（「那是个普通的下午」「我和他认识三年了」式开头一律禁止）；"
+        "前 100 字内必须出现让读者想往下看的感情或相处钩子——不期而遇的尴尬场景 / 一句口是心非的反击 / "
+        "一个下意识偏爱的小动作 / 共同任务里的观念摩擦；"
+        "严禁硬编「贵重物件神秘失踪」「深夜黑影」等悬疑惊悚开局。"
+    ),
+    "healing": (
+        "【首幕开场铁律（治愈）】第一句直接落在具体日常动作或家常对白上，严禁空洞背景铺垫；"
+        "前 100 字内用一件承载记忆的小物、一句欲言又止的关心或突如其来的来电带出心里那个结。"
+    ),
+    "realistic": (
+        "【首幕开场铁律（写实）】第一句直接落在真实处境、账单期限或关键对白上，严禁背景铺垫式开场"
+        "（「那是个普通的下午」「认识三年了」式开头一律禁止）；"
+        "前 100 字内给出具体现实冲突，可选切入方式：结果前置再倒回起因 / 关键对话切入 / 现实压力直击 / 悬念问句开场。"
+    ),
+    "angst": (
+        "【首幕开场铁律（虐心）】第一句直接落在卡住人物两难的那一刻，严禁铺垫式开场；"
+        "前 100 字内点出两边互相撕扯的现实条件或没法说出口的亏欠。"
+    ),
+    "uplift": (
+        "【首幕开场铁律（逆袭）】第一句直接落在受压迫、吃闷亏或正面刁难的现场，严禁背景流水账；"
+        "前 100 字内立住委屈来源与主角暗自捏紧的一张现实底牌。"
+    ),
+    "fantasy": (
+        "【首幕开场铁律（奇幻）】第一句直接落在普通生活突然撞上超现实异变的瞬间，严禁长篇介绍世界观；"
+        "前 100 字内给出第一条可感知的异常规则或代价契机。"
+    ),
+    "suspense": (
+        "【首幕开场铁律】第一句直接落在事件、异常或反常对话上，严禁背景铺垫式开场"
+        "（「那是个普通的下午」「我和他认识三年了」式开头一律禁止）；"
+        "前 100 字内必须出现至少一个让读者想往下看的钩子——反常细节、一句没说完的话、"
+        "不该出现的东西、或与主题冲突的举动；四种开场任选其一："
+        "异常物件开场 / 关键对话切入 / 结果前置再倒回起因 / 悬念问句开场。"
+    ),
+}
+
+
+def _opening_hook_rule(genre_id: str) -> str:
+    if genre_id in ("suspense", "horror"):
+        return _OPENING_HOOK_RULES["suspense"]
+    return _OPENING_HOOK_RULES.get(genre_id, _OPENING_HOOK_RULES["realistic"])
 
 
 def _digest_text(digest: SourceDigest | None, posts: list[Any]) -> str:
@@ -167,21 +219,22 @@ class StoryComposeAgent(DynamicLLMAgent):
         page_chars: tuple[int, int] = (70, 110),
     ) -> tuple[str, str]:
         pack = select_genre(intent)
-        # 完整题材规范（吸收旧链路 build_system_prompt 的 persona/voice/全部铁律/禁用词）
+        writing_style = str(getattr(intent, "writing_style", "") or "")
+        style_pack = resolve_writing_style(writing_style)
+        # 完整题材规范（吸收旧链路 build_system_prompt 的 persona/voice/全部铁律/禁用词 + 可选指定文风/Few-shot）
         rules = "；".join(pack.craft_rules)
-        banned = "、".join(pack.all_banned()[:12])
+        banned = "、".join(merge_banned_words(pack, writing_style)[:16])
+        style_block = format_writing_style_block(writing_style)
+        paragraph_guide = paragraph_guidance_for(writing_style)
         system = (
             f"{pack.persona}\n题材：{pack.label}\n【文风】{pack.voice}\n"
-            f"【题材写作铁律】{rules}\n"
+            + (f"{style_block}\n" if style_block else "")
+            + f"【题材写作铁律】{rules}\n"
             + "【通用铁律】全程第二人称「你」；身份贴合主角档案，不抄原帖答主身份；"
             "写具体场景、动作、对白，不写空洞概括；"
             "严禁复述已写过的场景天气道具动作，回忆最多一句带过立刻回当下；"
             "到岔路口就悬停，不替主角做下一步决定；伏笔要有呼应，别埋无法收回的悬案。\n"
-            + "【首幕开场铁律】第一句直接落在事件、异常或反常对话上，严禁背景铺垫式开场"
-            "（「那是个普通的下午」「我和他认识三年了」式开头一律禁止）；"
-            "前 100 字内必须出现至少一个让读者想往下看的钩子——反常细节、一句没说完的话、"
-            "不该出现的东西、或与主题冲突的举动；四种开场任选其一："
-            "异常物件开场 / 关键对话切入 / 结果前置再倒回起因 / 悬念问句开场。\n"
+            + _opening_hook_rule(pack.genre_id) + "\n"
             + f"禁止套话：{banned}。\n"
             # 页数/每页字数从预算参数动态取，不再写死 500~700 字/5~6 页。
             # 为什么必须动态：一页一镜的分镜配图要求每页 70~110 字；写死旧值会让
@@ -189,7 +242,7 @@ class StoryComposeAgent(DynamicLLMAgent):
             + "严格按以下格式输出，不要多余解释：\n"
             + f"1. 先写首幕正文，共约 {pages[0] * page_chars[0] // 100 * 100}~{pages[1] * page_chars[1] // 100 * 100} 字，"
             + "分页规则见下。\n"
-            + NOVEL_PARAGRAPH_GUIDANCE + "\n"
+            + paragraph_guide + "\n"
             + f"在完整自然段之间以 ---PAGE--- 分为 {pages[0]}~{pages[1]} 页，"
             + f"每页严格控制在 {page_chars[1]} 字以内（硬性上限，超过即违规；目标 {page_chars[0]}~{page_chars[1]} 字），"
             + "每页一到两个自然段；宁可多分一页，也不要把多屏内容挤进一页，"
@@ -214,6 +267,8 @@ class StoryComposeAgent(DynamicLLMAgent):
             f"情感基调：{intent.tone}",
             f"世界观：{'超现实' if intent.world == 'surreal' else '现实'}",
         ]
+        if style_pack is not None:
+            lines.append(f"指定文风：{style_pack.label}（严格遵守系统提示中的{style_pack.label}限制并参考示范微片段的节奏与语感）")
         if intent.keywords:
             lines.append("关键词：" + "、".join(intent.keywords[:8]))
         if intent.protagonist_hint:
@@ -251,9 +306,19 @@ class StoryComposeAgent(DynamicLLMAgent):
                 lines.append("本章可埋伏笔：" + "；".join(decision.foreshadow_seed))
         lines.append("\n以下是搜索 Agent 对真实经历的拆分稿——它是参考素材，不是剧本：")
         lines.append(_digest_text(digest, posts))
+        if decision is not None:
+            lines.append(
+                "\n按上面的写前决策处理素材：契合就润色拼接，不契合就只取契合的事件自行改写补足。"
+                "以用户主题/基调/缺口为准，不要用与用户雷区冲突的素材。"
+            )
+        else:
+            lines.append(
+                "\n请以用户主题/基调/缺口为准处理上述素材：契合就自然融入故事，不契合或为空就自行构思具体事件。"
+            )
         lines.append(
-            "\n按上面的写前决策处理素材：契合就润色拼接，不契合就只取契合的事件自行改写补足。"
-            "以用户主题/基调/缺口为准，不要用与用户雷区冲突的素材。"
+            "\n【直接写正文禁令】所有构思、素材取舍和伏笔安排全部只在内心完成，绝不能写进输出！"
+            "严禁输出「创作方案」「章节定位」「情节推进」「明确弃用」等大纲说明或任何 Markdown 标题（# / ## / ###）。"
+            "现在直接写出第二人称小说首幕正文第一句，并在结尾附上 <<<CHOICES>>>、<<<FORESHADOW>>> 和 <<<TITLE>>>。"
         )
         return system, "\n".join(lines)
 
@@ -314,7 +379,7 @@ class StoryComposeAgent(DynamicLLMAgent):
             if any(c["label"] == label for c in choices):
                 continue
             choices.append({"label": label, "hint": hint})
-        body = body.strip()
+        body = sanitize_story_prose(body)
         return body, choices[:3], foreshadow_delta
 
     async def compose_opening_stream(
@@ -352,36 +417,99 @@ class StoryComposeAgent(DynamicLLMAgent):
                      + f"\n从最后一页之后续写余下 {max(1, pages[0]-len(prefix))}~{max(1, pages[1]-len(prefix))} 页，"
                        "不要重写已完成开场，保留因果与伏笔；最后仍须输出完整选项、伏笔及基于整个开局的标题。")
             yield {"event": "pages", "pages": prefix}
-        full: list[str] = []
         published = len(prefix)
         pack = select_genre(intent)
         started = time.perf_counter()
-        async for chunk in self.llm.stream_text(
-            system, user, max_tokens=max_tokens, temperature=temperature, require_complete=True,
-        ):
-            if not chunk:
-                continue
-            if not full:
-                logging.getLogger(__name__).info("opening_llm_ttft_ms=%.1f", (time.perf_counter()-started)*1000)
-            full.append(chunk)
-            buf = "".join(full)
-            body = buf.split(_CHOICE_SPLIT, 1)[0]
-            if body:
-                yield {"event": "delta", "text": chunk if _CHOICE_SPLIT not in buf else ""}
-            pages = [*prefix, *completed_stream_pages(body, pack, max(1, 6-len(prefix)))]
-            if len(pages) > published:
-                published = len(pages)
-                work["pages"] = pages
-                yield {"event": "pages", "pages": pages}
-
-        raw = "".join(full)
+        raw = ""
+        body_text = ""
+        choices: list[dict[str, str]] = []
+        fs_delta: dict[str, Any] = {"planted": [], "resolved": []}
         title = ""
-        if _CHOICE_SPLIT in raw and _TITLE_SPLIT in raw.split(_CHOICE_SPLIT, 1)[1]:
-            raw, title_tail = raw.rsplit(_TITLE_SPLIT, 1)
-            title = title_tail.strip().splitlines()[0] if title_tail.strip() else ""
-        body_text, choices, fs_delta = self.parse_composed(raw)
-        if not body_text:
-            raise RuntimeError("拼接 Agent 未生成正文")
+
+        for attempt in range(2):
+            cur_system = system
+            cur_user = user
+            if attempt > 0:
+                cur_system = system + "\n\n【重要纠偏】严禁输出创作方案、章节定位、大纲、人物要点、Markdown 标题（#）或写作思考过程。"
+                cur_user = user + (
+                    "\n\n【重要纠偏】你上一轮错误输出了创作方案/大纲而非小说正文。请立即全部作废，"
+                    "禁止任何「###」「创作方案」「章节定位」等规划内容，直接从第二人称故事正文第一句开写，"
+                    "最后附上 <<<CHOICES>>>、<<<FORESHADOW>>> 和 <<<TITLE>>>。"
+                )
+            full: list[str] = []
+            pending_chunks: list[str] = []
+            released = bool(prefix)
+            aborted_outline = False
+            async for chunk in self.llm.stream_text(
+                cur_system, cur_user, max_tokens=max_tokens, temperature=temperature,
+                disable_thinking=True, require_complete=True,
+            ):
+                if not chunk:
+                    continue
+                if not full:
+                    logging.getLogger(__name__).info("opening_llm_ttft_ms=%.1f", (time.perf_counter()-started)*1000)
+                full.append(chunk)
+                buf = "".join(full)
+                body = buf.split(_CHOICE_SPLIT, 1)[0]
+                if not released:
+                    if looks_like_planning_outline(body):
+                        aborted_outline = True
+                        break
+                    pending_chunks.append(chunk)
+                    if len(body) >= 180 or "---PAGE---" in body or _CHOICE_SPLIT in buf:
+                        released = True
+                        head_body = sanitize_story_prose(body)
+                        if head_body and _CHOICE_SPLIT not in buf:
+                            yield {"event": "delta", "text": head_body}
+                        pending_chunks.clear()
+                    else:
+                        continue
+                else:
+                    if body:
+                        yield {"event": "delta", "text": chunk if _CHOICE_SPLIT not in buf else ""}
+                pages_now = [*prefix, *completed_stream_pages(body, pack, max(1, 6 - len(prefix)))]
+                if len(pages_now) > published:
+                    published = len(pages_now)
+                    work["pages"] = pages_now
+                    yield {"event": "pages", "pages": pages_now}
+
+            if aborted_outline:
+                logging.getLogger(__name__).warning("compose_opening_stream detected planning outline in stream head; retrying cleanly")
+                continue
+
+            raw = "".join(full)
+            if not released and pending_chunks:
+                head_raw = "".join(pending_chunks)
+                head_body = sanitize_story_prose(head_raw.split(_CHOICE_SPLIT, 1)[0])
+                if head_body and not looks_like_planning_outline(head_body):
+                    yield {"event": "delta", "text": head_body}
+                    pages_now = [*prefix, *completed_stream_pages(head_raw.split(_CHOICE_SPLIT, 1)[0], pack, max(1, 6 - len(prefix)))]
+                    if len(pages_now) > published:
+                        published = len(pages_now)
+                        work["pages"] = pages_now
+                        yield {"event": "pages", "pages": pages_now}
+
+            title = ""
+            if _CHOICE_SPLIT in raw and _TITLE_SPLIT in raw.split(_CHOICE_SPLIT, 1)[1]:
+                raw, title_tail = raw.rsplit(_TITLE_SPLIT, 1)
+                title = title_tail.strip().splitlines()[0] if title_tail.strip() else ""
+            title = clean_markdown_title(title)
+            if looks_like_planning_outline(title) or "创作方案" in title or "写作方案" in title:
+                title = ""
+
+            body_text, choices, fs_delta = self.parse_composed(raw)
+            if not body_text:
+                if attempt == 0 and not prefix:
+                    continue
+                raise RuntimeError("拼接 Agent 未生成正文")
+            if looks_like_planning_outline(body_text):
+                if attempt == 0 and not prefix:
+                    logging.getLogger(__name__).warning("compose_opening_stream output looked like planning outline; retrying cleanly")
+                    continue
+                raise RuntimeError("模型输出了创作构思大纲而非故事正文，请重试")
+            break
+        else:
+            raise RuntimeError("模型输出了创作构思大纲而非故事正文，请重试")
         if prefix:
             # The original pages must remain byte-for-byte stable on retry.
             body_text = "\n---PAGE---\n".join([*prefix, body_text])
