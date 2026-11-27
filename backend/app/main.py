@@ -92,6 +92,12 @@ def create_app() -> FastAPI:
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
+    # BGM 曲库静态挂载：/music/xxx.mp3 -> backend/music_library/approved/xxx.mp3。
+    # 只暴露正式曲；候选池文件不对外。目录不存在时跳过，不影响主服务。
+    music_dir = Path(__file__).resolve().parents[1] / "music_library" / "approved"
+    if music_dir.is_dir():
+        app.mount("/music", StaticFiles(directory=str(music_dir)), name="music")
+
     @app.get("/", include_in_schema=False)
     async def root_info() -> dict[str, Any]:
         cur = get_settings()

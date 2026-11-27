@@ -9,6 +9,7 @@ import { V2TreePage } from "../v2/pages/TreePage";
 import { V2LedgerPage } from "../v2/pages/LedgerPage";
 import { V2EndingPage } from "../v2/pages/EndingPage";
 import { MiniGamePlaygroundPage } from "../v2/pages/MiniGamePlaygroundPage";
+import { BgmHost } from "../v2/music/BgmHost";
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -34,6 +35,7 @@ export function App() {
     <>
       <ScrollToTop />
       <AskUserHostRoot />
+      <BgmHost />
       <Routes>
         {/* 新内核 v2 主线：中枢 + 账本三表 + 滑动窗口树 */}
         <Route path="/" element={<Navigate to="/v2" replace />} />

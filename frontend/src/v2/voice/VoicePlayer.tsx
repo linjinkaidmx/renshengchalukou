@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Ledger, SpeechSegment } from "../types";
+import { bgmDuck } from "../music/bgmPlayer";
 import { createVoiceProvider } from "./voiceProviderFactory";
 import {
   DEFAULT_NARRATOR_PREF_KEY,
@@ -73,6 +74,11 @@ export function VoicePlayer({
   const tokenRef = useRef(0);
   const prevForceStopRef = useRef(forceStopSignal ?? 0);
   const [status, setStatus] = useState<PlaybackStatus>("idle");
+  // 配音压音乐（ducking）：人物开口说话时 BGM 自动压低，说完恢复——bgmPlayer 内部再静默吞错
+  useEffect(() => {
+    bgmDuck(status === "playing");
+    return () => bgmDuck(false);
+  }, [status]);
   const [error, setError] = useState<string | null>(null);
   const [activeSpeakerLabel, setActiveSpeakerLabel] = useState<string | null>(null);
   const [rate, setRate] = useState<number>(() => readStoredRate());

@@ -112,6 +112,7 @@ class MainAgent:
         enable_prefetch: bool | None = None,
         on_run_mutated: Callable[[StoryRun], Any] | None = None,
         image_gen=None,
+        music_service=None,
     ) -> None:
         self.llm = llm
         self.max_sequel_rounds = max(1, max_sequel_rounds)
@@ -165,6 +166,8 @@ class MainAgent:
         # 生图器（可选，注入 StoryAssetGenerator；未配置则跳过节点配图）
         self._image_gen = image_gen
         self._node_assets: dict[str, dict] = {}   # node_id -> {background, portraits}
+        # 曲库管理员（可选，注入 MusicService；未配置或曲库为空则整幕静默，不影响叙事）
+        self._music = music_service
         self._image_tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
 
     def run_lock(self, run_id: str) -> asyncio.Lock:
@@ -605,6 +608,7 @@ class MainAgent:
         # 开局节点也要出图：批次3只在选分支后的子节点调 _schedule_image，
         # 开局 root 的 visual 永远停在 pending（2026-11-25 本地实测发现）。
         self._schedule_image(run, node)
+        self._apply_bgm(run, node)
         self.schedule_lookahead(run, node)
         logger.info("opening_total run=%s ms=%.1f", run.run_id, (time.perf_counter()-opened_at)*1000)
 
@@ -1013,6 +1017,7 @@ class MainAgent:
         await self._enrich_node_speech_segments(run, root)
         # 同上：旧开局路径的 root 节点也要出图，否则 visual 永远 pending。
         self._schedule_image(run, root)
+        self._apply_bgm(run, root)
         self.schedule_lookahead(run, root)
 
         yield {
@@ -1354,6 +1359,46 @@ class MainAgent:
             config=config,
             failure_choice_id=fallback.choice_id,
         )
+
+    # ---------------- BGM：节点配乐（可选，注入 music_service 才启用） ----------------
+
+    def _apply_bgm(self, run: StoryRun, node: StoryNode) -> None:
+        """为节点选一首 BGM 记在幕数据里，随剧情下发前端（零额外大模型调用）。
+
+        音乐需求由节点元数据确定性推导（stage_kind / 选项张力 / 正文关键词），
+        匹配不到放该基调默认曲，再没有就保持 None 静默——任何故障只记 warning。
+        """
+        if self._music is None:
+            return
+        try:
+            tension = next(
+                (c.tension for c in node.choices if c.tension != "steady"),
+                "steady",
+            )
+            selection = self._music.select_for_node(
+                stage_kind=node.stage_kind,
+                tension=tension,
+                is_ending=node.is_ending,
+                narrative_excerpt=(node.narrative or "")[:600],
+            )
+            if selection is not None:
+                from app.core.models import BgmSelection
+
+                node.bgm = BgmSelection(
+                    track_id=selection.track_id,
+                    title=selection.title,
+                    artist=selection.artist,
+                    url=selection.url,
+                    mood=selection.mood,
+                    timing=selection.timing,
+                    rhythm=selection.rhythm,
+                    fade_seconds=selection.fade_seconds,
+                    volume=selection.volume,
+                    is_default=selection.is_default,
+                )
+        except Exception as exc:  # noqa: BLE001 - 音乐故障绝不影响故事生成
+            logger.warning("[music] 节点选曲失败 node=%s: %s: %s",
+                           node.node_id, type(exc).__name__, exc)
 
     # ---------------- 生图：节点分层资产（可选，注入 image_gen 才启用） ----------------
 
@@ -2073,6 +2118,7 @@ class MainAgent:
         self._branch_drafts.pop((run.run_id, node_id, effective_choice_id), None)
         await self._enrich_node_speech_segments(run, child)
         self._schedule_image(run, child)
+        self._apply_bgm(run, child)
         logger.info("choice_latency run=%s node=%s prefetch_hit=%s ms=%.1f",
                     run.run_id, node_id, child.prefetched, (time.perf_counter()-started)*1000)
         if child.is_ending:

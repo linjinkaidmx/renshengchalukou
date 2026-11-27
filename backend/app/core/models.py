@@ -295,6 +295,25 @@ class VisualAsset(BaseModel):
     retry_count: int = 0
 
 
+class BgmSelection(BaseModel):
+    """一幕选中的 BGM，随剧情一起下发给前端全局播放器。
+
+    由 music_assets 曲库按"基调×时机×节奏"打分选出；曲库为空/没匹配到时为 None，
+    前端保持上一首或静默——音乐链路任何故障都不影响故事生成。
+    """
+
+    track_id: str
+    title: str
+    artist: str = ""
+    url: str                    # /music/<filename>
+    mood: str                   # 基调（平凡日常/奋斗拼搏/…/结局余韵，允许自填）
+    timing: str = ""            # 使用时机（开场铺垫/剧情推进/…，允许自写）
+    rhythm: str = "中"          # 快 / 中 / 慢
+    fade_seconds: float = 1.5   # 渐入渐出时长
+    volume: int = 60            # 建议音量 0~100
+    is_default: bool = False    # True = 走了该基调默认曲兜底
+
+
 class PersonRecord(BaseModel):
     """人物表一行：某人/某角色的身份、性格、关系与已表现行为。"""
 
@@ -948,6 +967,7 @@ class StoryNode(BaseModel):
     # 分镜与图片资产：正文照常展示，有则升级为场景/旁白/对话/动作，没有就退回纯文字。
     visual_plan: VisualPlan | None = None
     visual: VisualAsset | None = None
+    bgm: BgmSelection | None = None       # 本幕配乐（曲库选曲，空=静默）
     genre: str = ""                       # 本回合使用的题材 pack
     choices: list[Choice] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)

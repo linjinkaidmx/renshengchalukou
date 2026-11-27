@@ -8,7 +8,8 @@ import { BranchHistoryRail } from "../components/BranchHistoryRail";
 import { StoryRecovery } from "../components/StoryRecovery";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
-import type { BranchHistoryItem, StoryRun } from "../types";
+import { updateBgmFromNode } from "../music/bgmPlayer";
+import type { BgmTrackView, BranchHistoryItem, StoryRun } from "../types";
 
 export function V2EndingPage() {
   const { runId = "" } = useParams();
@@ -51,6 +52,11 @@ export function V2EndingPage() {
   useEffect(() => { void load(); }, [load]);
 
   const endingNode = run?.tree?.current_node_id ? run.tree.nodes?.[run.tree.current_node_id] : undefined;
+  // 结局幕配乐：endingNode 的树视图类型上没有 bgm 字段声明，但后端 JSON 里带，读取时宽松断言
+  const endingBgm = (endingNode as (typeof endingNode & { bgm?: BgmTrackView | null }) | undefined)?.bgm;
+  useEffect(() => {
+    updateBgmFromNode(endingBgm ? { bgm: endingBgm } : null);
+  }, [endingBgm]);
   const reviewItem = reviewNodeId
     ? history.find((h) => h.node_id === reviewNodeId && h.node_id !== endingNode?.node_id) ?? null
     : null;

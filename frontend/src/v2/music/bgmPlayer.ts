@@ -1,0 +1,178 @@
+/**
+ * BGM 全局单例播放器（bgmPlayer.ts）
+ *
+ * 设计要点（对应 BGM 音乐库设计方案 §五）：
+ * - 全局单例：挂在 App 根部，页面切换、翻幕不打断音乐；
+ * - 随基调切换：新幕拿到不同 track_id 才换歌，旧曲淡出新曲淡入（fade_seconds，默认 1.5s）；
+ * - 配音压音乐（ducking）：人物开口说话时音乐压到约一半，说完恢复；
+ * - 玩家控制：静音偏好记 localStorage，下次打开记住；
+ * - 浏览器自动播放限制：首次用户手势（点击/按键）后 activate()；
+ * - 红线：所有浏览器异常一律静默吞掉，绝不影响页面功能。
+ */
+import type { BgmTrackView } from "../types";
+
+const MUTE_PREF_KEY = "lks-bgm-muted";
+const DUCK_FACTOR = 0.45;        // 配音期间音乐压到约一半
+const FADE_TICK_MS = 60;         // 淡入淡出步进间隔
+const DEFAULT_FADE_S = 1.5;
+
+function readMutedPref(): boolean {
+  try {
+    return window.localStorage.getItem(MUTE_PREF_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeMutedPref(muted: boolean): void {
+  try {
+    window.localStorage.setItem(MUTE_PREF_KEY, muted ? "1" : "0");
+  } catch {
+    // 隐私模式或受限存储下忽略持久化失败
+  }
+}
+
+class BgmPlayer {
+  /** 当前幕的配乐卡（null = 本幕静默，但保留上一首继续放直到被新曲替换） */
+  private currentTrackId = "";
+  private currentBaseVolume = 0.6;
+  private activeEl: HTMLAudioElement | null = null;
+  private standbyEl: HTMLAudioElement | null = null;
+  private fadeTimer: number | null = null;
+  private activated = false;
+
+  private muted = readMutedPref();
+  private ducked = false;
+  private muteListeners = new Set<() => void>();
+
+  private makeEl(): HTMLAudioElement | null {
+    try {
+      const el = new Audio();
+      el.preload = "auto";
+      el.loop = true;
+      return el;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 首次用户手势后调用：解锁音频上下文，并重试当前曲（此前 play() 可能被浏览器拦下） */
+  activate(): void {
+    this.activated = true;
+    const el = this.activeEl;
+    if (el && el.paused && this.currentTrackId) {
+      void el.play().catch(() => {});
+    }
+  }
+
+  /** 幕数据进来统一走这里；track 为 null 表示该幕没有匹配到音乐 → 保持现状 */
+  setTrack(track: BgmTrackView | null): void {
+    if (!track || !track.url || track.track_id === this.currentTrackId) return;
+    const nextEl = this.standbyEl ?? this.makeEl();
+    if (!nextEl) return;
+    const prevEl = this.activeEl;
+    const fadeS = typeof track.fade_seconds === "number" && track.fade_seconds > 0
+      ? track.fade_seconds
+      : DEFAULT_FADE_S;
+    this.currentTrackId = track.track_id;
+    this.currentBaseVolume = Math.min(Math.max((track.volume ?? 60) / 100, 0), 1);
+
+    nextEl.src = track.url;
+    nextEl.volume = 0;
+    if (this.activated) {
+      void nextEl.play().catch(() => {});
+    }
+
+    this.activeEl = nextEl;
+    this.standbyEl = prevEl;
+    this.startFade(prevEl, nextEl, fadeS);
+  }
+
+  /** 配音开始/结束时压低与恢复 */
+  duck(on: boolean): void {
+    if (this.ducked === on) return;
+    this.ducked = on;
+    this.applyVolume(this.activeEl, 1);
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  toggleMute(): boolean {
+    this.muted = !this.muted;
+    writeMutedPref(this.muted);
+    this.applyVolume(this.activeEl, 1);
+    this.muteListeners.forEach((fn) => fn());
+    return this.muted;
+  }
+
+  onMuteChange(fn: () => void): () => void {
+    this.muteListeners.add(fn);
+    return () => this.muteListeners.delete(fn);
+  }
+
+  /** 目标音量 = 曲子建议音量 × 静音 × 配音压低，按淡入进度缩放 */
+  private applyVolume(el: HTMLAudioElement | null, fadeIn: number): void {
+    if (!el) return;
+    const target = this.muted
+      ? 0
+      : this.currentBaseVolume * (this.ducked ? DUCK_FACTOR : 1) * fadeIn;
+    el.volume = Math.min(Math.max(target, 0), 1);
+  }
+
+  private startFade(
+    outEl: HTMLAudioElement | null,
+    inEl: HTMLAudioElement,
+    fadeS: number,
+  ): void {
+    if (this.fadeTimer !== null) {
+      window.clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    const steps = Math.max(1, Math.round((fadeS * 1000) / FADE_TICK_MS));
+    let step = 0;
+    this.fadeTimer = window.setInterval(() => {
+      step += 1;
+      const t = Math.min(step / steps, 1);
+      this.applyVolume(inEl, t);
+      if (outEl) {
+        try {
+          outEl.volume = Math.max((this.muted ? 0 : this.currentBaseVolume) * (1 - t), 0);
+          if (t >= 1) {
+            outEl.pause();
+            outEl.src = "";
+          }
+        } catch {
+          // 旧曲清理失败无碍
+        }
+      }
+      if (t >= 1) {
+        if (this.fadeTimer !== null) {
+          window.clearInterval(this.fadeTimer);
+          this.fadeTimer = null;
+        }
+      }
+    }, FADE_TICK_MS);
+  }
+}
+
+export const bgmPlayer = new BgmPlayer();
+
+/** 便捷入口：从幕数据更新 BGM；任何异常静默 */
+export function updateBgmFromNode(node: { bgm?: BgmTrackView | null } | null | undefined): void {
+  try {
+    bgmPlayer.setTrack(node?.bgm ?? null);
+  } catch {
+    // 音乐永不影响页面
+  }
+}
+
+/** 配音 ducking 便捷入口 */
+export function bgmDuck(on: boolean): void {
+  try {
+    bgmPlayer.duck(on);
+  } catch {
+    // 同上
+  }
+}

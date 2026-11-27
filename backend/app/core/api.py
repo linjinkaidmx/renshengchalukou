@@ -111,7 +111,46 @@ def _build_image_gen():
 
 # SQLite + 有界 LRU 热缓存持久化仓储（支持服务重启后恢复对局，并保护在途后台预生成对局）
 _RUNS = StoryRunStore()
-_AGENT = MainAgent(on_run_mutated=_RUNS.save_async, image_gen=_build_image_gen())
+
+
+def _build_music_service():
+    """装配 BGM 曲库（默认开启、零外部依赖、零成本）。
+
+    与出图不同：音乐是本地仓库里的免版权文件，选曲是纯规则打分，没有任何
+    外部调用与费用，所以不设开关；曲库为空时选曲返回 None，前端静默。
+    装配失败只记 warning，绝不让音乐问题影响故事生成。
+    """
+    try:
+        from music_assets import MusicCurator, MusicLibraryStore, MusicService
+
+        backend_dir = Path(__file__).resolve().parents[2]
+        library_dir = backend_dir / "music_library"
+        store = MusicLibraryStore(
+            manifest_path=str(library_dir / "tracks.json"),
+            approved_dir=str(library_dir / "approved"),
+        )
+        service = MusicService(store)
+        service.curator = MusicCurator(
+            store,
+            candidates_dir=str(library_dir / "candidates"),
+            approved_dir=str(library_dir / "approved"),
+        )
+        return service
+    except Exception as exc:  # noqa: BLE001 - 曲库装配失败 → 整局无音乐但不影响叙事
+        import logging
+
+        logging.getLogger("music_assets").warning(
+            "[music] 曲库装配失败（本局无 BGM）: %s: %s", type(exc).__name__, exc
+        )
+        return None
+
+
+_MUSIC = _build_music_service()
+_AGENT = MainAgent(
+    on_run_mutated=_RUNS.save_async,
+    image_gen=_build_image_gen(),
+    music_service=_MUSIC,
+)
 _MINIGAMES = MiniGameService()
 # Detached producers are shared by reconnecting HTTP streams.
 _OPEN_JOBS: dict[str, tuple[asyncio.Task, list[dict[str, Any]], str]] = {}
@@ -899,3 +938,111 @@ async def submit_minigame_preview(
     session.completed_at = now
     _PREVIEW_SESSIONS.pop(session_id, None)
     return {"session": session.public_dump()}
+
+
+# ---------------------------------------------------------------------------
+# BGM 曲库管理（开发模式可用，不做复杂权限；玩家侧无需接口——
+# 选曲结果已随 node.bgm 随剧情下发，音频文件走 /music 静态通道）
+# ---------------------------------------------------------------------------
+
+
+def _require_music():
+    if _MUSIC is None or not hasattr(_MUSIC, "curator"):
+        raise HTTPException(status_code=503, detail="MUSIC_LIBRARY_UNAVAILABLE")
+    return _MUSIC
+
+
+@router.get("/music/tracks")
+async def list_music_tracks(status: str | None = None) -> dict[str, Any]:
+    """列出曲库档案卡；status 可选 candidate / approved / disabled。"""
+    music = _require_music()
+    if status and status not in ("candidate", "approved", "disabled"):
+        raise HTTPException(status_code=400, detail="INVALID_STATUS")
+    cards = music.store.list(status=status)
+    return {"tracks": [music.track_view(c) for c in cards]}
+
+
+@router.get("/music/candidates")
+async def list_music_candidates() -> dict[str, Any]:
+    """列出 candidates/ 目录里还没登记档案卡的音频文件。"""
+    music = _require_music()
+    return {"candidates": music.curator.list_candidate_files()}
+
+
+@router.post("/music/tracks")
+async def register_music_track(payload: dict[str, Any]) -> dict[str, Any]:
+    """登记候选文件为档案卡（status=candidate），试听通过后再调 approve 转正。"""
+    music = _require_music()
+    filename = payload.get("filename")
+    title = payload.get("title")
+    if not isinstance(filename, str) or not filename.strip():
+        raise HTTPException(status_code=400, detail="FILENAME_REQUIRED")
+    if not isinstance(title, str) or not title.strip():
+        raise HTTPException(status_code=400, detail="TITLE_REQUIRED")
+    try:
+        card = music.curator.register(
+            filename=filename.strip(),
+            title=title.strip(),
+            artist=str(payload.get("artist", "") or ""),
+            mood=str(payload.get("mood", "") or ""),
+            timing=str(payload.get("timing", "") or ""),
+            rhythm=str(payload.get("rhythm", "中") or "中"),
+            source_site=str(payload.get("source_site", "") or ""),
+            source_url=str(payload.get("source_url", "") or ""),
+            license=str(payload.get("license", "") or ""),
+            note=str(payload.get("note", "") or ""),
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    music.store.save()
+    return {"track": music.track_view(card)}
+
+
+@router.patch("/music/tracks/{track_id}")
+async def update_music_track(track_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """改档案卡标签 / 介绍 / 播放细节（fade_seconds / volume / is_default 等）。"""
+    music = _require_music()
+    if not isinstance(payload, dict) or not payload:
+        raise HTTPException(status_code=400, detail="EMPTY_PATCH")
+    try:
+        card = music.store.update(track_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    music.store.save()
+    return {"track": music.track_view(card)}
+
+
+@router.post("/music/tracks/{track_id}/approve")
+async def approve_music_track(track_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """试听通过：候选 → 正式（文件搬到 approved/），可顺手设默认曲与播放细节。"""
+    music = _require_music()
+    body = payload or {}
+    try:
+        card = music.curator.approve(
+            track_id,
+            is_default=body.get("is_default"),
+            fade_seconds=body.get("fade_seconds"),
+            volume=body.get("volume"),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"track": music.track_view(card)}
+
+
+@router.post("/music/tracks/{track_id}/disable")
+async def disable_music_track(track_id: str) -> dict[str, Any]:
+    """停用一首歌（不再参与选曲，文件保留在原位）。"""
+    music = _require_music()
+    try:
+        card = music.curator.disable(track_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"track": music.track_view(card)}
