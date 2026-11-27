@@ -1,4 +1,4 @@
-/* Galgame 式阅读舞台：全屏背景 + 左右贴边立绘 + 底部对话框 */
+/* Galgame 式阅读舞台：全屏背景 + 左侧单立绘 + 右下对话框 */
 
 /* 2026-11-27 真·全屏化：卡片与舞台都占满整个视口（100vw × 100vh），
    顶栏/圆点轨已收进右上角控件条与齿轮抽屉，不再占用舞台高度。
@@ -73,7 +73,7 @@ body:has(.gal) {
   background: radial-gradient(ellipse at 50% 30%, rgba(76, 114, 160, 0.36) 0%, var(--bg-canvas-deep) 75%);
 }
 
-/* 立绘：贴屏幕左右边缘，底部沉入对话框后方 */
+/* 立绘：只一位，固定贴屏幕左边；对话框从 30% 处开始，只压住立绘右缘一点点 */
 .gal-portraits {
   position: absolute;
   inset: 0;
@@ -83,8 +83,8 @@ body:has(.gal) {
 
 .gal-portrait {
   position: absolute;
-  bottom: 96px;
-  height: min(58%, 460px);
+  bottom: 168px;
+  height: min(62%, 520px);
   max-width: 34%;
   object-fit: contain;
   object-position: bottom;
@@ -96,26 +96,15 @@ body:has(.gal) {
   left: 8px;
 }
 
-.gal-portrait.right {
-  right: 8px;
-}
-
-/* 2026-11-26：旧值 0.38 让非说话人几乎消失（玩家反馈"另一个人说话时
-   立绘是淡淡出的"）。改成轻微压暗，保留层次但不让人物凭空消失。 */
-.gal-portrait.is-dim {
-  opacity: 0.72;
-  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.45)) saturate(0.9);
-}
-
-/* 对话框 */
+/* 对话框：左边缘留出立绘位置，右/下边缘贴满屏幕，整体加高承载放大后的台词 */
 .gal-dialog {
   position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: 16px;
-  min-height: 118px;
-  padding: 14px 20px 44px;
-  border-radius: 18px;
+  left: 30%;
+  right: 0;
+  bottom: 0;
+  min-height: 220px;
+  padding: 22px 30px 66px;
+  border-radius: 20px 0 0 0;
   background: linear-gradient(180deg, rgba(16, 28, 46, 0.58) 0%, rgba(10, 18, 32, 0.76) 100%);
   border: 1px solid var(--border-default);
   backdrop-filter: var(--glass-backdrop);
@@ -136,9 +125,9 @@ body:has(.gal) {
 
 .gal-dialog-name {
   position: absolute;
-  top: -16px;
-  left: 18px;
-  padding: 3px 14px;
+  top: -18px;
+  left: 22px;
+  padding: 5px 18px;
   border-radius: var(--radius-pill);
   background: linear-gradient(180deg, rgba(28, 44, 70, 0.72), rgba(14, 24, 40, 0.84));
   border: 1px solid var(--border-strong);
@@ -146,17 +135,18 @@ body:has(.gal) {
   -webkit-backdrop-filter: var(--glass-backdrop-sm);
   box-shadow: var(--shadow-sm), var(--glass-rim);
   color: var(--accent-sky-text);
-  font-size: 13px;
+  font-size: 18px;
   font-weight: 500;
 }
 
 .gal-dialog-text {
   margin: 4px 0 0;
-  font-size: 16px;
-  line-height: 1.7;
-  min-height: 56px;
-  max-height: 140px;
+  font-size: 32px;
+  line-height: 1.55;
+  min-height: 100px;
+  max-height: 44vh;
   overflow-y: auto;
+  letter-spacing: 0.01em;
 }
 
 .gal-dialog-text.is-narrator {
@@ -182,14 +172,14 @@ body:has(.gal) {
 .gal-end {
   position: absolute;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 18px;
 }
 
 .gal-next-hint {
-  right: 5px;
-  bottom: 0;
-  width: 44px;
-  height: 44px;
+  right: 10px;
+  bottom: 8px;
+  width: 56px;
+  height: 56px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -201,8 +191,8 @@ body:has(.gal) {
 }
 
 .gal-end {
-  right: 20px;
-  bottom: 12px;
+  right: 28px;
+  bottom: 20px;
 }
 
 @keyframes gal-float {
@@ -317,10 +307,10 @@ body:has(.gal) {
 .gal-choices-overlay {
   position: absolute;
   right: 20px;
-  bottom: 152px;
+  bottom: 270px;
   z-index: 4;
-  width: min(440px, calc(100% - 40px));
-  max-height: calc(100% - 210px);
+  width: min(520px, calc(100% - 40px));
+  max-height: calc(100% - 330px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -587,7 +577,7 @@ body:has(.gal) {
   30% { opacity: 1; transform: translateY(-2px); }
 }
 
-/* 手机竖屏：仍保持真全屏，只收窄立绘、对话框贴底 */
+/* 手机竖屏：仍保持真全屏；立绘在左上，对话框贴底、只压住立绘下缘一点点 */
 @media (max-width: 640px) {
   .v2-card.v2-story:has(.gal) {
     width: 100vw;
@@ -602,33 +592,52 @@ body:has(.gal) {
   }
 
   .gal-portrait {
-    bottom: 84px;
-    height: 44%;
-    max-width: 42%;
+    bottom: 170px;
+    height: 36%;
+    max-width: 48%;
   }
 
   .gal-portrait.left { left: 2px; }
-  .gal-portrait.right { right: 2px; }
 
   .gal-dialog {
-    left: 8px;
-    right: 8px;
-    bottom: 8px;
-    min-height: 104px;
-    padding: 12px 14px 44px;
+    left: 10px;
+    right: 0;
+    bottom: 0;
+    min-height: 190px;
+    padding: 18px 18px 58px;
+    border-radius: 16px 0 0 0;
+  }
+
+  .gal-dialog-name {
+    top: -16px;
+    left: 14px;
+    font-size: 16px;
   }
 
   .gal-dialog-text {
-    font-size: 14.5px;
-    min-height: 48px;
-    max-height: 120px;
+    font-size: 28px;
+    line-height: 1.5;
+    min-height: 78px;
+    max-height: 42vh;
+  }
+
+  .gal-next-hint {
+    right: 4px;
+    bottom: 4px;
+    width: 48px;
+    height: 48px;
+  }
+
+  .gal-end {
+    right: 18px;
+    bottom: 14px;
   }
 
   .gal-choices-overlay {
     left: 10px;
     right: 10px;
-    bottom: 126px;
+    bottom: 210px;
     width: auto;
-    max-height: calc(100% - 172px);
+    max-height: calc(100% - 260px);
   }
 }

@@ -13,8 +13,8 @@ import "./gal.css";
 
 /**
  * Galgame 式阅读舞台：
- * 全屏背景（随场景淡入淡出）→ 左右贴边立绘（说话人高亮、其余压暗）
- * → 底部对话框（名字牌 + 台词/旁白）→ 点击屏幕任意处推进下一句。
+ * 全屏背景（随场景淡入淡出）→ 左侧单立绘（跟随当前说话人）
+ * → 右下对话框（名字牌 + 台词/旁白）→ 点击屏幕任意处推进下一句。
  *
  * 与节点类型解耦：数据由父组件从 speech_segments / visual_plan.scenes /
  * visual.background+extra_backgrounds（下标一一对应）抽取后传入；
@@ -411,20 +411,26 @@ export function GalStage({
     onSceneChangeRef.current?.(currentBg.url ?? null);
   }, [currentBg.url]);
 
-  // —— 立绘：按首次出场顺序定左右站位，跨句不跳变 ——
+  // —— 立绘：只显示一位、始终固定在左侧，跟随当前说话人切换。
+  //    旁白/动作卡沿用最近说话人，台词间隙不会突然空台；换幕后旧人物无立绘则回退到本幕首位角色。 ——
   const portraitById = useMemo(() => new Map(portraits.map((p) => [p.character_id, p.url])), [portraits]);
-  const slots = useMemo(() => {
-    const order: string[] = [];
+  const speakerId = seg?.speaker_type === "character" ? seg.character_id : null;
+  const [lastSpeakerId, setLastSpeakerId] = useState<string | null>(null);
+  useEffect(() => {
+    if (speakerId && portraitById.has(speakerId)) setLastSpeakerId(speakerId);
+  }, [speakerId, portraitById]);
+  const fallbackPortraitId = useMemo(() => {
     for (const s of queue) {
       if (s.speaker_type === "character" && s.character_id && portraitById.has(s.character_id)) {
-        if (!order.includes(s.character_id)) order.push(s.character_id);
+        return s.character_id;
       }
     }
-    const map = new Map<string, "left" | "right">();
-    order.slice(0, 2).forEach((cid, i) => map.set(cid, i === 0 ? "left" : "right"));
-    return map;
-  }, [queue, portraitById]);
-  const speakerId = seg?.speaker_type === "character" ? seg.character_id : null;
+    return portraits[0]?.character_id ?? null;
+  }, [queue, portraitById, portraits]);
+  const activePortraitId =
+    (speakerId && portraitById.has(speakerId) ? speakerId : null) ??
+    (lastSpeakerId && portraitById.has(lastSpeakerId) ? lastSpeakerId : null) ??
+    fallbackPortraitId;
 
   // —— 名字与语音：主角一律标注「你」，其余人物标注对应姓名；四大角色描写卡均展示对应人名 ——
   const nameFor = useCallback(
@@ -589,14 +595,14 @@ export function GalStage({
       </div>
 
       <div className="gal-portraits" aria-hidden="true">
-        {[...slots.entries()].map(([cid, slot]) => (
+        {activePortraitId && portraitById.has(activePortraitId) && (
           <img
-            key={cid}
-            src={portraitById.get(cid)}
+            key={activePortraitId}
+            src={portraitById.get(activePortraitId)}
             alt=""
-            className={`gal-portrait ${slot} ${speakerId && speakerId !== cid ? "is-dim" : ""}`}
+            className="gal-portrait left"
           />
-        ))}
+        )}
       </div>
 
       {!controls && (

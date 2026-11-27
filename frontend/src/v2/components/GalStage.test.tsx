@@ -115,7 +115,7 @@ describe("GalStage", () => {
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
-  it("两位立绘按首次出场定左右，不说话的人压暗", async () => {
+  it("只显示一位立绘且始终在左侧，跟随当前说话人切换", async () => {
     const portraits = [
       { character_id: "p1", url: "/assets/p1.png" },
       { character_id: "p2", url: "/assets/p2.png" },
@@ -126,13 +126,18 @@ describe("GalStage", () => {
     ];
     renderStage({ segments: segs, portraits });
     const imgs = await screen.findAllByAltText("") as HTMLImageElement[];
-    expect(imgs.length).toBe(2);
+    expect(imgs.length).toBe(1);
     expect(imgs[0].className).toContain("left");
-    // 当前说话人是 p1（第一句），p2 应压暗
+    expect(imgs[0].className).not.toContain("right");
+    expect(imgs[0].src).toContain("p1");
+
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(body); // 补全第一句
+    fireEvent.click(body); // 推进到第二句
     await waitFor(() => {
-      const dimmed = imgs.find((img) => img.className.includes("is-dim"));
-      expect(dimmed).toBeTruthy();
-      expect(dimmed?.src).toContain("p2");
+      const current = screen.getAllByAltText("")[0] as HTMLImageElement;
+      expect(current.src).toContain("p2");
+      expect(current.className).toContain("left");
     });
   });
 
