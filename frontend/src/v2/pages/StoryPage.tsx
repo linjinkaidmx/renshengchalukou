@@ -9,6 +9,7 @@ import { StoryRecovery } from "../components/StoryRecovery";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
 import { MiniGameHost } from "../minigame/MiniGameHost";
+import { updateBgmFromNode } from "../music/bgmPlayer";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import type { MiniGameSession, StoryNode } from "../types";
@@ -159,6 +160,10 @@ export function V2StoryPage() {
   const recoveryKeyRef = useRef<string | null>(null);
   const minigameStorageKey = `lks-v2-minigame:${runId}`;
   const currentNodeId = node?.node_id;
+  // 本幕配乐：bgm 变化（含 track_id 变化/静默）交给全局单例播放器处理
+  useEffect(() => {
+    updateBgmFromNode(node);
+  }, [node]);
   const pageIndex = pageState.key === activeKey ? pageState.index : readPageProgress(pagePersistKey);
   const setPageIndex = (updater: number | ((prev: number) => number)) =>
     setPageState((prev) => {

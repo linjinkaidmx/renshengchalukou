@@ -487,6 +487,20 @@ export interface VisualAssetView {
   retry_count?: number;
 }
 
+/** 本幕配乐（后端曲库选曲结果；null = 静默，保持上一首） */
+export interface BgmTrackView {
+  track_id: string;
+  title: string;
+  artist?: string;
+  url: string;
+  mood: string;
+  timing?: string;
+  rhythm?: string;
+  fade_seconds?: number;
+  volume?: number;
+  is_default?: boolean;
+}
+
 export interface StoryNode {
   node_id: string;
   run_id: string;
@@ -498,6 +512,7 @@ export interface StoryNode {
   speech_segments?: SpeechSegment[];
   visual_plan?: VisualPlanView | null;
   visual?: VisualAssetView | null;
+  bgm?: BgmTrackView | null;
   genre?: string;
   choices: Choice[];
   source_ids: string[];
