@@ -73,7 +73,7 @@ body:has(.gal) {
   background: radial-gradient(ellipse at 50% 30%, rgba(76, 114, 160, 0.36) 0%, var(--bg-canvas-deep) 75%);
 }
 
-/* 立绘：只一位，固定贴屏幕左边；对话框从 30% 处开始，只压住立绘右缘一点点 */
+/* 立绘：只一位，固定贴屏幕左边；对话框从约六分之一处开始，只压住立绘右缘一点点 */
 .gal-portraits {
   position: absolute;
   inset: 0;
@@ -96,15 +96,15 @@ body:has(.gal) {
   left: 8px;
 }
 
-/* 对话框：左边缘留出立绘位置，右/下边缘贴满屏幕，整体加高承载放大后的台词 */
+/* 对话框：左边缘只留约六分之一给立绘，右边缘贴屏、下边缘留白，整体加高承载放大后的台词 */
 .gal-dialog {
   position: absolute;
-  left: 30%;
+  left: 16.667%;
   right: 0;
-  bottom: 0;
+  bottom: 20px;
   min-height: 220px;
   padding: 22px 30px 66px;
-  border-radius: 20px 0 0 0;
+  border-radius: 20px 0 0 20px;
   background: linear-gradient(180deg, rgba(16, 28, 46, 0.58) 0%, rgba(10, 18, 32, 0.76) 100%);
   border: 1px solid var(--border-default);
   backdrop-filter: var(--glass-backdrop);
@@ -602,10 +602,10 @@ body:has(.gal) {
   .gal-dialog {
     left: 10px;
     right: 0;
-    bottom: 0;
+    bottom: 12px;
     min-height: 190px;
     padding: 18px 18px 58px;
-    border-radius: 16px 0 0 0;
+    border-radius: 16px 0 0 16px;
   }
 
   .gal-dialog-name {
