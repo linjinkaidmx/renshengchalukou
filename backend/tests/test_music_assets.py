@@ -259,10 +259,12 @@ class TestCurator:
 
 
 class TestMusicAPI:
-    def test_list_tracks_empty(self, client: TestClient):
+    def test_list_tracks_returns_list(self, client: TestClient):
+        # 接口读的是仓库真实曲库（tracks.json 进 git），不假设它为空——
+        # 首批人工审核曲目入库后这里有数据，只验证返回结构稳定。
         resp = client.get("/api/v2/music/tracks")
         assert resp.status_code == 200
-        assert resp.json() == {"tracks": []}
+        assert isinstance(resp.json().get("tracks"), list)
 
     def test_register_rejects_missing_file(self, client: TestClient):
         resp = client.post("/api/v2/music/tracks", json={
