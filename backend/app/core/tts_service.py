@@ -1,0 +1,894 @@
+"""云端 TTS 语音合成服务：配置 BREEZE_API_KEY 时优先 Breeze Blue（支持人设提示词与智能选音色），异常或未配置时自动降级免密钥 edge-tts，也可显式切换智谱 GLM-TTS。
+
+核心职责：
+1. 从台词文本中剥离所有 `【动作/神态】` 舞台提示，确保仅朗读人物说话正文，并将神态动作提炼为 Breeze 表演提示词（`instructions`）。
+2. 基于人物人设（性别、年龄、身份、性格）从 Breeze 官方普通话音色库匹配契合声线；未指定音色时按性别稳定分配。
+3. 通过轻量并发锁适配免费档并发限制，并复用本地磁盘音频缓存降低重复请求开销。
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import os
+from pathlib import Path
+import re
+import time
+from typing import Any, Literal
+from weakref import WeakKeyDictionary
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+GenderHint = Literal["female", "male", "neutral"]
+TTSProviderKind = Literal["edge", "breeze", "zhipu", "none"]
+
+_STAGE_CUE_RE = re.compile(r"【([^】]*)】")
+_LEADING_PUNCT_RE = re.compile(r"^[\s，,、:：;；。]+")
+_HAS_SPEECH_CHARS_RE = re.compile(r"[\w\u4e00-\u9fff]")
+
+_FEMALE_GENDER_RE = re.compile(
+    r"(?:女|female|woman|girl|她|少女|女声|女士|女高音|女中音|奶奶|外婆|姥姥|阿姨|姐姐|妹妹|母亲|妈妈|学姐|女孩|闺蜜|女友|太太|大妈|婆婆|老太太)",
+    re.IGNORECASE,
+)
+_MALE_GENDER_RE = re.compile(
+    r"(?:男|male|man|boy|他|少年|男声|先生|男高音|男中音|男低音|绅士|爷爷|外公|姥爷|大爷|大叔|叔叔|哥哥|弟弟|父亲|爸爸|学长|男孩|男友|老头|老翁|伯伯|舅舅|胡须|胡子)",
+    re.IGNORECASE,
+)
+_FANTASY_OR_VILLAIN_RE = re.compile(
+    r"(?:猫娘|二次元|鬼怪|幽灵|怪物|怪兽|反派|boss|癫狂|疯狂|恐怖|奇幻|魔法|玄幻|仙侠|末世|地牢|系统|ai|机器人|司仪)",
+    re.IGNORECASE,
+)
+_NOVELTY_VOICE_RE = re.compile(
+    r"(?:猫娘|怪兽|癫狂|恐怖童谣|反派\s*BOSS|反派角色|动画角色|迷糊|机灵|幼童|电台|诡异|非人|空洞回响|假面|枯骨)",
+    re.IGNORECASE,
+)
+
+_PERSONA_TONE_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("清冷", "克制", "冷静", "理智", "高冷", "疏离", "严肃", "严谨", "条理", "精确", "内敛", "学术", "医生", "法医", "档案", "记者", "律师", "研究"), ("calm", "precise", "refined", "measured", "articulate")),
+    (("温柔", "温暖", "温和", "善良", "体贴", "细腻", "治愈", "柔和", "关怀", "亲切", "邻家", "耐心", "贴心"), ("warm", "gentle", "compassionate", "sincere", "friendly")),
+    (("活泼", "开朗", "俏皮", "阳光", "元气", "明朗", "直爽", "幽默", "机灵", "少年", "少女", "热情"), ("bright", "energetic", "playful", "friendly")),
+    (("沉稳", "稳重", "成熟", "可靠", "老练", "坚定", "威严", "领导", "前辈", "老师", "教授", "主管", "老板", "父亲", "母亲"), ("steady", "authoritative", "measured", "calm", "sincere")),
+    (("疲惫", "沧桑", "忧郁", "敏感", "脆弱", "悲观", "内向", "迷茫", "怀旧", "文艺", "深思", "孤僻"), ("weary", "reflective", "gentle", "calm")),
+    (("急切", "焦躁", "紧张", "激动", "果断", "干练", "果敢", "冲动"), ("passionate", "energetic", "urgent", "articulate")),
+)
+
+_BREEZE_LOOP_SEMAPHORES: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+
+
+def _get_breeze_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _BREEZE_LOOP_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(1)
+        _BREEZE_LOOP_SEMAPHORES[loop] = sem
+    return sem
+
+EDGE_VOICES: tuple[dict[str, str], ...] = (
+    {"voice_id": "zh-CN-XiaoxiaoNeural", "name": "晓晓（温暖自然女声）", "lang": "zh-CN", "gender": "female", "provider": "edge"},
+    {"voice_id": "zh-CN-XiaoyiNeural", "name": "晓伊（灵动少女声）", "lang": "zh-CN", "gender": "female", "provider": "edge"},
+    {"voice_id": "zh-CN-YunxiNeural", "name": "云希（阳光青年男声）", "lang": "zh-CN", "gender": "male", "provider": "edge"},
+    {"voice_id": "zh-CN-YunjianNeural", "name": "云健（沉稳磁性男声）", "lang": "zh-CN", "gender": "male", "provider": "edge"},
+    {"voice_id": "zh-CN-YunyangNeural", "name": "云扬（干练播音男声）", "lang": "zh-CN", "gender": "male", "provider": "edge"},
+    {"voice_id": "zh-CN-YunxiaNeural", "name": "云夏（清朗少年音）", "lang": "zh-CN", "gender": "male", "provider": "edge"},
+    {"voice_id": "zh-CN-liaoning-XiaobeiNeural", "name": "晓北（东北亲切女声）", "lang": "zh-CN", "gender": "female", "provider": "edge"},
+    {"voice_id": "zh-CN-shaanxi-XiaoniNeural", "name": "晓妮（陕西明朗女声）", "lang": "zh-CN", "gender": "female", "provider": "edge"},
+)
+_EDGE_VOICE_IDS: frozenset[str] = frozenset(v["voice_id"] for v in EDGE_VOICES)
+
+ZHIPU_VOICES: tuple[dict[str, str], ...] = (
+    {"voice_id": "tongtong", "name": "彤彤（温暖女声）", "lang": "zh-CN", "gender": "female", "provider": "zhipu"},
+    {"voice_id": "jam", "name": "嘉姆（清亮女声）", "lang": "zh-CN", "gender": "female", "provider": "zhipu"},
+    {"voice_id": "xiaochen", "name": "小陈（自然男声）", "lang": "zh-CN", "gender": "male", "provider": "zhipu"},
+    {"voice_id": "chuichui", "name": "锤锤（沉稳男声）", "lang": "zh-CN", "gender": "male", "provider": "zhipu"},
+    {"voice_id": "kazi", "name": "卡兹（青年男声）", "lang": "zh-CN", "gender": "male", "provider": "zhipu"},
+    {"voice_id": "luodo", "name": "洛多（磁性男声）", "lang": "zh-CN", "gender": "male", "provider": "zhipu"},
+    {"voice_id": "douji", "name": "豆吉（轻快中性）", "lang": "zh-CN", "gender": "neutral", "provider": "zhipu"},
+)
+
+_VOICE_CATALOG_CACHE: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
+_CATALOG_TTL_SECONDS = 600.0
+
+
+class TTSNotConfiguredError(RuntimeError):
+    """未开启 TTS 或缺少可用的云端 TTS 密钥。"""
+
+
+def extract_stage_cues(raw_text: str | None) -> list[str]:
+    """提取台词中所有【动作/神态】标注文本（去重保序），用于驱动语音表情提示词。"""
+    cues: list[str] = []
+    seen: set[str] = set()
+    for match in _STAGE_CUE_RE.findall(str(raw_text or "")):
+        cleaned = re.sub(r"\s+", " ", str(match or "")).strip(" \t\n\r，,、。")
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            cues.append(cleaned)
+    return cues
+
+
+def extract_spoken_dialogue_text(raw_text: str | None) -> str:
+    """剥离所有【动作/神态】标注与前导连接符号，仅保留真正需要朗读的台词内容。"""
+    text = _STAGE_CUE_RE.sub(" ", str(raw_text or ""))
+    text = re.sub(r"\s+", " ", text).strip()
+    text = _LEADING_PUNCT_RE.sub("", text).strip()
+    if not text or not _HAS_SPEECH_CHARS_RE.search(text):
+        return ""
+    return text
+
+
+def _normalize_age_bucket(raw_age: str | None, fallback_text: str = "") -> str:
+    raw = (raw_age or "").strip().lower()
+    if raw in {"child", "young", "middle_aged", "old"}:
+        return raw
+
+    # 显式数字年龄最优先（例如 "68岁"、"68"、"10岁"），避免被职业称谓如"教授"拉偏到中年
+    num_source = f"{raw_age or ''} {fallback_text}".strip()
+    if raw.isdigit():
+        years = int(raw)
+        if 1 <= years <= 12:
+            return "child"
+        if 13 <= years <= 34:
+            return "young"
+        if 35 <= years <= 59:
+            return "middle_aged"
+        if 60 <= years <= 120:
+            return "old"
+    age_match = re.search(r"(\d{1,3})\s*岁", num_source)
+    if age_match:
+        years = int(age_match.group(1))
+        if 1 <= years <= 12:
+            return "child"
+        if 13 <= years <= 34:
+            return "young"
+        if 35 <= years <= 59:
+            return "middle_aged"
+        if 60 <= years <= 120:
+            return "old"
+
+    text = f"{raw_age or ''} {fallback_text}".strip()
+    if not text:
+        return ""
+    if re.search(r"(?:儿童|小孩|幼童|孩童|男童|女童|小学生|幼儿园|稚嫩|奶声|十岁以内|几岁)", text):
+        return "child"
+    if re.search(
+        r"(?:老年|老人|年迈|年长|长者|老者|老先生|老太太|老奶奶|老爷爷|老婆婆|老头|老翁|奶奶|爷爷|外婆|外公|姥姥|姥爷|大爷|大妈|退休|白发|银发|花白|满头白发|白胡子|皱纹|拐杖|耄耋|古稀|花甲|六旬|七旬|八旬|六十|七十|八十|九十)",
+        text,
+    ):
+        return "old"
+    if re.search(
+        r"(?:中年|大叔|阿姨|叔叔|伯伯|婶婶|舅舅|姑姑|父亲|母亲|爸爸|妈妈|老板|主管|总监|主任|馆长|导师|教授|院长|资深|老练|四十|五十|四旬|五旬|半百|鬓角微白|沧桑)",
+        text,
+    ):
+        return "middle_aged"
+    if re.search(
+        r"(?:青年|年轻|少女|少年|高中生|初中生|大学生|研究生|博士生|毕业生|实习生|学姐|学长|学妹|学弟|同桌|室友|校服|双马尾|青春|二十|廿|十几岁|十几)",
+        text,
+    ):
+        return "young"
+    return ""
+
+
+def _infer_breeze_gender(raw_gender: str | None, name: str = "", description: str = "") -> GenderHint:
+    if raw_gender:
+        hint = normalize_gender_hint(raw_gender)
+        if hint != "neutral":
+            return hint
+    combined = f"{name} {description}"
+    has_female = bool(_FEMALE_GENDER_RE.search(combined))
+    has_male = bool(_MALE_GENDER_RE.search(combined))
+    if has_female and not has_male:
+        return "female"
+    if has_male and not has_female:
+        return "male"
+    return "neutral"
+
+
+def _persona_self_text(persona: dict[str, Any] | None) -> str:
+    """汇总描述角色自身年龄/性别/身份/外貌的特征文本（刻意排除可能含他人称谓的 relationships）。"""
+    if not persona:
+        return ""
+    parts: list[str] = []
+    for key in ("name", "gender", "age", "age_range", "identity", "identity_hint", "background", "user_description"):
+        val = persona.get(key)
+        if isinstance(val, str) and val.strip():
+            parts.append(val.strip())
+    for key in ("traits", "temperament", "features"):
+        val = persona.get(key)
+        if isinstance(val, list):
+            parts.extend(str(x).strip() for x in val if str(x).strip())
+        elif isinstance(val, str) and val.strip():
+            parts.append(val.strip())
+    return " ".join(parts)
+
+
+def _extract_persona_age(persona: dict[str, Any] | None) -> tuple[str, str]:
+    p = persona or {}
+    raw_age = str(p.get("age") or p.get("age_range") or "").strip()
+    self_text = _persona_self_text(p)
+    age_bucket = _normalize_age_bucket(raw_age, self_text)
+    if raw_age and len(raw_age) <= 8:
+        return age_bucket, raw_age
+    label_map = {
+        "old": "老年",
+        "middle_aged": "中年",
+        "young": "青年",
+        "child": "儿童",
+    }
+    return age_bucket, label_map.get(age_bucket, "")
+
+
+def _infer_persona_gender(
+    gender: str | None = None,
+    persona: dict[str, Any] | None = None,
+    voice_id: str | None = None,
+) -> GenderHint:
+    p = persona or {}
+    explicit = normalize_gender_hint(gender or str(p.get("gender") or "") or None, voice_id)
+    if explicit != "neutral":
+        return explicit
+    self_text = _persona_self_text(p)
+    if not self_text:
+        return "neutral"
+    has_female = bool(_FEMALE_GENDER_RE.search(self_text))
+    has_male = bool(_MALE_GENDER_RE.search(self_text))
+    if has_female and not has_male:
+        return "female"
+    if has_male and not has_female:
+        return "male"
+    return "neutral"
+
+
+def build_breeze_instructions(
+    *,
+    persona: dict[str, Any] | None = None,
+    gender: str | None = None,
+    stage_cues: list[str] | None = None,
+    custom_instructions: str | None = None,
+) -> str:
+    """根据角色全量特征与动作神态，生成严格约束声龄与性别的 Breeze 中文表演提示词（<= 280 字）。"""
+    if custom_instructions:
+        cleaned = re.sub(r"\s+", " ", custom_instructions).strip()
+        if cleaned:
+            return cleaned[:280]
+
+    p = persona or {}
+    age_bucket, age_detail = _extract_persona_age(p)
+    resolved_gender = _infer_persona_gender(gender, p)
+
+    constraint_clause = ""
+    detail_suffix = f"（{age_detail}）" if age_detail else ""
+    if age_bucket == "old":
+        if resolved_gender == "male":
+            constraint_clause = (
+                f"严格限定为老年男性声线{detail_suffix}，声音低沉略带苍老沙哑与岁月感，语速偏缓，绝不使用年轻或少年男声"
+            )
+        elif resolved_gender == "female":
+            constraint_clause = (
+                f"严格限定为老年女性声线{detail_suffix}，嗓音温厚略带岁月沧桑与沉稳气声，语速偏缓，绝不使用少女或年轻女声"
+            )
+        else:
+            constraint_clause = (
+                f"严格限定为老年声线{detail_suffix}，嗓音带明显岁月感与沉稳苍老质感，语速偏缓，绝不使用年轻或少年声线"
+            )
+    elif age_bucket == "middle_aged":
+        if resolved_gender == "male":
+            constraint_clause = f"严格限定为中年男性声线{detail_suffix}，音色成熟稳重有阅历感，绝不使用少年男声"
+        elif resolved_gender == "female":
+            constraint_clause = f"严格限定为中年女性声线{detail_suffix}，音色温润成熟知性，绝不使用幼嫩少女音"
+        else:
+            constraint_clause = f"严格限定为中年声线{detail_suffix}，音色成熟稳重，绝不使用少年少女音"
+    elif age_bucket == "young":
+        if resolved_gender == "male":
+            constraint_clause = f"严格限定为青年男性声线{detail_suffix}，音色年轻清朗自然，不显老态"
+        elif resolved_gender == "female":
+            constraint_clause = f"严格限定为青年女性声线{detail_suffix}，音色清亮柔和年轻，不显老态"
+        else:
+            constraint_clause = f"严格限定为青年声线{detail_suffix}，音色年轻清朗自然，不显老态"
+    elif age_bucket == "child":
+        if resolved_gender == "male":
+            constraint_clause = f"严格限定为儿童男童声线{detail_suffix}，音色稚嫩清脆、语调轻快，绝不使用成人低沉嗓音"
+        elif resolved_gender == "female":
+            constraint_clause = f"严格限定为儿童女童声线{detail_suffix}，音色稚嫩清脆、语调轻快，绝不使用成人低沉嗓音"
+        else:
+            constraint_clause = f"严格限定为儿童声线{detail_suffix}，音色稚嫩清脆、语调轻快，绝不使用成人低沉嗓音"
+    elif resolved_gender == "female":
+        constraint_clause = "严格限定为女性声线"
+    elif resolved_gender == "male":
+        constraint_clause = "严格限定为男性声线"
+
+    identity = str(p.get("identity") or p.get("identity_hint") or "").strip()
+    if identity.lower() in {"supporting", "protagonist", "配角", "主角"}:
+        identity = ""
+
+    raw_traits: list[str] = []
+    for key in ("traits", "temperament"):
+        val = p.get(key)
+        if isinstance(val, list):
+            raw_traits.extend(str(x).strip() for x in val if str(x).strip())
+        elif isinstance(val, str) and val.strip():
+            raw_traits.extend(seg.strip() for seg in re.split(r"[、,，/]+", val) if seg.strip())
+    dedup_traits = list(dict.fromkeys(raw_traits))[:4]
+
+    clauses: list[str] = []
+    if constraint_clause:
+        clauses.append(constraint_clause)
+    if identity:
+        clauses.append(f"身份：{identity}")
+
+    if dedup_traits:
+        clauses.append(f"性格{'、'.join(dedup_traits)}")
+    else:
+        user_desc = re.sub(r"\s+", " ", str(p.get("user_description") or p.get("background") or "")).strip()
+        if user_desc:
+            clauses.append(user_desc[:28])
+
+    clean_cues = [c.strip() for c in (stage_cues or []) if c and c.strip()][:2]
+    if clean_cues:
+        cue_str = "，".join(clean_cues)[:44]
+        clauses.append(f"当前说话时带有“{cue_str}”的状态与神情")
+
+    clauses.append("自然口语化对白，吐字清晰贴合情境，不要播音腔")
+    joined = "；".join(clauses)
+    if len(joined) > 279:
+        joined = joined[:279].rstrip("；，、 ")
+    return joined + "。"
+
+
+def _persona_text(persona: dict[str, Any] | None) -> str:
+    if not persona:
+        return ""
+    parts: list[str] = [_persona_self_text(persona)]
+    for key in ("role", "relationships"):
+        val = persona.get(key)
+        if isinstance(val, list):
+            parts.extend(str(x).strip() for x in val if str(x).strip())
+        elif isinstance(val, str) and val.strip():
+            parts.append(val.strip())
+    return " ".join(part for part in parts if part)
+
+
+def _score_breeze_voice_for_persona(
+    voice: dict[str, Any],
+    *,
+    persona: dict[str, Any] | None,
+    target_gender: GenderHint,
+) -> int:
+    score = 0
+    v_gender = str(voice.get("gender") or "neutral")
+    if target_gender in ("female", "male"):
+        if v_gender == target_gender:
+            score += 6
+        elif v_gender == "neutral":
+            score += 1
+        else:
+            score -= 50
+
+    ptext = _persona_text(persona)
+    if not ptext:
+        return score
+
+    v_name = str(voice.get("name") or "")
+    v_desc = str(voice.get("description") or "")
+    v_text = f"{v_name} {v_desc}"
+    if not _FANTASY_OR_VILLAIN_RE.search(ptext) and _NOVELTY_VOICE_RE.search(v_text):
+        score -= 4
+
+    p_age, _ = _extract_persona_age(persona)
+    v_age = _normalize_age_bucket(str(voice.get("age") or ""), v_desc)
+    if p_age and v_age:
+        if p_age == v_age:
+            score += 8
+        elif {p_age, v_age} in ({"young", "middle_aged"}, {"middle_aged", "old"}, {"child", "young"}):
+            score += 1
+        else:
+            # 严禁跨代龄混配（如老人用青年音，或幼童用中年/老年音）
+            score -= 50
+
+    v_tones = {str(t).strip().lower() for t in (voice.get("tone") or []) if str(t).strip()}
+    desired_tones: set[str] = set()
+    for keywords, tones in _PERSONA_TONE_RULES:
+        if any(kw in ptext for kw in keywords):
+            desired_tones.update(tones)
+    if desired_tones and v_tones:
+        score += 3 * len(desired_tones & v_tones)
+
+    desc_hits = 0
+    for token in set(re.findall(r"[\u4e00-\u9fff]{2}", _persona_self_text(persona))):
+        if token in {"配角", "主角", "性别", "人物"}:
+            continue
+        if token in v_text:
+            desc_hits += 1
+    score += min(6, desc_hits * 2)
+    return score
+
+
+def normalize_gender_hint(gender: str | None = None, voice_id: str | None = None) -> GenderHint:
+    """将角色性别描述或 `auto:female` / `auto:male` 令牌归一化为 female / male / neutral。"""
+    vid = (voice_id or "").strip().lower()
+    if vid == "auto:female":
+        return "female"
+    if vid == "auto:male":
+        return "male"
+    if vid == "auto:neutral":
+        return "neutral"
+
+    g = (gender or "").strip()
+    if not g:
+        return "neutral"
+    lowered = g.lower()
+    if lowered == "f" or _FEMALE_GENDER_RE.search(g):
+        if lowered == "m":
+            return "male"
+        return "female"
+    if lowered == "m" or _MALE_GENDER_RE.search(g):
+        return "male"
+    return "neutral"
+
+
+def _deterministic_pick(pool: list[str], seed: str | None, fallback_seed: str) -> str:
+    if not pool:
+        return ""
+    if not seed:
+        return pool[0]
+    digest = hashlib.sha256(f"{fallback_seed}:{seed}".encode("utf-8")).digest()
+    idx = int.from_bytes(digest[:8], "big") % len(pool)
+    return pool[idx]
+
+
+class TTSService:
+    """云端 TTS 统一适配层：Breeze Blue（有密钥时）/ edge-tts（默认免密钥）+ 智谱 GLM-TTS 可选 + 本地文件缓存。"""
+
+    def __init__(
+        self,
+        *,
+        enable_tts: bool | None = None,
+        tts_provider: str | None = None,
+        edge_default_female_voice: str | None = None,
+        edge_default_male_voice: str | None = None,
+        breeze_api_key: str | None = None,
+        breeze_base_url: str | None = None,
+        breeze_model: str | None = None,
+        breeze_default_female_voice: str | None = None,
+        breeze_default_male_voice: str | None = None,
+        zhipu_api_key: str | None = None,
+        zhipu_tts_url: str | None = None,
+        zhipu_tts_model: str | None = None,
+        timeout: float | None = None,
+        cache_dir: Path | str | None = None,
+    ) -> None:
+        self.enable_tts = (
+            enable_tts
+            if enable_tts is not None
+            else os.getenv("ENABLE_TTS", "true").strip().lower() not in ("0", "false", "no")
+        )
+        self.tts_provider = (
+            tts_provider if tts_provider is not None else os.getenv("TTS_PROVIDER", "auto")
+        ).strip().lower() or "auto"
+        self.edge_default_female_voice = (
+            edge_default_female_voice
+            if edge_default_female_voice is not None
+            else os.getenv("EDGE_TTS_DEFAULT_FEMALE_VOICE", "")
+        ).strip()
+        self.edge_default_male_voice = (
+            edge_default_male_voice
+            if edge_default_male_voice is not None
+            else os.getenv("EDGE_TTS_DEFAULT_MALE_VOICE", "")
+        ).strip()
+        self.breeze_api_key = (
+            breeze_api_key if breeze_api_key is not None else os.getenv("BREEZE_API_KEY", "")
+        ).strip()
+        self.breeze_base_url = (
+            breeze_base_url if breeze_base_url is not None else os.getenv("BREEZE_BASE_URL", "https://api.breeze.blue/v1")
+        ).strip().rstrip("/") or "https://api.breeze.blue/v1"
+        self.breeze_model = (
+            breeze_model if breeze_model is not None else os.getenv("BREEZE_MODEL", "")
+        ).strip()
+        self.breeze_default_female_voice = (
+            breeze_default_female_voice
+            if breeze_default_female_voice is not None
+            else os.getenv("BREEZE_DEFAULT_FEMALE_VOICE", "")
+        ).strip()
+        self.breeze_default_male_voice = (
+            breeze_default_male_voice
+            if breeze_default_male_voice is not None
+            else os.getenv("BREEZE_DEFAULT_MALE_VOICE", "")
+        ).strip()
+        self.zhipu_api_key = (
+            zhipu_api_key if zhipu_api_key is not None else os.getenv("ZHIPU_API_KEY", "")
+        ).strip()
+        self.zhipu_tts_url = (
+            zhipu_tts_url
+            if zhipu_tts_url is not None
+            else os.getenv("ZHIPU_TTS_URL", "https://open.bigmodel.cn/api/paas/v4/audio/speech")
+        ).strip() or "https://open.bigmodel.cn/api/paas/v4/audio/speech"
+        self.zhipu_tts_model = (
+            zhipu_tts_model if zhipu_tts_model is not None else os.getenv("ZHIPU_TTS_MODEL", "glm-tts")
+        ).strip() or "glm-tts"
+        self.timeout = (
+            timeout if timeout is not None else float(os.getenv("TTS_TIMEOUT_SECONDS", "30") or "30")
+        )
+        default_cache = Path(__file__).resolve().parents[2] / "public" / "assets" / "tts"
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else default_cache
+
+    @property
+    def active_provider(self) -> TTSProviderKind:
+        if not self.enable_tts:
+            return "none"
+        if self.tts_provider == "edge":
+            return "edge"
+        if self.tts_provider == "breeze":
+            return "breeze" if self.breeze_api_key else "none"
+        if self.tts_provider == "zhipu":
+            return "zhipu" if self.zhipu_api_key else "none"
+        if self.breeze_api_key:
+            return "breeze"
+        return "edge"
+
+    @property
+    def is_enabled(self) -> bool:
+        return self.active_provider != "none"
+
+    async def list_voices(self) -> list[dict[str, Any]]:
+        provider = self.active_provider
+        if provider == "none":
+            return []
+        if provider == "edge":
+            return [dict(item) for item in EDGE_VOICES]
+        if provider == "zhipu":
+            return [dict(item) for item in ZHIPU_VOICES]
+
+        cache_key = (self.breeze_base_url, self.breeze_api_key)
+        cached = _VOICE_CATALOG_CACHE.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _CATALOG_TTL_SECONDS:
+            return [dict(item) for item in cached[1]]
+
+        voices = await self._fetch_breeze_voices()
+        if voices:
+            _VOICE_CATALOG_CACHE[cache_key] = (time.monotonic(), voices)
+        return [dict(item) for item in voices]
+
+    async def _fetch_breeze_voices(self) -> list[dict[str, Any]]:
+        headers = {"xi-api-key": self.breeze_api_key}
+        url = f"{self.breeze_base_url}/voices"
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.get(
+                url,
+                headers=headers,
+                params={"language_code": "zh", "accent_mode": "unmarked", "page_size": 100},
+            )
+            if resp.status_code != 200:
+                resp.raise_for_status()
+            raw_items = self._extract_breeze_voice_items(resp.json())
+            if not raw_items:
+                resp = await client.get(
+                    url,
+                    headers=headers,
+                    params={"language_code": "zh", "page_size": 100},
+                )
+                if resp.status_code != 200:
+                    resp.raise_for_status()
+                raw_items = self._extract_breeze_voice_items(resp.json())
+
+        out: list[dict[str, Any]] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            vid = str(item.get("voice_id") or item.get("id") or "").strip()
+            if not vid:
+                continue
+            name = str(item.get("name") or vid).strip()
+            description = str(item.get("description") or "").strip()
+            raw_tones = item.get("tone")
+            tones = (
+                [str(t).strip().lower() for t in raw_tones if str(t).strip()]
+                if isinstance(raw_tones, list)
+                else []
+            )
+            out.append(
+                {
+                    "voice_id": vid,
+                    "name": name,
+                    "lang": "zh-CN",
+                    "gender": _infer_breeze_gender(item.get("gender"), name, description),
+                    "age": _normalize_age_bucket(item.get("age"), description),
+                    "tone": tones,
+                    "description": description,
+                    "provider": "breeze",
+                }
+            )
+        return out
+
+    @staticmethod
+    def _extract_breeze_voice_items(payload: Any) -> list[Any]:
+        if isinstance(payload, list):
+            return payload
+        if isinstance(payload, dict):
+            voices = payload.get("voices")
+            if isinstance(voices, list):
+                return voices
+            data = payload.get("data")
+            if isinstance(data, list):
+                return data
+        return []
+
+    def resolve_voice_id(
+        self,
+        requested_voice_id: str | None,
+        *,
+        gender: str | None = None,
+        character_id: str | None = None,
+        voices: list[dict[str, Any]] | None = None,
+        persona: dict[str, Any] | None = None,
+        provider_override: TTSProviderKind | None = None,
+    ) -> str:
+        req = (requested_voice_id or "").strip()
+        target_gender = _infer_persona_gender(gender, persona, req)
+        provider = provider_override or self.active_provider
+
+        if provider == "edge":
+            if req and (req in _EDGE_VOICE_IDS or req.endswith("Neural")):
+                return req
+            if target_gender == "female":
+                if self.edge_default_female_voice and not character_id:
+                    return self.edge_default_female_voice
+                pool = ["zh-CN-XiaoxiaoNeural", "zh-CN-XiaoyiNeural"]
+            elif target_gender == "male":
+                if self.edge_default_male_voice and not character_id:
+                    return self.edge_default_male_voice
+                pool = [
+                    "zh-CN-YunxiNeural",
+                    "zh-CN-YunjianNeural",
+                    "zh-CN-YunyangNeural",
+                    "zh-CN-YunxiaNeural",
+                ]
+            else:
+                pool = ["zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural", "zh-CN-XiaoyiNeural"]
+            return _deterministic_pick(pool, character_id, target_gender)
+
+        if req and not req.startswith("browser:") and not req.startswith("auto"):
+            return req
+
+        if provider == "breeze":
+            if target_gender == "female" and self.breeze_default_female_voice and not character_id and not persona:
+                return self.breeze_default_female_voice
+            if target_gender == "male" and self.breeze_default_male_voice and not character_id and not persona:
+                return self.breeze_default_male_voice
+
+            catalog = voices or []
+            gender_pool = [v for v in catalog if v.get("gender") == target_gender and v.get("voice_id")]
+            if not gender_pool:
+                if target_gender == "female" and self.breeze_default_female_voice:
+                    return self.breeze_default_female_voice
+                if target_gender == "male" and self.breeze_default_male_voice:
+                    return self.breeze_default_male_voice
+                gender_pool = [v for v in catalog if v.get("voice_id")]
+            if gender_pool:
+                p_age, _ = _extract_persona_age(persona)
+                candidate_pool = gender_pool
+                if p_age:
+                    exact_age_pool = [v for v in gender_pool if v.get("age") == p_age]
+                    if exact_age_pool:
+                        candidate_pool = exact_age_pool
+                    else:
+                        adjacent_map = {
+                            "old": {"middle_aged"},
+                            "child": {"young"},
+                            "middle_aged": {"old", "young"},
+                            "young": {"middle_aged"},
+                        }
+                        allowed_adjacent = adjacent_map.get(p_age, set())
+                        adj_pool = [v for v in gender_pool if v.get("age") in allowed_adjacent]
+                        if adj_pool:
+                            candidate_pool = adj_pool
+
+                if persona:
+                    scored = [
+                        (
+                            _score_breeze_voice_for_persona(v, persona=persona, target_gender=target_gender),
+                            str(v["voice_id"]),
+                        )
+                        for v in candidate_pool
+                    ]
+                    max_score = max(item[0] for item in scored)
+                    top_pool = [vid for sc, vid in scored if sc >= max_score - 1]
+                    return _deterministic_pick(top_pool, character_id, target_gender)
+                pool = [str(v["voice_id"]) for v in candidate_pool]
+                return _deterministic_pick(pool, character_id, target_gender)
+            raise RuntimeError("BREEZE_NO_VOICE_AVAILABLE")
+
+        if target_gender == "female":
+            pool = ["tongtong", "jam"]
+        elif target_gender == "male":
+            pool = ["xiaochen", "chuichui", "kazi", "luodo"]
+        else:
+            pool = ["tongtong", "xiaochen", "douji"]
+        return _deterministic_pick(pool, character_id, target_gender)
+
+    async def synthesize(
+        self,
+        raw_text: str,
+        *,
+        voice_id: str | None = None,
+        gender: str | None = None,
+        character_id: str | None = None,
+        speed: float = 1.0,
+        persona: dict[str, Any] | None = None,
+        instructions: str | None = None,
+        stage_cue: str | None = None,
+    ) -> tuple[bytes, str] | None:
+        spoken = extract_spoken_dialogue_text(raw_text)
+        if not spoken:
+            return None
+
+        provider = self.active_provider
+        if provider == "none":
+            raise TTSNotConfiguredError("TTS provider not configured")
+
+        try:
+            clamped_speed = round(min(2.0, max(0.5, float(speed or 1.0))), 2)
+        except (TypeError, ValueError):
+            clamped_speed = 1.0
+
+        req = (voice_id or "").strip()
+        needs_resolution = not req or req.startswith("browser:") or req.startswith("auto")
+
+        cues = extract_stage_cues(raw_text)
+        if stage_cue:
+            for item in re.split(r"[、,，\n]+", str(stage_cue)):
+                cleaned = item.strip(" \t【】")
+                if cleaned and cleaned not in cues:
+                    cues.append(cleaned)
+
+        if provider == "breeze":
+            breeze_instructions = build_breeze_instructions(
+                persona=persona,
+                gender=gender,
+                stage_cues=cues,
+                custom_instructions=instructions,
+            )
+            try:
+                voices = await self.list_voices() if needs_resolution else None
+                target_voice = self.resolve_voice_id(
+                    voice_id,
+                    gender=gender,
+                    character_id=character_id,
+                    voices=voices,
+                    persona=persona,
+                    provider_override="breeze",
+                )
+                instr_hash = hashlib.sha256(breeze_instructions.encode("utf-8")).hexdigest()[:12]
+                digest = hashlib.sha256(
+                    f"breeze:{target_voice}:{clamped_speed:.2f}:{instr_hash}:{spoken}".encode("utf-8")
+                ).hexdigest()
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                cache_path = self.cache_dir / f"{digest}.mp3"
+                if cache_path.exists() and cache_path.stat().st_size > 0:
+                    return cache_path.read_bytes(), "audio/mpeg"
+
+                audio_bytes = await self._call_breeze_synthesize(
+                    spoken,
+                    target_voice,
+                    speed=clamped_speed,
+                    instructions=breeze_instructions,
+                )
+                tmp_path = self.cache_dir / f"{digest}.mp3.tmp.{os.getpid()}"
+                tmp_path.write_bytes(audio_bytes)
+                os.replace(tmp_path, cache_path)
+                return audio_bytes, "audio/mpeg"
+            except Exception as exc:
+                if self.tts_provider != "auto":
+                    raise
+                logger.warning("Breeze TTS 合成失败，自动平滑降级为 edge-tts：%s", exc)
+                provider = "edge"
+
+        target_voice = self.resolve_voice_id(
+            voice_id,
+            gender=gender,
+            character_id=character_id,
+            voices=None,
+            persona=persona,
+            provider_override=provider,
+        )
+
+        ext, media_type = ("mp3", "audio/mpeg") if provider == "edge" else ("wav", "audio/wav")
+        digest = hashlib.sha256(
+            f"{provider}:{target_voice}:{clamped_speed:.2f}:{spoken}".encode("utf-8")
+        ).hexdigest()
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_path = self.cache_dir / f"{digest}.{ext}"
+        if cache_path.exists() and cache_path.stat().st_size > 0:
+            return cache_path.read_bytes(), media_type
+
+        if provider == "edge":
+            audio_bytes = await self._call_edge_synthesize(spoken, target_voice, clamped_speed)
+        else:
+            audio_bytes = await self._call_zhipu_synthesize(spoken, target_voice, clamped_speed)
+
+        tmp_path = self.cache_dir / f"{digest}.{ext}.tmp.{os.getpid()}"
+        tmp_path.write_bytes(audio_bytes)
+        os.replace(tmp_path, cache_path)
+        return audio_bytes, media_type
+
+    async def _call_edge_synthesize(self, spoken: str, voice_id: str, speed: float) -> bytes:
+        try:
+            import edge_tts
+        except ImportError as exc:
+            raise RuntimeError("EDGE_TTS_NOT_INSTALLED") from exc
+
+        rate_pct = max(-50, min(100, round((speed - 1.0) * 100)))
+        rate_str = f"{rate_pct:+d}%"
+
+        async def _collect() -> bytes:
+            comm = edge_tts.Communicate(text=spoken, voice=voice_id, rate=rate_str)
+            chunks: list[bytes] = []
+            async for chunk in comm.stream():
+                if isinstance(chunk, dict) and chunk.get("type") == "audio":
+                    data = chunk.get("data")
+                    if data:
+                        chunks.append(bytes(data))
+            return b"".join(chunks)
+
+        audio_bytes = await asyncio.wait_for(_collect(), timeout=self.timeout)
+        if not audio_bytes:
+            raise RuntimeError("EDGE_TTS_EMPTY_AUDIO")
+        return audio_bytes
+
+    async def _call_breeze_synthesize(
+        self,
+        spoken: str,
+        voice_id: str,
+        *,
+        speed: float = 1.0,
+        instructions: str = "",
+    ) -> bytes:
+        url = f"{self.breeze_base_url}/text-to-speech/{voice_id}"
+        headers = {
+            "xi-api-key": self.breeze_api_key,
+            "Content-Type": "application/json",
+        }
+        payload: dict[str, Any] = {
+            "text": spoken,
+            "language_code": "zh",
+        }
+        if self.breeze_model:
+            payload["model_id"] = self.breeze_model
+        clean_instr = instructions.strip()
+        if clean_instr:
+            payload["instructions"] = clean_instr
+        voice_settings: dict[str, Any] = {"speed": speed}
+        if clean_instr:
+            voice_settings["guidance_scale"] = 3.5 if "严格限定为" in clean_instr else 2.5
+        payload["voice_settings"] = voice_settings
+
+        sem = _get_breeze_semaphore()
+        async with sem:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(
+                    url,
+                    params={"output_format": "mp3"},
+                    headers=headers,
+                    json=payload,
+                )
+                if resp.status_code != 200:
+                    resp.raise_for_status()
+                return resp.content
+
+    async def _call_zhipu_synthesize(self, spoken: str, voice_id: str, speed: float) -> bytes:
+        headers = {
+            "Authorization": f"Bearer {self.zhipu_api_key}",
+            "Content-Type": "application/json",
+        }
+        payload: dict[str, Any] = {
+            "model": self.zhipu_tts_model,
+            "input": spoken,
+            "voice": voice_id,
+            "response_format": "wav",
+            "speed": speed,
+            "stream": False,
+        }
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.post(self.zhipu_tts_url, headers=headers, json=payload)
+            if resp.status_code != 200:
+                resp.raise_for_status()
+            return resp.content

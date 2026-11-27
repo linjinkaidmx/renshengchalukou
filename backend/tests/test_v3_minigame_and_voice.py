@@ -470,7 +470,7 @@ def test_speech_segments_supports_protagonist_colon_continuation_and_proximity()
         (0, "p-protagonist", "我也这么想"),
         (0, "character-xiaolin", "今天别加班了"),
         (1, "character-xiaolin", "其实是我"),
-        (1, "character-xiaolin", "【停顿了片刻】，先等等，别急"),
+        (1, "character-xiaolin", "【停顿了片刻】 先等等，别急"),
     ]
 
 

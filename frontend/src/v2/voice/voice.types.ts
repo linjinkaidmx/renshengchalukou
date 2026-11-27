@@ -7,8 +7,26 @@ export interface VoiceOption {
   default?: boolean;
 }
 
+export interface CharacterVoicePersona {
+  name?: string;
+  role?: string;
+  gender?: string;
+  age?: string;
+  identity?: string;
+  background?: string;
+  traits?: string[];
+  temperament?: string[];
+  features?: string[];
+  relationships?: string[];
+  user_description?: string;
+}
+
 export interface VoiceSpeakOptions {
   rate?: number;
+  persona?: CharacterVoicePersona | null;
+  stageCue?: string | null;
+  instructions?: string | null;
+  gender?: string | null;
 }
 
 export interface VoiceProvider {

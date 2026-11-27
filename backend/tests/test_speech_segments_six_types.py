@@ -40,7 +40,7 @@ def test_build_speech_segments_two_groups_and_cross_pairing() -> None:
     assert "environment" in beat_types
     assert "inner" in beat_types
     assert "expression" in beat_types
-    assert any(seg.beat_type == "inner" and seg.text == "【皱眉】，你心里一紧" and seg.speaker_name == "你" for seg in segs)
+    assert any(seg.beat_type == "inner" and seg.text == "【皱眉】 你心里一紧" and seg.speaker_name == "你" for seg in segs)
     assert "dialogue" in beat_types
     assert "narration" in beat_types
 
@@ -49,9 +49,9 @@ def test_build_speech_segments_two_groups_and_cross_pairing() -> None:
     dialogue_segs = [seg for seg in segs if seg.beat_type == "dialogue"]
     assert len(dialogue_segs) == 2
     assert dialogue_segs[0].speaker_name == "你"
-    assert dialogue_segs[0].text == "【伸手按住桌面】，这记录怎么合在一起了？"
+    assert dialogue_segs[0].text == "【伸手按住桌面】 这记录怎么合在一起了？"
     assert dialogue_segs[1].speaker_name == "顾沉"
-    assert dialogue_segs[1].text == "【抬头看了眼时间】，时候不早了，我送你先回去吧"
+    assert dialogue_segs[1].text == "【抬头看了眼时间】 时候不早了，我送你先回去吧"
 
     # 环境卡单独且不包含人物或台词；心理卡归属「你」且不包含对白
     env_segs = [seg for seg in segs if seg.beat_type == "environment"]
@@ -60,7 +60,7 @@ def test_build_speech_segments_two_groups_and_cross_pairing() -> None:
     assert inner_seg.speaker_name == "你"
     assert "这记录怎么合在一起了" not in inner_seg.text
 
-    # 动作/神态与心理跨组并列（【动作/神态】，心理）且结尾无句号
+    # 动作/神态与心理跨组并列（【动作/神态】 心理）且结尾无句号
     inner_paired_page = "林晚攥紧衣角，心里一沉，这下被看穿了。"
     inner_ledger = Ledger(persons=[PersonRecord(person_id="p_lw", name="林晚", role="配角", gender="女")])
     inner_segs = build_speech_segments(
@@ -73,7 +73,7 @@ def test_build_speech_segments_two_groups_and_cross_pairing() -> None:
     assert len(inner_segs) == 1
     assert inner_segs[0].beat_type == "inner"
     assert inner_segs[0].speaker_name == "林晚"
-    assert inner_segs[0].text == "【攥紧衣角】，心里一沉，这下被看穿了"
+    assert inner_segs[0].text == "【攥紧衣角】 心里一沉，这下被看穿了"
 
 
 def test_protagonist_and_unlisted_speaker_name_labels() -> None:
@@ -132,11 +132,11 @@ def test_heroine_pronoun_and_action_lead_in_and_alternating_dialogues() -> None:
     assert her_name in _FEMALE_CHAR_NAMES
     assert not is_placeholder_character_name(her_name)
     assert [(d.speaker_name, d.text) for d in dlgs] == [
-        (her_name, "【头也没抬】，后面黑板反光，我忍很久了。正好换个前排试试"),
-        (her_name, "【突然把笔记往你这边推了两公分】，第三题我跳步了，你要看就趁现在"),
+        (her_name, "【头也没抬】 后面黑板反光，我忍很久了。正好换个前排试试"),
+        (her_name, "【突然把笔记往你这边推了两公分】 第三题我跳步了，你要看就趁现在"),
         ("你", "我没说要借"),
         (her_name, "那你盯着我本子看了半节课？"),
-        ("你", "【低头翻自己的草稿纸】，……放这儿吧，我晚上还你"),
+        ("你", "【低头翻自己的草稿纸】 ……放这儿吧，我晚上还你"),
     ]
     all_speakers = {s.speaker_name for s in segs if s.speaker_name}
     assert all_speakers <= {her_name, "你"}
@@ -156,7 +156,7 @@ def test_heroine_pronoun_and_action_lead_in_and_alternating_dialogues() -> None:
         path_id="root",
     )
     assert [(s.beat_type, s.speaker_name, s.text) for s in named_segs] == [
-        ("dialogue", "林晚", "【抬头看了眼时间】，时候不早了，我送你先回去吧"),
+        ("dialogue", "林晚", "【抬头看了眼时间】 时候不早了，我送你先回去吧"),
         ("dialogue", "你", "好"),
     ]
 
@@ -190,7 +190,7 @@ def test_visual_plan_preserves_paired_bracket_cues_and_scene_marks() -> None:
     assert len(plan.beats) == len(segs)
     assert any(seg.beat_type == "environment" and "老街巷口" in seg.text for seg in segs)
     assert any(
-        b.mode == "dialogue" and b.text == "【抬头看了眼时间】，时候不早了，我送你先回去吧"
+        b.mode == "dialogue" and b.text == "【抬头看了眼时间】 时候不早了，我送你先回去吧"
         for b in plan.beats
     )
 
@@ -310,13 +310,13 @@ def test_bidirectional_cross_group_pairs_and_mandatory_character_nameplates() ->
     assert any(
         s.beat_type == "dialogue"
         and s.speaker_name == "林晚"
-        and s.text == "【抬头看了眼时间】，时候不早了，我送你先回去吧"
+        and s.text == "【抬头看了眼时间】 时候不早了，我送你先回去吧"
         for s in segs
     )
     assert any(
         s.beat_type == "inner"
         and s.speaker_name == "林晚"
-        and s.text == "【攥紧了衣角】，林晚心里一沉"
+        and s.text == "【攥紧了衣角】 林晚心里一沉"
         for s in segs
     )
     assert any(s.beat_type == "expression" and s.speaker_name == "苏晴" for s in segs)
@@ -358,12 +358,12 @@ def test_mid_split_quotes_coalesce_and_trailing_statement_punctuation_cleaned() 
 
     assert all(not s.text.endswith(("。", "，", ",", "；", ";", "：", ":", "、")) for s in segs)
     pairs = [(s.beat_type, s.speaker_name, s.text) for s in segs]
-    assert ("dialogue", "路知遥", "【歪了歪头】，上钩这词用得，我又不是鱼") in pairs
-    assert ("dialogue", "你", "【把报名表往怀里收了收】，我还没开始动员，你就主动上钩了？") in pairs
-    assert ("dialogue", "你", "【举着那板东西】，巧克力，你的？") in pairs
+    assert ("dialogue", "路知遥", "【歪了歪头】 上钩这词用得，我又不是鱼") in pairs
+    assert ("dialogue", "你", "【把报名表往怀里收了收】 我还没开始动员，你就主动上钩了？") in pairs
+    assert ("dialogue", "你", "【举着那板东西】 巧克力，你的？") in pairs
     assert ("dialogue", "你", "便利贴上写『别低血糖』，全年级知道的就几个") in pairs
     assert ("action", "你", "【停下脚步】") in pairs
-    assert ("dialogue", "路知遥", "【摆摆手】，比赛完再说！") in pairs
+    assert ("dialogue", "路知遥", "【摆摆手】 比赛完再说！") in pairs
 
     plan = VisualPlanAgent().build_plan(
         node_id="node-clean-punct",
@@ -408,7 +408,7 @@ def test_page_pronoun_mapping_and_llm_generation_attribution(tmp_path) -> None:
     by_text = {s.text: s for s in segs}
     assert by_text["走廊那头有人抱着篮球跑过，地板咚咚响"].beat_type == "environment"
     assert by_text["走廊那头有人抱着篮球跑过，地板咚咚响"].speaker_name is None
-    assert by_text["【停下脚步】，嗯？"].speaker_name == "路知遥"
+    assert by_text["【停下脚步】 嗯？"].speaker_name == "路知遥"
     assert by_text["【看着她】"].beat_type == "expression"
     assert by_text["【看着她】"].speaker_name == "你"
     assert by_text["你忽然想起来——她今天怎么知道你没吃午饭"].beat_type == "inner"
@@ -497,7 +497,20 @@ def test_page_pronoun_mapping_and_llm_generation_attribution(tmp_path) -> None:
     asyncio.run(agent.ensure_node_visual(run, node))
     assert node.speech_segments[0].beat_type == "dialogue"
     assert node.speech_segments[0].speaker_name == "你"
-    assert node.speech_segments[0].text == "【把报名表往怀里收了收】，我还没开始动员，你就主动上钩了？"
+    assert node.speech_segments[0].text == "【把报名表往怀里收了收】 我还没开始动员，你就主动上钩了？"
+    # _needs_segment_upgrade 应能识别旧版含 "】," 的残余格式
+    assert MainAgent._needs_segment_upgrade([
+        SpeechSegment(
+            segment_id="legacy-comma",
+            page_index=0,
+            order=1,
+            speaker_type="character",
+            character_id="p_pro",
+            speaker_name="你",
+            beat_type="dialogue",
+            text="【把报名表往怀里收了收】，我还没开始动员",
+        )
+    ]) is True
 
 
 def test_no_placeholder_names_or_common_noun_speakers_across_ledger_and_pages(tmp_path) -> None:
@@ -643,7 +656,7 @@ def test_short_dialogue_and_inner_cards_merge_without_mixing_speakers() -> None:
     pairs = [(s.beat_type, s.speaker_name, s.text) for s in segs]
 
     assert ("dialogue", "温知许", "算了，当我没问") in pairs
-    assert ("dialogue", "你", "【按灭屏幕】，嗯") in pairs
+    assert ("dialogue", "你", "【按灭屏幕】 嗯") in pairs
     assert ("dialogue", "温知许", "嗯？我们走吧") in pairs
     assert any(
         bt == "inner" and spk == "你" and "糟了" in txt and "你心里一沉" in txt
@@ -679,9 +692,9 @@ def test_action_and_expression_brackets_and_logical_cue_polishing() -> None:
     )
     pairs = [(s.beat_type, s.speaker_name, s.text) for s in segs]
 
-    assert ("dialogue", "你", "【掰着手指头数着】，那就，前同事，高中同学，双重关系，加个病号慰问，合理吧") in pairs
+    assert ("dialogue", "你", "【掰着手指头数着】 那就，前同事，高中同学，双重关系，加个病号慰问，合理吧") in pairs
     assert ("action", "温知许", "【偏过头看向窗外】") in pairs
-    assert ("dialogue", "温知许", "【咬着吸管】，那我要是感冒了怎么办") in pairs
+    assert ("dialogue", "温知许", "【咬着吸管】 那我要是感冒了怎么办") in pairs
     # 独立动作/神态卡片一律使用【...】括起
     for seg in segs:
         if seg.beat_type in ("action", "expression"):

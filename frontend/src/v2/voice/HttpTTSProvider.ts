@@ -106,25 +106,43 @@ export class HttpTTSProvider implements VoiceProvider {
 
     const rawRate = options?.rate ?? 1;
     const rate = Number.isFinite(rawRate) ? Math.min(2, Math.max(0.5, rawRate)) : 1;
-    const cacheKey = `${voiceId ?? ""}::${segment.text}`;
+    const cueSuffix = options?.instructions || options?.stageCue
+      ? `:cue=${options.instructions ?? options.stageCue}`
+      : "";
+    const cacheKey = `${voiceId ?? ""}:${segment.character_id ?? ""}::${segment.text}${cueSuffix}`;
     let source = this.getCachedUrl(cacheKey);
 
     if (!source) {
       const controller = new AbortController();
       this.controller = controller;
+      const bodyPayload: Record<string, unknown> = {
+        text: segment.text,
+        voice_id: voiceId ?? null,
+        segment_id: segment.segment_id,
+        speaker_type: segment.speaker_type,
+        character_id: segment.character_id ?? null,
+        beat_type: segment.beat_type ?? null,
+        speed: rate,
+      };
+      if (options?.gender) bodyPayload.gender = options.gender;
+      if (options?.persona) bodyPayload.persona = options.persona;
+      if (options?.stageCue) bodyPayload.stage_cue = options.stageCue;
+      if (options?.instructions) bodyPayload.instructions = options.instructions;
+
       const response = await fetch(this.baseUrl + "/synthesize", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...this.headers },
         signal: controller.signal,
-        body: JSON.stringify({
-          text: segment.text,
-          voice_id: voiceId ?? null,
-          segment_id: segment.segment_id,
-          speaker_type: segment.speaker_type,
-        }),
+        body: JSON.stringify(bodyPayload),
       });
       if (controller.signal.aborted || generation !== this.playbackGeneration) {
         throw createAbortError("TTS playback stopped");
+      }
+      if (response.status === 204) {
+        if (this.controller === controller) {
+          this.controller = null;
+        }
+        return;
       }
       if (!response.ok) throw new Error("TTS 合成请求失败：" + response.status);
 

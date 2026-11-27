@@ -164,9 +164,15 @@ describe("GalStage", () => {
     expect(screen.getByRole("button", { name: /自动/ })).toHaveClass("on");
     fireEvent.click(screen.getByRole("button", { name: "中速" }));
     expect(screen.getByText("快速")).toBeInTheDocument();
+    // 朗读默认开启；切到朗读关 -> 再切回朗读开
+    const voiceBtn = screen.getByRole("button", { name: /朗读开/ });
+    expect(voiceBtn).toBeInTheDocument();
+    // 首句为旁白，不触发语言描写 TTS
+    expect(voiceProvider.speak).not.toHaveBeenCalled();
+    fireEvent.click(voiceBtn);
+    expect(screen.getByRole("button", { name: /朗读关/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /朗读关/ }));
     expect(screen.getByRole("button", { name: /朗读开/ })).toBeInTheDocument();
-    expect(voiceProvider.speak).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: /收起文字/ }));
     fireEvent.click(screen.getByRole("button", { name: /展开文字/ }));
     expect(screen.getByRole("paragraph").textContent).toBe("深夜的出租屋安静得只剩键盘声");
@@ -491,13 +497,13 @@ describe("GalStage", () => {
     fireEvent.click(body);
     expect(container.querySelector(".gal-dialog")?.getAttribute("data-beat-type")).toBe("dialogue");
     expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("林晚");
-    expect(body.textContent).toBe("【抬头看了眼时间】，时候不早了，我送你先回去吧");
+    expect(body.textContent).toBe("【抬头看了眼时间】 时候不早了，我送你先回去吧");
 
     fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
     fireEvent.click(body);
     expect(container.querySelector(".gal-dialog")?.getAttribute("data-beat-type")).toBe("inner");
     expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("你");
-    expect(body.textContent).toBe("【攥紧衣角】，这下被看穿了");
+    expect(body.textContent).toBe("【攥紧衣角】 这下被看穿了");
 
     fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
     fireEvent.click(body);
@@ -723,5 +729,186 @@ describe("GalStage", () => {
     fireEvent.click(dialog);
     fireEvent.click(dialog);
     expect(onSceneChange).toHaveBeenLastCalledWith("/scene-b.png");
+  });
+
+  it("仅语言描写默认触发TTS，自动剥离【动作】括号内容并按角色性别自动分配音色", () => {
+    vi.useFakeTimers();
+    const voiceProvider = {
+      listVoices: vi.fn(),
+      speak: vi.fn().mockResolvedValue(undefined),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      stop: vi.fn(),
+    };
+    const genderLedger = {
+      anchor: { protagonist_name: "沈知", gender: "男", identity: "测绘员" },
+      persons: [
+        { person_id: "p_pro", name: "沈知", role: "主角", gender: "男", identity: "测绘员" },
+        {
+          person_id: "p_girl",
+          name: "林知夏",
+          role: "配角",
+          gender: "女",
+          age: "25岁",
+          identity: "植物园策展人",
+          traits: ["温柔", "敏锐"],
+        },
+        {
+          person_id: "p_grandpa",
+          name: "陈大爷",
+          role: "配角",
+          identity: "退休钟表匠",
+        },
+      ],
+      characterProfiles: [
+        {
+          characterId: "p_grandpa",
+          name: "陈大爷",
+          appearance: {
+            distinctive_features: ["满头白发", "深色老花镜"],
+          },
+          relationships: { p_pro: "街坊晚辈" },
+        },
+      ],
+    } as unknown as Ledger;
+
+    render(
+      <GalStage
+        stageKey="test-tts-dialogue-only"
+        scenes={[]}
+        bgUrls={[]}
+        portraits={[]}
+        voiceProvider={voiceProvider}
+        segments={[
+          {
+            segment_id: "seg-env",
+            page_index: 0,
+            order: 1,
+            speaker_type: "narrator",
+            character_id: null,
+            beat_type: "environment",
+            text: "路灯刚亮起，街道微湿。",
+          },
+          {
+            segment_id: "seg-act",
+            page_index: 0,
+            order: 2,
+            speaker_type: "character",
+            character_id: "p_girl",
+            speaker_name: "林知夏",
+            beat_type: "action",
+            text: "【把鞋带绕了第二圈】",
+          },
+          {
+            segment_id: "seg-dlg-f",
+            page_index: 0,
+            order: 3,
+            speaker_type: "character",
+            character_id: "p_girl",
+            speaker_name: "林知夏",
+            beat_type: "dialogue",
+            text: "【把鞋带绕了第二圈】，你怎么出来了。",
+          },
+          {
+            segment_id: "seg-inner",
+            page_index: 0,
+            order: 4,
+            speaker_type: "character",
+            character_id: "p_pro",
+            speaker_name: "你",
+            beat_type: "inner",
+            text: "这下被看穿了。",
+          },
+          {
+            segment_id: "seg-dlg-m",
+            page_index: 0,
+            order: 5,
+            speaker_type: "character",
+            character_id: "p_pro",
+            speaker_name: "你",
+            beat_type: "dialogue",
+            text: "顺路买瓶水",
+          },
+          {
+            segment_id: "seg-dlg-old",
+            page_index: 0,
+            order: 6,
+            speaker_type: "character",
+            character_id: "p_grandpa",
+            speaker_name: "陈大爷",
+            beat_type: "dialogue",
+            text: "坐下歇会儿再走",
+          },
+        ]}
+        ledger={genderLedger}
+        onDone={vi.fn()}
+      />,
+    );
+
+    const body = screen.getByRole("paragraph");
+    // environment 不朗读
+    expect(voiceProvider.speak).not.toHaveBeenCalled();
+
+    // action 不朗读
+    fireEvent.click(body);
+    fireEvent.click(body);
+    expect(voiceProvider.speak).not.toHaveBeenCalled();
+
+    // 女主 dialogue：页面按空格分隔展示，TTS 只传纯台词并自动配女性音色 + 人设/动作提示词
+    fireEvent.click(body);
+    fireEvent.click(body);
+    fireEvent.click(body);
+    expect(body.textContent).toBe("【把鞋带绕了第二圈】 你怎么出来了");
+    expect(voiceProvider.speak).toHaveBeenCalledTimes(1);
+    expect(voiceProvider.speak).toHaveBeenLastCalledWith(
+      expect.objectContaining({ segment_id: "seg-dlg-f", text: "你怎么出来了" }),
+      "auto:female",
+      expect.objectContaining({
+        stageCue: "把鞋带绕了第二圈",
+        persona: expect.objectContaining({
+          name: "林知夏",
+          gender: "女",
+          identity: "植物园策展人",
+          traits: ["温柔", "敏锐"],
+        }),
+      }),
+    );
+
+    // inner 不朗读
+    fireEvent.click(body);
+    fireEvent.click(body);
+    expect(voiceProvider.speak).toHaveBeenCalledTimes(1);
+
+    // 主角 dialogue：未手工选音色时按男性性别分配并附带主角人设
+    fireEvent.click(body);
+    fireEvent.click(body);
+    expect(voiceProvider.speak).toHaveBeenCalledTimes(2);
+    expect(voiceProvider.speak).toHaveBeenLastCalledWith(
+      expect.objectContaining({ segment_id: "seg-dlg-m", text: "顺路买瓶水" }),
+      "auto:male",
+      expect.objectContaining({
+        persona: expect.objectContaining({
+          name: "沈知",
+          gender: "男",
+          identity: "测绘员",
+        }),
+      }),
+    );
+
+    // 老年配角即使未填 gender/age 字段，也从称谓与外貌特征推导性别并把 features 透传给后端锁定老年音色
+    fireEvent.click(body);
+    fireEvent.click(body);
+    expect(voiceProvider.speak).toHaveBeenCalledTimes(3);
+    expect(voiceProvider.speak).toHaveBeenLastCalledWith(
+      expect.objectContaining({ segment_id: "seg-dlg-old", text: "坐下歇会儿再走" }),
+      "auto:male",
+      expect.objectContaining({
+        persona: expect.objectContaining({
+          name: "陈大爷",
+          identity: "退休钟表匠",
+          features: ["满头白发", "深色老花镜"],
+        }),
+      }),
+    );
   });
 });

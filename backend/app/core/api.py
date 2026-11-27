@@ -36,6 +36,7 @@ from .pipeline.guide_skill import derive_initial_gap
 from .pipeline.schemas import CandidateChoiceSpec, ContinuityContext, NarrativeGap
 from .pipeline.story_validator_agent import StoryValidatorAgent
 from .run_store import StoryRunStore
+from .tts_service import TTSNotConfiguredError, TTSService, extract_spoken_dialogue_text
 
 router = APIRouter(prefix="/api/v2", tags=["core-v2"])
 
@@ -814,6 +815,74 @@ async def update_character_voice(
         updated.model_dump(mode="json"),
     )
     return {"character": updated.model_dump(mode="json"), "character_profile": profile}
+
+
+@router.get("/tts/catalog")
+@router.get("/tts/voices")
+async def list_tts_voices() -> dict[str, Any]:
+    """返回可用云端 TTS 音色目录（默认免密钥 edge-tts；配置 BREEZE_API_KEY 时优先 Breeze Blue）。"""
+    svc = TTSService()
+    if not svc.is_enabled:
+        return {"provider": svc.active_provider, "enabled": False, "voices": []}
+    try:
+        voices = await svc.list_voices()
+        return {"provider": svc.active_provider, "enabled": True, "voices": voices}
+    except Exception as exc:  # noqa: BLE001 - 目录拉取失败不阻断前端打开页面
+        return {
+            "provider": svc.active_provider,
+            "enabled": True,
+            "voices": [],
+            "error": str(exc)[:160],
+        }
+
+
+@router.post("/tts/synthesize")
+async def synthesize_tts_audio(payload: dict[str, Any]) -> Response:
+    """将纯对白正文合成为音频（默认免密钥 edge-tts；配置 BREEZE_API_KEY 优先 Breeze，或可通过 TTS_PROVIDER=zhipu 切换智谱）。"""
+    beat_type = payload.get("beat_type")
+    if beat_type is not None and str(beat_type).strip():
+        if str(beat_type).strip().lower() != "dialogue":
+            return Response(status_code=204)
+
+    raw_text = str(payload.get("text") or "")
+    if not extract_spoken_dialogue_text(raw_text):
+        return Response(status_code=204)
+
+    svc = TTSService()
+    try:
+        raw_speed = payload.get("speed", 1.0)
+        speed = float(raw_speed) if raw_speed is not None else 1.0
+    except (TypeError, ValueError):
+        speed = 1.0
+
+    persona = payload.get("persona") if isinstance(payload.get("persona"), dict) else None
+    instructions = str(payload.get("instructions") or "").strip() or None
+    stage_cue = str(payload.get("stage_cue") or "").strip() or None
+
+    try:
+        res = await svc.synthesize(
+            raw_text,
+            voice_id=str(payload.get("voice_id") or "") or None,
+            gender=str(payload.get("gender") or "") or None,
+            character_id=str(payload.get("character_id") or "") or None,
+            speed=speed,
+            persona=persona,
+            instructions=instructions,
+            stage_cue=stage_cue,
+        )
+    except TTSNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail="TTS_NOT_CONFIGURED") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail="TTS_SYNTHESIS_FAILED") from exc
+
+    if res is None:
+        return Response(status_code=204)
+    audio_bytes, media_type = res
+    return Response(
+        content=audio_bytes,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @router.post("/stories/{run_id}/played")

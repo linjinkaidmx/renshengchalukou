@@ -186,4 +186,68 @@ describe("HttpTTSProvider", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(a).toEqual(b);
   });
+
+  it("handles 204 No Content silently without throwing", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 204,
+      headers: new Headers(),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const provider = new HttpTTSProvider("https://tts.example.com/api");
+    await expect(provider.speak(segment, "auto:female")).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("forwards character persona and stageCue in POST /synthesize payload when provided", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 204,
+      headers: new Headers(),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const provider = new HttpTTSProvider("https://tts.example.com/api");
+    await provider.speak(
+      {
+        ...segment,
+        segment_id: "seg-1",
+        speaker_type: "character",
+        character_id: "char-1",
+        beat_type: "dialogue",
+        text: "先别碰这份记录",
+      },
+      "auto:female",
+      {
+        persona: {
+          name: "林晚",
+          gender: "女",
+          age: "26岁",
+          identity: "档案研究员",
+          traits: ["清冷", "克制"],
+        },
+        stageCue: "轻扶镜框",
+      },
+    );
+
+    const req = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(String(req.body))).toEqual({
+      text: "先别碰这份记录",
+      voice_id: "auto:female",
+      segment_id: "seg-1",
+      speaker_type: "character",
+      character_id: "char-1",
+      beat_type: "dialogue",
+      speed: 1,
+      persona: {
+        name: "林晚",
+        gender: "女",
+        age: "26岁",
+        identity: "档案研究员",
+        traits: ["清冷", "克制"],
+      },
+      stage_cue: "轻扶镜框",
+    });
+  });
 });

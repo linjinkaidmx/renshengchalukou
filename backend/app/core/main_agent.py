@@ -2745,6 +2745,8 @@ class MainAgent:
                 return True
             if seg.beat_type == "narration" and "【" in seg.text:
                 return True
+            if "】，" in seg.text or "】," in seg.text:
+                return True
             if seg.beat_type in ("action", "expression") and not (
                 seg.text.startswith("【") and seg.text.endswith("】")
             ):

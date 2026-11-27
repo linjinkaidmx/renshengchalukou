@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Ledger, SpeechSegment, VisualScene } from "../types";
-import type { VoiceProvider } from "../voice/voice.types";
+import type { VoiceProvider, VoiceSpeakOptions } from "../voice/voice.types";
 import { DEFAULT_NARRATOR_VOICE_ID } from "../voice/voice.types";
+import {
+  buildCharacterVoicePersona,
+  extractSpokenDialogueText,
+  extractStageCueText,
+  isDialogueSegment,
+  resolveAutoGenderVoiceId,
+} from "../voice/spokenText";
 import "./gal.css";
 
 /**
@@ -114,7 +121,7 @@ function splitGalText(raw: string, maxChars = GAL_SEGMENT_MAX_CHARS): string[] {
 }
 
 function formatStageSegmentText(seg: SpeechSegment, text: string): string {
-  const cleaned = stripCardTrailingPunct(text);
+  const cleaned = stripCardTrailingPunct(text).replace(/】[，,]+\s*/g, "】 ");
   if (!cleaned) return "";
   if (seg.beat_type === "action" || seg.beat_type === "expression") {
     if (cleaned.startsWith("【") && cleaned.endsWith("】")) {
@@ -246,8 +253,15 @@ export function GalStage({
   );
   const [speedIdx, setSpeedIdx] = useState(0);
   const [auto, setAuto] = useState(false);
-  const [voiceOn, setVoiceOn] = useState(false);
+  const [voiceOn, setVoiceOn] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
+  const ledgerRef = useRef(ledger);
+  ledgerRef.current = ledger;
+  const pendingAutoplayRef = useRef<{
+    seg: SpeechSegment;
+    voiceId: string;
+    options?: VoiceSpeakOptions;
+  } | null>(null);
 
   const effectiveCursor =
     cursor.key === stageKey ? cursor : buildInitialCursor(stageKey, persistKey, queue);
@@ -293,9 +307,25 @@ export function GalStage({
     if (done) onDoneRef.current?.();
   }, [done]);
 
-  // 点击推进：打字中 → 立即补全；已完整 → 下一句
   const advance = useCallback(() => {
     if (loadingMessage) return;
+    if (
+      typing &&
+      pendingAutoplayRef.current &&
+      voiceOn &&
+      typeof voiceProvider?.speak === "function" &&
+      seg
+    ) {
+      const pending = pendingAutoplayRef.current;
+      if (pending.seg.segment_id === seg.segment_id) {
+        pendingAutoplayRef.current = null;
+        if (pending.options) {
+          void voiceProvider.speak(pending.seg, pending.voiceId, pending.options).catch(() => {});
+        } else {
+          void voiceProvider.speak(pending.seg, pending.voiceId).catch(() => {});
+        }
+      }
+    }
     setCursor((prev) => {
       const base =
         prev.key === stageKey ? prev : buildInitialCursor(stageKey, persistKey, queue);
@@ -307,7 +337,7 @@ export function GalStage({
       if (safeIdx >= queue.length - 1) return base;
       return { key: stageKey, idx: safeIdx + 1, chars: 0 };
     });
-  }, [loadingMessage, stageKey, persistKey, queue]);
+  }, [loadingMessage, typing, voiceOn, voiceProvider, seg, stageKey, persistKey, queue]);
 
   // 键盘快捷键：Enter / Space 补全当前句或跳到下一段对话（避开输入框与按钮焦点）
   useEffect(() => {
@@ -397,26 +427,84 @@ export function GalStage({
   );
   const voiceIdFor = useCallback(
     (s: SpeechSegment): string => {
-      if (s.speaker_type !== "character" || !s.character_id) {
-        return s.voice_id && s.voice_id !== DEFAULT_NARRATOR_VOICE_ID ? s.voice_id : DEFAULT_NARRATOR_VOICE_ID;
+      const profile = s.character_id
+        ? ledger?.characterProfiles?.find((item) => item.characterId === s.character_id)
+        : undefined;
+      const profileVoice = (
+        (profile as unknown as { voiceId?: string } | undefined)?.voiceId ?? ""
+      ).trim();
+      if (profileVoice && profileVoice !== DEFAULT_NARRATOR_VOICE_ID) {
+        return profileVoice;
       }
-      const profile = ledger?.characterProfiles?.find((item) => item.characterId === s.character_id);
-      const profileVoice = (profile as unknown as { voiceId?: string } | undefined)?.voiceId;
-      if (profileVoice) return profileVoice;
-      const person = ledger?.persons?.find((item) => item.person_id === s.character_id);
-      if (person?.voice_id) return person.voice_id;
-      return s.voice_id ?? DEFAULT_NARRATOR_VOICE_ID;
+      const person = s.character_id
+        ? ledger?.persons?.find((item) => item.person_id === s.character_id)
+        : undefined;
+      const personVoice = (person?.voice_id ?? "").trim();
+      if (personVoice && personVoice !== DEFAULT_NARRATOR_VOICE_ID) {
+        return personVoice;
+      }
+      const segVoice = (s.voice_id ?? "").trim();
+      if (segVoice && segVoice !== DEFAULT_NARRATOR_VOICE_ID) {
+        return segVoice;
+      }
+      return resolveAutoGenderVoiceId(s, ledger);
     },
     [ledger],
   );
 
-  // 逐句朗读：开启时每次换句朗读当前句
+  // 逐句朗读：仅语言描写（dialogue）读出，且剥离【动作/神态】提示只读纯台词内容
   useEffect(() => {
-    if (!voiceOn || !voiceProvider || !seg) return;
-    voiceProvider.stop();
-    void voiceProvider.speak(seg, voiceIdFor(seg)).catch(() => {});
-  }, [voiceOn, idx, voiceProvider, seg, voiceIdFor]);
-  useEffect(() => () => voiceProvider?.stop(), [voiceProvider]);
+    if (typeof voiceProvider?.stop === "function") {
+      voiceProvider.stop();
+    }
+    pendingAutoplayRef.current = null;
+    if (
+      !voiceOn ||
+      typeof voiceProvider?.speak !== "function" ||
+      !seg ||
+      loadingMessage
+    ) {
+      return;
+    }
+    if (!isDialogueSegment(seg)) return;
+    const spoken = extractSpokenDialogueText(seg.text);
+    if (!spoken) return;
+    const chosenVoice = voiceIdFor(seg);
+    const spokenSegment: SpeechSegment = { ...seg, text: spoken };
+    const stageCue = extractStageCueText(seg.text);
+    const persona = buildCharacterVoicePersona(seg, ledgerRef.current);
+    const speakOptions: VoiceSpeakOptions | undefined =
+      persona || stageCue
+        ? {
+            ...(persona ? { persona } : {}),
+            ...(stageCue ? { stageCue } : {}),
+          }
+        : undefined;
+    const playPromise = speakOptions
+      ? voiceProvider.speak(spokenSegment, chosenVoice, speakOptions)
+      : voiceProvider.speak(spokenSegment, chosenVoice);
+    void playPromise.catch((err: unknown) => {
+      if (
+        err instanceof Error &&
+        (err.name === "NotAllowedError" ||
+          /not allowed|user didn't interact|play\(\) failed/i.test(err.message))
+      ) {
+        pendingAutoplayRef.current = {
+          seg: spokenSegment,
+          voiceId: chosenVoice,
+          ...(speakOptions ? { options: speakOptions } : {}),
+        };
+      }
+    });
+  }, [voiceOn, idx, voiceProvider, seg, voiceIdFor, loadingMessage]);
+  useEffect(
+    () => () => {
+      if (typeof voiceProvider?.stop === "function") {
+        voiceProvider.stop();
+      }
+    },
+    [voiceProvider]
+  );
 
   const speakerName = nameFor(seg);
   const isNarrator = !speakerName;

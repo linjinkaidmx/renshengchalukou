@@ -227,7 +227,7 @@ export function VoiceSelector({
       speakerType="character"
       characterId={character.characterId}
       provider={provider}
-      defaultOptionLabel="跟随默认旁白"
+      defaultOptionLabel="默认音色（按性别自动分配）"
       onSelect={update}
     />
   );

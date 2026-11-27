@@ -1069,14 +1069,14 @@ def _format_paired_text(cue: str, body: str) -> str:
     clean_body = body.lstrip("，,;；。.:：、 ")
     if not clean_cue:
         return clean_body
-    return f"【{clean_cue}】，{clean_body}" if clean_body else f"【{clean_cue}】"
+    return f"【{clean_cue}】 {clean_body}" if clean_body else f"【{clean_cue}】"
 
 
 def _merge_cross_group_pairs(pieces: list[_Piece]) -> list[_Piece]:
     """双分区双向并列规则：
     - 组内（动作+神态 / 语言+心理）严禁并列；
     - 先完成同段内配对（动作/神态在前 -> 语言/心理在后，或语言/心理在前 -> 动作/神态在后），
-      再处理跨段落紧邻台词的前置动作铺垫，统一格式为 `【动作/神态】，语言/心理`。
+      再处理跨段落紧邻台词的前置动作铺垫，统一格式为 `【动作/神态】 语言/心理`。
     """
     def _pair_forward_pass(src: list[_Piece], *, same_para_only: bool) -> list[_Piece]:
         out: list[_Piece] = []
@@ -1972,7 +1972,7 @@ _SEGMENT_ATTR_SYSTEM = (
     "你是互动小说（Galgame）的「对话卡片人物归属校准器」。\n"
     "给定账本人物名单与已拆好的卡片列表，为每张卡片输出最终的 beat_type 与归属人 speaker：\n"
     "1. beat_type 取值必须为 dialogue / action / expression / inner / environment / narration 之一：\n"
-    "   - dialogue：直接对白（含 `【动作/神态】，对白`）\n"
+    "   - dialogue：直接对白（含 `【动作/神态】 对白`）\n"
     "   - action：人物具体肢体动作（如伸手把杯子递过去、撑开伞、停下脚步等）\n"
     "   - expression：人物神态/目光/表情反应（如皱眉、偏头微笑、看着她等）\n"
     "   - inner：人物心理想法/记忆联想/内心感受（如「忽然想起来……」「心里一沉」等）\n"
