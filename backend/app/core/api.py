@@ -11,6 +11,7 @@ from datetime import timedelta, timezone
 import json
 import os
 from pathlib import Path
+import sys
 from typing import Any, AsyncIterator
 import uuid
 
@@ -41,6 +42,18 @@ from .tts_service import TTSNotConfiguredError, TTSService, extract_spoken_dialo
 router = APIRouter(prefix="/api/v2", tags=["core-v2"])
 
 
+def _ensure_backend_on_path() -> None:
+    """把 backend/ 加进 sys.path，保证 image_assets / music_assets 可导入。
+
+    线上 uvicorn 以 .venv/bin/uvicorn 控制台脚本启动，sys.path[0] 是 .venv/bin
+    而不是 cwd（WorkingDirectory=backend），裸包名导入会 ModuleNotFoundError。
+    本地 pytest 从 backend/ 运行恰好能过，所以这个坑只在线上暴露。
+    """
+    backend_dir = str(Path(__file__).resolve().parents[2])
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+
 def _build_image_gen():
     """装配文生图链路；默认关闭，只有显式打开开关且配了 key 才启用。
 
@@ -51,6 +64,7 @@ def _build_image_gen():
     if os.getenv("ENABLE_IMAGE_GEN", "false").lower() not in ("1", "true", "yes"):
         return None
     try:
+        _ensure_backend_on_path()
         from image_assets import (
             AssetService,
             CacheStore,
@@ -122,6 +136,7 @@ def _build_music_service():
     装配失败只记 warning，绝不让音乐问题影响故事生成。
     """
     try:
+        _ensure_backend_on_path()
         from music_assets import MusicCurator, MusicLibraryStore, MusicService
 
         backend_dir = Path(__file__).resolve().parents[2]

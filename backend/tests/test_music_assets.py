@@ -259,6 +259,37 @@ class TestCurator:
 
 
 class TestMusicAPI:
+    def test_music_service_loads_when_backend_not_on_sys_path(self):
+        """线上 uvicorn 控制台脚本启动时 sys.path[0]=.venv/bin，裸 import 会挂。
+
+        这里把 backend/ 从 sys.path 与 sys.modules 里摘掉后重新装配，
+        验证 _ensure_backend_on_path() 兜底能让曲库在真实部署形态下加载。
+        """
+        import importlib
+        import sys
+
+        backend_dir = str(Path(__file__).resolve().parents[1])
+        saved_path = list(sys.path)
+        saved_modules = {
+            k: v for k, v in sys.modules.items()
+            if k == "music_assets" or k.startswith("music_assets.")
+        }
+        try:
+            for k in list(saved_modules):
+                del sys.modules[k]
+            sys.path[:] = [p for p in sys.path if Path(p).resolve() != Path(backend_dir).resolve()]
+            import app.core.api as api
+            importlib.reload(api)
+            assert api._MUSIC is not None
+            assert len(api._MUSIC.store.approved_tracks()) >= 8
+        finally:
+            sys.path[:] = saved_path
+            for k in list(sys.modules):
+                if k == "music_assets" or k.startswith("music_assets."):
+                    del sys.modules[k]
+            sys.modules.update(saved_modules)
+            importlib.reload(sys.modules["app.core.api"])
+
     def test_list_tracks_returns_list(self, client: TestClient):
         # 曲库进 git：首批人工审核曲目 + 仓库原创合成曲目都在，只校验返回结构稳定。
         resp = client.get("/api/v2/music/tracks")
