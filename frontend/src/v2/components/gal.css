@@ -1,23 +1,30 @@
 /* Galgame 式阅读舞台：全屏背景 + 左右贴边立绘 + 底部对话框 */
 
-/* 2026-11-25 全屏化：GalStage 此前被包在 .v2-story 阅读卡片列里（约 455px 宽），
-   背景根本铺不满屏幕。用 :has 让卡片突破列宽铺满视口，立绘/对话框坐标随之
-   相对整个屏幕。 */
+/* 2026-11-27 真·全屏化：卡片与舞台都占满整个视口（100vw × 100vh），
+   顶栏/圆点轨已收进右上角控件条与齿轮抽屉，不再占用舞台高度。
+   .v2-page 自带 padding + max-width，这里一并清掉，避免底部留白和滚动条。 */
+body:has(.gal) {
+  overflow: hidden;
+}
+.v2-page:has(.gal),
+.v2-page.v2-page-with-rail:has(.gal) {
+  max-width: none;
+  padding: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
 .v2-card.v2-story:has(.gal) {
-  width: min(1360px, calc(100vw - 44px));
-  max-width: min(1360px, calc(100vw - 44px));
-  margin-left: 50%;
-  transform: translateX(-50%);
-  margin-top: 4px;
+  width: 100vw;
+  max-width: 100vw;
+  margin-left: calc(50% - 50vw);
+  margin-right: calc(50% - 50vw);
+  margin-top: 0;
   margin-bottom: 0;
   padding: 0;
   border: none;
-  border-radius: 24px;
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
-}
-body:has(.gal) {
-  overflow-x: hidden;
 }
 
 .gal,
@@ -29,13 +36,14 @@ body:has(.gal) {
 
 .gal {
   position: relative;
-  width: 100%;
-  height: calc(100vh - 104px);
-  min-height: 500px;
-  max-height: 860px;
-  border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 28px 72px rgba(4, 8, 18, 0.5), var(--glass-rim-soft);
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  max-height: none;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
   overflow: hidden;
   background: var(--bg-canvas-deep);
   -webkit-user-select: none;
@@ -579,17 +587,18 @@ body:has(.gal) {
   30% { opacity: 1; transform: translateY(-2px); }
 }
 
-/* 手机竖屏：立绘收窄、对话框贴底 */
+/* 手机竖屏：仍保持真全屏，只收窄立绘、对话框贴底 */
 @media (max-width: 640px) {
   .v2-card.v2-story:has(.gal) {
-    width: calc(100vw - 16px);
-    max-width: calc(100vw - 16px);
-    border-radius: 18px;
+    width: 100vw;
+    max-width: 100vw;
+    border-radius: 0;
   }
   .gal {
-    height: calc(100vh - 120px);
-    min-height: 420px;
-    border-radius: 18px;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    border-radius: 0;
   }
 
   .gal-portrait {

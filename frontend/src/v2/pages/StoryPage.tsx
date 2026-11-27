@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
-import { BranchHistoryRail } from "../components/BranchHistoryRail";
-import { GalStage } from "../components/GalStage";
+import { GalStage, type GalStageControls } from "../components/GalStage";
+import { StoryControls } from "../components/StoryControls";
+import { StorySettings } from "../components/StorySettings";
 import { StoryRecovery } from "../components/StoryRecovery";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
@@ -186,6 +187,29 @@ export function V2StoryPage() {
       setPageState({ key: node.node_id, index });
     }
   }, [preview, draftIndex, node]);
+  // 右上角统一控件：Gal 的自动/速度/朗读/收字状态提升到此处，与音乐/齿轮共用一条角标条。
+  const [auto, setAuto] = useState(false);
+  const [speedIdx, setSpeedIdx] = useState(0);
+  const [voiceOn, setVoiceOn] = useState(true);
+  // 普通阅读模式没有打字机，角标条朗读键映射到 VoicePlayer 的逐页自动朗读。
+  const [normalVoiceOn, setNormalVoiceOn] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [minigamesEnabled, setMinigamesEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("lks-v2-enable-minigames") !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const toggleMinigames = (value: boolean) => {
+    setMinigamesEnabled(value);
+    try {
+      window.localStorage.setItem("lks-v2-enable-minigames", value ? "true" : "false");
+    } catch {
+      // 隐私模式下忽略持久化失败
+    }
+  };
   const [customInput, setCustomInput] = useState("");
   const [activeMinigame, setActiveMinigame] = useState<MiniGameSession | null>(null);
   const [minigameBusy, setMinigameBusy] = useState(false);
@@ -342,6 +366,8 @@ export function V2StoryPage() {
   const galMode = (displaySpeechSegments?.length ?? 0) > 0;
   const [galDoneKey, setGalDoneKey] = useState<string | null>(null);
   const galDone = galDoneKey === activeKey;
+  const [galPosState, setGalPosState] = useState<{ key: string; index: number; total: number }>({ key: "", index: 0, total: 0 });
+  const galPos = galPosState.key === activeKey ? galPosState : { index: 0, total: 0 };
   const [customOpenKey, setCustomOpenKey] = useState<string | null>(null);
   const customOpen = customOpenKey === activeKey;
   const setCustomOpen = (open: boolean) => setCustomOpenKey(open ? activeKey : null);
@@ -522,6 +548,22 @@ export function V2StoryPage() {
         ? (ambientBgState.key === activeKey ? ambientBgState.url : null) ?? galBgUrls[0]
         : nonGalBgUrl) ?? null;
 
+  const controls: GalStageControls = {
+    auto,
+    speedIdx,
+    voiceOn,
+    collapsed,
+    onAutoChange: setAuto,
+    onSpeedChange: setSpeedIdx,
+    onVoiceChange: setVoiceOn,
+    onCollapsedChange: setCollapsed,
+  };
+  const progressText = galMode
+    ? galPos.total > 0
+      ? `第 ${Math.min(galPos.index + 1, galPos.total)}/${galPos.total} 句`
+      : "逐句阅读"
+    : `第 ${safePageIndex + 1}/${Math.max(1, pages.length)} 页`;
+
   const galChoicesOverlay =
     galMode && galDone && !reviewItem && !busy && !preview && node && !node.is_ending && node.choices.length > 0 ? (
       <>
@@ -630,31 +672,38 @@ export function V2StoryPage() {
           style={{ backgroundImage: `url(${ambientBgUrl})` }}
         />
       )}
-      <div className="v2-topbar v2-reader-topbar">
-        <div className="v2-reader-heading">
-          <button className="v2-link" onClick={() => nav("/v2")}>← 首页</button>
-          {!galMode && pages.length > 1 && (
-            <span className="v2-meta v2-reader-progress" aria-live="polite">
-              第 {safePageIndex + 1}/{Math.max(1, pages.length)} 页
-            </span>
-          )}
-          <span className="v2-genre-badge" title={genreLabel}>{genreLabel}</span>
-        </div>
-        <div className="v2-reader-links">
-          {canRewindPrev && !reviewItem && (
-            <button
-              type="button"
-              className="v2-link v2-rewind-link"
-              disabled={busy || minigameBusy || minigameRecovering}
-              onClick={() => void onRewind()}
-            >
-              ↩ 回退上一分支
-            </button>
-          )}
-          <button className="v2-link" onClick={() => nav(`/v2/tree/${runId}`)}>分支地图</button>
-          <button className="v2-link" onClick={() => nav(`/v2/ledger/${runId}`)}>故事账本</button>
-        </div>
-      </div>
+      <StoryControls
+        genreLabel={genreLabel}
+        progressText={progressText}
+        galMode={galMode}
+        auto={auto}
+        speedIdx={speedIdx}
+        voiceOn={galMode ? voiceOn : normalVoiceOn}
+        collapsed={collapsed}
+        hasVoice={Boolean(voiceProvider)}
+        onAutoChange={setAuto}
+        onSpeedChange={setSpeedIdx}
+        onVoiceChange={galMode ? setVoiceOn : setNormalVoiceOn}
+        onCollapsedChange={setCollapsed}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((v) => !v)}
+      />
+      <StorySettings
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        canRewindPrev={canRewindPrev}
+        busy={busy || minigameBusy || minigameRecovering}
+        history={history}
+        currentNodeId={node?.node_id}
+        reviewNodeId={reviewNodeId}
+        minigamesEnabled={minigamesEnabled}
+        onToggleMinigames={toggleMinigames}
+        onHome={() => nav("/v2")}
+        onTree={() => nav(`/v2/tree/${runId}`)}
+        onLedger={() => nav(`/v2/ledger/${runId}`)}
+        onRewind={(target) => { void onRewind(target); }}
+        onSelectReview={(nid) => setReviewNodeId(nid)}
+      />
 
       <div className="v2-story-shell">
         <div className="v2-story-main">
@@ -801,7 +850,9 @@ export function V2StoryPage() {
               }
               choicesOverlay={galChoicesOverlay}
               loadingMessage={busy || preview ? (progress?.message || "正在推演下一幕剧情…") : null}
+              controls={controls}
               onSceneChange={(url) => setAmbientBgState({ key: activeKey, url })}
+              onProgress={(index, total) => setGalPosState({ key: activeKey, index, total })}
               onDone={() => setGalDoneKey(activeKey)}
             />
           ) : (
@@ -822,7 +873,7 @@ export function V2StoryPage() {
                 ledger={ledger}
                 provider={voiceProvider}
                 forceStopSignal={voiceStopSignal}
-                autoPlayOnMount={autoPlayKey === `${activeKey}:${safePageIndex}`}
+                autoPlayOnMount={normalVoiceOn || autoPlayKey === `${activeKey}:${safePageIndex}`}
                 onPageComplete={pages.length > 1 ? handleAutoAdvance : undefined}
               />
 
@@ -1060,15 +1111,6 @@ export function V2StoryPage() {
         </details>
       )}
         </div>
-
-        <BranchHistoryRail
-          history={history}
-          currentNodeId={node?.node_id}
-          reviewNodeId={reviewNodeId}
-          busy={busy || minigameBusy || minigameRecovering}
-          onSelectReview={(nid) => setReviewNodeId(nid)}
-          onRewind={onRewind}
-        />
       </div>
 
       {activeMinigame && (

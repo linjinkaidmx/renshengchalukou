@@ -24,7 +24,9 @@ logger = logging.getLogger("music_assets.storage")
 
 VALID_STATUS = ("candidate", "approved", "disabled")
 VALID_RHYTHM = ("慢", "中", "快")
-VALID_SOURCE_SITES = ("Pixabay", "FMA", "incompetech")
+# 允许「原创合成」：仓库自带生成脚本（backend/scripts/generate_ambient_bgm.py），
+# 产物零第三方版权、来源可审计；其余三类仍是必须备案网址的免版权站。
+VALID_SOURCE_SITES = ("Pixabay", "FMA", "incompetech", "原创合成")
 
 
 @dataclass

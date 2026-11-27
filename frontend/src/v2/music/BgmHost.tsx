@@ -28,6 +28,7 @@ export function BgmHost() {
   return (
     <button
       type="button"
+      className="bgm-global-btn"
       aria-label={muted ? "开启背景音乐" : "关闭背景音乐"}
       title={muted ? "开启背景音乐" : "关闭背景音乐"}
       onClick={() => bgmPlayer.toggleMute()}

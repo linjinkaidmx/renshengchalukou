@@ -238,7 +238,10 @@ describe("P0 archived story recovery", () => {
     expect(screen.queryByText(/回合\s*\d+\/\d+/)).toBeNull();
     expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "第 1 幕 开局定基文" }));
+    // 分支历程从右侧圆点轨收进齿轮设置抽屉：先开齿轮，再回看第一幕。
+    fireEvent.click(screen.getByRole("button", { name: "设置与导航" }));
+    const reviewBtns = screen.getAllByRole("button", { name: "📖 回看这一幕" });
+    fireEvent.click(reviewBtns[0]);
     await waitFor(() => {
       const revBg = container.querySelector(".gal-bg.is-current");
       expect(revBg).toHaveAttribute("style", expect.stringContaining("/assets/scenes/prev.png"));

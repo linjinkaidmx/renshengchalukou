@@ -21,6 +21,18 @@ import "./gal.css";
  * 回看等无视觉数据的场景传空数组，自动退回纯深色底 + 纯文字逐句。
  */
 
+/** 由父组件接管的实时控件状态；传入后舞台内的 HUD 隐藏，由 StoryControls 统一渲染。 */
+export interface GalStageControls {
+  auto: boolean;
+  speedIdx: number;
+  voiceOn: boolean;
+  collapsed: boolean;
+  onAutoChange: (value: boolean) => void;
+  onSpeedChange: (value: number) => void;
+  onVoiceChange: (value: boolean) => void;
+  onCollapsedChange: (value: boolean) => void;
+}
+
 interface GalStageProps {
   stageKey: string;
   persistKey?: string;
@@ -33,13 +45,14 @@ interface GalStageProps {
   topBanner?: ReactNode;
   choicesOverlay?: ReactNode;
   loadingMessage?: string | null;
+  controls?: GalStageControls;
   onSceneChange?: (url: string | null) => void;
   onProgress?: (index: number, total: number) => void;
   onDone?: () => void;
 }
 
-const TYPE_SPEEDS = [30, 12, 60] as const; // 中 / 快 / 慢，逐字间隔毫秒
-const SPEED_LABELS = ["中速", "快速", "慢速"] as const;
+export const TYPE_SPEEDS = [30, 12, 60] as const; // 中 / 快 / 慢，逐字间隔毫秒
+export const SPEED_LABELS = ["中速", "快速", "慢速"] as const;
 const GAL_SEGMENT_MAX_CHARS = 78;
 const SCENE_MARK_INLINE_RE = /---SCENE:([^-\n]{1,40})---/g;
 
@@ -219,6 +232,7 @@ export function GalStage({
   topBanner,
   choicesOverlay,
   loadingMessage,
+  controls,
   onSceneChange,
   onProgress,
   onDone,
@@ -251,10 +265,23 @@ export function GalStage({
   const [cursor, setCursor] = useState<{ key: string; idx: number; chars: number }>(() =>
     buildInitialCursor(stageKey, persistKey, queue),
   );
-  const [speedIdx, setSpeedIdx] = useState(0);
-  const [auto, setAuto] = useState(false);
-  const [voiceOn, setVoiceOn] = useState(true);
-  const [collapsed, setCollapsed] = useState(false);
+  // 受控模式（StoryPage）：状态在父组件，舞台内 HUD 隐藏；
+  // 未传 controls 时保留组件自有状态与 HUD，兼容既有单测与独立使用。
+  const [selfSpeedIdx, setSelfSpeedIdx] = useState(0);
+  const [selfAuto, setSelfAuto] = useState(false);
+  const [selfVoiceOn, setSelfVoiceOn] = useState(true);
+  const [selfCollapsed, setSelfCollapsed] = useState(false);
+  const speedIdx = controls?.speedIdx ?? selfSpeedIdx;
+  const auto = controls?.auto ?? selfAuto;
+  const voiceOn = controls?.voiceOn ?? selfVoiceOn;
+  const collapsed = controls?.collapsed ?? selfCollapsed;
+  const setSpeedIdx = (value: number | ((prev: number) => number)) =>
+    controls
+      ? controls.onSpeedChange(typeof value === "function" ? value(controls.speedIdx) : value)
+      : setSelfSpeedIdx(value);
+  const setAuto = (value: boolean) => (controls ? controls.onAutoChange(value) : setSelfAuto(value));
+  const setVoiceOn = (value: boolean) => (controls ? controls.onVoiceChange(value) : setSelfVoiceOn(value));
+  const setCollapsed = (value: boolean) => (controls ? controls.onCollapsedChange(value) : setSelfCollapsed(value));
   const ledgerRef = useRef(ledger);
   ledgerRef.current = ledger;
   const pendingAutoplayRef = useRef<{
@@ -572,27 +599,29 @@ export function GalStage({
         ))}
       </div>
 
-      <div className="gal-hud" onClick={(e) => e.stopPropagation()}>
-        <button type="button" className={`gal-hud-btn ${auto ? "on" : ""}`} title="自动播放" onClick={() => setAuto((v) => !v)}>
-          {auto ? "⏸ 自动" : "▶ 自动"}
-        </button>
-        <button
-          type="button"
-          className="gal-hud-btn"
-          title="打字机速度"
-          onClick={() => setSpeedIdx((v) => (v + 1) % TYPE_SPEEDS.length)}
-        >
-          {SPEED_LABELS[speedIdx]}
-        </button>
-        {voiceProvider && (
-          <button type="button" className={`gal-hud-btn ${voiceOn ? "on" : ""}`} title="朗读本句" onClick={() => setVoiceOn((v) => !v)}>
-            {voiceOn ? "🔊 朗读开" : "🔇 朗读关"}
+      {!controls && (
+        <div className="gal-hud" onClick={(e) => e.stopPropagation()}>
+          <button type="button" className={`gal-hud-btn ${auto ? "on" : ""}`} title="自动播放" onClick={() => setAuto(!auto)}>
+            {auto ? "⏸ 自动" : "▶ 自动"}
           </button>
-        )}
-        <button type="button" className={`gal-hud-btn ${collapsed ? "on" : ""}`} title="收起/展开文字" onClick={() => setCollapsed((v) => !v)}>
-          {collapsed ? "📖 展开文字" : "🖼 收起文字"}
-        </button>
-      </div>
+          <button
+            type="button"
+            className="gal-hud-btn"
+            title="打字机速度"
+            onClick={() => setSpeedIdx((speedIdx + 1) % TYPE_SPEEDS.length)}
+          >
+            {SPEED_LABELS[speedIdx]}
+          </button>
+          {voiceProvider && (
+            <button type="button" className={`gal-hud-btn ${voiceOn ? "on" : ""}`} title="朗读本句" onClick={() => setVoiceOn(!voiceOn)}>
+              {voiceOn ? "🔊 朗读开" : "🔇 朗读关"}
+            </button>
+          )}
+          <button type="button" className={`gal-hud-btn ${collapsed ? "on" : ""}`} title="收起/展开文字" onClick={() => setCollapsed(!collapsed)}>
+            {collapsed ? "📖 展开文字" : "🖼 收起文字"}
+          </button>
+        </div>
+      )}
 
       {topBanner && (
         <div className="gal-top-banner" onClick={(e) => e.stopPropagation()}>

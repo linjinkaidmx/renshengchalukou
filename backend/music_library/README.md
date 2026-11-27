@@ -31,7 +31,21 @@ python backend/scripts/import_music_from_sheet.py \
 
 1. 纯音乐（不带唱词，纯哼唱可以）；
 2. 可循环（连听 3 遍不烦，开头结尾不突兀）；
-3. 只收三个免版权/可商用站：Pixabay / FMA / incompetech；来源网址必须备案。
+3. 来源只收三个免版权/可商用站（Pixabay / FMA / incompetech）或「原创合成」；
+   外站来源网址必须备案，「原创合成」必须在 source_url 写明仓库内的生成脚本路径。
+
+## 当前内置曲库（原创合成，零版权风险）
+
+`tracks.json` 已内置 8 首按基调划分的 24 秒循环环境音乐，由
+`backend/scripts/generate_ambient_bgm.py` 用 numpy 离线合成（不调用任何外部 API），
+WAV 文件直接放在 `approved/`。运行该脚本可原样重建，来源完全可审计。
+
+| 基调 | 文件 |
+|---|---|
+| 平凡日常 / 温情治愈 / 奋斗拼搏 / 转折悬念 | daily-calm / warm-healing / strive-forward / turn-suspense |
+| 高光成就 / 紧张追逐 / 失落低谷 / 结局余韵 | highlight-achieve / tense-chase / low-valley / ending-afterglow |
+
+每首都是本基调默认曲，任意幕都能选到 music；选不到精确匹配时按基调默认曲兜底。
 
 ## 管理接口（开发模式可用，挂在 /api/v2 下）
 
