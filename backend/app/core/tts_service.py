@@ -8,13 +8,16 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 import hashlib
 import logging
 import os
 from pathlib import Path
 import re
 import time
-from typing import Any, Literal
+from typing import Any, AsyncIterator, Literal
+import uuid
 from weakref import WeakKeyDictionary
 
 import httpx
@@ -55,6 +58,48 @@ _PERSONA_TONE_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 )
 
 _BREEZE_LOOP_SEMAPHORES: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+_REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+_KEEPALIVE_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
+
+_STREAM_TICKET_TTL_SECONDS = 600.0
+_MAX_STREAM_TICKETS = 256
+
+
+@dataclass
+class PreparedTTS:
+    """流式预准备结果：命中缓存直接返回字节，未命中则返回流式票据 ID。"""
+
+    cached_audio: bytes | None
+    media_type: str
+    ticket_id: str | None = None
+
+
+@dataclass
+class _TTSStreamTicket:
+    provider: TTSProviderKind
+    tts_provider_mode: str
+    spoken: str
+    voice_id: str
+    speed: float
+    instructions: str
+    cache_path: Path
+    gender: str | None
+    character_id: str | None
+    persona: dict[str, Any] | None
+    created_at: float
+
+
+_STREAM_TICKETS: dict[str, _TTSStreamTicket] = {}
+
+
+def _prune_stream_tickets() -> None:
+    now = time.monotonic()
+    expired = [tid for tid, t in _STREAM_TICKETS.items() if (now - t.created_at) >= _STREAM_TICKET_TTL_SECONDS]
+    for tid in expired:
+        _STREAM_TICKETS.pop(tid, None)
+    while len(_STREAM_TICKETS) > _MAX_STREAM_TICKETS:
+        oldest_id = min(_STREAM_TICKETS, key=lambda k: _STREAM_TICKETS[k].created_at)
+        _STREAM_TICKETS.pop(oldest_id, None)
 
 
 def _get_breeze_semaphore() -> asyncio.Semaphore:
@@ -64,6 +109,46 @@ def _get_breeze_semaphore() -> asyncio.Semaphore:
         sem = asyncio.Semaphore(1)
         _BREEZE_LOOP_SEMAPHORES[loop] = sem
     return sem
+
+
+@asynccontextmanager
+async def _borrow_httpx_client(timeout: float) -> AsyncIterator[httpx.AsyncClient]:
+    """真实环境下按事件循环复用 HTTPS Keep-Alive 连接池；单测 monkeypatch 时退回即时客户端。"""
+    if httpx.AsyncClient is not _REAL_HTTPX_ASYNC_CLIENT:
+        async with httpx.AsyncClient(timeout=timeout) as mocked_client:
+            yield mocked_client
+        return
+    loop = asyncio.get_running_loop()
+    client = _KEEPALIVE_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = _REAL_HTTPX_ASYNC_CLIENT(
+            timeout=timeout,
+            limits=httpx.Limits(max_keepalive_connections=8, max_connections=16, keepalive_expiry=120.0),
+        )
+        _KEEPALIVE_CLIENTS[loop] = client
+    yield client
+
+
+async def close_keepalive_tts_client() -> None:
+    """服务关闭时关闭当前事件循环关联的持久 HTTP 客户端。"""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    client = _KEEPALIVE_CLIENTS.pop(loop, None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
+async def warmup_tts_service() -> None:
+    """后台预热 Breeze 音色目录与 Keep-Alive TLS 连接，消除首句冷启动握手延迟。"""
+    svc = TTSService()
+    if svc.active_provider != "breeze":
+        return
+    try:
+        await svc.list_voices()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("TTS 启动预热跳过: %s", exc)
 
 EDGE_VOICES: tuple[dict[str, str], ...] = (
     {"voice_id": "zh-CN-XiaoxiaoNeural", "name": "晓晓（温暖自然女声）", "lang": "zh-CN", "gender": "female", "provider": "edge"},
@@ -551,7 +636,7 @@ class TTSService:
     async def _fetch_breeze_voices(self) -> list[dict[str, Any]]:
         headers = {"xi-api-key": self.breeze_api_key}
         url = f"{self.breeze_base_url}/voices"
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with _borrow_httpx_client(self.timeout) as client:
             resp = await client.get(
                 url,
                 headers=headers,
@@ -863,7 +948,7 @@ class TTSService:
 
         sem = _get_breeze_semaphore()
         async with sem:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
+            async with _borrow_httpx_client(self.timeout) as client:
                 resp = await client.post(
                     url,
                     params={"output_format": "mp3"},
@@ -873,6 +958,245 @@ class TTSService:
                 if resp.status_code != 200:
                     resp.raise_for_status()
                 return resp.content
+
+    def _build_breeze_payload(
+        self,
+        spoken: str,
+        *,
+        speed: float = 1.0,
+        instructions: str = "",
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "text": spoken,
+            "language_code": "zh",
+        }
+        if self.breeze_model:
+            payload["model_id"] = self.breeze_model
+        clean_instr = instructions.strip()
+        if clean_instr:
+            payload["instructions"] = clean_instr
+        voice_settings: dict[str, Any] = {"speed": speed}
+        if clean_instr:
+            voice_settings["guidance_scale"] = 3.5 if "严格限定为" in clean_instr else 2.5
+        payload["voice_settings"] = voice_settings
+        return payload
+
+    def has_stream_ticket(self, ticket_id: str) -> bool:
+        _prune_stream_tickets()
+        return ticket_id in _STREAM_TICKETS
+
+    async def prepare_stream(
+        self,
+        raw_text: str,
+        *,
+        voice_id: str | None = None,
+        gender: str | None = None,
+        character_id: str | None = None,
+        speed: float = 1.0,
+        persona: dict[str, Any] | None = None,
+        instructions: str | None = None,
+        stage_cue: str | None = None,
+    ) -> PreparedTTS | None:
+        """为台词准备流式播放：命中本地磁盘缓存直接返回音频，未命中则立即签发流式票据。"""
+        spoken = extract_spoken_dialogue_text(raw_text)
+        if not spoken:
+            return None
+
+        provider = self.active_provider
+        if provider == "none":
+            raise TTSNotConfiguredError("TTS provider not configured")
+        if provider == "zhipu":
+            res = await self.synthesize(
+                raw_text,
+                voice_id=voice_id,
+                gender=gender,
+                character_id=character_id,
+                speed=speed,
+                persona=persona,
+                instructions=instructions,
+                stage_cue=stage_cue,
+            )
+            if res is None:
+                return None
+            return PreparedTTS(cached_audio=res[0], media_type=res[1], ticket_id=None)
+
+        try:
+            clamped_speed = round(min(2.0, max(0.5, float(speed or 1.0))), 2)
+        except (TypeError, ValueError):
+            clamped_speed = 1.0
+
+        req = (voice_id or "").strip()
+        needs_resolution = not req or req.startswith("browser:") or req.startswith("auto")
+        cues = extract_stage_cues(raw_text)
+        if stage_cue:
+            for item in re.split(r"[、,，\n]+", str(stage_cue)):
+                cleaned = item.strip(" \t【】")
+                if cleaned and cleaned not in cues:
+                    cues.append(cleaned)
+
+        breeze_instructions = ""
+        target_voice = ""
+        if provider == "breeze":
+            breeze_instructions = build_breeze_instructions(
+                persona=persona,
+                gender=gender,
+                stage_cues=cues,
+                custom_instructions=instructions,
+            )
+            try:
+                voices = await self.list_voices() if needs_resolution else None
+                target_voice = self.resolve_voice_id(
+                    voice_id,
+                    gender=gender,
+                    character_id=character_id,
+                    voices=voices,
+                    persona=persona,
+                    provider_override="breeze",
+                )
+                instr_hash = hashlib.sha256(breeze_instructions.encode("utf-8")).hexdigest()[:12]
+                digest = hashlib.sha256(
+                    f"breeze:{target_voice}:{clamped_speed:.2f}:{instr_hash}:{spoken}".encode("utf-8")
+                ).hexdigest()
+            except Exception as exc:
+                if self.tts_provider != "auto":
+                    raise
+                logger.warning("Breeze 目录准备失败，流式链路降级为 edge-tts：%s", exc)
+                provider = "edge"
+
+        if provider == "edge":
+            target_voice = self.resolve_voice_id(
+                voice_id,
+                gender=gender,
+                character_id=character_id,
+                voices=None,
+                persona=persona,
+                provider_override="edge",
+            )
+            digest = hashlib.sha256(
+                f"edge:{target_voice}:{clamped_speed:.2f}:{spoken}".encode("utf-8")
+            ).hexdigest()
+
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_path = self.cache_dir / f"{digest}.mp3"
+        if cache_path.exists() and cache_path.stat().st_size > 0:
+            return PreparedTTS(cached_audio=cache_path.read_bytes(), media_type="audio/mpeg", ticket_id=None)
+
+        _prune_stream_tickets()
+        ticket_id = uuid.uuid4().hex
+        _STREAM_TICKETS[ticket_id] = _TTSStreamTicket(
+            provider=provider,
+            tts_provider_mode=self.tts_provider,
+            spoken=spoken,
+            voice_id=target_voice,
+            speed=clamped_speed,
+            instructions=breeze_instructions,
+            cache_path=cache_path,
+            gender=gender,
+            character_id=character_id,
+            persona=persona,
+            created_at=time.monotonic(),
+        )
+        return PreparedTTS(cached_audio=None, media_type="audio/mpeg", ticket_id=ticket_id)
+
+    async def stream_by_ticket(self, ticket_id: str) -> AsyncIterator[bytes]:
+        """按票据流式产出 MP3 分片，并在结束后原子写入本地磁盘缓存。"""
+        _prune_stream_tickets()
+        ticket = _STREAM_TICKETS.get(ticket_id)
+        if ticket is None:
+            raise KeyError(ticket_id)
+
+        if ticket.cache_path.exists() and ticket.cache_path.stat().st_size > 0:
+            data = ticket.cache_path.read_bytes()
+            for pos in range(0, len(data), 32768):
+                yield data[pos : pos + 32768]
+            return
+
+        if ticket.provider == "breeze":
+            url = f"{self.breeze_base_url}/text-to-speech/{ticket.voice_id}/stream"
+            headers = {
+                "xi-api-key": self.breeze_api_key,
+                "Content-Type": "application/json",
+            }
+            payload = self._build_breeze_payload(
+                ticket.spoken,
+                speed=ticket.speed,
+                instructions=ticket.instructions,
+            )
+            buf = bytearray()
+            yielded_any = False
+            try:
+                sem = _get_breeze_semaphore()
+                async with sem:
+                    async with _borrow_httpx_client(self.timeout) as client:
+                        async with client.stream(
+                            "POST",
+                            url,
+                            params={"output_format": "mp3"},
+                            headers=headers,
+                            json=payload,
+                        ) as resp:
+                            if resp.status_code != 200:
+                                resp.raise_for_status()
+                            async for chunk in resp.aiter_bytes(chunk_size=4096):
+                                if chunk:
+                                    yielded_any = True
+                                    buf.extend(chunk)
+                                    yield chunk
+                if buf:
+                    ticket.cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    tmp_path = ticket.cache_path.with_name(f"{ticket.cache_path.name}.tmp.{os.getpid()}")
+                    tmp_path.write_bytes(bytes(buf))
+                    os.replace(tmp_path, ticket.cache_path)
+                return
+            except Exception as exc:
+                if yielded_any or ticket.tts_provider_mode != "auto":
+                    raise
+                logger.warning("Breeze 流式合成失败，无缝切换 edge-tts 流：%s", exc)
+                fallback_voice = self.resolve_voice_id(
+                    ticket.voice_id,
+                    gender=ticket.gender,
+                    character_id=ticket.character_id,
+                    voices=None,
+                    persona=ticket.persona,
+                    provider_override="edge",
+                )
+                ticket = _TTSStreamTicket(
+                    provider="edge",
+                    tts_provider_mode=ticket.tts_provider_mode,
+                    spoken=ticket.spoken,
+                    voice_id=fallback_voice,
+                    speed=ticket.speed,
+                    instructions="",
+                    cache_path=self.cache_dir
+                    / f"{hashlib.sha256(f'edge:{fallback_voice}:{ticket.speed:.2f}:{ticket.spoken}'.encode('utf-8')).hexdigest()}.mp3",
+                    gender=ticket.gender,
+                    character_id=ticket.character_id,
+                    persona=ticket.persona,
+                    created_at=ticket.created_at,
+                )
+
+        # edge-tts 流式输出
+        try:
+            import edge_tts
+        except ImportError as exc:
+            raise RuntimeError("EDGE_TTS_NOT_INSTALLED") from exc
+
+        rate_pct = max(-50, min(100, round((ticket.speed - 1.0) * 100)))
+        rate_str = f"{rate_pct:+d}%"
+        comm = edge_tts.Communicate(text=ticket.spoken, voice=ticket.voice_id, rate=rate_str)
+        edge_buf = bytearray()
+        async for chunk in comm.stream():
+            if isinstance(chunk, dict) and chunk.get("type") == "audio":
+                data = chunk.get("data")
+                if data:
+                    raw = bytes(data)
+                    edge_buf.extend(raw)
+                    yield raw
+        if edge_buf:
+            ticket.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = ticket.cache_path.with_name(f"{ticket.cache_path.name}.tmp.{os.getpid()}")
+            tmp_path.write_bytes(bytes(edge_buf))
+            os.replace(tmp_path, ticket.cache_path)
 
     async def _call_zhipu_synthesize(self, spoken: str, voice_id: str, speed: float) -> bytes:
         headers = {
@@ -887,7 +1211,7 @@ class TTSService:
             "speed": speed,
             "stream": False,
         }
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with _borrow_httpx_client(self.timeout) as client:
             resp = await client.post(self.zhipu_tts_url, headers=headers, json=payload)
             if resp.status_code != 200:
                 resp.raise_for_status()

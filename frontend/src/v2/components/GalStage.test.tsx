@@ -911,4 +911,71 @@ describe("GalStage", () => {
       }),
     );
   });
+
+  it("旁白/动作阶段提前调用 prefetch 预合成下一句台词", () => {
+    vi.useFakeTimers();
+    const speak = vi.fn().mockResolvedValue(undefined);
+    const prefetch = vi.fn();
+    const provider = {
+      listVoices: vi.fn().mockResolvedValue([]),
+      speak,
+      prefetch,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      stop: vi.fn(),
+    };
+    const ledger = {
+      anchor: { protagonist_name: "沈知", gender: "男" },
+      persons: [
+        { person_id: "p_girl", name: "林知夏", role: "配角", gender: "女", age: "24岁", identity: "馆员" },
+      ],
+    } as unknown as Ledger;
+
+    render(
+      <GalStage
+        stageKey="test-prefetch-next-dialogue"
+        scenes={[]}
+        bgUrls={[]}
+        portraits={[]}
+        voiceProvider={provider}
+        segments={[
+          {
+            segment_id: "seg-env-1",
+            page_index: 0,
+            order: 1,
+            speaker_type: "narrator",
+            character_id: null,
+            beat_type: "environment",
+            text: "雨点打在玻璃窗上。",
+          },
+          {
+            segment_id: "seg-dlg-next",
+            page_index: 0,
+            order: 2,
+            speaker_type: "character",
+            character_id: "p_girl",
+            speaker_name: "林知夏",
+            beat_type: "dialogue",
+            text: "【轻笑】 先把伞收起来吧。",
+          },
+        ]}
+        ledger={ledger}
+        onDone={vi.fn()}
+      />,
+    );
+
+    expect(speak).not.toHaveBeenCalled();
+    expect(prefetch).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(150);
+    expect(prefetch).toHaveBeenCalledTimes(1);
+    expect(prefetch).toHaveBeenCalledWith(
+      expect.objectContaining({ segment_id: "seg-dlg-next", text: "先把伞收起来吧" }),
+      "auto:female",
+      expect.objectContaining({
+        stageCue: "轻笑",
+        persona: expect.objectContaining({ name: "林知夏", gender: "女", age: "24岁", identity: "馆员" }),
+      }),
+    );
+  });
 });

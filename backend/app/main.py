@@ -7,6 +7,8 @@ FastAPI 应用主入口：
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
@@ -18,6 +20,18 @@ from fastapi.responses import JSONResponse
 from app.config import get_settings
 from app.core.http_envelope import envelope
 from app.core.llm_gateway import LLMCallError
+from app.core.tts_service import close_keepalive_tts_client, warmup_tts_service
+
+
+@asynccontextmanager
+async def _app_lifespan(_app: FastAPI):
+    warmup_task = asyncio.create_task(warmup_tts_service())
+    try:
+        yield
+    finally:
+        if not warmup_task.done():
+            warmup_task.cancel()
+        await close_keepalive_tts_client()
 
 
 def create_app() -> FastAPI:
@@ -26,6 +40,7 @@ def create_app() -> FastAPI:
         title="人生岔路口 · Multi-Agent 叙事引擎",
         version="0.2.0",
         docs_url="/docs" if settings.app_env == "dev" else None,
+        lifespan=_app_lifespan,
     )
 
     app.add_middleware(

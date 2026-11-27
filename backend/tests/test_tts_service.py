@@ -306,6 +306,103 @@ def test_breeze_strict_age_and_gender_from_character_features(tmp_path, monkeypa
     assert _normalize_age_bucket("68岁", "大学教授") == "old"
 
 
+def test_breeze_prepare_stream_and_progressive_cache_and_fallback(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stream_posts: list[dict] = []
+
+    class _StreamResp:
+        def __init__(self, status_code: int, chunks: list[bytes]) -> None:
+            self.status_code = status_code
+            self._chunks = chunks
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError("err", request=None, response=None)
+
+        async def aiter_bytes(self, chunk_size: int = 4096):
+            for c in self._chunks:
+                yield c
+
+    class _VoiceResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "voices": [
+                    {"voice_id": "voc_stream_f", "name": "清亮女声", "gender": "female", "age": "young", "description": "年轻女声"},
+                ]
+            }
+
+        def raise_for_status(self) -> None:
+            pass
+
+    class _StreamClient:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def get(self, _url: str, *, headers=None, params=None):
+            return _VoiceResp()
+
+        def stream(self, method: str, url: str, *, params=None, headers=None, json=None):
+            stream_posts.append({"method": method, "url": url, "params": params, "json": json})
+            if url.endswith("/voc_broken_stream/stream"):
+                return _StreamResp(502, [])
+            return _StreamResp(200, [b"CHUNK1-", b"CHUNK2-MP3"])
+
+    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _StreamClient)
+    svc = TTSService(breeze_api_key="brz_stream_test", cache_dir=tmp_path / "tts-stream")
+
+    async def _run_stream_flow():
+        prepared = await svc.prepare_stream("【微笑】 今天风真舒服。", voice_id="auto:female", character_id="p_s1")
+        assert prepared is not None and prepared.cached_audio is None and prepared.ticket_id
+        assert svc.has_stream_ticket(prepared.ticket_id)
+
+        collected = bytearray()
+        async for chunk in svc.stream_by_ticket(prepared.ticket_id):
+            collected.extend(chunk)
+        assert bytes(collected) == b"CHUNK1-CHUNK2-MP3"
+        assert stream_posts[0]["url"].endswith("/text-to-speech/voc_stream_f/stream")
+        assert stream_posts[0]["json"]["text"] == "今天风真舒服。"
+
+        # 落盘缓存完成后，再次 prepare_stream 直接命中缓存字节，不签发新票据
+        prepared2 = await svc.prepare_stream("【微笑】 今天风真舒服。", voice_id="auto:female", character_id="p_s1")
+        assert prepared2 is not None and prepared2.ticket_id is None
+        assert prepared2.cached_audio == b"CHUNK1-CHUNK2-MP3"
+
+        # 首包之前 Breeze 流失败时，自动降级为 edge-tts 流并产出 MP3
+        class _FakeComm:
+            def __init__(self, *, text: str, voice: str, rate: str = "+0%") -> None:
+                pass
+
+            async def stream(self):
+                yield {"type": "audio", "data": b"EDGE-STREAM-"}
+                yield {"type": "audio", "data": b"OK"}
+
+        fake_mod = types.ModuleType("edge_tts")
+        fake_mod.Communicate = _FakeComm  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "edge_tts", fake_mod)
+
+        broken = await svc.prepare_stream("没关系，慢慢走。", voice_id="voc_broken_stream", gender="女", character_id="p_s2")
+        assert broken is not None and broken.ticket_id
+        fallback_buf = bytearray()
+        async for chunk in svc.stream_by_ticket(broken.ticket_id):
+            fallback_buf.extend(chunk)
+        assert bytes(fallback_buf) == b"EDGE-STREAM-OK"
+
+    asyncio.run(_run_stream_flow())
+
+
 def test_edge_tts_synthesis_gender_mapping_speed_and_cache(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     edge_calls: list[dict] = []
 

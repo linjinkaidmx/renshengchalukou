@@ -250,4 +250,65 @@ describe("HttpTTSProvider", () => {
       stage_cue: "轻扶镜框",
     });
   });
+
+  it("requests prefer_stream URL when configured and reuses prefetched cache on speak", async () => {
+    const playUrls: string[] = [];
+
+    class FakeAudio {
+      playbackRate = 1;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(public src: string) {
+        playUrls.push(src);
+      }
+      play() {
+        queueMicrotask(() => this.onended?.());
+        return Promise.resolve();
+      }
+      pause() {}
+    }
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => ({ audio_url: "/api/v2/tts/stream/ticket-123" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "audio/mpeg" }),
+        blob: async () => new Blob(["prefetched-mp3"]),
+      });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:prefetched-1");
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("Audio", FakeAudio);
+
+    const provider = new HttpTTSProvider("https://tts.example.com/api", {}, { preferStream: true });
+    await provider.speak(
+      { ...segment, segment_id: "s-stream", speaker_type: "character", character_id: "c1", text: "你好" },
+      "auto:female",
+    );
+    expect(JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit).body))).toMatchObject({
+      text: "你好",
+      prefer_stream: true,
+    });
+    expect(playUrls[0]).toBe("/api/v2/tts/stream/ticket-123");
+
+    // prefetch 后 speak 命中同 key 的在途/完成缓存，只发一次请求且不带 prefer_stream
+    const nextSeg: SpeechSegment = {
+      ...segment,
+      segment_id: "s-next",
+      speaker_type: "character",
+      character_id: "c1",
+      text: "下一句",
+    };
+    provider.prefetch(nextSeg, "auto:female");
+    expect(JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit).body)).prefer_stream).toBeUndefined();
+    await provider.speak(nextSeg, "auto:female");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(playUrls[1]).toBe("blob:prefetched-1");
+  });
 });

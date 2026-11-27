@@ -15,7 +15,7 @@ from typing import Any, AsyncIterator
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from .character_registry import CharacterRegistry
 from .genre_prompts import list_genres
@@ -858,13 +858,44 @@ async def synthesize_tts_audio(payload: dict[str, Any]) -> Response:
     persona = payload.get("persona") if isinstance(payload.get("persona"), dict) else None
     instructions = str(payload.get("instructions") or "").strip() or None
     stage_cue = str(payload.get("stage_cue") or "").strip() or None
+    prefer_stream = bool(payload.get("prefer_stream"))
+    req_voice_id = str(payload.get("voice_id") or "") or None
+    req_gender = str(payload.get("gender") or "") or None
+    req_char_id = str(payload.get("character_id") or "") or None
+
+    if prefer_stream:
+        try:
+            prepared = await svc.prepare_stream(
+                raw_text,
+                voice_id=req_voice_id,
+                gender=req_gender,
+                character_id=req_char_id,
+                speed=speed,
+                persona=persona,
+                instructions=instructions,
+                stage_cue=stage_cue,
+            )
+        except TTSNotConfiguredError as exc:
+            raise HTTPException(status_code=503, detail="TTS_NOT_CONFIGURED") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=502, detail="TTS_SYNTHESIS_FAILED") from exc
+
+        if prepared is None:
+            return Response(status_code=204)
+        if prepared.cached_audio is not None:
+            return Response(
+                content=prepared.cached_audio,
+                media_type=prepared.media_type,
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+        return JSONResponse({"audio_url": f"/api/v2/tts/stream/{prepared.ticket_id}"})
 
     try:
         res = await svc.synthesize(
             raw_text,
-            voice_id=str(payload.get("voice_id") or "") or None,
-            gender=str(payload.get("gender") or "") or None,
-            character_id=str(payload.get("character_id") or "") or None,
+            voice_id=req_voice_id,
+            gender=req_gender,
+            character_id=req_char_id,
             speed=speed,
             persona=persona,
             instructions=instructions,
@@ -882,6 +913,22 @@ async def synthesize_tts_audio(payload: dict[str, Any]) -> Response:
         content=audio_bytes,
         media_type=media_type,
         headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/tts/stream/{ticket_id}")
+async def stream_tts_audio(ticket_id: str) -> StreamingResponse:
+    """按流式票据实时透传 MP3 音频分片，关闭代理缓冲以实现 0.5s~1s 首包起播。"""
+    svc = TTSService()
+    if not svc.has_stream_ticket(ticket_id):
+        raise HTTPException(status_code=404, detail="TTS_STREAM_TICKET_NOT_FOUND")
+    return StreamingResponse(
+        svc.stream_by_ticket(ticket_id),
+        media_type="audio/mpeg",
+        headers={
+            "Cache-Control": "no-transform",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

@@ -21,7 +21,16 @@ class HybridVoiceProvider implements VoiceProvider {
   private cloudUnavailable = false;
 
   constructor(endpoint: string) {
-    this.http = new HttpTTSProvider(endpoint);
+    this.http = new HttpTTSProvider(endpoint, {}, { preferStream: true });
+  }
+
+  prefetch(
+    segment: SpeechSegment,
+    voiceId?: string | null,
+    options?: VoiceSpeakOptions,
+  ): void {
+    if (this.cloudUnavailable) return;
+    this.http.prefetch(segment, voiceId, options);
   }
 
   async listVoices(): Promise<VoiceOption[]> {

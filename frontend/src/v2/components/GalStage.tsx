@@ -452,6 +452,26 @@ export function GalStage({
     [ledger],
   );
 
+  const buildDialogueSpeakTask = useCallback(
+    (targetSeg: SpeechSegment) => {
+      const spoken = extractSpokenDialogueText(targetSeg.text);
+      if (!spoken) return null;
+      const chosenVoice = voiceIdFor(targetSeg);
+      const spokenSegment: SpeechSegment = { ...targetSeg, text: spoken };
+      const stageCue = extractStageCueText(targetSeg.text);
+      const persona = buildCharacterVoicePersona(targetSeg, ledgerRef.current);
+      const speakOptions: VoiceSpeakOptions | undefined =
+        persona || stageCue
+          ? {
+              ...(persona ? { persona } : {}),
+              ...(stageCue ? { stageCue } : {}),
+            }
+          : undefined;
+      return { spokenSegment, chosenVoice, speakOptions };
+    },
+    [voiceIdFor],
+  );
+
   // 逐句朗读：仅语言描写（dialogue）读出，且剥离【动作/神态】提示只读纯台词内容
   useEffect(() => {
     if (typeof voiceProvider?.stop === "function") {
@@ -467,19 +487,9 @@ export function GalStage({
       return;
     }
     if (!isDialogueSegment(seg)) return;
-    const spoken = extractSpokenDialogueText(seg.text);
-    if (!spoken) return;
-    const chosenVoice = voiceIdFor(seg);
-    const spokenSegment: SpeechSegment = { ...seg, text: spoken };
-    const stageCue = extractStageCueText(seg.text);
-    const persona = buildCharacterVoicePersona(seg, ledgerRef.current);
-    const speakOptions: VoiceSpeakOptions | undefined =
-      persona || stageCue
-        ? {
-            ...(persona ? { persona } : {}),
-            ...(stageCue ? { stageCue } : {}),
-          }
-        : undefined;
+    const task = buildDialogueSpeakTask(seg);
+    if (!task) return;
+    const { spokenSegment, chosenVoice, speakOptions } = task;
     const playPromise = speakOptions
       ? voiceProvider.speak(spokenSegment, chosenVoice, speakOptions)
       : voiceProvider.speak(spokenSegment, chosenVoice);
@@ -496,7 +506,34 @@ export function GalStage({
         };
       }
     });
-  }, [voiceOn, idx, voiceProvider, seg, voiceIdFor, loadingMessage]);
+  }, [voiceOn, idx, voiceProvider, seg, buildDialogueSpeakTask, loadingMessage]);
+  // 后台错峰预合成下一句台词：旁白/动作卡时提前 120ms 预热，对话中则在当前句开播 900ms 后预热下一句
+  useEffect(() => {
+    if (!voiceOn || !seg || loadingMessage) return;
+    if (typeof voiceProvider?.prefetch !== "function") return;
+    let nextDialogue: SpeechSegment | null = null;
+    for (let j = idx + 1; j < queue.length; j += 1) {
+      const cand = queue[j];
+      if (cand && isDialogueSegment(cand) && extractSpokenDialogueText(cand.text)) {
+        nextDialogue = cand;
+        break;
+      }
+    }
+    if (!nextDialogue) return;
+
+    const task = buildDialogueSpeakTask(nextDialogue);
+    if (!task) return;
+    const { spokenSegment, chosenVoice, speakOptions } = task;
+    const delayMs = isDialogueSegment(seg) ? 900 : 120;
+    const timer = window.setTimeout(() => {
+      if (speakOptions) {
+        voiceProvider.prefetch?.(spokenSegment, chosenVoice, speakOptions);
+      } else {
+        voiceProvider.prefetch?.(spokenSegment, chosenVoice);
+      }
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [voiceOn, idx, queue, voiceProvider, seg, buildDialogueSpeakTask, loadingMessage]);
   useEffect(
     () => () => {
       if (typeof voiceProvider?.stop === "function") {

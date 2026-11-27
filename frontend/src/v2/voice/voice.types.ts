@@ -32,6 +32,7 @@ export interface VoiceSpeakOptions {
 export interface VoiceProvider {
   listVoices(): Promise<VoiceOption[]>;
   speak(segment: SpeechSegment, voiceId?: string | null, options?: VoiceSpeakOptions): Promise<void>;
+  prefetch?(segment: SpeechSegment, voiceId?: string | null, options?: VoiceSpeakOptions): void;
   pause(): void;
   resume(): void;
   stop(): void;
