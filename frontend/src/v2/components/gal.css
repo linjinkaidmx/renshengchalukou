@@ -89,7 +89,13 @@ body:has(.gal) {
   object-fit: contain;
   object-position: bottom;
   filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.45));
+  opacity: 0;
   transition: opacity 0.35s ease;
+}
+
+/* 立绘加载完成才淡入，避免大图渐进显示 */
+.gal-portrait.is-loaded {
+  opacity: 1;
 }
 
 .gal-portrait.left {

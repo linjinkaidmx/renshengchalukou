@@ -378,6 +378,37 @@ function buildInitialCursor(
   return { key: stageKey, idx: 0, chars: 0 };
 }
 
+/**
+ * 预加载图片：用 new Image() 提前把 URL 加载进浏览器缓存，
+ * 返回「已加载完成」的 URL 集合。用于背景图/立绘「加载完再一次性淡入」，
+ * 避免大图渐进式解码（从黑一点点生成）的观感。
+ */
+function usePreloadedImages(urls: string[]): Set<string> {
+  const [loaded, setLoaded] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    const target = urls.filter((u) => !!u);
+    if (!target.length) return;
+    let alive = true;
+    for (const url of target) {
+      const img = new Image();
+      img.onload = () => {
+        if (!alive) return;
+        setLoaded((prev) => {
+          if (prev.has(url)) return prev;
+          const next = new Set(prev);
+          next.add(url);
+          return next;
+        });
+      };
+      img.src = url;
+    }
+    return () => {
+      alive = false;
+    };
+  }, [urls.join("|")]);
+  return loaded;
+}
+
 export function GalStage({
   stageKey,
   persistKey,
@@ -612,6 +643,10 @@ export function GalStage({
     return { scene: scenes[0] ?? null, url: bgUrls[0] ?? null };
   }, [seg?.page_index, scenes, bgUrls]);
 
+  // 预加载背景图，加载完成才显示（避免大图渐进式解码）
+  const loadedBg = usePreloadedImages(bgUrls);
+  const currentBgLoaded = currentBg.url ? loadedBg.has(currentBg.url) : false;
+
   const onSceneChangeRef = useRef(onSceneChange);
   onSceneChangeRef.current = onSceneChange;
   useEffect(() => {
@@ -638,6 +673,11 @@ export function GalStage({
     (speakerId && portraitById.has(speakerId) ? speakerId : null) ??
     (lastSpeakerId && portraitById.has(lastSpeakerId) ? lastSpeakerId : null) ??
     fallbackPortraitId;
+  // 立绘加载完成才淡入（避免立绘大图渐进显示）
+  const [portraitLoaded, setPortraitLoaded] = useState(false);
+  useEffect(() => {
+    setPortraitLoaded(false);
+  }, [activePortraitId]);
 
   // —— 名字与语音：仅对白/动作/神态卡片左上角展示对应人物（主角标注「你」），心理描写/旁白/环境一律不标人名 ——
   const nameFor = useCallback(
@@ -789,14 +829,17 @@ export function GalStage({
   return (
     <section className="gal" aria-label="剧情舞台" onClick={advance}>
       <div className="gal-bg-stack" aria-hidden="true">
-        {bgUrls.map((url) => (
-          <div
-            key={url}
-            className={`gal-bg ${url === currentBg.url ? "is-current" : ""}`}
-            style={{ backgroundImage: `url(${url})`, zIndex: 0 }}
-          />
-        ))}
-        {!bgUrls.length && <div className="gal-bg is-current gal-bg-fallback" />}
+        {!currentBgLoaded ? (
+          <div className="gal-bg is-current gal-bg-fallback" />
+        ) : (
+          bgUrls.filter((url) => loadedBg.has(url)).map((url) => (
+            <div
+              key={url}
+              className={`gal-bg ${url === currentBg.url ? "is-current" : ""}`}
+              style={{ backgroundImage: `url(${url})`, zIndex: 0 }}
+            />
+          ))
+        )}
       </div>
 
       <div className="gal-portraits" aria-hidden="true">
@@ -805,7 +848,8 @@ export function GalStage({
             key={activePortraitId}
             src={portraitById.get(activePortraitId)}
             alt=""
-            className="gal-portrait left"
+            onLoad={() => setPortraitLoaded(true)}
+            className={`gal-portrait left ${portraitLoaded ? "is-loaded" : ""}`}
           />
         )}
       </div>
