@@ -328,8 +328,9 @@ export function GalStage({
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
   useEffect(() => {
+    // 切幕时重新上报，上一幕和当前幕可能刚好停在相同的句次。
     onProgressRef.current?.(idx, queue.length);
-  }, [idx, queue.length]);
+  }, [stageKey, idx, queue.length]);
   useEffect(() => {
     if (done) onDoneRef.current?.();
   }, [done]);
