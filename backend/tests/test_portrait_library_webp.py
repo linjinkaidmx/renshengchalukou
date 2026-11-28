@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """立绘库静态资源从 PNG 转 WebP 后的解析回归测试。"""
+import os
 import sys
 from pathlib import Path
 
@@ -39,9 +40,13 @@ def test_library_parses_webp_and_still_accepts_png(tmp_path: Path) -> None:
 
 
 def test_shipped_library_is_fully_webp() -> None:
-    """仓库内 50 张立绘必须全部是 WebP，避免漏转导致后端走生图 API。"""
-    library_dir = BACKEND_DIR / "portrait_library"
+    """仓库内立绘必须全部是 WebP，避免漏转导致后端走生图 API。
+
+    立绘库会持续扩充（50 -> 150+），用下限断言而非固定数量；
+    PORTRAIT_TEST_LIB 可指向隔离快照，避免补图 Agent 并发写入导致数量抖动。
+    """
+    library_dir = Path(os.environ.get("PORTRAIT_TEST_LIB", str(BACKEND_DIR / "portrait_library")))
     assert list(library_dir.glob("*.png")) == [], "仍有未转换的 PNG 立绘"
     entries = PortraitLibrary(str(library_dir))
-    assert len(entries) == 50
+    assert len(entries) >= 50, "立绘库不应少于预置的 50 张"
     assert all(e.filename.endswith(".webp") for e in entries.entries)

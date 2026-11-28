@@ -120,10 +120,10 @@ def _build_image_gen():
             str(backend_dir / "portrait_library")
         if lib_dir and os.path.isdir(lib_dir):
             library = PortraitLibrary(lib_dir)
-        # style_version=4：立绘 prompt 改为居中占满画幅 + 后处理自动裁透明留白，
-        # 场景图加本地放大锐化。必须升版本号换缓存 key，否则旧图（人物缩在右侧）
-        # 会一直命中缓存，新构图永远不生效。
-        return StoryAssetGenerator(service, style_version=4, portrait_library=library)
+        # style_version=5：立绘 prompt 注入画风锚点（与背景统一）+ 修「白底→透明底」
+        # 矛盾 + 故事内立绘去重 + 画风族约束。v4 是居中占满画幅 + 场景放大锐化。
+        # 必须升版本号换缓存 key，否则旧图（白底方块 / 日漫风）会一直命中缓存，改动不生效。
+        return StoryAssetGenerator(service, style_version=5, portrait_library=library)
     except Exception:  # noqa: BLE001 - 装配失败一律退回纯文字，不影响开局
         return None
 

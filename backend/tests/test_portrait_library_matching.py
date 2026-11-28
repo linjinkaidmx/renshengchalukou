@@ -8,6 +8,7 @@
 4. 库里没有合适角色（题材无图 / 性别无图）返回 None → 调用方走定制生图；
 5. 不传新参数时保持旧版性别+年龄行为。
 """
+import os
 import sys
 from pathlib import Path
 
@@ -17,14 +18,17 @@ if str(BACKEND_DIR) not in sys.path:
 
 from image_assets.portrait_library import PortraitLibrary  # noqa: E402
 
-SHIPPED = BACKEND_DIR / "portrait_library"
+# 补图 Agent 并发往真实库写图，测试用隔离快照避免数量波动；未设置时退回真实库。
+SHIPPED = Path(os.environ.get("PORTRAIT_TEST_LIB", str(BACKEND_DIR / "portrait_library")))
 
 
 def test_shipped_library_has_tags_for_every_image() -> None:
     lib = PortraitLibrary(str(SHIPPED))
-    assert len(lib) == 50
-    assert len(lib.tags) == 50
-    assert all(e.tags for e in lib.entries), "存在没有标签的立绘"
+    assert len(lib) >= 50, "立绘库不应少于预置的 50 张"
+    assert len(lib.tags) >= 50
+    # 预置 50 张必须有标签；补图 Agent 新入库但尚未打标的图允许暂缺（match 会安全跳过）。
+    preset = [e for e in lib.entries if int(e.filename.split("_")[0]) <= 50]
+    assert all(e.tags for e in preset), "预置立绘存在没有标签的"
 
 
 def test_genre_match_prefers_right_theme() -> None:

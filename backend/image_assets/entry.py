@@ -21,6 +21,9 @@ class CharacterProfile:
     genre: str = ""          # 故事题材 id（用于人物库题材匹配）
     style: str = ""          # 视觉风格：ancient / modern（古风故事优先古风立绘）
     personality: str = ""    # 人设性格/身份（用于人物库气质匹配）
+    art_family: str = ""     # 画风族：photo-cinematic / ink-wash / anime-cel，与背景统一
+    library_file: str = ""   # 定妆锁定的库图文件名；非空时直接复用，不再重新匹配
+    exclude_files: set[str] = field(default_factory=set)  # 本故事其他角色已占用的库图，去重用
 
 
 @dataclass
@@ -44,15 +47,32 @@ class LayeredAsset:
 # 构图规范：固化半身/朝向/留白/光照，保证立绘能稳定叠在背景上。
 # 2026-11-25：线上实锤 Seedream 在 transparent 模式下仍会画水墨场景进立绘，
 # 必须 prompt 级强禁场景元素 + style_version 升位重生成（见 api.py）。
+# 2026-11-29：原句「背景必须是纯白色底」与 transparent=True 直接矛盾，改为
+# 明确要求透明 alpha 底；白底会让立绘叠到背景上出现白色方块。
 PORTRAIT_STYLE = (
     "人物立绘特写，胸部以上半身像，人物正中居中且巨大，"
     "头部到肩膀占满画面高度，人物主体宽度至少占画面 80%，"
-    "正面朝向镜头，统一正面光。2026-11-26：线上实测旧 prompt 让人物缩在画面"
-    "右侧一半、大片透明留白被 object-fit: contain 一起缩放，人物看着又小又糊，"
-    "故强制居中+占满画幅。"
-    "背景必须是纯白色底：绝对禁止山水、云雾、建筑、天空、地面、飞溅墨点、"
-    "粒子光效等任何场景元素，画面中只允许出现角色本体。"
+    "正面朝向镜头，统一正面光。"
+    "背景必须是纯透明底（alpha 通道）：绝对禁止山水、云雾、建筑、天空、地面、"
+    "投影、飞溅墨点、粒子光效等任何场景元素，画面中只允许出现角色本体。"
 )
+
+# 画风锚点：与背景库共用的三族风格。定制生图时前置注入，保证人物与背景
+# 出自「同一画师」。现有 50 张库图均为 anime-cel，补图 100 张覆盖另两族。
+STYLE_ANCHORS = {
+    "photo-cinematic": (
+        "写实厚涂数字绘画，电影感自然光，柔和侧光，真实皮肤与布料质感，"
+        "低饱和克制配色，细腻笔触，与现实照片级场景自然融合，成人向写实比例，"
+        "五官自然不夸张，画面干净通透"
+    ),
+    "ink-wash": (
+        "新中式水墨淡彩插画，工笔线条勾勒，宣纸质感，青绿山水配色（青灰、黛绿、米白、淡金点缀），"
+        "柔和留白，淡墨晕染，古风雅致，人物五官精致内敛，衣纹流畅飘逸，与水墨仙山背景画风统一"
+    ),
+    "anime-cel": (
+        "日漫赛璐璐厚涂，干净线稿，平涂阴影，动漫五官，人物五官清透明亮"
+    ),
+}
 
 # 表情差分：同一角色不同状态（图生图，用基准立绘做参考图保持脸一致）
 EXPRESSIONS = {
@@ -102,24 +122,32 @@ class StoryAssetGenerator:
         expr = expression if expression in EXPRESSIONS else "idle"
 
         if expr == "idle":
-            # 优先从人物库挑立绘（省钱 + 稳定）；没匹配到再走文生图
-            if self.portrait_library is not None:
+            # 1) 已定妆的库图：直接复用同一张，跨章不换脸；这是去重的落地点。
+            entry = None
+            if profile.library_file and self.portrait_library is not None:
+                entry = self.portrait_library.get_by_filename(profile.library_file)
+            # 2) 未定妆：从人物库挑立绘，排除本故事其他角色已占用的（省钱 + 稳定 + 不撞脸）
+            if entry is None and self.portrait_library is not None:
                 entry = self.portrait_library.match(
                     profile.gender, profile.age, profile.appearance,
                     genre=profile.genre, style=profile.style,
                     personality=profile.personality,
+                    art_family=profile.art_family,
+                    exclude=profile.exclude_files or None,
                 )
-                if entry is not None:
-                    url = self._from_library(entry)
-                    if url:
-                        return Portrait(
-                            character_id=profile.character_id,
-                            url=url, slot="right", state="idle",
-                        )
-            # 基准立绘：文生图
+            if entry is not None:
+                url = self._from_library(entry)
+                if url:
+                    return Portrait(
+                        character_id=profile.character_id,
+                        url=url, slot="right", state="idle",
+                    )
+            # 3) 库里没有合适的（或画风族不匹配）：走文生图定制，注入画风锚点
             key = self._portrait_key(profile.character_id)
+            anchor = STYLE_ANCHORS.get(profile.art_family, "")
+            prompt_parts = [anchor, PORTRAIT_STYLE, profile.appearance]
             req = GenRequest(
-                prompt=f"{PORTRAIT_STYLE}，{profile.appearance}",
+                prompt="，".join(p for p in prompt_parts if p),
                 aspect="3:4", transparent=True, key=key,
                 seed=profile.seed,
             )

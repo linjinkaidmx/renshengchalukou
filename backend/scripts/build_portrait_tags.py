@@ -8,6 +8,10 @@
   genres   系统题材 id（realistic/romance/healing/angst/uplift/suspense/horror/fantasy）
             标注为「这张图适合出现在哪些题材」，不是图片本身的画风。
   styles   视觉风格：ancient（古风/和风/旗袍/长衫/太极）、modern（现代）。
+  art_family 画风族：photo-cinematic（写实电影感）/ ink-wash（水墨国风）
+            / anime-cel（日漫赛璐璐）。背景与立绘共用此字段，匹配时按族约束。
+            现有 50 张预置立绘全是日漫赛璐璐，默认标 anime-cel；
+            后续补的 100 张由生成 Agent 明确标注，不在此覆盖。
   vibe     气质：给玩家感知的第一印象，用于性格气质匹配。
   traits   性格关键词：与账本 PersonRecord.traits / 用户人设描述做文本匹配。
   roles    适合的角色定位：主角/配角/长辈/职业身份等。
@@ -335,10 +339,15 @@ def main() -> None:
     stale = declared - actual    # 有标签无图：需清理，否则匹配到不存在的文件
     if stale:
         raise SystemExit(f"标签引用了不存在的立绘：{sorted(stale)}")
+
+    # 预置 50 张全是日漫赛璐璐风；已显式标注 art_family 的条目（如后续补图）保留不动。
+    for tag in TAGS.values():
+        tag.setdefault("art_family", "anime-cel")
+
     payload = {
-        "version": 1,
-        "note": "人工标注的立绘库标签：题材/视觉风格/气质/性格/角色定位/外貌关键词。"
-                "horror 没有专用立绘，通常走定制生图。",
+        "version": 2,
+        "note": "人工标注的立绘库标签：题材/视觉风格/画风族/气质/性格/角色定位/外貌关键词。"
+                "现有 50 张为 anime-cel，horror 没有专用立绘通常走定制生图。",
         "image_count": len(actual),
         "unlabeled": sorted(missing),
         "tags": TAGS,

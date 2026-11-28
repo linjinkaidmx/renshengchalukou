@@ -38,6 +38,8 @@ from .minigame_context import (
 )
 from .minigame_registry import get_minigame_preset
 from .minigame_scheduler import should_attach_minigame
+from image_assets.style_family import family_for
+
 from .models import (
     AppearanceProfile,
     BudgetPlan,
@@ -1639,6 +1641,7 @@ class MainAgent:
     def _collect_portrait_profiles(self, run: StoryRun, node: StoryNode) -> list:
         """收集出场角色：主角（账本 protagonist 的 AppearanceProfile）+ 配角（CharacterCard 的 appearance_hints）。"""
         from image_assets.entry import CharacterProfile
+        import hashlib
         import re
 
         def _age_of(text) -> int | None:
@@ -1647,12 +1650,18 @@ class MainAgent:
             m = re.search(r"(\d+)", str(text))
             return int(m.group(1)) if m else None
 
+        def _stable_seed(cid: str) -> int:
+            """所有角色（含 character_cards 配角）都要确定性 seed，避免库耗尽走定制图时撞脸。"""
+            return int.from_bytes(hashlib.sha256(cid.encode("utf-8")).digest()[:4], "big") % 1000000
+
         # 题材与文风：优先用节点自身题材，退回 intent；古风判定看 writing_style / genre。
         genre = getattr(node, "genre", "") or getattr(run.intent, "genre", "") or ""
         writing_style = getattr(run.intent, "writing_style", "") or ""
         visual_style = "ancient" if (
             writing_style == "ancient" or genre in {"fantasy", "ancient"}
         ) else "modern"
+        # 画风族：与背景库共用，决定立绘匹配约束与定制生图锚点。
+        art_family = family_for(genre, writing_style)
 
         profiles = []
         seen_ids: set[str] = set()
@@ -1669,6 +1678,7 @@ class MainAgent:
                     appearance=self._appearance_to_text(p.appearance),
                     age=_age_of(getattr(p.appearance, "age_range", None)),
                     genre=genre, style=visual_style, personality=personality,
+                    art_family=art_family, seed=_stable_seed(p.person_id),
                 ))
                 seen_ids.add(p.person_id)
                 break
@@ -1684,6 +1694,7 @@ class MainAgent:
                 appearance=appearance,
                 age=_age_of(card.age_hint),
                 genre=genre, style=visual_style, personality=personality,
+                art_family=art_family, seed=_stable_seed(cid),
             ))
             seen_ids.add(cid)
 
@@ -1707,6 +1718,7 @@ class MainAgent:
                 age=_age_of(getattr(person.appearance, "age_range", None)),
                 genre=genre, style=visual_style,
                 personality="，".join([*(person.traits or []), person.identity or ""]),
+                art_family=art_family, seed=_stable_seed(cid),
             ))
             seen_ids.add(cid)
         return profiles
@@ -1752,6 +1764,36 @@ class MainAgent:
             profile.seed = seed
             return
 
+    def _assign_library_portrait(self, run: StoryRun, profile) -> None:
+        """故事内立绘去重：定妆时给每个角色分配并锁定一张库图，跨章复用同一张脸。
+
+        占用表挂在 run.portrait_assignments（已落库），因此：
+          - 同一角色跨章命中已分配记录，直接复用，不换脸；
+          - 其他角色按 exclude 排除已占用文件，不撞脸；
+          - 库里没有合适图（或画风族不匹配）则留空，走定制生图（seed 已确定性）。
+
+        同步方法且调用点无 await，单线程 asyncio 下字典读写是原子的；各 node
+        任务共享同一 run 对象，persist 时带上完整占用表。
+        """
+        cid = profile.character_id
+        assigned = run.portrait_assignments.get(cid)
+        if assigned:
+            profile.library_file = assigned
+        elif self._image_gen is not None and getattr(self._image_gen, "portrait_library", None):
+            used = set(run.portrait_assignments.values())
+            entry = self._image_gen.portrait_library.match(
+                profile.gender, profile.age, profile.appearance,
+                genre=profile.genre, style=profile.style,
+                personality=profile.personality,
+                art_family=getattr(profile, "art_family", ""),
+                exclude=used,
+            )
+            if entry is not None:
+                run.portrait_assignments[cid] = entry.filename
+                profile.library_file = entry.filename
+        # 无论是否命中库图，都把已占用集合注入 profile，供兜底定制图路径感知。
+        profile.exclude_files = set(run.portrait_assignments.values())
+
     async def _gen_node_assets(self, node_id: str, profiles, node: StoryNode, run: StoryRun) -> None:
         """按分镜清单出图：背景按场景锚点复用，角色按 person_id 复用基准脸。"""
         from app.core.models import VisualAsset
@@ -1789,6 +1831,9 @@ class MainAgent:
             ]
             for p in to_draw:
                 self._ensure_character_visual(run, p)
+                # 定妆 prompt 落定后再分配库图：主角先挑、配角按序，exclude 保证不撞脸，
+                # 结果写进 run.portrait_assignments 跨章锁定。
+                self._assign_library_portrait(run, p)
 
             async def _one_portrait(p, state):
                 portrait = await self._image_gen.ensure_portrait(p, state)
