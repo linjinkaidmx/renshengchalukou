@@ -18,6 +18,9 @@ class CharacterProfile:
     style_version: int = 1
     seed: int | None = None  # 定妆固定种子，同角色跨章同一张脸
     age: int | None = None   # 年龄（用于人物库匹配）
+    genre: str = ""          # 故事题材 id（用于人物库题材匹配）
+    style: str = ""          # 视觉风格：ancient / modern（古风故事优先古风立绘）
+    personality: str = ""    # 人设性格/身份（用于人物库气质匹配）
 
 
 @dataclass
@@ -101,7 +104,11 @@ class StoryAssetGenerator:
         if expr == "idle":
             # 优先从人物库挑立绘（省钱 + 稳定）；没匹配到再走文生图
             if self.portrait_library is not None:
-                entry = self.portrait_library.match(profile.gender, profile.age, profile.appearance)
+                entry = self.portrait_library.match(
+                    profile.gender, profile.age, profile.appearance,
+                    genre=profile.genre, style=profile.style,
+                    personality=profile.personality,
+                )
                 if entry is not None:
                     url = self._from_library(entry)
                     if url:

@@ -1647,28 +1647,43 @@ class MainAgent:
             m = re.search(r"(\d+)", str(text))
             return int(m.group(1)) if m else None
 
+        # 题材与文风：优先用节点自身题材，退回 intent；古风判定看 writing_style / genre。
+        genre = getattr(node, "genre", "") or getattr(run.intent, "genre", "") or ""
+        writing_style = getattr(run.intent, "writing_style", "") or ""
+        visual_style = "ancient" if (
+            writing_style == "ancient" or genre in {"fantasy", "ancient"}
+        ) else "modern"
+
         profiles = []
         seen_ids: set[str] = set()
         for p in run.ledger.persons:
             if p.role and PersonRecord.normalized_role(p.role) == "protagonist":
+                # 人设性格 = 账本 traits（性格词）+ identity（身份职业），用于从立绘库挑气质匹配的角色
+                personality = "，".join(
+                    [*(p.traits or []), p.identity or "", p.background or ""]
+                )
                 profiles.append(CharacterProfile(
                     character_id=p.person_id,
                     name=p.name or "主角",
                     gender=p.gender or "不指定",
                     appearance=self._appearance_to_text(p.appearance),
                     age=_age_of(getattr(p.appearance, "age_range", None)),
+                    genre=genre, style=visual_style, personality=personality,
                 ))
                 seen_ids.add(p.person_id)
                 break
         for card in (node.character_cards or []):
             cid = card.character_id or f"char-{card.name}"
             appearance = "，".join(card.appearance_hints) if card.appearance_hints else "普通外貌"
+            personality = "，".join([*(getattr(card, "behavior_hints", None) or []),
+                                     getattr(card, "identity_hint", "") or ""])
             profiles.append(CharacterProfile(
                 character_id=cid,
                 name=card.name,
-                gender="不指定",
+                gender=getattr(card, "gender", "") or "不指定",
                 appearance=appearance,
                 age=_age_of(card.age_hint),
+                genre=genre, style=visual_style, personality=personality,
             ))
             seen_ids.add(cid)
 
@@ -1690,6 +1705,8 @@ class MainAgent:
                 gender=person.gender or "不指定",
                 appearance=self._appearance_to_text(person.appearance),
                 age=_age_of(getattr(person.appearance, "age_range", None)),
+                genre=genre, style=visual_style,
+                personality="，".join([*(person.traits or []), person.identity or ""]),
             ))
             seen_ids.add(cid)
         return profiles
