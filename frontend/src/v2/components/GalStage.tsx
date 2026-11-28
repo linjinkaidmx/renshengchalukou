@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Ledger, SpeechSegment, VisualScene } from "../types";
+import { hideBrokenImg } from "./imgFallback";
 import type { VoiceProvider, VoiceSpeakOptions } from "../voice/voice.types";
 import { bgmDuck } from "../music/bgmPlayer";
 import {
@@ -849,6 +850,7 @@ export function GalStage({
             src={portraitById.get(activePortraitId)}
             alt=""
             onLoad={() => setPortraitLoaded(true)}
+            onError={hideBrokenImg}
             className={`gal-portrait left ${portraitLoaded ? "is-loaded" : ""}`}
           />
         )}

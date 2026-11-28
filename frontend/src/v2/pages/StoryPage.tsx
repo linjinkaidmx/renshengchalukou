@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { GalStage, type GalStageControls } from "../components/GalStage";
+import { hideBrokenImg } from "../components/imgFallback";
 import { StoryControls } from "../components/StoryControls";
 import { useReviewNode } from "../useReviewNode";
 import { StorySettings } from "../components/StorySettings";
@@ -21,7 +22,7 @@ import {
 import type { StoryNode } from "../types";
 import { useV2Store } from "../store";
 
-/** 8 个题材包 ID：题材默认背景图按此命名（public/bg-fallback/<id>.png）。 */
+/** 8 个题材包 ID：题材默认背景图按此命名（public/bg-fallback/<id>.webp）。 */
 const GENRE_BG_IDS = new Set([
   "realistic", "romance", "healing", "angst", "uplift", "suspense", "horror", "fantasy",
 ]);
@@ -75,7 +76,8 @@ function VisualStage({
         <div style={{ display: "flex", justifyContent: "space-around", alignItems: "flex-end", marginTop: -8 }}>
           {visible.map((p, i) => (
             <img key={`${p.character_id}-${p.state}-${i}`} src={p.url} alt=""
-              style={{ maxHeight: 220, maxWidth: "42%", objectFit: "contain" }} />
+              style={{ maxHeight: 220, maxWidth: "42%", objectFit: "contain" }}
+              onError={hideBrokenImg} />
           ))}
         </div>
       )}
@@ -384,7 +386,7 @@ export function V2StoryPage() {
     if (urls.length) return urls;
     const rawGenre = (reviewItem ? reviewItem.genre : undefined) || genreId;
     const bgGenre = GENRE_BG_IDS.has(rawGenre) ? rawGenre : "realistic";
-    return [`/bg-fallback/${bgGenre}.png`];
+    return [`/bg-fallback/${bgGenre}.webp`];
   }, [reviewItem, reviewBgUrls, liveVisual, node?.visual, genreId]);
   const galPortraits = useMemo(() => {
     const visual = reviewItem ? (reviewBgUrls ?? null) : (liveVisual ?? node?.visual ?? null);
@@ -526,7 +528,7 @@ export function V2StoryPage() {
     }, 420);
   };
   const activeGenreForBg = (reviewItem ? reviewItem.genre : undefined) || genreId;
-  const fallbackGenreBg = `/bg-fallback/${GENRE_BG_IDS.has(activeGenreForBg) ? activeGenreForBg : "realistic"}.png`;
+  const fallbackGenreBg = `/bg-fallback/${GENRE_BG_IDS.has(activeGenreForBg) ? activeGenreForBg : "realistic"}.webp`;
   const activeVisual = reviewItem ? (reviewItem.visual ?? null) : (liveVisual ?? node?.visual ?? null);
   const fallbackVisualBg = activeVisual?.background?.url;
   const nonGalBgUrl =

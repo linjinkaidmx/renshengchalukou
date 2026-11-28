@@ -162,8 +162,8 @@ describe("P0 archived story recovery", () => {
     const { container } = openPage();
     expect(await screen.findByText(root.narrative)).toBeInTheDocument();
     const ambient = container.querySelector(".v2-ambient-backdrop");
-    expect(ambient).toHaveAttribute("style", expect.stringContaining("/bg-fallback/realistic.png"));
-    expect(container.querySelector(".v2-visual-stage")?.innerHTML).toContain("/bg-fallback/realistic.png");
+    expect(ambient).toHaveAttribute("style", expect.stringContaining("/bg-fallback/realistic.webp"));
+    expect(container.querySelector(".v2-visual-stage")?.innerHTML).toContain("/bg-fallback/realistic.webp");
   });
 
   it("restores the scene background and toolbar progress when reopening, reviewing, and returning to a saved gal story", async () => {

@@ -2,8 +2,11 @@
 """
 人物立绘库：50 张预置透明立绘（RGBA 1024×1536），作为「优先素材池」。
 
-文件名格式：`序号_年龄段_性别+年龄_特征.png`
-  例：`29_壮年_女28岁_女高管.png` → 壮年 / 女 / 28岁 / 女高管
+文件名格式：`序号_年龄段_性别+年龄_特征.webp`
+  例：`29_壮年_女28岁_女高管.webp` → 壮年 / 女 / 28岁 / 女高管
+
+2026-11-28：静态库已从 PNG 转为 WebP（保持原分辨率与 alpha 通道）；
+同时兼容旧 PNG，方便从备份/历史版本回退。
 
 生成立绘时优先从库匹配，匹配不到再走生图 API（省钱 + 稳定）。
 """
@@ -70,7 +73,8 @@ class PortraitLibrary:
         if not os.path.isdir(library_dir):
             return entries
         for f in sorted(os.listdir(library_dir)):
-            if not f.lower().endswith(".png"):
+            # WebP 为当前格式；PNG 兼容回退场景（如从备份恢复旧库）
+            if not f.lower().endswith((".webp", ".png")):
                 continue
             stem = f.rsplit(".", 1)[0]
             parts = stem.split("_")

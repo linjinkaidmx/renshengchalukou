@@ -76,7 +76,10 @@ class StoryAssetGenerator:
         return f"scene:{anchor_id}:v{self.style_version}"
 
     def _from_library(self, entry) -> str | None:
-        """把人物库立绘复制到 assets 目录，返回 /assets/xxx.png；失败返回 None。"""
+        """把人物库立绘复制到 assets 目录，返回 /assets/xxx.webp；失败返回 None。
+
+        立绘库当前为 WebP（旧 PNG 亦兼容），后缀直接沿用 entry.filename。
+        """
         provider = getattr(self.service, "provider", None)
         assets_dir = getattr(provider, "assets_dir", None)
         if not assets_dir:
@@ -116,7 +119,7 @@ class StoryAssetGenerator:
         else:
             # 表情差分：先确保基准立绘，再用它做参考图图生图（保持同一张脸）
             base = await self.ensure_portrait(profile, "idle")
-            # 基准图 URL 是 /assets/x.png，本地文件实际在 provider.assets_dir 下；
+            # 基准图 URL 是 /assets/x.png 或 /assets/x.webp，本地文件实际在 provider.assets_dir 下；
             # 用文件名 + 目录拼回绝对路径，避免依赖启动 cwd。
             base_name = base.url.rsplit("/", 1)[-1]
             provider = getattr(self.service, "provider", None)

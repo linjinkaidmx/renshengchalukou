@@ -112,6 +112,6 @@ describe("MiniGameHost", () => {
       />,
     );
     const fallbackBg = fallbackContainer.querySelector(".mg-stage-bg") as HTMLElement | null;
-    expect(fallbackBg?.style.backgroundImage).toContain("/bg-fallback/suspense.png");
+    expect(fallbackBg?.style.backgroundImage).toContain("/bg-fallback/suspense.webp");
   });
 });

@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "note": "题材默认背景库：主背景 <genre>.png + 分情景 scenes/<genre>/<scene>.png，全部 1536x948 横版静态图，不依赖生图 API",
+  "note": "题材默认背景库：主背景 <genre>.webp + 分情景 scenes/<genre>/<scene>.webp，全部 1536x948 横版静态图，不依赖生图 API",
   "genres": {
     "realistic": {
       "label": "现实·克制",
-      "main": "realistic.png",
+      "main": "realistic.webp",
       "scenes": {
         "office-dusk": "黄昏办公室",
         "street-rain": "雨后街道",
@@ -17,7 +17,7 @@
     },
     "romance": {
       "label": "言情·温情",
-      "main": "romance.png",
+      "main": "romance.webp",
       "scenes": {
         "cafe-warm": "温馨咖啡馆",
         "park-sakura": "樱花长椅",
@@ -29,7 +29,7 @@
     },
     "healing": {
       "label": "治愈·释然",
-      "main": "healing.png",
+      "main": "healing.webp",
       "scenes": {
         "countryside-morning": "乡间清晨",
         "forest-sunbeam": "森林晨光",
@@ -41,7 +41,7 @@
     },
     "angst": {
       "label": "虐心·纠结",
-      "main": "angst.png",
+      "main": "angst.webp",
       "scenes": {
         "hospital-night": "深夜病房",
         "station-farewell": "离别站台",
@@ -53,7 +53,7 @@
     },
     "uplift": {
       "label": "爽文·逆袭",
-      "main": "uplift.png",
+      "main": "uplift.webp",
       "scenes": {
         "rooftop-night": "天台夜景",
         "boardroom-view": "会议室落地窗",
@@ -65,7 +65,7 @@
     },
     "suspense": {
       "label": "悬疑·推理",
-      "main": "suspense.png",
+      "main": "suspense.webp",
       "scenes": {
         "alley-fog": "浓雾小巷",
         "archive-room": "档案室",
@@ -77,7 +77,7 @@
     },
     "horror": {
       "label": "恐怖·惊悚",
-      "main": "horror.png",
+      "main": "horror.webp",
       "scenes": {
         "hospital-abandoned": "废弃医院",
         "bathroom-mirror": "破镜洗手间",
@@ -89,7 +89,7 @@
     },
     "fantasy": {
       "label": "奇幻·修仙",
-      "main": "fantasy.png",
+      "main": "fantasy.webp",
       "scenes": {
         "immortal-market": "仙城街市",
         "bamboo-sword": "竹林剑冢",

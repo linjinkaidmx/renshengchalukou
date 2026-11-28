@@ -27,7 +27,7 @@ function StoryCover({ run }: { run: StoryRun }) {
   const scene = root?.visual?.background?.url || current?.visual?.background?.url;
   return (
     <span className="sw-cover" aria-hidden="true">
-      <img src={scene && scene !== `/bg-fallback/${id}.png` ? scene : fallback} alt="" decoding="async"
+      <img src={scene && scene !== `/bg-fallback/${id}.webp` ? scene : fallback} alt="" decoding="async"
         onError={({ currentTarget }) => { if (currentTarget.getAttribute("src") !== fallback) currentTarget.src = fallback; }} />
     </span>
   );
