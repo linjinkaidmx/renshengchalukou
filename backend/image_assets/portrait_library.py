@@ -32,6 +32,22 @@ def age_to_group(age) -> str | None:
     return "老年"
 
 
+def normalize_gender(g: str) -> str:
+    """把 gender 的各种写法归一化成 男/女/中性/空。
+
+    关键：appearance_agent 提取的是「女性/男性」，而库立绘按「女/男」索引，
+    不归一化会导致 gender 匹配失效、男图女用。
+    """
+    g = (g or "").strip().lower()
+    if any(k in g for k in ("女", "female", "girl", "woman", "女性", "女主")):
+        return "女"
+    if any(k in g for k in ("男", "male", "boy", "man", "男性", "男主")):
+        return "男"
+    if "中性" in g or "neutral" in g or "non-binary" in g:
+        return "中性"
+    return ""
+
+
 @dataclass
 class PortraitEntry:
     filename: str
@@ -99,10 +115,14 @@ class PortraitLibrary:
         if age is not None and (age < 0 or age > 120):
             return None
 
-        # 1. 性别过滤
-        if gender in ("男", "女"):
-            same_gender = [e for e in self.entries if e.gender == gender]
-            candidates = same_gender or self.entries
+        # 1. 性别过滤（先归一化 gender 写法，再精确匹配）
+        g = normalize_gender(gender)
+        if g in ("男", "女"):
+            same_gender = [e for e in self.entries if e.gender == g]
+            if not same_gender:
+                # 该性别无立绘：宁可不从库挑、走生图，也不能拿异性立绘顶替
+                return None
+            candidates = same_gender
         else:
             candidates = self.entries
 

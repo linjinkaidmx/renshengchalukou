@@ -453,6 +453,13 @@ export function GalStage({
   const [cursor, setCursor] = useState<{ key: string; idx: number; chars: number }>(() =>
     buildInitialCursor(stageKey, persistKey, queue),
   );
+  // 先出图片、再浮现字幕：切换幕时先展示背景/立绘，短暂延迟后再让字幕淡入 + 打字机。
+  const [introDone, setIntroDone] = useState(false);
+  useEffect(() => {
+    setIntroDone(false);
+    const timer = window.setTimeout(() => setIntroDone(true), 320);
+    return () => window.clearTimeout(timer);
+  }, [stageKey]);
   // 受控模式（StoryPage）：状态在父组件，舞台内 HUD 隐藏；
   // 未传 controls 时保留组件自有状态与 HUD，兼容既有单测与独立使用。
   const [selfSpeedIdx, setSelfSpeedIdx] = useState(0);
@@ -490,7 +497,7 @@ export function GalStage({
 
   // 打字机
   useEffect(() => {
-    if (!typing || loadingMessage) return;
+    if (!typing || loadingMessage || !introDone) return;
     const timer = window.setInterval(() => {
       setCursor((prev) => {
         const base =
@@ -501,7 +508,7 @@ export function GalStage({
       });
     }, TYPE_SPEEDS[speedIdx]);
     return () => window.clearInterval(timer);
-  }, [typing, loadingMessage, speedIdx, stageKey, persistKey, queue]);
+  }, [typing, loadingMessage, introDone, speedIdx, stageKey, persistKey, queue]);
 
   // 持久化当前句进度（切去分支地图/故事账本后回来续看）
   useEffect(() => {
@@ -848,7 +855,7 @@ export function GalStage({
       )}
 
       <div
-        className={`gal-dialog ${collapsed ? "is-collapsed" : ""}`}
+        className={`gal-dialog ${collapsed ? "is-collapsed" : ""} ${introDone ? "is-visible" : ""}`}
         data-beat-type={seg?.beat_type ?? undefined}
         inert={collapsed}
       >
