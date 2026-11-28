@@ -82,6 +82,41 @@
   const localFile = location.protocol === 'file:';
   const gameOrigin = document.currentScript?.dataset.gameOrigin || (localFile ? 'http://127.0.0.1:5173' : location.origin);
   const separateDocument = localFile || location.origin !== gameOrigin;
+  const embedded = window.parent !== window && new URLSearchParams(location.search).has('embedded');
+  if (!separateDocument && !embedded && location.pathname === '/life-crossroads/cover.html') {
+    location.replace(coverPage + location.hash);
+    return;
+  }
+  if (embedded) document.documentElement.classList.add('journey-embedded');
+  const standaloneFullscreen = document.getElementById('standaloneFullscreen');
+  if (!embedded && document.fullscreenEnabled) {
+    standaloneFullscreen.hidden = false;
+    standaloneFullscreen.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+      } catch { showToast('请从浏览器菜单进入全屏。'); }
+    });
+    document.addEventListener('fullscreenchange', () => {
+      const active = Boolean(document.fullscreenElement);
+      standaloneFullscreen.textContent = active ? '退出全屏' : '全屏';
+      standaloneFullscreen.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  function openGamePath(url) {
+    if (!embedded) { location.assign(url); return; }
+    const target = new URL(url, location.href);
+    window.parent.postMessage({ type: 'journey:navigate', path: target.pathname + target.search + target.hash }, location.origin);
+  }
+
+  if (embedded) document.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href]');
+    if (!link || link.target || link.hasAttribute('download') || link.origin !== location.origin || !link.pathname.startsWith('/v2/')) return;
+    event.preventDefault();
+    openGamePath(link.href);
+  });
   const journeyHome = document.getElementById('journeyHome');
   const dateFormat = new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
@@ -104,6 +139,7 @@
   }, { threshold: 0.08 }) : null;
   const archiveHeading = document.querySelector('.journey-archive__heading');
   const archiveShortcut = document.getElementById('archiveShortcut');
+  if (arrivalObserver) homeList.closest('.journey-archive').classList.add('observes-arrival');
   arrivalObserver?.observe(archiveHeading);
   archiveShortcut.addEventListener('click', () => {
     if (!arrivalObserver || separateDocument) return;
@@ -197,7 +233,9 @@
       const body = document.createElement('div');
       body.className = 'journal-card__body';
       const progressLine = textElement('div', 'journal-card__progress', progress);
-      body.append(textElement('span', 'journal-card__genre', label), textElement('h3', '', title), progressLine);
+      body.append(textElement('span', 'journal-card__genre', label), textElement('h3', '', title));
+      if (run.opening_preview) body.append(textElement('p', 'journal-card__excerpt', run.opening_preview));
+      body.append(progressLine);
       if (percent !== null) {
         progressLine.append(textElement('span', '', `${percent}%`));
         const meter = document.createElement('progress');
@@ -279,7 +317,7 @@
     try {
       const [run] = await readArchives();
       if (version !== actionVersion) return;
-      if (run) { markPlayed(run); location.assign(storyUrl(run)); }
+      if (run) { markPlayed(run); openGamePath(storyUrl(run)); }
       else showToast('尚无上次旅程记录，请先点击「开始体验」启程');
     } catch {
       if (version === actionVersion) showToast('暂时无法读取存档，请稍后重试。');
@@ -303,7 +341,9 @@
   if (separateDocument) {
     // Open the same cover on the game origin so HttpOnly account cookies stay first-party.
     const archiveUrl = gameOrigin + coverPage + '#story-archives';
-    document.getElementById('allArchives').href = gameOrigin + '/v2/archives#story-archives';
+    for (const link of document.querySelectorAll('a[href^="/v2/"]')) {
+      link.href = new URL(link.getAttribute('href'), gameOrigin).href;
+    }
     archiveShortcut.href = archiveUrl;
     const link = textElement('a', 'archive-retry', '打开游戏档案 →');
     link.href = archiveUrl;

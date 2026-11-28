@@ -107,7 +107,7 @@ export function V2EndingPage() {
     </main>;
   }
   return (
-    <main className="v2-page v2-page-with-rail">
+    <main className="v2-page v2-page-with-rail v2-ending-page">
       <div className="v2-topbar v2-reader-topbar">
         <div className="v2-reader-heading">
         <button className="v2-link" onClick={() => nav("/v2")}>← 首页</button>

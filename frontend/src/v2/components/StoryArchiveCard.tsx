@@ -1,4 +1,5 @@
 import type { StoryRun } from "../types";
+import { Link } from "react-router-dom";
 import { v2Api } from "../api";
 import { FALLBACK_GENRES, getGenreLabel } from "../genres";
 import "./StoryArchiveCard.css";
@@ -37,7 +38,7 @@ export function StoryArchiveCard({ run, href }: { run: StoryRun; href: string })
           {statusLabels[run.status] || "未完成"}
         </span>
       </div>
-      <h3><a href={href} onClick={markPlayed}>{title}</a></h3>
+      <h3><Link to={href} onClick={markPlayed}>{title}</Link></h3>
       <p className="story-archive-preview">{preview || "故事开局尚未生成，继续游玩即可接着准备。"}</p>
       <div className="story-archive-progress">
         <div className="story-archive-progress-label">
@@ -52,7 +53,7 @@ export function StoryArchiveCard({ run, href }: { run: StoryRun; href: string })
         <div><dt>创建于</dt><dd><time dateTime={run.created_at}>{formatTime(run.created_at)}</time></dd></div>
         <div><dt>最后游玩</dt><dd><time dateTime={run.last_played_at || run.updated_at}>{formatTime(run.last_played_at || run.updated_at)}</time></dd></div>
       </dl>
-      <a className="story-archive-action" href={href} onClick={markPlayed}>{completed ? "回顾故事" : "继续游玩"} <span aria-hidden="true">›</span></a>
+      <Link className="story-archive-action" to={href} onClick={markPlayed}>{completed ? "回顾故事" : "继续游玩"} <span aria-hidden="true">›</span></Link>
     </article>
   );
 }

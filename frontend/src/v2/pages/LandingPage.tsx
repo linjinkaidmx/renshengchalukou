@@ -1,6 +1,6 @@
 // 首页：一个开始按钮 → AI 对话 → 对话流内联 Ask User 卡逐问 → 三表确认 → 进故事。
 // 后端 Skill 严格三步：表一收集 → 表二推导 → 表三定死；确认表逐行可改。
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
 import { StoryAccountPanel } from "../components/StoryAccountPanel";
@@ -149,7 +149,7 @@ function GuideSkyBackdrop() {
     <div className="lg-sky" aria-hidden="true">
       <picture className="lg-sky-picture">
         <source
-          media="(max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5)"
+          media="(max-width: 768px) and (orientation: portrait), (max-width: 959px) and (max-aspect-ratio: 4 / 5)"
           srcSet="/life-crossroads/assets/bg-mobile.jpg"
         />
         <img className="lg-sky-art" src="/life-crossroads/assets/bg-desktop.jpg" alt="" decoding="async" />
@@ -228,6 +228,27 @@ function GuideHeader({
         <div className="lg-step">{stepLabel}</div>
       </div>
     </header>
+  );
+}
+
+function GuideLayout({ stage, tables, onBack, busy, children }: {
+  stage: "chat" | "confirm"; tables: BlueprintTables; onBack: () => void; busy: boolean; children: ReactNode;
+}) {
+  return (
+    <main className="lg-page">
+      <GuideSkyBackdrop />
+      <div className="lg-wrap">
+        <div className="lg-guide-sidebar">
+          <GuideHeader
+            subtitle={stage === "confirm" ? "最后确认一下三张表" : "正在了解你想要的剧情"}
+            stepLabel={stage === "confirm" ? "信息确认" : "正在收集 · 表一"}
+            onBack={onBack} disableBack={busy}
+          />
+          <GuideStepper stage={stage} tables={tables} />
+        </div>
+        <div className="lg-guide-content">{children}</div>
+      </div>
+    </main>
   );
 }
 
@@ -898,7 +919,7 @@ export function V2LandingPage({ openGuide = false }: { openGuide?: boolean }) {
       <main className="lg-home sw-archive-hub">
         <StoryAccountPanel>
           <div className="sw-hub-nav">
-            <a href="/life-crossroads/index.html">← 返回首页</a>
+            <Link to="/v2">← 返回首页</Link>
             <button type="button" onClick={start}>开启另一段人生 →</button>
           </div>
           <div className="sw-minigame-bar" id="preferences">
@@ -914,16 +935,7 @@ export function V2LandingPage({ openGuide = false }: { openGuide?: boolean }) {
 
   if (stage === "confirm") {
     return (
-      <main className="lg-page">
-        <GuideSkyBackdrop />
-        <div className="lg-wrap">
-          <GuideHeader
-            subtitle="最后确认一下三张表"
-            stepLabel="信息确认"
-            onBack={resetToLanding}
-            disableBack={busy}
-          />
-          <GuideStepper stage={stage} tables={tables} />
+      <GuideLayout stage={stage} tables={tables} onBack={resetToLanding} busy={busy}>
           <ReviewTables
             tables={tables}
             meta={meta}
@@ -965,8 +977,7 @@ export function V2LandingPage({ openGuide = false }: { openGuide?: boolean }) {
             })()}
           </div>
           <div ref={bottomRef} />
-        </div>
-      </main>
+      </GuideLayout>
     );
   }
 
@@ -981,16 +992,7 @@ export function V2LandingPage({ openGuide = false }: { openGuide?: boolean }) {
   let askCount = 0;
 
   return (
-    <main className="lg-page">
-      <GuideSkyBackdrop />
-      <div className="lg-wrap">
-        <GuideHeader
-          subtitle="正在了解你想要的剧情"
-          stepLabel="正在收集 · 表一"
-          onBack={resetToLanding}
-          disableBack={busy}
-        />
-        <GuideStepper stage={stage} tables={tables} />
+    <GuideLayout stage={stage} tables={tables} onBack={resetToLanding} busy={busy}>
         <div className={`lg-log ${hasActiveAsk ? "has-active-ask" : ""}`}>
           {entries.map((e, idx) => {
             const isAsk = e.kind === "ask";
@@ -1070,8 +1072,7 @@ export function V2LandingPage({ openGuide = false }: { openGuide?: boolean }) {
           {error && <div className="lg-error">{error}</div>}
           <div ref={bottomRef} />
         </div>
-      </div>
-    </main>
+    </GuideLayout>
   );
 }
 

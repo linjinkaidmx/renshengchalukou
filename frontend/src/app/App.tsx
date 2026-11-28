@@ -1,5 +1,5 @@
-import { useLayoutEffect } from "react";
-import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { useLayoutEffect, useRef } from "react";
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { AskUserHost } from "../shared/ask/AskUserQuestion";
 import { useAskUser } from "../shared/ask/useAskUser";
 import { V2LandingPage } from "../v2/pages/LandingPage";
@@ -11,24 +11,40 @@ import { V2EndingPage } from "../v2/pages/EndingPage";
 import { MiniGamePlayPage } from "../v2/pages/MiniGamePlayPage";
 import { MiniGamePlaygroundPage } from "../v2/pages/MiniGamePlaygroundPage";
 import { BgmHost } from "../v2/music/BgmHost";
+import { bgmPlayer } from "../v2/music/bgmPlayer";
+import { DesktopFullscreen } from "./DesktopFullscreen";
 
 function ScrollToTop() {
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
   useLayoutEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-  }, [pathname]);
+    const section = hash ? document.getElementById(hash.slice(1)) : null;
+    if (section) section.scrollIntoView({ block: "nearest", behavior: "instant" });
+    else window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [pathname, hash]);
   return null;
 }
 
-/** The illustrated cover has its own document so its full-screen styles and animation
- * loop never affect the guide, reader, account panel or minigames. */
+/** Keep the illustration's styles and canvas isolated while the game owns navigation. */
 function JourneyCover() {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const navigate = useNavigate();
   const { hash } = useLocation();
   useLayoutEffect(() => {
-    const archive = hash === "#story-archives" ? hash : "";
-    window.location.replace("/life-crossroads/index.html" + archive);
-  }, [hash]);
-  return null;
+    bgmPlayer.leaveGame();
+    function openGamePage(event: MessageEvent) {
+      if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return;
+      const message = event.data;
+      if (message?.type !== "journey:navigate" || typeof message.path !== "string" || !message.path.startsWith("/v2/")) return;
+      const target = new URL(message.path, location.origin);
+      if (target.origin === location.origin && target.pathname.startsWith("/v2/")) {
+        navigate(target.pathname + target.search + target.hash);
+      }
+    }
+    window.addEventListener("message", openGamePage);
+    return () => window.removeEventListener("message", openGamePage);
+  }, [navigate]);
+  return <iframe ref={frame} className="journey-cover-frame" title="人生岔路口 · 旅途首页"
+    src={"/life-crossroads/cover.html?embedded=1" + hash} />;
 }
 
 /** 全局挂载 Ask User 弹层：任意组件调用 ask() 后，问题在这里渲染 */
@@ -43,15 +59,19 @@ function StoryRoute({ Page }: { Page: typeof V2StoryPage }) {
 }
 
 export function App() {
+  const { pathname } = useLocation();
+  const cover = ["/", "/v2", "/v2/", "/life-crossroads/index.html"].includes(pathname);
   return (
     <>
       <ScrollToTop />
       <AskUserHostRoot />
-      <BgmHost />
+      <DesktopFullscreen cover={cover} />
+      {!cover && <BgmHost />}
       <Routes>
         {/* 新内核 v2 主线：中枢 + 账本三表 + 滑动窗口树 */}
         <Route path="/" element={<JourneyCover />} />
         <Route path="/v2" element={<JourneyCover />} />
+        <Route path="/life-crossroads/index.html" element={<JourneyCover />} />
         <Route path="/v2/guide" element={<V2LandingPage key="guide" openGuide />} />
         <Route path="/v2/archives" element={<V2LandingPage key="archives" />} />
         <Route path="/v2/opening/:runId" element={<StoryRoute Page={V2OpeningPage} />} />

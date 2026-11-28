@@ -454,12 +454,15 @@ export function GalStage({
     buildInitialCursor(stageKey, persistKey, queue),
   );
   // 先出图片、再浮现字幕：切换幕时先展示背景/立绘，短暂延迟后再让字幕淡入 + 打字机。
-  const [introDone, setIntroDone] = useState(false);
+  const hasSceneArt = bgUrls.some(Boolean) || portraits.some((portrait) => Boolean(portrait.url));
+  const animateIntro = hasSceneArt && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const [introducedStage, setIntroducedStage] = useState<string | null>(null);
+  const introDone = !animateIntro || introducedStage === stageKey;
   useEffect(() => {
-    setIntroDone(false);
-    const timer = window.setTimeout(() => setIntroDone(true), 320);
+    if (!animateIntro) return;
+    const timer = window.setTimeout(() => setIntroducedStage(stageKey), 320);
     return () => window.clearTimeout(timer);
-  }, [stageKey]);
+  }, [stageKey, animateIntro]);
   // 受控模式（StoryPage）：状态在父组件，舞台内 HUD 隐藏；
   // 未传 controls 时保留组件自有状态与 HUD，兼容既有单测与独立使用。
   const [selfSpeedIdx, setSelfSpeedIdx] = useState(0);

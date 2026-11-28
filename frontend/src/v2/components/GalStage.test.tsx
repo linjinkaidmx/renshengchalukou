@@ -45,6 +45,22 @@ function advanceTime(ms: number) {
 }
 
 describe("GalStage", () => {
+  it("有场景图时先展示画面，再开始本幕字幕；无图的下一幕直接进入阅读", () => {
+    vi.useFakeTimers();
+    const { props, rerender } = renderStage({ bgUrls: ["/scene.webp"] });
+    const text = screen.getByRole("paragraph");
+    const dialog = text.closest(".gal-dialog");
+    advanceTime(319);
+    expect(dialog).not.toHaveClass("is-visible");
+    expect(text.textContent).toBe("");
+    advanceTime(1);
+    expect(dialog).toHaveClass("is-visible");
+    advanceTime(30);
+    expect(text.textContent).toBe(segments[0].text[0]);
+    rerender(<GalStage {...props} stageKey="next" bgUrls={[]} />);
+    expect(dialog).toHaveClass("is-visible");
+  });
+
   it("旁白句无名字牌，台词句显示说话人名字", async () => {
     renderStage();
     await waitFor(() => expect(screen.getByText(/深夜的出租屋/)).toBeTruthy());
