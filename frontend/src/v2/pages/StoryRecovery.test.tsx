@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../api";
@@ -166,7 +166,7 @@ describe("P0 archived story recovery", () => {
     expect(container.querySelector(".v2-visual-stage")?.innerHTML).toContain("/bg-fallback/realistic.png");
   });
 
-  it("preserves scene backgrounds after reopening a paused gal story and entering review mode", async () => {
+  it("restores the scene background and toolbar progress when reopening, reviewing, and returning to a saved gal story", async () => {
     const segRoot = {
       ...root,
       genre: "romance",
@@ -230,24 +230,27 @@ describe("P0 archived story recovery", () => {
         },
       ],
     });
-    const { container } = openPage();
-    await waitFor(() => {
-      const curBg = container.querySelector(".gal-bg.is-current");
-      expect(curBg).toHaveAttribute("style", expect.stringContaining("/assets/scenes/cur.png"));
-    });
-    expect(screen.queryByText(/回合\s*\d+\/\d+/)).toBeNull();
-    expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
+    openPage();
+    async function expectScene(background: string) {
+      await waitFor(() => {
+        const stage = screen.getByRole("region", { name: "剧情舞台" });
+        const toolbar = screen.getByRole("toolbar", { name: "阅读控制" });
+        expect(stage.querySelector(".gal-bg.is-current")).toHaveAttribute("style", expect.stringContaining(background));
+        expect(within(toolbar).getByText("第 1/1 句")).toBeVisible();
+        expect(within(stage).queryByText(/第\s*\d+\/\d+\s*句/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/回合\s*\d+\/\d+/)).not.toBeInTheDocument();
+      });
+    }
+    await expectScene("/assets/scenes/cur.png");
 
     // 分支历程从右侧圆点轨收进齿轮设置抽屉：先开齿轮，再回看第一幕。
     fireEvent.click(screen.getByRole("button", { name: "设置与导航" }));
     const reviewBtns = screen.getAllByRole("button", { name: "📖 回看这一幕" });
     fireEvent.click(reviewBtns[0]);
-    await waitFor(() => {
-      const revBg = container.querySelector(".gal-bg.is-current");
-      expect(revBg).toHaveAttribute("style", expect.stringContaining("/assets/scenes/prev.png"));
-    });
-    expect(screen.queryByText(/回合\s*\d+\/\d+/)).toBeNull();
-    expect(screen.queryByText(/第\s*\d+\/\d+\s*句/)).toBeNull();
+    await expectScene("/assets/scenes/prev.png");
+
+    fireEvent.click(screen.getByRole("button", { name: /回到当前进度/ }));
+    await expectScene("/assets/scenes/cur.png");
   });
 
   it("shows 开始你的故事 gate during first-act generation and cross-fades into GalStage on click", async () => {
