@@ -6,6 +6,7 @@ import "./styles/tokens.css";
 import "./styles/global.css";
 import "./styles/ask.css";
 import "./styles/v2.css";
+import "./styles/desktop-game.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

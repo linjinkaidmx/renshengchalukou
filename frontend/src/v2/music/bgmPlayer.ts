@@ -135,6 +135,21 @@ class BgmPlayer {
     }
   }
 
+  /** The illustrated cover has no game soundtrack or music controls. */
+  leaveGame(): void {
+    if (this.fadeTimer !== null) window.clearInterval(this.fadeTimer);
+    this.fadeTimer = null;
+    this.activeEl?.pause();
+    this.standbyEl?.pause();
+    this.activeEl = this.standbyEl = null;
+    this.currentTrackId = "";
+    this.currentTrack = null;
+    this.baseTrackBeforeOverride = null;
+    this.overrideActive = false;
+    this.activated = false;
+    this.ducked = false;
+  }
+
   /** 配音开始/结束时压低与恢复 */
   duck(on: boolean): void {
     if (this.ducked === on) return;

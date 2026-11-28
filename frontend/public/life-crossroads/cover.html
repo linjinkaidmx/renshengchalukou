@@ -9,14 +9,37 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./archive.css" />
+  <link rel="stylesheet" href="./desktop.css" media="(min-width: 960px)" />
 </head>
 <body>
-  <main id="journeyHome" aria-label="人生岔路口 游戏首页">
+  <div id="journeyHome">
+  <header class="journey-masthead">
+    <a class="journey-brand" href="#journeyHome" aria-label="人生岔路口首页">
+      <svg aria-hidden="true" width="29" height="29" viewBox="0 0 32 32" fill="none">
+        <rect x="5.8" y="5.8" width="20.4" height="20.4" rx="5" transform="rotate(45 16 16)" stroke="currentColor" stroke-width="1.7" />
+        <circle cx="16" cy="16" r="3" fill="currentColor" />
+      </svg>
+      <span>人生岔路口</span>
+    </a>
+    <nav aria-label="主导航">
+      <a href="#journeyHome" aria-current="page">首页</a>
+      <a href="/v2/archives#story-archives">我的人生档案</a>
+      <a href="/v2/minigames">探索</a>
+      <a class="journey-account" href="/v2/archives#account">
+        <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <circle cx="12" cy="7.5" r="3.75" /><path d="M4.5 20a7.5 7.5 0 0 1 15 0" stroke-linecap="round" />
+        </svg>
+        个人账号
+      </a>
+      <button id="standaloneFullscreen" type="button" aria-pressed="false" hidden>全屏</button>
+    </nav>
+  </header>
+  <main class="journey-layout" aria-label="人生岔路口 游戏首页">
   <div class="stage" id="stage">
     <!-- Responsive 1:1 cleaned watercolor landscape backdrop -->
     <div class="stage-backdrop" aria-hidden="true">
       <picture class="stage-picture">
-        <source media="(max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4/5)" srcset="./assets/bg-mobile.jpg" />
+        <source media="(max-width: 768px) and (orientation: portrait), (max-width: 959px) and (max-aspect-ratio: 4/5)" srcset="./assets/bg-mobile.jpg" />
         <img class="stage-bg-img" src="./assets/bg-desktop.jpg" alt="" decoding="async" fetchpriority="high" />
       </picture>
       <!-- Subtle sunlit atmospheric dust motes & mist veil -->
@@ -122,7 +145,7 @@
         </svg>
       </h1>
 
-      <!-- Poetic Two-Line Subtitle -->
+      <p class="journey-question">如果人生有另一条路，<wbr />你会怎么选？</p>
       <p class="hero-subtitle">
         <span class="subtitle-line anim-sub-1">跟随真实故事，走进别人的命运。</span>
         <span class="subtitle-line anim-sub-2">每一次选择，都会把你带向不同的人生。</span>
@@ -174,8 +197,10 @@
           </div>
         </template>
       </div>
+      <a class="journey-preferences" href="/v2/archives#preferences">旅途设置 <span aria-hidden="true">→</span></a>
     </section>
   </main>
+  </div>
 
     <!-- The original prologue opens the guide and the current player's archive. -->
     <div class="story-modal" id="storyModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-hidden="true">
@@ -187,6 +212,7 @@
             <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
           </svg>
         </button>
+        <div class="prologue-intro">
         <p class="story-modal__eyebrow" id="modalEyebrow">序章 · 择路而行</p>
         <h2 class="story-modal__title" id="modalTitle">选择一段你想走进的人生</h2>
         <p class="story-modal__desc" id="modalDesc">每一条蜿蜒山路，都通往截然不同的命运回响。</p>
@@ -195,6 +221,8 @@
           <span class="story-item__name">开启新故事</span>
           <span class="story-item__meta">跟随故事向导，选择你想走的人生。</span>
         </a>
+        </div>
+        <div class="prologue-journal">
         <div class="archive-head">
           <h3>我的人生档案</h3>
           <a href="/v2/archives#story-archives">全部故事 →</a>
@@ -204,6 +232,7 @@
           <a href="/v2/archives#account">个人账号</a>
           <a href="/v2/archives#preferences">旅途设置</a>
           <a href="/v2/minigames">探索小游戏</a>
+        </div>
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { StoryAccountPanel } from "./StoryAccountPanel";
 import { v2Api } from "../api";
 import type { StoryRun } from "../types";
@@ -20,7 +21,11 @@ describe("story archive cards", () => {
       run("b", "午夜图书馆的失踪者", "2026-11-24T04:00:00Z", "completed", 5),
       run("c", "悬疑·推理 · 待生成", "2026-11-24T03:00:00Z", "opening", 0),
     ] });
-    render(<StoryAccountPanel />);
+    const markPlayed = vi.spyOn(v2Api, "markPlayed").mockResolvedValue({ last_played_at: "2026-11-24T05:00:00Z" });
+    render(<MemoryRouter><Routes>
+      <Route path="/" element={<StoryAccountPanel />} />
+      <Route path="/v2/story/a" element={<h1>读档成功</h1>} />
+    </Routes></MemoryRouter>);
     await waitFor(() => expect(document.querySelectorAll(".story-archive-card")).toHaveLength(3));
     const cards = [...document.querySelectorAll<HTMLElement>(".story-archive-card")];
     expect(cards.map(c => c.querySelector("h3")?.textContent)).toEqual(["午夜图书馆的失踪者", "悬疑·推理 · 待生成", "消失的第十三号房间"]);
@@ -30,6 +35,9 @@ describe("story archive cards", () => {
     expect(within(cards[2]).getByRole("link", { name: /继续游玩/, hidden: true })).toHaveAttribute("href", "/v2/story/a");
     expect(within(cards[2]).getByText("创建于")).toBeTruthy();
     expect(within(cards[2]).getByText("最后游玩")).toBeTruthy();
+    fireEvent.click(within(cards[2]).getByRole("link", { name: /继续游玩/, hidden: true }));
+    expect(await screen.findByRole("heading", { name: "读档成功" })).toBeTruthy();
+    expect(markPlayed).toHaveBeenCalledWith("a");
   });
 
   it("supports inline confirmation and deletes an archive card", async () => {
@@ -40,7 +48,7 @@ describe("story archive cards", () => {
     ] });
     const deleteSpy = vi.spyOn(v2Api, "deleteRun").mockResolvedValue({ deleted: true, run_id: "b" });
 
-    render(<StoryAccountPanel />);
+    render(<StoryAccountPanel />, { wrapper: MemoryRouter });
     await waitFor(() => expect(document.querySelectorAll(".story-archive-card")).toHaveLength(2));
 
     fireEvent.click(screen.getByRole("button", { name: "删除档案 午夜图书馆的失踪者" }));

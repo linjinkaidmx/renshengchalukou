@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   plugins: [react()],
@@ -33,6 +34,12 @@ export default defineConfig({
     },
   },
   build: {
+    rolldownOptions: {
+      input: {
+        app: fileURLToPath(new URL("./index.html", import.meta.url)),
+        cover: fileURLToPath(new URL("./life-crossroads/index.html", import.meta.url)),
+      },
+    },
     // /assets is served by the story engine in both dev and preview.
     assetsDir: "app-assets",
     // The 6.8 MB synthetic graph is lazy-loaded after Intent confirmation; gzip is ~338 KB.

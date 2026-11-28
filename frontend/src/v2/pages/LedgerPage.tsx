@@ -46,7 +46,7 @@ export function V2LedgerPage() {
   };
 
   return (
-    <main className="v2-page">
+    <main className="v2-page v2-ledger-page">
       <div className="v2-topbar">
         <button className="v2-link" onClick={() => nav(`/v2/story/${runId}`)}>← 回到故事</button>
         <span className="v2-meta">故事账本 · 三张表 & 流水线蓝图</span>
