@@ -1,4 +1,145 @@
-/* Controls inside the existing prologue. The cover and its motion use styles.css. */
+/* The painting and its entrance use styles.css. The journal follows the painting. */
+html { height: auto; min-height: 100%; overflow-x: clip; overflow-y: auto; }
+body { height: auto; min-height: 100vh; overflow: visible; }
+html.prologue-open { overflow-y: hidden; }
+.stage { width: 100%; height: min(100dvh, 56.25vw); }
+@media (max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5) {
+  .stage { height: min(100dvh, 177.778vw); }
+}
+
+.journey-shortcuts {
+  display: flex;
+  align-self: flex-start;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(12px, 1.6vw, 24px);
+  width: max-content;
+  margin-top: clamp(5px, calc(10 * var(--u)), 16px);
+}
+@media (max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5) {
+  .journey-shortcuts { align-self: center; }
+}
+.journey-shortcuts .btn-secondary {
+  min-height: 44px;
+  margin-top: 0;
+  justify-content: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.journey-archive {
+  --journal-ink: #214b40;
+  --journal-muted: #526055;
+  --journal-rule: #d5c9b0;
+  padding: clamp(24px, 3vw, 48px) clamp(18px, 5.4vw, 86px) clamp(40px, 5.5vw, 84px);
+  background: #f8f2e6;
+  color: var(--journal-ink);
+  border-top: 1px solid #b8aa8c;
+  user-select: text;
+}
+.journey-archive__inner { max-width: 1260px; margin-inline: auto; }
+.journey-archive__heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--journal-rule);
+}
+.journey-archive__heading h2 { font: 600 clamp(25px, 2.35vw, 36px)/1.4 var(--font-serif); letter-spacing: .045em; }
+.journey-archive__heading a {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  color: var(--journal-ink);
+  font-size: 14px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.journey-archive__heading a:hover, .journal-card:hover h3 { text-decoration: underline; text-underline-offset: 4px; }
+.journey-archive :is(a, button):focus-visible { outline: 2px solid #326450; outline-offset: 3px; }
+.journey-archive__list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 18px; }
+.journal-card {
+  display: grid;
+  grid-template-columns: clamp(88px, 8vw, 124px) minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  column-gap: clamp(14px, 1.5vw, 24px);
+  padding: clamp(15px, 1.4vw, 22px);
+  background: #fffaf0;
+  border: 1px solid var(--journal-rule);
+  color: inherit;
+  text-decoration: none;
+}
+.journal-card:hover { border-color: #9e9c80; }
+.journal-card .archive-cover {
+  grid-row: 1 / 3;
+  align-self: stretch;
+  width: 100%;
+  height: 100%;
+  min-height: 132px;
+  object-fit: cover;
+  outline: 1px solid #fff6db99;
+  outline-offset: -5px;
+}
+.journal-card__body { min-width: 0; }
+.journal-card__genre { color: var(--journal-muted); font-size: 13px; line-height: 1.5; }
+.journal-card h3 { margin: 4px 0 12px; font: 600 clamp(18px, 1.6vw, 25px)/1.45 var(--font-serif); overflow-wrap: anywhere; text-wrap: pretty; }
+.journal-card__progress { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--journal-muted); }
+.journal-card__progress span { font-variant-numeric: tabular-nums; }
+.journal-card progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 3px;
+  margin-top: 6px;
+  border: 0;
+  color: #57816b;
+  background: #e5dcc9;
+}
+.journal-card progress::-webkit-progress-bar { background: #e5dcc9; }
+.journal-card progress::-webkit-progress-value { background: #57816b; }
+.journal-card progress::-moz-progress-bar { background: #57816b; }
+.journal-card__foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 12px; row-gap: 2px; padding-top: 12px; }
+.journal-card .archive-when { color: var(--journal-muted); font-size: 12px; line-height: 1.6; }
+.archive-when time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.journal-card .archive-action { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.journey-archive__list > .archive-message { grid-column: 1 / -1; color: var(--journal-muted); padding: 15px 0; font-size: 15px; }
+.journal-empty { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 20px; padding: 18px 22px; border: 1px solid var(--journal-rule); background: #fffaf0; }
+.journal-empty h3 { font-size: 18px; font-weight: 550; }
+.journal-empty p { margin-top: 5px; color: var(--journal-muted); font-size: 14px; line-height: 1.7; }
+.journal-empty a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--journal-ink); font-size: 14px; text-underline-offset: 4px; }
+.archive-message .archive-retry { margin-left: 10px; }
+@media (max-width: 760px) {
+  .journey-archive { padding: 20px 18px 36px; }
+  .journey-archive__heading { padding-bottom: 4px; }
+  .journey-archive__heading h2 { font-size: clamp(23px, 5.9vw, 30px); }
+  .journey-archive__list { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 13px; }
+  .journal-card { grid-template-columns: 78px minmax(0, 1fr); padding: 14px; column-gap: 14px; }
+  .journal-card .archive-cover { grid-row: 1; min-height: 0; height: 100px; }
+  .journal-card__body { align-self: center; }
+  .journal-card h3 { margin: 3px 0 9px; }
+  .journal-card__foot { grid-column: 1 / -1; margin-top: 12px; border-top: 1px solid var(--journal-rule); padding-top: 9px; }
+}
+
+@keyframes archive-heading-in {
+  from { opacity: 0; transform: translateX(-18px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes archive-entry-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .journey-archive__heading.has-arrived { animation: archive-heading-in 550ms var(--ease-silk) backwards; }
+  .journey-archive__list > .has-arrived, .story-modal.is-open .archive-run {
+    animation: archive-entry-in 530ms var(--ease-drift) 65ms backwards;
+  }
+  .journey-archive__list > .has-arrived:nth-child(2), .story-modal.is-open .archive-run:nth-child(2) { animation-delay: 155ms; }
+  .journey-archive .has-arrived:focus-within, .story-modal.is-open .archive-run:focus-visible { animation: none; }
+}
+
+/* Compact archive cards in the prologue share the same data and resume links. */
 .story-modal__card { max-height: calc(100dvh - 40px); overflow: auto; overscroll-behavior: contain; }
 .story-modal__title { text-wrap: balance; }
 .story-modal a { text-decoration: none; color: var(--ink-jade-dark); }
@@ -15,6 +156,8 @@
 .archive-run .story-item__name { overflow-wrap: anywhere; letter-spacing: .03em; line-height: 1.45; }
 .archive-run .story-item__meta { line-height: 1.45; }
 .archive-run .archive-action { color: var(--ink-jade-dark); font-weight: 600; }
+.archive-run .archive-when, .archive-run .archive-action { font-size: 12.5px; line-height: 1.45; }
+.archive-run .archive-when { color: #626659; }
 @media (max-width: 420px) {
   .story-modal__card { padding: 28px 18px 14px; }
 }

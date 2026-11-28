@@ -7,6 +7,7 @@
   const continueBtn = document.getElementById('continueBtn');
   const storyModal = document.getElementById('storyModal');
   const storyList = document.getElementById('storyList');
+  const homeList = document.getElementById('homeStoryList');
   const toastEl = document.getElementById('toast');
 
   let settleTimer = null;
@@ -81,7 +82,7 @@
   const localFile = location.protocol === 'file:';
   const gameOrigin = document.currentScript?.dataset.gameOrigin || (localFile ? 'http://127.0.0.1:5173' : location.origin);
   const separateDocument = localFile || location.origin !== gameOrigin;
-  const heroContent = document.getElementById('heroContent');
+  const journeyHome = document.getElementById('journeyHome');
   const dateFormat = new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
   });
@@ -91,12 +92,33 @@
   };
   let actionVersion = 0;
   let lastFocus = null;
+  let pendingArchives = null;
+
+  const arrivalObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries, observer) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('has-arrived');
+        observer.unobserve(entry.target);
+      }
+    }
+  }, { threshold: 0.08 }) : null;
+  const archiveHeading = document.querySelector('.journey-archive__heading');
+  const archiveShortcut = document.getElementById('archiveShortcut');
+  arrivalObserver?.observe(archiveHeading);
+  archiveShortcut.addEventListener('click', () => {
+    if (!arrivalObserver || separateDocument) return;
+    for (const item of [archiveHeading, ...homeList.children]) {
+      item.classList.remove('has-arrived');
+      arrivalObserver.unobserve(item);
+      arrivalObserver.observe(item);
+    }
+  });
 
   function playedAt(run) {
     return Date.parse(run.last_played_at || run.updated_at || run.created_at) || 0;
   }
 
-  async function readArchives() {
+  async function fetchOwnedRuns() {
     const options = { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000) };
     // The first request establishes the same guest cookie used by the React reader.
     const identity = await fetch('/api/v2/auth/me', options);
@@ -106,6 +128,12 @@
     const { runs } = await response.json();
     if (!Array.isArray(runs)) throw new Error('Invalid archive');
     return runs.slice().sort((a, b) => playedAt(b) - playedAt(a));
+  }
+
+  function readArchives() {
+    // The shelf, prologue and resume shortcut may all need the same guest cookie at startup.
+    pendingArchives ??= fetchOwnedRuns().finally(() => { pendingArchives = null; });
+    return pendingArchives;
   }
 
   function storyUrl(run) {
@@ -126,7 +154,7 @@
     return el;
   }
 
-  function archiveItem(run) {
+  function archiveItem(run, onHomepage) {
     const root = run.tree?.nodes?.[run.tree.root_id];
     const current = run.tree?.nodes?.[run.tree.current_node_id];
     const genre = root?.genre || current?.genre || run.intent?.genre;
@@ -136,69 +164,105 @@
     const total = run.total_stages ?? run.budget?.target_nodes;
     const completed = run.status === 'completed';
     let progress = '进度待确认';
-    if (completed) progress = '已抵达结局 · 100%';
+    let percent = null;
+    if (completed) { progress = '已抵达结局'; percent = 100; }
     else if (Number.isFinite(stage) && stage >= 0 && total > 0) {
-      progress = `${Math.min(stage, total)}/${total} 次抉择 · ${Math.min(99, Math.round(100 * stage / total))}%`;
+      progress = `${Math.min(stage, total)}/${total} 次抉择`;
+      percent = Math.min(99, Math.round(100 * stage / total));
     }
     const row = document.createElement('a');
-    row.className = 'story-item archive-run';
+    row.className = onHomepage ? 'journal-card' : 'story-item archive-run';
     row.href = storyUrl(run);
     const img = document.createElement('img');
     const fallback = genreId ? `./covers/${genreId}.webp` : './assets/bg-desktop.jpg';
     img.className = 'archive-cover';
     img.alt = '';
+    img.decoding = 'async';
+    img.loading = 'lazy';
     const scene = root?.visual?.background?.url || current?.visual?.background?.url;
     img.src = scene && scene !== `/bg-fallback/${genreId}.png` ? scene : fallback;
-    img.addEventListener('error', () => { img.src = fallback; }, { once: true });
+    img.addEventListener('error', () => {
+      if (img.getAttribute('src') !== fallback) img.src = fallback;
+    }, { once: true });
+    const title = run.title || `${label} · 待生成`;
+    const stamp = run.last_played_at || run.updated_at || run.created_at;
     const played = playedAt(run);
-    const time = played ? dateFormat.format(played) : '时间未记录';
-    row.append(img, textElement('span', 'story-item__name', run.title || `${label} · 待生成`),
-      textElement('span', 'story-item__meta', `${label} · ${progress}`),
-      textElement('span', 'story-item__meta', `${run.last_played_at ? '最后游玩' : '最后更新'}　${time}`),
-      textElement('span', 'story-item__meta archive-action', completed ? '查看结局 →' : '继续故事 →'));
+    const when = textElement('span', 'archive-when', run.last_played_at ? '最后游玩 ' : '最后更新 ');
+    const time = textElement('time', '', played ? dateFormat.format(played) : '时间未记录');
+    if (played) time.dateTime = stamp;
+    when.append(time);
+    const action = textElement('span', 'archive-action', completed ? '查看结局 →' : '继续故事 →');
+    row.append(img);
+    if (onHomepage) {
+      const body = document.createElement('div');
+      body.className = 'journal-card__body';
+      const progressLine = textElement('div', 'journal-card__progress', progress);
+      body.append(textElement('span', 'journal-card__genre', label), textElement('h3', '', title), progressLine);
+      if (percent !== null) {
+        progressLine.append(textElement('span', '', `${percent}%`));
+        const meter = document.createElement('progress');
+        meter.max = 100;
+        meter.value = percent;
+        meter.setAttribute('aria-label', '故事进度');
+        body.append(meter);
+      }
+      const foot = document.createElement('div');
+      foot.className = 'journal-card__foot';
+      foot.append(when, action);
+      row.append(body, foot);
+    } else {
+      row.append(textElement('span', 'story-item__name', title),
+        textElement('span', 'story-item__meta', [label, progress, percent === null ? '' : `${percent}%`].filter(Boolean).join(' · ')),
+        when, action);
+    }
     row.addEventListener('click', () => markPlayed(run));
     return row;
   }
 
-  async function loadArchiveList() {
-    const version = ++actionVersion;
-    storyList.setAttribute('aria-busy', 'true');
-    storyList.replaceChildren(textElement('p', 'archive-message', '正在打开人生档案…'));
+  async function loadArchiveList(list) {
+    if (list.getAttribute('aria-busy') === 'true') return;
+    const onHomepage = list === homeList;
+    if (onHomepage) for (const old of list.children) arrivalObserver?.unobserve(old);
+    list.setAttribute('aria-busy', 'true');
+    list.replaceChildren(textElement('p', 'archive-message', '正在打开人生档案…'));
     try {
       const runs = await readArchives();
-      if (version !== actionVersion) return;
-      storyList.replaceChildren(...(runs.length
-        ? runs.slice(0, 2).map(archiveItem)
-        : [textElement('p', 'archive-message', '还没有故事档案。开启新故事后，可以在这里接着玩。')]));
+      if (runs.length) list.replaceChildren(...runs.slice(0, 2).map(run => archiveItem(run, onHomepage)));
+      else if (onHomepage) list.replaceChildren(document.getElementById('emptyJournal').content.cloneNode(true));
+      else list.replaceChildren(textElement('p', 'archive-message', '还没有故事档案。开启新故事后，可以在这里接着玩。'));
     } catch {
-      if (version !== actionVersion) return;
       const retry = textElement('button', 'archive-retry', '重新加载');
       retry.type = 'button';
-      retry.addEventListener('click', loadArchiveList);
-      storyList.replaceChildren(textElement('p', 'archive-message', '暂时无法读取存档。'), retry);
+      retry.addEventListener('click', () => loadArchiveList(list));
+      const message = textElement('p', 'archive-message', '暂时无法读取存档。');
+      message.append(retry);
+      list.replaceChildren(message);
     } finally {
-      if (version === actionVersion) storyList.setAttribute('aria-busy', 'false');
+      list.setAttribute('aria-busy', 'false');
+      if (onHomepage) for (const item of list.children) arrivalObserver?.observe(item);
     }
   }
 
   function openModal() {
-    if (separateDocument) { location.assign(gameOrigin + coverPage + '#story-archives'); return; }
+    if (separateDocument) { location.assign(gameOrigin + coverPage + '#prologue'); return; }
     if (storyModal.classList.contains('is-open')) return;
     lastFocus = document.activeElement;
-    heroContent.inert = true;
+    journeyHome.inert = true;
+    document.documentElement.classList.add('prologue-open');
     storyModal.classList.add('is-open');
     storyModal.setAttribute('aria-hidden', 'false');
     storyModal.querySelector('.story-modal__close').focus();
-    void loadArchiveList();
+    void loadArchiveList(storyList);
   }
 
   function closeModal() {
     ++actionVersion;
-    heroContent.inert = false;
+    journeyHome.inert = false;
+    document.documentElement.classList.remove('prologue-open');
     (lastFocus && lastFocus !== document.body ? lastFocus : startBtn).focus();
     storyModal.classList.remove('is-open');
     storyModal.setAttribute('aria-hidden', 'true');
-    if (location.hash === '#story-archives') history.replaceState(null, '', location.pathname + location.search);
+    if (location.hash === '#prologue') history.replaceState(null, '', location.pathname + location.search);
   }
 
   startBtn.addEventListener('click', (e) => {
@@ -231,12 +295,32 @@
     }
   });
 
-  window.addEventListener('pageshow', (event) => {
-    if (event.persisted && storyModal.classList.contains('is-open')) void loadArchiveList();
-  });
+  function refreshVisibleArchives() {
+    void loadArchiveList(homeList);
+    if (storyModal.classList.contains('is-open')) void loadArchiveList(storyList);
+  }
 
-  if (location.hash === '#story-archives') openModal();
-  if (location.hash === '#resume') {
+  if (separateDocument) {
+    // Open the same cover on the game origin so HttpOnly account cookies stay first-party.
+    const archiveUrl = gameOrigin + coverPage + '#story-archives';
+    document.getElementById('allArchives').href = gameOrigin + '/v2/archives#story-archives';
+    archiveShortcut.href = archiveUrl;
+    const link = textElement('a', 'archive-retry', '打开游戏档案 →');
+    link.href = archiveUrl;
+    const message = textElement('p', 'archive-message', '在游戏服务中查看此账号的存档。');
+    message.append(link);
+    homeList.replaceChildren(message);
+    const probe = new Image();
+    probe.onload = () => location.replace(gameOrigin + coverPage + location.hash);
+    probe.src = gameOrigin + '/life-crossroads/covers/healing.webp';
+  } else {
+    refreshVisibleArchives();
+    window.addEventListener('pageshow', event => { if (event.persisted) refreshVisibleArchives(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshVisibleArchives(); });
+  }
+
+  if (!separateDocument && location.hash === '#prologue') openModal();
+  if (!separateDocument && location.hash === '#resume') {
     history.replaceState(null, '', location.pathname + location.search);
     void resumeLatest();
   }
@@ -271,8 +355,8 @@
 
     function resize() {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = window.innerWidth;
-      height = window.innerHeight;
+      width = stage.clientWidth;
+      height = stage.clientHeight;
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

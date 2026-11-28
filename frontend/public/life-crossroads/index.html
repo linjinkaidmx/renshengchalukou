@@ -11,7 +11,8 @@
   <link rel="stylesheet" href="./archive.css" />
 </head>
 <body>
-  <main class="stage" id="stage" aria-label="人生岔路口 游戏首页">
+  <main id="journeyHome" aria-label="人生岔路口 游戏首页">
+  <div class="stage" id="stage">
     <!-- Responsive 1:1 cleaned watercolor landscape backdrop -->
     <div class="stage-backdrop" aria-hidden="true">
       <picture class="stage-picture">
@@ -138,17 +139,43 @@
           </svg>
         </button>
 
-        <button type="button" class="btn-secondary anim-btn-secondary" id="continueBtn">
-          <span class="btn-secondary__content">
-            <span class="btn-secondary__label">继续上次旅程</span>
-            <svg class="btn-chevron btn-chevron--secondary" viewBox="0 0 12 20" fill="none" aria-hidden="true">
-              <path d="M2.4 2.8L9.6 10L2.4 17.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </span>
-          <span class="btn-secondary__rule" aria-hidden="true"></span>
-        </button>
+        <div class="journey-shortcuts">
+          <button type="button" class="btn-secondary anim-btn-secondary" id="continueBtn">
+            <span class="btn-secondary__content">
+              <span class="btn-secondary__label">继续上次旅程</span>
+              <svg class="btn-chevron btn-chevron--secondary" viewBox="0 0 12 20" fill="none" aria-hidden="true">
+                <path d="M2.4 2.8L9.6 10L2.4 17.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+            <span class="btn-secondary__rule" aria-hidden="true"></span>
+          </button>
+          <a class="btn-secondary anim-btn-secondary" id="archiveShortcut" href="#story-archives">
+            <span class="btn-secondary__content">我的人生档案 <span aria-hidden="true">↓</span></span>
+            <span class="btn-secondary__rule" aria-hidden="true"></span>
+          </a>
+        </div>
       </div>
     </section>
+  </div>
+
+    <section class="journey-archive" id="story-archives" aria-labelledby="archiveTitle" tabindex="-1">
+      <div class="journey-archive__inner">
+        <header class="journey-archive__heading">
+          <h2 id="archiveTitle">我的人生档案</h2>
+          <a id="allArchives" href="/v2/archives#story-archives">全部故事 <span aria-hidden="true">→</span></a>
+        </header>
+        <div class="journey-archive__list" id="homeStoryList" aria-live="polite">
+          <p class="archive-message">正在打开人生档案…</p>
+        </div>
+        <template id="emptyJournal">
+          <div class="journal-empty">
+            <div><h3>还没有故事档案</h3><p>开启一段人生后，你的选择和进度会记在这里。</p></div>
+            <a href="/v2/guide">开启新故事 <span aria-hidden="true">→</span></a>
+          </div>
+        </template>
+      </div>
+    </section>
+  </main>
 
     <!-- The original prologue opens the guide and the current player's archive. -->
     <div class="story-modal" id="storyModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-hidden="true">
@@ -183,8 +210,6 @@
 
     <!-- Subtle Poetic Toast Notification -->
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  </main>
-
   <script src="./app.js"></script>
 </body>
 </html>
