@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .character_registry import CharacterRegistry
 from .genre_prompts import list_genres
-from .identity import Actor, IDENTITIES, get_actor, log_in_mock, log_out
+from .identity import Actor, IDENTITIES, get_actor, log_in_mock, log_out, mock_code_for_user
 from .llm_gateway import LLMCallError
 from .main_agent import MainAgent
 from .minigame_context import (
@@ -263,16 +263,20 @@ async def guide_chat(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.get("/auth/me")
-async def auth_me(request: Request, response: Response) -> dict[str, Any]:
+async def auth_me(request: Request, response: Response, show_mock_code: bool = False) -> dict[str, Any]:
     """Resolve the session on the server; a guest may continue playing as before."""
     actor = get_actor(request, response)
     user = IDENTITIES.session_user(request.cookies.get("lks_sid")) if actor.user_id else None
     from ..config import get_settings
     settings = get_settings()
-    return {
+    response.headers["Cache-Control"] = "no-store"
+    status = {
         "authenticated": bool(user), "auth_mode": settings.auth_mode, "user": user,
         "mock_login_available": settings.app_env == "dev" and settings.auth_mode == "mock",
     }
+    if show_mock_code and status["mock_login_available"] and user and user["auth_source"] == "mock":
+        status["mock_login_code"] = mock_code_for_user(request, response, user)
+    return status
 
 
 @router.post("/auth/mock-login")
@@ -284,20 +288,29 @@ async def auth_mock_login(
     settings = get_settings()
     if settings.app_env != "dev" or settings.auth_mode != "mock":
         raise HTTPException(status_code=404, detail="MOCK_LOGIN_UNAVAILABLE")
+    response.headers["Cache-Control"] = "no-store"
     actor = get_actor(request, response)
     if actor.user_id:
         user = IDENTITIES.session_user(request.cookies.get("lks_sid"))
-        return {"user": user, "claimed_runs_count": 0}
+        code = mock_code_for_user(request, response, user) if user and user["auth_source"] == "mock" else None
+        return {"user": user, "claimed_runs_count": 0, "mock_login_code": code}
     nickname = str((payload or {}).get("nickname") or "看山旅人").strip()
     if not 1 <= len(nickname) <= 32:
         raise HTTPException(status_code=400, detail="INVALID_NICKNAME")
-    user = log_in_mock(request, response, nickname)
+    code = str((payload or {}).get("login_code") or "").strip()
+    user, code = log_in_mock(request, response, nickname, code)
     count = _RUNS.claim_anon_runs(actor.anon_token or "", user["id"])
-    return {"user": user, "claimed_runs_count": count}
+    return {"user": user, "claimed_runs_count": count, "mock_login_code": code}
 
 
 @router.post("/auth/logout")
 async def auth_logout(request: Request, response: Response) -> dict[str, bool]:
+    from ..config import get_settings
+    settings = get_settings()
+    if settings.app_env == "dev" and settings.auth_mode == "mock":
+        user = IDENTITIES.session_user(request.cookies.get("lks_sid"))
+        if user and user["auth_source"] == "mock":
+            mock_code_for_user(request, response, user)
     log_out(request, response)
     return {"logged_out": True}
 
@@ -974,7 +987,13 @@ async def get_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str,
     payload["ledger"]["characterProfiles"] = run.ledger.character_profiles(active_path)
     from ..config import get_settings
     job = _OPEN_JOBS.get(run_id)
-    fast_open = get_settings().fast_open and not (job and job[2] == "prepare" and not job[0].done())
+    settings = get_settings()
+    # The offline demo can resume an unopened archive through the existing candidate picker.
+    # A live quick opening, when available, still resumes its original stream.
+    if job and not job[0].done():
+        fast_open = job[2] == "quick"
+    else:
+        fast_open = settings.fast_open and (settings.strict_llm or not settings.use_mock_llm)
     return {"run": payload, "fast_open": fast_open}
 
 
@@ -1001,9 +1020,18 @@ async def get_minigame_catalog() -> dict[str, Any]:
     return {"games": list_minigame_catalog()}
 
 
+@router.get("/minigames/records")
+async def get_minigame_records(actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    records = _RUNS.minigame_records(actor)
+    titles = {item["type"]: item["title"] for item in list_minigame_catalog()}
+    for row in records:
+        row["title"] = titles.get(row["game_type"], row["game_type"])
+    return {"records": records}
+
+
 @router.post("/minigames/preview/start")
-async def start_minigame_preview(payload: dict[str, Any]) -> dict[str, Any]:
-    """创建无副作用的小游戏试玩会话，不触碰故事树与持久化仓库。"""
+async def start_minigame_preview(payload: dict[str, Any], actor: Actor = Depends(get_actor)) -> dict[str, Any]:
+    """记录实验室试玩，独立于故事树。"""
     game_type = str(payload.get("game_type") or "").strip()
     if not game_type:
         raise HTTPException(status_code=400, detail="MINIGAME_TYPE_REQUIRED")
@@ -1043,15 +1071,16 @@ async def start_minigame_preview(payload: dict[str, Any]) -> dict[str, Any]:
         expires_at=now + timedelta(minutes=15),
         created_at=now,
     )
+    _RUNS.start_preview_play(session_id, game_type, now.isoformat(), actor)
     _PREVIEW_SESSIONS[session_id] = session
     return {"session": session.public_dump()}
 
 
 @router.post("/minigames/preview/{session_id}/submit")
 async def submit_minigame_preview(
-    session_id: str, payload: dict[str, Any]
+    session_id: str, payload: dict[str, Any], actor: Actor = Depends(get_actor)
 ) -> dict[str, Any]:
-    """校验无副作用试玩会话答案并返回结果。"""
+    """用原游戏裁判结算本次试玩。"""
     session = _PREVIEW_SESSIONS.get(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="MINIGAME_PREVIEW_NOT_FOUND")
@@ -1070,10 +1099,16 @@ async def submit_minigame_preview(
         raise HTTPException(status_code=400, detail="MINIGAME_ANSWER_MUST_BE_OBJECT")
     try:
         adapter = DEFAULT_MINIGAME_REGISTRY.get(session.game_type)
-        passed = adapter.validate_answer(answer, session.expected_answer)
+        judge_with_score = getattr(adapter, "judge_with_score", None)
+        if judge_with_score:
+            passed, score = judge_with_score(answer, session.expected_answer)
+        else:
+            passed, score = adapter.validate_answer(answer, session.expected_answer), None
     except (MiniGameNotFound, MiniGameValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    if not _RUNS.finish_preview_play(session_id, now.isoformat(), passed, score, actor):
+        raise HTTPException(status_code=403, detail="MINIGAME_PREVIEW_NOT_OWNED")
     session.result = "passed" if passed else "failed"
     session.status = "committed"
     session.resolved_choice_id = session.choice_id if passed else session.failure_choice_id

@@ -17,6 +17,10 @@ function formatTime(value?: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+export function ArchiveTime({ value }: { value: string }) {
+  return <time dateTime={value}>{formatTime(value)}</time>;
+}
+
 export function StoryArchiveCard({ run, href }: { run: StoryRun; href: string }) {
   const root = run.tree?.nodes[run.tree.root_id];
   const opening = (root?.narrative || root?.pages?.join(" ") || "").replace(/\s+/g, " ").trim();
@@ -50,8 +54,8 @@ export function StoryArchiveCard({ run, href }: { run: StoryRun; href: string })
         </div>
       </div>
       <dl className="story-archive-times">
-        <div><dt>创建于</dt><dd><time dateTime={run.created_at}>{formatTime(run.created_at)}</time></dd></div>
-        <div><dt>最后游玩</dt><dd><time dateTime={run.last_played_at || run.updated_at}>{formatTime(run.last_played_at || run.updated_at)}</time></dd></div>
+        <div><dt>创建于</dt><dd><ArchiveTime value={run.created_at} /></dd></div>
+        <div><dt>最后游玩</dt><dd><ArchiveTime value={run.last_played_at || run.updated_at} /></dd></div>
       </dl>
       <Link className="story-archive-action" to={href} onClick={markPlayed}>{completed ? "回顾故事" : "继续游玩"} <span aria-hidden="true">›</span></Link>
     </article>

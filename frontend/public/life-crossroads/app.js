@@ -340,7 +340,7 @@
 
   if (separateDocument) {
     // Open the same cover on the game origin so HttpOnly account cookies stay first-party.
-    const archiveUrl = gameOrigin + coverPage + '#story-archives';
+    const archiveUrl = gameOrigin + '/v2/archives#story-archives';
     for (const link of document.querySelectorAll('a[href^="/v2/"]')) {
       link.href = new URL(link.getAttribute('href'), gameOrigin).href;
     }
@@ -359,6 +359,9 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshVisibleArchives(); });
   }
 
+  if (!separateDocument && location.hash === '#story-archives' && matchMedia('(max-width: 959px)').matches) {
+    openGamePath('/v2/archives#story-archives');
+  }
   if (!separateDocument && location.hash === '#prologue') openModal();
   if (!separateDocument && location.hash === '#resume') {
     history.replaceState(null, '', location.pathname + location.search);

@@ -392,4 +392,10 @@ export function useV2Store() {
   };
 }
 
+export function forgetSavedRun(runId: string) {
+  savePending(runId, null);
+  const ids = loadRunIds();
+  if (ids.includes(runId)) localStorage.setItem(LS_KEY, JSON.stringify(ids.filter((id) => id !== runId)));
+}
+
 export { loadRunIds as listSavedRunIds };

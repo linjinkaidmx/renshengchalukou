@@ -392,6 +392,15 @@ export interface MiniGameConfig {
   failure_choice_id: string;
 }
 
+export interface MiniGameRecord {
+  game_type: string;
+  title: string;
+  play_count: number;
+  pass_count: number;
+  best_score: number | null;
+  last_played_at: string;
+}
+
 export interface MiniGameCatalogItem {
   type: string;
   title: string;

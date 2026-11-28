@@ -5,6 +5,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { GalStage, type GalStageControls } from "../components/GalStage";
 import { StoryControls } from "../components/StoryControls";
+import { useReviewNode } from "../useReviewNode";
 import { StorySettings } from "../components/StorySettings";
 import { StoryRecovery } from "../components/StoryRecovery";
 import { useV2Genres } from "../genres";
@@ -174,7 +175,7 @@ export function V2StoryPage() {
     }, 5000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [node?.node_id, node?.visual, runId]);
-  const [reviewNodeId, setReviewNodeId] = useState<string | null>(null);
+  const [reviewNodeId, setReviewNodeId] = useReviewNode();
   const reviewItem = reviewNodeId
     ? history.find((item) => item.node_id === reviewNodeId && item.node_id !== node?.node_id) ?? null
     : null;

@@ -110,6 +110,52 @@ async def test_mock_login_claims_only_own_guest_runs_and_logout_rotates(app):
 
 
 @pytest.mark.asyncio
+async def test_mock_relogin_recovers_the_same_account_and_guest_game_records(app):
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as player, \
+            AsyncClient(transport=transport, base_url="http://testserver") as other:
+        run = await create_story(player)
+        start = await player.post("/api/v2/minigames/preview/start", json={"game_type": "gold_grapple"})
+        session = start.json()["session"]
+        submit = f"/api/v2/minigames/preview/{session['session_id']}/submit"
+        payload = {"answer": {"caught_ids": [], "elapsed_ms": 0}}
+        assert (await other.post(submit, json=payload)).status_code == 403
+        guest = (await player.get("/api/v2/minigames/records")).json()["records"][0]
+        assert (guest["play_count"], guest["pass_count"], guest["best_score"]) == (1, 0, None)
+        login = (await player.post("/api/v2/auth/mock-login", json={"nickname": "旅人"})).json()
+        user_id = login["user"]["id"]
+        code = login["mock_login_code"]
+        assert login["claimed_runs_count"] == 1
+        items = session["challenge_payload"]["items"]
+        payload["answer"]["caught_ids"] = [item["id"] for item in items if item["value"] > 0]
+        score = sum(item["value"] for item in items if item["value"] > 0)
+        settled = await player.post(submit, json=payload)
+        assert settled.json()["session"]["result"] == "passed"
+        assert (await player.post(submit, json=payload)).status_code == 404
+
+        # Lower scores and abandoned attempts cannot erase the verified personal best.
+        await player.post("/api/v2/minigames/preview/start", json={"game_type": "gold_grapple"})
+        again = (await player.post("/api/v2/minigames/preview/start", json={"game_type": "gold_grapple"})).json()["session"]
+        await player.post(f"/api/v2/minigames/preview/{again['session_id']}/submit",
+                          json={"answer": {"caught_ids": [], "elapsed_ms": 0}})
+        await player.post("/api/v2/auth/logout")
+        assert (await player.get("/api/v2/stories")).json()["runs"] == []
+        assert (await player.get("/api/v2/minigames/records")).json()["records"] == []
+        relogin = (await player.post("/api/v2/auth/mock-login", json={"nickname": "旅人"})).json()
+        assert relogin["user"]["id"] == user_id
+
+        assert (await other.post("/api/v2/auth/mock-login", json={"login_code": "invalid"})).status_code == 401
+        assert (await other.post("/api/v2/auth/mock-login", json={"login_code": code})).json()["user"]["id"] == user_id
+        for client in (player, other):
+            assert (await client.get("/api/v2/stories")).json()["runs"][0]["run_id"] == run["run_id"]
+            record = (await client.get("/api/v2/minigames/records")).json()["records"][0]
+            assert (record["game_type"], record["play_count"], record["pass_count"], record["best_score"]) == (
+                "gold_grapple", 3, 1, score
+            )
+            assert record["last_played_at"] >= guest["last_played_at"]
+
+
+@pytest.mark.asyncio
 async def test_legacy_ownerless_runs_are_not_public(app):
     from app.core.models import StoryRun
     core_api._RUNS.save(StoryRun(run_id="legacy-unowned"))
@@ -126,6 +172,8 @@ async def test_mock_login_not_exposed_outside_dev(app, monkeypatch):
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         resp = await client.post("/api/v2/auth/mock-login", json={"nickname": "x"})
         assert resp.status_code == 404
+        status = (await client.get("/api/v2/auth/me?show_mock_code=true")).json()
+        assert not status["mock_login_available"] and "mock_login_code" not in status
 
 
 @pytest.mark.asyncio
@@ -143,6 +191,7 @@ async def test_five_choices_completion_restart_and_branch_revisit(app, monkeypat
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         run = await create_story(client)
         rid = run["run_id"]
+        assert (await client.get(f"/api/v2/stories/{rid}")).json()["fast_open"] is False
         openings_resp = await client.post(f"/api/v2/stories/{rid}/openings")
         assert openings_resp.status_code == 200, openings_resp.text
         openings = openings_resp.json()["candidates"]

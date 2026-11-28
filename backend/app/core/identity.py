@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import HTTPException, Request, Response
 
 from ..config import get_settings
 from .models import StoryRun
@@ -23,6 +23,7 @@ from .models import StoryRun
 _COOKIE_AGE = 30 * 24 * 3600
 _SESSION_AGE = 7 * 24 * 3600
 _HEX_TOKEN = re.compile(r"^[0-9a-f]{64}$")
+_MOCK_CODE = re.compile(r"^[0-9a-f]{32}$")
 
 
 def _digest(token: str) -> str:
@@ -81,6 +82,12 @@ class IdentityStore:
             );
             CREATE INDEX IF NOT EXISTS idx_v2_sessions_user
                 ON v2_auth_sessions(user_id);
+            CREATE TABLE IF NOT EXISTS v2_auth_identities (
+                provider TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                user_id TEXT NOT NULL REFERENCES v2_users(id),
+                PRIMARY KEY (provider, subject)
+            );
             """
         )
         return connection
@@ -103,17 +110,32 @@ class IdentityStore:
             finally:
                 conn.close()
 
-    def create_mock_session(self, nickname: str) -> tuple[str, dict[str, str]]:
-        user = {"id": str(uuid4()), "nickname": nickname, "auth_source": "mock"}
+    def open_provider_session(
+        self, provider: str, subject: str, nickname: str, *, allow_new: bool
+    ) -> tuple[str, dict[str, str]]:
+        """Issue an app session after the auth provider has verified its subject."""
         token = secrets.token_hex(32)
         with self._lock:
             conn = self._connect()
             try:
                 with conn:
-                    conn.execute(
-                        "INSERT INTO v2_users(id, nickname, auth_source, created_at) VALUES (?, ?, ?, ?)",
-                        (user["id"], nickname, "mock", _now().isoformat()),
-                    )
+                    conn.execute("BEGIN IMMEDIATE")
+                    row = conn.execute(
+                        "SELECT u.id, u.nickname, u.auth_source FROM v2_auth_identities i "
+                        "JOIN v2_users u ON u.id=i.user_id WHERE i.provider=? AND i.subject=?",
+                        (provider, subject),
+                    ).fetchone()
+                    if row:
+                        user = dict(row)
+                    else:
+                        if not allow_new:
+                            raise HTTPException(401, "模拟登录码无效")
+                        user = {"id": str(uuid4()), "nickname": nickname, "auth_source": provider}
+                        conn.execute(
+                            "INSERT INTO v2_users(id, nickname, auth_source, created_at) VALUES (?, ?, ?, ?)",
+                            (user["id"], nickname, provider, _now().isoformat()),
+                        )
+                        conn.execute("INSERT INTO v2_auth_identities VALUES (?, ?, ?)", (provider, subject, user["id"]))
                     conn.execute(
                         "INSERT INTO v2_auth_sessions(token_hash, user_id, expires_at) VALUES (?, ?, ?)",
                         (_digest(token), user["id"], (_now() + timedelta(seconds=_SESSION_AGE)).isoformat()),
@@ -121,6 +143,25 @@ class IdentityStore:
             finally:
                 conn.close()
         return token, user
+
+    def remember_mock_code(self, user_id: str, code: str) -> str:
+        """Bind legacy signed-in accounts to a code using their valid session."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    row = conn.execute(
+                        "SELECT user_id FROM v2_auth_identities WHERE provider='mock' AND subject=?",
+                        (_digest(code),),
+                    ).fetchone()
+                    if row and row["user_id"] == user_id:
+                        return code
+                    code = secrets.token_hex(16)
+                    conn.execute("INSERT INTO v2_auth_identities VALUES ('mock', ?, ?)", (_digest(code), user_id))
+                    return code
+            finally:
+                conn.close()
 
     def revoke(self, token: str | None) -> None:
         if not token or not _HEX_TOKEN.fullmatch(token):
@@ -156,14 +197,35 @@ def rotate_anonymous_cookie(request: Request, response: Response) -> None:
     response.set_cookie("lks_anon", secrets.token_hex(32), **_cookie_options(request, _COOKIE_AGE))
 
 
-def log_in_mock(request: Request, response: Response, nickname: str) -> dict[str, str]:
+def _mock_cookie(nickname: str) -> str:
+    return "lks_mock_" + hashlib.sha256(nickname.encode()).hexdigest()[:16]
+
+
+def mock_code_for_user(request: Request, response: Response, user: dict[str, str]) -> str:
+    name = _mock_cookie(user["nickname"])
+    existing = request.cookies.get(name, "")
+    code = IDENTITIES.remember_mock_code(user["id"], existing if _MOCK_CODE.fullmatch(existing) else "")
+    if code != existing:
+        response.set_cookie(name, code, **_cookie_options(request, _COOKIE_AGE))
+    return code
+
+
+def log_in_mock(
+    request: Request, response: Response, nickname: str, supplied_code: str
+) -> tuple[dict[str, str], str]:
     settings = get_settings()
     if settings.auth_mode != "mock" or settings.app_env != "dev":
         raise HTTPException(status_code=404, detail="MOCK_LOGIN_UNAVAILABLE")
-    token, user = IDENTITIES.create_mock_session(nickname)
+    remembered = request.cookies.get(_mock_cookie(nickname), "")
+    code = supplied_code or (remembered if _MOCK_CODE.fullmatch(remembered) else "")
+    if code and not _MOCK_CODE.fullmatch(code):
+        raise HTTPException(401, "模拟登录码无效")
+    code = code or secrets.token_hex(16)
+    token, user = IDENTITIES.open_provider_session("mock", _digest(code), nickname, allow_new=not supplied_code)
     response.set_cookie("lks_sid", token, **_cookie_options(request, _SESSION_AGE))
+    response.set_cookie(_mock_cookie(user["nickname"]), code, **_cookie_options(request, _COOKIE_AGE))
     rotate_anonymous_cookie(request, response)
-    return user
+    return user, code
 
 
 def log_out(request: Request, response: Response) -> None:

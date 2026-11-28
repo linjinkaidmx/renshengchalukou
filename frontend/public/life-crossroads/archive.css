@@ -1,11 +1,13 @@
 /* The journal follows the painting on compact screens. Wide screens use desktop.css. */
 .journey-masthead, .journey-question, .journey-preferences, .journal-card__excerpt { display: none; }
-html { height: auto; min-height: 100%; overflow-x: clip; overflow-y: auto; }
-body { height: auto; min-height: 100vh; overflow: visible; }
-html.prologue-open { overflow-y: hidden; }
-.stage { width: 100%; height: min(100dvh, 56.25vw); }
-@media (max-width: 768px) and (orientation: portrait), (max-width: 959px) and (max-aspect-ratio: 4 / 5) {
-  .stage { height: 100svh; }
+.journey-actions { display: grid; width: 100%; gap: 10px; }
+.journey-actions a { text-decoration: none; }
+@media (max-width: 959px) {
+  .journey-layout > .journey-archive { display: none; }
+  .journey-actions .btn-primary { min-height: 44px; }
+}
+@media (max-width: 959px) and (orientation: landscape) {
+  .journey-actions { grid-template-columns: repeat(2, 100%); }
 }
 
 .journey-shortcuts {

@@ -603,6 +603,11 @@ class GoldGrappleGame:
     def validate_answer(
         self, answer: dict[str, Any], expected_answer: dict[str, Any]
     ) -> bool:
+        return self.judge_with_score(answer, expected_answer)[0]
+
+    def judge_with_score(
+        self, answer: dict[str, Any], expected_answer: dict[str, Any]
+    ) -> tuple[bool, int | None]:
         if not isinstance(answer, dict):
             raise MiniGameValidationError("answer 必须是对象")
         _ensure_no_forged_flags(answer)
@@ -613,12 +618,12 @@ class GoldGrappleGame:
         if not isinstance(caught_ids, list) or not all(isinstance(x, str) for x in caught_ids):
             raise MiniGameValidationError("caught_ids 必须是字符串数组")
         if not caught_ids:
-            return False
+            return False, 0
 
         elapsed_ms = _parse_int(answer.get("elapsed_ms"), -1, "elapsed_ms")
         duration_ms = int(expected_answer["duration_ms"])
         if not 0 <= elapsed_ms <= duration_ms + 3500:
-            return False
+            return False, None
 
         item_values: dict[str, int] = expected_answer["item_values"]
         if len(set(caught_ids)) != len(caught_ids):
@@ -627,7 +632,7 @@ class GoldGrappleGame:
             raise MiniGameValidationError("caught_ids 包含非本局物品 id")
 
         total = sum(int(item_values[item_id]) for item_id in caught_ids)
-        return total >= int(expected_answer["target_score"])
+        return total >= int(expected_answer["target_score"]), total
 
 
 # ---------------------------------------------------------------------------
@@ -892,6 +897,11 @@ class RhythmLanesGame:
     def validate_answer(
         self, answer: dict[str, Any], expected_answer: dict[str, Any]
     ) -> bool:
+        return self.judge_with_score(answer, expected_answer)[0]
+
+    def judge_with_score(
+        self, answer: dict[str, Any], expected_answer: dict[str, Any]
+    ) -> tuple[bool, int]:
         if not isinstance(answer, dict):
             raise MiniGameValidationError("answer 必须是对象")
         _ensure_no_forged_flags(answer)
@@ -901,7 +911,7 @@ class RhythmLanesGame:
         if not isinstance(hits, list):
             raise MiniGameValidationError("answer.hits 必须是数组")
         if not hits:
-            return False
+            return False, 0
 
         expected_notes: dict[str, dict[str, int]] = expected_answer["notes"]
         perfect_ms = int(expected_answer["perfect_ms"])
@@ -929,4 +939,4 @@ class RhythmLanesGame:
                 score += 100
             elif delta <= good_ms:
                 score += 65
-        return score >= required_score
+        return score >= required_score, score

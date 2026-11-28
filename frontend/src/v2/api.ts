@@ -13,6 +13,7 @@ import type {
   BlueprintTables,
   Ledger,
   MiniGameCatalogItem,
+  MiniGameRecord,
   MiniGameSession,
   OpeningCandidate,
   PersonRecord,
@@ -66,23 +67,30 @@ export type ChoiceRequest = {
   custom_choice?: string;
 };
 
+type AccountStatus = {
+  authenticated: boolean;
+  auth_mode: string;
+  mock_login_available: boolean;
+  user: { id: string; nickname: string; auth_source: string } | null;
+};
+
+// On a first visit, concurrent callers must share the guest cookie handshake.
+let pendingIdentity: Promise<AccountStatus> | undefined;
+
 export const v2Api = {
   health: () => request<{ status: string; kernel: string; mode: string }>(`/health`),
 
-  authMe: () => request<{
-    authenticated: boolean;
-    auth_mode: string;
-    mock_login_available: boolean;
-    user: { id: string; nickname: string; auth_source: string } | null;
-  }>(`/auth/me`),
+  authMe: () => pendingIdentity ??= request<AccountStatus>("/auth/me").finally(() => { pendingIdentity = undefined; }),
+  mockLoginCode: () => request<AccountStatus & { mock_login_code?: string }>("/auth/me?show_mock_code=true"),
 
-  mockLogin: (nickname: string) =>
-    request<{ user: { id: string; nickname: string }; claimed_runs_count: number }>(
-      `/auth/mock-login`, { method: "POST", body: JSON.stringify({ nickname }) },
+  mockLogin: (nickname: string, loginCode?: string) =>
+    request<{ user: { id: string; nickname: string }; claimed_runs_count: number; mock_login_code?: string }>(
+      `/auth/mock-login`, { method: "POST", body: JSON.stringify({ nickname, login_code: loginCode }) },
     ),
 
   logout: () => request<{ logged_out: boolean }>(`/auth/logout`, { method: "POST" }),
 
+  minigameRecords: () => request<{ records: MiniGameRecord[] }>("/minigames/records"),
 
   listGenres: () => request<{ genres: GenreOption[] }>(`/genres`),
 

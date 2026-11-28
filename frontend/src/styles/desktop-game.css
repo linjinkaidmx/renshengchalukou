@@ -125,8 +125,7 @@
     min-height: 100dvh;
     padding: 18px var(--game-gutter) 94px;
   }
-  .sw-archive-hub .sw-topbar, .sw-archive-hub .sw-hub-nav { grid-column: 1 / -1; padding: 0; }
-  .sw-archive-hub .sw-hub-nav { margin: 18px 0 30px; border-bottom: 1px solid var(--border-default); }
+  .sw-archive-hub .sw-topbar { grid-column: 1 / -1; padding: 0; }
   .sw-archive-hub .sw-archives, .sw-archive-hub .sw-minigame-bar { min-width: 0; margin: 0; padding: 0; }
   .sw-archive-hub .sw-archives-head { min-height: 42px; margin: 0 0 14px; padding: 0; }
   .sw-archive-hub .sw-archives-head h2 { font: 600 clamp(24px, 2vw, 36px)/1.4 var(--font-serif); }
