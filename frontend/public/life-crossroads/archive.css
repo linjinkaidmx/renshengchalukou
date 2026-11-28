@@ -1,0 +1,20 @@
+/* Controls inside the existing prologue. The cover and its motion use styles.css. */
+.story-modal__card { max-height: calc(100dvh - 40px); overflow: auto; overscroll-behavior: contain; }
+.story-modal__title { text-wrap: balance; }
+.story-modal a { text-decoration: none; color: var(--ink-jade-dark); }
+.story-modal a:focus-visible, .story-modal button:focus-visible { outline: 2px solid var(--ink-jade-mid); outline-offset: 2px; }
+.archive-head, .archive-tools { display: flex; align-items: center; gap: 12px; }
+.archive-head { justify-content: space-between; margin: 14px 0 6px; }
+.archive-head h3 { font-size: 17px; font-weight: 600; }
+.archive-head a, .archive-tools a, .archive-retry { min-height: 44px; display: inline-flex; align-items: center; font: inherit; font-size: 13px; }
+.archive-tools { justify-content: center; flex-wrap: wrap; margin-top: 12px; border-top: 1px solid #ded2bd; }
+.archive-message { font-size: 14px; line-height: 1.6; text-align: left; color: var(--ink-muted); }
+.archive-retry { border: 0; background: transparent; color: var(--ink-jade-dark); text-decoration: underline; cursor: pointer; }
+.story-item.archive-run { grid-template-columns: 60px minmax(0, 1fr); row-gap: 4px; }
+.archive-cover { grid-row: span 4; width: 60px; height: 82px; align-self: start; object-fit: cover; }
+.archive-run .story-item__name { overflow-wrap: anywhere; letter-spacing: .03em; line-height: 1.45; }
+.archive-run .story-item__meta { line-height: 1.45; }
+.archive-run .archive-action { color: var(--ink-jade-dark); font-weight: 600; }
+@media (max-width: 420px) {
+  .story-modal__card { padding: 28px 18px 14px; }
+}

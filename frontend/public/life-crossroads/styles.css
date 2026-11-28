@@ -1,0 +1,1003 @@
+/* ==========================================================================
+   人生岔路口 · 1:1 Responsive Game Landing Page
+   Supports both Desktop (16:9 landscape) and Mobile (9:16 portrait) layouts
+   with silky floating entrance choreography and tactile jade-plaque buttons.
+   ========================================================================== */
+
+:root {
+  /* Core Palette sampled directly from the reference artwork */
+  --paper-base: #f2e8dc;
+  --ink-jade-dark: #19443e;
+  --ink-jade-mid: #21534d;
+  --ink-jade-light: #2b6059;
+  --ink-body: #393a31;
+  --ink-muted: #3c4f49;
+  --gold-soft: #c9a676;
+  --ivory-text: #f5f0e5;
+
+  /* Fluid 1:1 desktop design unit (at 1024x576 => 1u = 1px; at 1920x1080 => 1u = 1.875px) */
+  --u: min(calc(100vw / 1024), calc(100vh / 576));
+
+  /* Typography */
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", "FangSong", serif;
+
+  /* Easing Curves */
+  --ease-silk: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-drift: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--paper-base);
+  font-family: var(--font-serif);
+  color: var(--ink-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ==========================================================================
+   Stage & Cleaned 1:1 Landscape Artwork
+   ========================================================================== */
+
+.stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: var(--paper-base);
+}
+
+.stage-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.stage-picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.stage-bg-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center bottom;
+  transform: scale(1.032);
+  opacity: 0.92;
+  transition: transform 1.85s var(--ease-drift), opacity 1.1s ease-out;
+  will-change: transform, opacity;
+}
+
+.stage.is-ready .stage-bg-img {
+  transform: scale(1);
+  opacity: 1;
+}
+
+.ambient-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* ==========================================================================
+   Hero Overlay — Desktop 16:9 Exact 1:1 Coordinates
+   ========================================================================== */
+
+.hero-content {
+  position: relative;
+  z-index: 2;
+  position: absolute;
+  left: calc(39 * var(--u));
+  top: calc(55 * var(--u));
+  width: calc(390 * var(--u));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* ---------- Top Classical Plaque Badge (— 互动叙事体验 —) ---------- */
+
+.badge-wrap {
+  margin-left: calc(18 * var(--u));
+  display: inline-flex;
+  align-items: center;
+  gap: calc(7 * var(--u));
+  cursor: pointer;
+  outline: none;
+  opacity: 0;
+  transform: translateY(calc(16 * var(--u)));
+  filter: blur(4px);
+}
+
+.badge-wrap:focus-visible .badge-plaque {
+  filter: drop-shadow(0 0 6px rgba(33, 83, 77, 0.35));
+}
+
+.badge-line {
+  display: block;
+  width: calc(21 * var(--u));
+  height: max(1px, calc(1 * var(--u)));
+  transform: scaleX(0);
+  opacity: 0;
+}
+
+.badge-line--left {
+  background: linear-gradient(90deg, rgba(92, 110, 101, 0) 0%, rgba(92, 110, 101, 0.72) 100%);
+  transform-origin: right center;
+}
+
+.badge-line--right {
+  background: linear-gradient(90deg, rgba(92, 110, 101, 0.72) 0%, rgba(92, 110, 101, 0) 100%);
+  transform-origin: left center;
+}
+
+.badge-plaque {
+  position: relative;
+  width: calc(128 * var(--u));
+  height: calc(24 * var(--u));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.35s var(--ease-silk);
+}
+
+.badge-wrap:hover .badge-plaque {
+  transform: translateY(calc(-1 * var(--u)));
+}
+
+.badge-frame-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.badge-text {
+  position: relative;
+  z-index: 1;
+  font-size: calc(13 * var(--u));
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
+  color: #3d5149;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* ---------- Vectorized Calligraphy Title + Golden Swoosh ---------- */
+
+.hero-title {
+  margin-top: calc(13 * var(--u));
+  margin-left: calc(-7 * var(--u));
+  width: calc(388 * var(--u));
+  line-height: 0;
+}
+
+.hero-title-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* Individual character floating entrance state */
+.title-char {
+  opacity: 0;
+  transform: translateY(28px) scale(0.94);
+  transform-box: fill-box;
+  transform-origin: center 70%;
+  filter: blur(5px);
+  will-change: transform, opacity, filter;
+}
+
+/* Subtle serene floating breath after reveal */
+.title-char-float {
+  transform-box: fill-box;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+/* Golden brush wave swoosh entrance */
+.title-swoosh {
+  opacity: 0;
+  clip-path: inset(0 100% 0 0);
+  will-change: clip-path, opacity;
+}
+
+/* ---------- Poetic Two-Line Subtitle ---------- */
+
+.hero-subtitle {
+  margin-top: calc(1 * var(--u));
+  margin-left: calc(16 * var(--u));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: calc(16.6 * var(--u));
+  font-weight: 500;
+  line-height: calc(25.2 * var(--u));
+  letter-spacing: 0.055em;
+  color: #34352c;
+  text-shadow: 0 1px 0 rgba(255, 250, 240, 0.45);
+}
+
+.subtitle-line {
+  display: block;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(calc(18 * var(--u)));
+  filter: blur(3px);
+  will-change: transform, opacity, filter;
+}
+
+/* ---------- CTA Button Group ---------- */
+
+.cta-group {
+  margin-top: calc(34 * var(--u));
+  margin-left: calc(14 * var(--u));
+  width: calc(197 * var(--u));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Primary Pill Button (开始体验 >) */
+.btn-primary {
+  position: relative;
+  width: 100%;
+  height: calc(49 * var(--u));
+  border-radius: 9999px;
+  border: max(1px, calc(1 * var(--u))) solid rgba(19, 54, 50, 0.92);
+  background: linear-gradient(
+    180deg,
+    #215652 0%,
+    #1d4e4a 52%,
+    #255c57 100%
+  );
+  color: var(--ivory-text);
+  font-family: var(--font-serif);
+  font-size: calc(18.5 * var(--u));
+  font-weight: 500;
+  letter-spacing: 0.13em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(6 * var(--u));
+  cursor: pointer;
+  overflow: hidden;
+  outline: none;
+  box-shadow:
+    0 calc(6 * var(--u)) calc(15 * var(--u)) calc(-2 * var(--u)) rgba(20, 48, 45, 0.36),
+    0 calc(2 * var(--u)) calc(5 * var(--u)) rgba(20, 48, 45, 0.22),
+    inset 0 max(1px, calc(1 * var(--u))) 0 rgba(215, 242, 234, 0.16),
+    inset 0 calc(-1.5 * var(--u)) calc(3 * var(--u)) rgba(10, 32, 30, 0.28);
+
+  /* Floating entrance starting state */
+  opacity: 0;
+  transform: translateY(calc(20 * var(--u))) scale(0.97);
+  filter: blur(3px);
+  transition:
+    transform 0.34s var(--ease-silk),
+    box-shadow 0.34s var(--ease-silk),
+    background 0.34s ease,
+    border-color 0.34s ease;
+  will-change: transform, box-shadow;
+}
+
+/* Signature inner delicate jade rim visible inside the pill */
+.btn-primary__inner-ring {
+  position: absolute;
+  inset: calc(2.8 * var(--u));
+  border-radius: 9999px;
+  border: max(1px, calc(0.9 * var(--u))) solid rgba(195, 229, 221, 0.25);
+  pointer-events: none;
+  transition: border-color 0.34s ease, opacity 0.34s ease;
+}
+
+/* Diagonal warm silk sheen */
+.btn-primary__sheen {
+  position: absolute;
+  top: -30%;
+  left: -65%;
+  width: 46%;
+  height: 160%;
+  background: linear-gradient(
+    110deg,
+    rgba(255, 248, 232, 0) 0%,
+    rgba(255, 248, 232, 0.18) 48%,
+    rgba(255, 248, 232, 0) 100%
+  );
+  transform: skewX(-18deg) translateX(0);
+  pointer-events: none;
+  transition: transform 0.72s var(--ease-silk);
+}
+
+.btn-primary__label {
+  position: relative;
+  z-index: 1;
+  padding-left: calc(4 * var(--u));
+  line-height: 1;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(10, 34, 31, 0.35);
+}
+
+.btn-chevron {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  pointer-events: none;
+  transition: transform 0.32s var(--ease-silk);
+}
+
+.btn-chevron--primary {
+  width: calc(9.5 * var(--u));
+  height: calc(15.5 * var(--u));
+  opacity: 0.9;
+}
+
+/* Primary Button Hover / Active / Focus */
+.btn-primary:hover {
+  transform: translateY(calc(-2.5 * var(--u))) scale(1.012);
+  background: linear-gradient(
+    180deg,
+    #26625d 0%,
+    #205652 52%,
+    #2a6761 100%
+  );
+  border-color: rgba(24, 68, 63, 0.96);
+  box-shadow:
+    0 calc(11 * var(--u)) calc(24 * var(--u)) calc(-4 * var(--u)) rgba(20, 56, 52, 0.44),
+    0 calc(4 * var(--u)) calc(9 * var(--u)) rgba(20, 56, 52, 0.24),
+    inset 0 max(1px, calc(1 * var(--u))) 0 rgba(242, 232, 208, 0.24);
+}
+
+.btn-primary:hover .btn-primary__inner-ring {
+  border-color: rgba(226, 211, 179, 0.42);
+}
+
+.btn-primary:hover .btn-primary__sheen {
+  transform: skewX(-18deg) translateX(420%);
+}
+
+.btn-primary:hover .btn-chevron--primary {
+  transform: translateX(calc(3.8 * var(--u)));
+}
+
+.btn-primary:active {
+  transform: translateY(calc(0.6 * var(--u))) scale(0.986);
+  box-shadow:
+    0 calc(3 * var(--u)) calc(8 * var(--u)) rgba(20, 48, 45, 0.32),
+    inset 0 calc(2 * var(--u)) calc(5 * var(--u)) rgba(10, 32, 30, 0.32);
+  transition-duration: 0.1s;
+}
+
+.btn-primary:focus-visible {
+  box-shadow:
+    0 0 0 calc(3 * var(--u)) rgba(242, 232, 220, 0.95),
+    0 0 0 calc(5 * var(--u)) rgba(33, 86, 82, 0.65),
+    0 calc(8 * var(--u)) calc(18 * var(--u)) rgba(20, 48, 45, 0.34);
+}
+
+/* Click Ink-Light Ripple */
+.btn-ripple {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(245, 236, 214, 0.38) 0%, rgba(245, 236, 214, 0) 70%);
+  transform: scale(0);
+  animation: rippleExpand 0.65s var(--ease-silk) forwards;
+  pointer-events: none;
+  z-index: 0;
+}
+
+@keyframes rippleExpand {
+  to {
+    transform: scale(3.2);
+    opacity: 0;
+  }
+}
+
+/* Secondary Link Button (继续上次旅程 >) */
+.btn-secondary {
+  margin-top: calc(17 * var(--u));
+  padding: calc(3 * var(--u)) calc(2 * var(--u)) calc(4 * var(--u));
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-serif);
+  font-size: calc(14.5 * var(--u));
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  outline: none;
+  opacity: 0;
+  transform: translateY(calc(16 * var(--u)));
+  filter: blur(2.5px);
+  transition: color 0.28s ease, transform 0.28s var(--ease-silk);
+}
+
+.btn-secondary__content {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--u));
+  line-height: 1.15;
+  pointer-events: none;
+}
+
+.btn-chevron--secondary {
+  width: calc(7.5 * var(--u));
+  height: calc(12 * var(--u));
+  opacity: 0.85;
+}
+
+.btn-secondary__rule {
+  margin-top: calc(4 * var(--u));
+  width: 100%;
+  height: max(1px, calc(1 * var(--u)));
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(60, 79, 73, 0.72) 0%,
+    rgba(60, 79, 73, 0.72) 82%,
+    rgba(60, 79, 73, 0.25) 100%
+  );
+  position: relative;
+  overflow: hidden;
+  transition: background 0.3s ease;
+}
+
+.btn-secondary__rule::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #1d4e4a 0%, #b9935f 100%);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.38s var(--ease-silk);
+}
+
+.btn-secondary:hover {
+  color: var(--ink-jade-dark);
+  transform: translateY(calc(-1.2 * var(--u)));
+}
+
+.btn-secondary:hover .btn-chevron--secondary {
+  transform: translateX(calc(3.5 * var(--u)));
+  opacity: 1;
+}
+
+.btn-secondary:hover .btn-secondary__rule::after {
+  transform: scaleX(1);
+}
+
+.btn-secondary:active {
+  transform: translateY(0);
+  opacity: 0.78;
+}
+
+.btn-secondary:focus-visible {
+  outline: max(1.5px, calc(1.5 * var(--u))) solid rgba(33, 83, 77, 0.55);
+  outline-offset: calc(4 * var(--u));
+  border-radius: calc(4 * var(--u));
+}
+
+/* ==========================================================================
+   Floating Entrance Choreography (Triggered by .stage.is-ready)
+   ========================================================================== */
+
+.stage.is-ready .anim-badge {
+  animation: floatRise 0.85s var(--ease-silk) 0.14s forwards;
+}
+
+.stage.is-ready .badge-line {
+  animation: lineUnfold 0.75s var(--ease-silk) 0.34s forwards;
+}
+
+/* Staggered floating rise for each calligraphy glyph: 人 · 生 · 岔 · 路 · 口 */
+.stage.is-ready .title-char {
+  animation: charFloatIn 1.02s var(--ease-silk) calc(0.28s + var(--char-i) * 0.095s) forwards;
+}
+
+/* Serene post-entrance levitation breath on each glyph */
+.stage.is-ready .title-char-float {
+  animation: glyphBreath 6.4s ease-in-out calc(1.55s + var(--char-i) * 0.32s) infinite;
+}
+
+/* Golden brushstroke sweeping reveal left-to-right */
+.stage.is-ready .title-swoosh {
+  animation: swooshSweep 0.92s var(--ease-drift) 0.76s forwards;
+}
+
+/* Poetic subtitle lines floating gently upward */
+.stage.is-ready .anim-sub-1 {
+  animation: floatRise 0.88s var(--ease-silk) 0.92s forwards;
+}
+
+.stage.is-ready .anim-sub-2 {
+  animation: floatRise 0.88s var(--ease-silk) 1.08s forwards;
+}
+
+/* CTA buttons floating in with gentle landing + single welcome sheen */
+.stage.is-ready .anim-btn-primary {
+  animation: btnFloatIn 0.88s var(--ease-silk) 1.24s forwards;
+}
+
+.stage.is-ready .anim-btn-primary .btn-primary__sheen {
+  animation: initialSheen 1.05s var(--ease-silk) 1.85s 1;
+}
+
+.stage.is-ready .anim-btn-secondary {
+  animation: floatRise 0.82s var(--ease-silk) 1.4s forwards;
+}
+
+/* Lock buttons' resting state once entrance finishes so hover transitions stay crisp */
+.stage.is-settled .anim-badge,
+.stage.is-settled .anim-sub-1,
+.stage.is-settled .anim-sub-2,
+.stage.is-settled .anim-btn-primary,
+.stage.is-settled .anim-btn-secondary {
+  animation: none;
+  opacity: 1;
+  filter: none;
+  transform: none;
+}
+
+.stage.is-settled .badge-line {
+  animation: none;
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+.stage.is-settled .title-char {
+  animation: none;
+  opacity: 1;
+  filter: none;
+  transform: none;
+}
+
+.stage.is-settled .title-swoosh {
+  animation: none;
+  opacity: 1;
+  clip-path: inset(0 0% 0 0);
+}
+
+@keyframes floatRise {
+  0% {
+    opacity: 0;
+    transform: translateY(calc(18 * var(--u)));
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes lineUnfold {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes charFloatIn {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) scale(0.94);
+    filter: blur(5.5px);
+  }
+  65% {
+    opacity: 1;
+    filter: blur(0.3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes glyphBreath {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.2px);
+  }
+}
+
+@keyframes swooshSweep {
+  0% {
+    opacity: 0.15;
+    clip-path: inset(0 100% 0 0);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0);
+  }
+}
+
+@keyframes btnFloatIn {
+  0% {
+    opacity: 0;
+    transform: translateY(calc(20 * var(--u))) scale(0.97);
+    filter: blur(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes initialSheen {
+  0% {
+    transform: skewX(-18deg) translateX(0);
+  }
+  100% {
+    transform: skewX(-18deg) translateX(420%);
+  }
+}
+
+/* ==========================================================================
+   Mobile / Portrait 9:16 Exact 1:1 Layout (Reference: 576 x 1024)
+   ========================================================================== */
+
+@media (max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5) {
+  :root {
+    --u: min(calc(100vw / 576), calc(100vh / 1024));
+  }
+
+  .stage-bg-img {
+    object-position: center bottom;
+  }
+
+  .hero-content {
+    left: 50%;
+    top: calc(63 * var(--u));
+    width: calc(480 * var(--u));
+    transform: translateX(-50%);
+    align-items: center;
+    text-align: center;
+  }
+
+  .badge-wrap {
+    margin-left: 0;
+    gap: calc(10 * var(--u));
+  }
+
+  .badge-line {
+    width: calc(26 * var(--u));
+  }
+
+  .badge-plaque {
+    width: calc(174 * var(--u));
+    height: calc(31 * var(--u));
+  }
+
+  .badge-text {
+    font-size: calc(16.8 * var(--u));
+    letter-spacing: 0.16em;
+    text-indent: 0.16em;
+  }
+
+  .hero-title {
+    margin-top: calc(15 * var(--u));
+    margin-left: 0;
+    width: calc(414 * var(--u));
+  }
+
+  .hero-subtitle {
+    margin-top: calc(7 * var(--u));
+    margin-left: 0;
+    align-items: center;
+    text-align: center;
+    font-size: calc(19.2 * var(--u));
+    line-height: calc(30 * var(--u));
+    letter-spacing: 0.055em;
+  }
+
+  .cta-group {
+    margin-top: calc(36 * var(--u));
+    margin-left: 0;
+    width: calc(271 * var(--u));
+  }
+
+  .btn-primary {
+    height: calc(68 * var(--u));
+    font-size: calc(25.2 * var(--u));
+    letter-spacing: 0.14em;
+    gap: calc(9 * var(--u));
+  }
+
+  .btn-primary__inner-ring {
+    inset: calc(3.6 * var(--u));
+  }
+
+  .btn-chevron--primary {
+    width: calc(12.5 * var(--u));
+    height: calc(21 * var(--u));
+  }
+
+  .btn-secondary {
+    margin-top: calc(17 * var(--u));
+    font-size: calc(19.2 * var(--u));
+    letter-spacing: 0.08em;
+  }
+
+  .btn-chevron--secondary {
+    width: calc(9.5 * var(--u));
+    height: calc(15.5 * var(--u));
+  }
+
+  .btn-secondary__rule {
+    margin-top: calc(5 * var(--u));
+  }
+}
+
+/* ==========================================================================
+   Xuan-Paper Interactive Prologue Modal & Toast (Only shown on button click)
+   ========================================================================== */
+
+.story-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.36s var(--ease-silk), visibility 0.36s;
+}
+
+.story-modal.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.story-modal__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(20, 42, 39, 0.38);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.story-modal__card {
+  position: relative;
+  z-index: 1;
+  width: min(460px, 100%);
+  padding: 34px 30px 30px;
+  border-radius: 16px;
+  background: linear-gradient(165deg, #f8f1e6 0%, #efe4d3 100%);
+  box-shadow:
+    0 24px 56px rgba(17, 42, 39, 0.28),
+    0 2px 10px rgba(17, 42, 39, 0.12);
+  transform: translateY(18px) scale(0.97);
+  transition: transform 0.42s var(--ease-silk);
+  text-align: center;
+}
+
+.story-modal.is-open .story-modal__card {
+  transform: translateY(0) scale(1);
+}
+
+.story-modal__border {
+  position: absolute;
+  inset: 8px;
+  border-radius: 11px;
+  border: 1px solid rgba(33, 83, 77, 0.18);
+  pointer-events: none;
+}
+
+.story-modal__close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #4f635c;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.24s ease, color 0.24s ease, transform 0.24s ease;
+}
+
+.story-modal__close:hover {
+  background: rgba(33, 83, 77, 0.1);
+  color: var(--ink-jade-dark);
+  transform: rotate(90deg);
+}
+
+.story-modal__close svg {
+  width: 17px;
+  height: 17px;
+}
+
+.story-modal__eyebrow {
+  font-size: 12.5px;
+  letter-spacing: 0.2em;
+  color: #5b7269;
+  margin-bottom: 8px;
+}
+
+.story-modal__title {
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--ink-jade-dark);
+  letter-spacing: 0.08em;
+  margin-bottom: 8px;
+}
+
+.story-modal__desc {
+  font-size: 13.5px;
+  color: #585b4f;
+  letter-spacing: 0.04em;
+  margin-bottom: 22px;
+}
+
+.story-list {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.story-item {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(33, 83, 77, 0.18);
+  background: rgba(255, 251, 245, 0.64);
+  font-family: var(--font-serif);
+  text-align: left;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  row-gap: 3px;
+  align-items: center;
+  cursor: pointer;
+  transition:
+    transform 0.26s var(--ease-silk),
+    border-color 0.26s ease,
+    background-color 0.26s ease,
+    box-shadow 0.26s ease;
+}
+
+.story-item:hover {
+  transform: translateY(-2px);
+  border-color: rgba(33, 83, 77, 0.48);
+  background: rgba(255, 253, 249, 0.92);
+  box-shadow: 0 8px 18px rgba(25, 68, 62, 0.12);
+}
+
+.story-item:active {
+  transform: translateY(0);
+}
+
+.story-item__tag {
+  grid-row: 1 / 3;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--ivory-text);
+  background: linear-gradient(180deg, #245c57 0%, #1b4a46 100%);
+  padding: 5px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.story-item__name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-jade-dark);
+  letter-spacing: 0.06em;
+}
+
+.story-item__meta {
+  font-size: 12.5px;
+  color: #626659;
+  letter-spacing: 0.03em;
+}
+
+/* Poetic Toast */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 30;
+  transform: translate(-50%, 16px);
+  padding: 11px 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 228, 220, 0.28);
+  background: rgba(27, 74, 70, 0.93);
+  color: var(--ivory-text);
+  font-size: 13.5px;
+  letter-spacing: 0.08em;
+  box-shadow: 0 12px 28px rgba(17, 44, 41, 0.28);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  transition: opacity 0.32s var(--ease-silk), transform 0.32s var(--ease-silk);
+}
+
+.toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ==========================================================================
+   Reduced Motion Accessibility
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-bg-img,
+  .anim-badge,
+  .badge-line,
+  .title-char,
+  .title-char-float,
+  .title-swoosh,
+  .anim-sub-1,
+  .anim-sub-2,
+  .anim-btn-primary,
+  .anim-btn-secondary {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    clip-path: none !important;
+  }
+}

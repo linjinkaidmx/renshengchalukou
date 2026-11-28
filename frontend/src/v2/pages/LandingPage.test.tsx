@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -20,6 +20,14 @@ vi.mock("../store", () => ({
 }));
 
 describe("V2LandingPage minigame switch", () => {
+  it("starts exactly one guide turn when entering directly from the illustrated cover", async () => {
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<StrictMode><MemoryRouter><V2LandingPage openGuide /></MemoryRouter></StrictMode>);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith("/api/v2/guide/chat", expect.objectContaining({ method: "POST" }));
+    expect(screen.getByRole("button", { name: "返回首页" })).toBeInTheDocument();
+  });
   beforeEach(() => {
     window.localStorage.clear();
     quickStartFromTablesMock.mockReset();

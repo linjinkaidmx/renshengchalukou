@@ -8,6 +8,12 @@ import travelerCover from "../../assets/landing-original-traveler.webp";
 
 type AuthStatus = Awaited<ReturnType<typeof v2Api.authMe>>;
 
+async function accountArchive() {
+  const who = await v2Api.authMe();
+  const { runs } = await v2Api.listRuns();
+  return { who, runs };
+}
+
 function runLink(run: StoryRun): string {
   const rid = encodeURIComponent(run.run_id);
   if (run.status === "completed") return "/v2/ending/" + rid;
@@ -119,22 +125,29 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [showAll, setShowAll] = useState(() => window.location.hash === "#story-archives");
+  const [accountOpen, setAccountOpen] = useState(() => window.location.hash === "#account");
+  const [showAll, setShowAll] = useState(true);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const refresh = async () => {
-    const [who, stories] = await Promise.all([v2Api.authMe(), v2Api.listRuns()]);
-    setAuth(who);
-    setRuns(stories.runs);
+    setAuth(null);
+    setRuns([]);
+    setLoading(true);
+    try {
+      const data = await accountArchive();
+      setAuth(data.who);
+      setRuns(data.runs);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     let active = true;
-    void Promise.all([v2Api.authMe(), v2Api.listRuns()])
-      .then(([who, stories]) => {
-        if (active) { setAuth(who); setRuns(stories.runs); }
+    void accountArchive()
+      .then(({ who, runs: ownedRuns }) => {
+        if (active) { setAuth(who); setRuns(ownedRuns); }
       })
       .catch(() => { if (active) setError("存档暂时无法加载"); })
       .finally(() => { if (active) setLoading(false); });

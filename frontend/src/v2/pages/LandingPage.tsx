@@ -4,9 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
 import { StoryAccountPanel } from "../components/StoryAccountPanel";
-import { LandingScene } from "../components/LandingScene";
 import heroArt from "../../assets/landing-original-hero.webp";
-import wordmark from "../../assets/landing-original-wordmark.webp";
 import { useV2Store } from "../store";
 import type {
   BlueprintTables,
@@ -573,11 +571,12 @@ function ReviewTables({
   );
 }
 
-export function V2LandingPage() {
+export function V2LandingPage({ openGuide = false }: { openGuide?: boolean }) {
   const nav = useNavigate();
   const { quickStartFromTables, busy, error, progress } = useV2Store();
 
-  const [stage, setStage] = useState<Stage>("landing");
+  const [stage, setStage] = useState<Stage>(openGuide ? "chat" : "landing");
+  const guideStarted = useRef(false);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [tables, setTables] = useState<BlueprintTables>(emptyTables());
   const [meta, setMeta] = useState<GuideMeta>(emptyMeta());
@@ -638,6 +637,7 @@ export function V2LandingPage() {
   const resetToLanding = useCallback(() => {
     if (busy) return;
     sessionTokenRef.current += 1;
+    if (openGuide) { nav("/v2", { replace: true }); return; }
     setGuideLoading(false);
     setStage("landing");
     tablesRef.current = emptyTables();
@@ -651,7 +651,7 @@ export function V2LandingPage() {
     setMeta(emptyMeta());
     setEntries([]);
     setEditEntries([]);
-  }, [busy]);
+  }, [busy, nav, openGuide]);
 
   const goStory = useCallback(
     async (finalTables: BlueprintTables) => {
@@ -754,6 +754,12 @@ export function V2LandingPage() {
     },
     [goStory],
   );
+
+  useEffect(() => {
+    if (!openGuide || guideStarted.current) return;
+    guideStarted.current = true;
+    void runTurn();
+  }, [openGuide, runTurn]);
 
   const start = () => {
     sessionTokenRef.current += 1;
@@ -884,23 +890,13 @@ export function V2LandingPage() {
 
   if (stage === "landing") {
     return (
-      <main className="lg-home">
+      <main className="lg-home sw-archive-hub">
         <StoryAccountPanel>
-          <section className="sw-hero" aria-labelledby="sw-title">
-            <LandingScene />
-            <div className="sw-hero-copy">
-              <h1 id="sw-title"><img src={wordmark} alt="人生岔路口" /></h1>
-              <p className="sw-lead">如果人生有另一条路，你会怎么选？</p>
-              <p className="sw-subtitle">以知乎故事为灵感，由你决定故事的结局。</p>
-            </div>
-            <div className="sw-action">
-              <button type="button" className="sw-start" onClick={start}>
-                开启另一段人生
-                <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M4 12h15m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
-              </button>
-            </div>
-          </section>
-          <div className="sw-minigame-bar">
+          <div className="sw-hub-nav">
+            <a href="/life-crossroads/index.html">← 返回首页</a>
+            <button type="button" onClick={start}>开启另一段人生 →</button>
+          </div>
+          <div className="sw-minigame-bar" id="preferences">
             <MiniGameToggle enabled={enableMinigames} onToggle={toggleMinigames} variant="home" />
             <Link className="sw-lab-entry" to="/v2/minigames">
               先试玩过场小游戏（6 款实验室）→

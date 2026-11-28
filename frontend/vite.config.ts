@@ -21,6 +21,10 @@ export default defineConfig({
         target: process.env.VITE_STORY_WEAVER_API_TARGET || "http://127.0.0.1:8000",
         changeOrigin: true,
       },
+      "/music": {
+        target: process.env.VITE_STORY_WEAVER_API_TARGET || "http://127.0.0.1:8000",
+        changeOrigin: true,
+      },
       // 文生图资产：开发时透传到后端静态挂载（生产由 nginx/同域处理）
       "/assets": {
         target: process.env.VITE_STORY_WEAVER_API_TARGET || "http://127.0.0.1:8000",
@@ -29,6 +33,8 @@ export default defineConfig({
     },
   },
   build: {
+    // /assets is served by the story engine in both dev and preview.
+    assetsDir: "app-assets",
     // The 6.8 MB synthetic graph is lazy-loaded after Intent confirmation; gzip is ~338 KB.
     chunkSizeWarningLimit: 8000,
   },
