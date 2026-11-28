@@ -1,11 +1,21 @@
-import { useEffect, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import type { MiniGameSession } from "../types";
+import { bgmPlayer, popMinigameBgm, pushMinigameBgm } from "../music/bgmPlayer";
+import { BulletDodgeGame } from "./BulletDodgeGame";
 import { ClueLockGame } from "./ClueLockGame";
 import { CrossroadRouteGame } from "./CrossroadRouteGame";
+import { DinoRunnerGame } from "./DinoRunnerGame";
+import { EvidenceDeskGame } from "./EvidenceDeskGame";
+import { GoldGrappleGame } from "./GoldGrappleGame";
 import { MemorySequenceGame } from "./MemorySequenceGame";
 import { MinefieldScanGame } from "./MinefieldScanGame";
+import { RhythmLanesGame } from "./RhythmLanesGame";
+import { StealthSlideGame } from "./StealthSlideGame";
 import { StroopCalmGame } from "./StroopCalmGame";
 import { TimingStrikeGame } from "./TimingStrikeGame";
+import { minigameSfx } from "./minigameAudio";
+import { getMinigameTheme, resolveMinigameBackground } from "./minigameThemes";
+import "./minigame.css";
 
 interface MiniGameHostProps {
   session: MiniGameSession;
@@ -13,6 +23,11 @@ interface MiniGameHostProps {
   error?: string | null;
   eyebrow?: string;
   continueLabel?: string;
+  backgroundUrl?: string | null;
+  genre?: string | null;
+  storyContext?: string | null;
+  backLabel?: string;
+  onBack?: () => void;
   onReplay?: () => void;
   onSubmit: (answer: Record<string, unknown>) => void;
   onContinue: () => void;
@@ -26,6 +41,12 @@ type GameComponentProps = {
 };
 
 const GAME_COMPONENTS: Record<string, ComponentType<GameComponentProps>> = {
+  evidence_desk: EvidenceDeskGame,
+  dino_runner: DinoRunnerGame,
+  bullet_dodge: BulletDodgeGame,
+  gold_grapple: GoldGrappleGame,
+  stealth_slide: StealthSlideGame,
+  rhythm_lanes: RhythmLanesGame,
   memory_sequence: MemorySequenceGame,
   timing_strike: TimingStrikeGame,
   minefield_scan: MinefieldScanGame,
@@ -40,6 +61,30 @@ const DEFAULT_RESULT_COPY = {
 };
 
 const RESULT_COPY: Record<string, { passed: string; failed: string }> = {
+  evidence_desk: {
+    passed: "你识破了所有纸面漏洞并果断落章，故事将沿着原本选择的方向继续。",
+    failed: "部分证物核查出现偏差或超时，故事将切入预先安排的备用分支。",
+  },
+  dino_runner: {
+    passed: "你一路跨越障碍全速冲线，稳稳抢占了先机。",
+    failed: "路上被障碍拖住了脚步，故事将转入预先安排的备用分支。",
+  },
+  bullet_dodge: {
+    passed: "你在密集压迫中稳住了心志并成功突围，顺利推进原本路线。",
+    failed: "防线终究被冲击打穿，故事将转入预先安排的备用分支。",
+  },
+  gold_grapple: {
+    passed: "关键证物已被悉数打捞到手，你抢在期限前拿到了筹码。",
+    failed: "打捞估值未能达标，时间耗尽迫使你走上备用分支。",
+  },
+  stealth_slide: {
+    passed: "你精准拿到门禁卡并悄无声息地滑出封锁线，顺利突破重围。",
+    failed: "潜行路线出现失误未能撤离，故事将转入预先安排的备用分支。",
+  },
+  rhythm_lanes: {
+    passed: "节拍全程精准咬合，你把最关键的爆发时刻稳稳收入囊中。",
+    failed: "几处节拍出现偏差，能量未达标，故事将转入备用分支。",
+  },
   memory_sequence: {
     passed: "你守住了这组线索，故事将沿着原本选择的方向继续。",
     failed: "线索没有记全，故事将进入预先安排的备用分支。",
@@ -72,6 +117,11 @@ export function MiniGameHost({
   error,
   eyebrow = "关键选择 · 过场挑战",
   continueLabel = "继续故事",
+  backgroundUrl,
+  genre,
+  storyContext,
+  backLabel = "← 返回",
+  onBack,
   onReplay,
   onSubmit,
   onContinue,
@@ -84,11 +134,50 @@ export function MiniGameHost({
     session.result === "passed" || (session.result == null && session.status === "passed");
   const resultCopy = RESULT_COPY[session.game_type] ?? DEFAULT_RESULT_COPY;
 
+  const theme = getMinigameTheme(session.game_type);
+  const resolvedBgUrl = resolveMinigameBackground({
+    backgroundUrl,
+    genre,
+    gameType: session.game_type,
+    contextHint: storyContext || session.title,
+  });
+
+  const [bgmMuted, setBgmMuted] = useState(() => bgmPlayer.isMuted());
+  const [sfxMuted, setSfxMuted] = useState(() => minigameSfx.isMuted());
+  const resultSoundKeyRef = useRef<string>("");
+
+  useEffect(() => {
+    const unsubBgm = bgmPlayer.onMuteChange(() => setBgmMuted(bgmPlayer.isMuted()));
+    const unsubSfx = minigameSfx.onMuteChange(() => setSfxMuted(minigameSfx.isMuted()));
+    return () => {
+      unsubBgm();
+      unsubSfx();
+    };
+  }, []);
+
+  // 进入小游戏即平滑切入专属背景乐，退出舞台时恢复原剧情配乐
+  useEffect(() => {
+    pushMinigameBgm(theme.bgm);
+    return () => {
+      popMinigameBgm();
+    };
+  }, [theme]);
+
+  // 结算时刻播放胜负音效
+  useEffect(() => {
+    if (!hasResult) return;
+    const key = `${session.session_id}:${isPassed ? "passed" : "failed"}`;
+    if (resultSoundKeyRef.current === key) return;
+    resultSoundKeyRef.current = key;
+    minigameSfx.playResult(isPassed);
+  }, [hasResult, isPassed, session.session_id]);
+
   useEffect(() => {
     if (!committed || busy) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        minigameSfx.playConfirm();
         onContinue();
       }
     };
@@ -97,61 +186,132 @@ export function MiniGameHost({
   }, [committed, busy, onContinue]);
 
   return (
-    <div className="minigame-overlay" role="presentation">
-      <section className="minigame-dialog" role="dialog" aria-modal="true" aria-labelledby="minigame-title">
-        <div className="minigame-dialog-header">
-          <span className="minigame-eyebrow">{eyebrow}</span>
-          <h2 id="minigame-title">{session.title}</h2>
-        </div>
+    <div
+      className={`minigame-overlay mg-fullscreen ${theme.themeClass}`}
+      role="presentation"
+      onPointerDown={() => bgmPlayer.activate()}
+    >
+      <div
+        className="mg-stage-bg"
+        aria-hidden="true"
+        style={{ backgroundImage: `url("${resolvedBgUrl}")` }}
+      />
+      <div className="mg-stage-vignette" aria-hidden="true" />
 
-        {hasResult ? (
-          <div className={"minigame-result " + (isPassed ? "is-passed" : "is-failed")}>
-            <strong>{isPassed ? "挑战成功" : "挑战未通过"}</strong>
-            <p>{isPassed ? resultCopy.passed : resultCopy.failed}</p>
-            <div className="minigame-actions">
-              {committed && onReplay ? (
+      <section
+        className="minigame-dialog mg-stage-shell"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="minigame-title"
+      >
+        <header className="mg-hud-bar">
+          <div className="minigame-dialog-header">
+            <div className="mg-hud-tags">
+              {onBack ? (
                 <button
-                  className="minigame-secondary"
                   type="button"
+                  className="mg-back-btn"
                   disabled={busy}
-                  onClick={onReplay}
+                  onClick={() => {
+                    minigameSfx.playBackspace();
+                    onBack();
+                  }}
                 >
-                  换一题再试
+                  {backLabel}
                 </button>
               ) : null}
-              <button
-                className="minigame-primary"
-                type="button"
-                disabled={busy}
-                onClick={onContinue}
-              >
-                {committed
-                  ? continueLabel
-                  : busy
-                    ? "正在推演后续剧情…"
-                    : "重新生成后续剧情"}
-              </button>
+              <span className="minigame-eyebrow">{eyebrow}</span>
+              <span className="mg-hud-category">{theme.categoryLabel}</span>
             </div>
+            <h2 id="minigame-title">{session.title}</h2>
+            {storyContext ? (
+              <p className="mg-hud-context">当前抉择：{storyContext}</p>
+            ) : null}
           </div>
-        ) : Game ? (
-          <Game
-            key={session.session_id}
-            sessionId={session.session_id}
-            challenge={challenge}
-            busy={busy}
-            onSubmit={onSubmit}
-          />
-        ) : (
-          <div className="minigame-result is-failed">
-            <strong>暂不支持此小游戏</strong>
-            <p>这个挑战类型尚未加载，故事不会被卡住。</p>
-            <button className="minigame-primary" type="button" onClick={onContinue}>
-              返回故事
+
+          <div className="mg-hud-audio" aria-label="音频控制">
+            <button
+              type="button"
+              className={`mg-audio-btn ${bgmMuted ? "is-muted" : ""}`}
+              aria-pressed={!bgmMuted}
+              onClick={() => bgmPlayer.toggleMute()}
+            >
+              <span aria-hidden="true">{bgmMuted ? "🔇" : "🎵"}</span>
+              <span>{bgmMuted ? "配乐已关" : "配乐开"}</span>
+            </button>
+            <button
+              type="button"
+              className={`mg-audio-btn ${sfxMuted ? "is-muted" : ""}`}
+              aria-pressed={!sfxMuted}
+              onClick={() => minigameSfx.toggleMute()}
+            >
+              <span aria-hidden="true">{sfxMuted ? "🔕" : "🔊"}</span>
+              <span>{sfxMuted ? "音效已关" : "音效开"}</span>
             </button>
           </div>
-        )}
+        </header>
 
-        {error ? <p className="minigame-error" role="alert">{error}</p> : null}
+        <div className="mg-stage-arena">
+          {hasResult ? (
+            <div className={"minigame-result mg-result-board " + (isPassed ? "is-passed" : "is-failed")}>
+              <span className="mg-result-seal" aria-hidden="true">
+                {isPassed ? "CLEAR" : "RETRY"}
+              </span>
+              <strong>{isPassed ? "挑战成功" : "挑战未通过"}</strong>
+              <p>{isPassed ? resultCopy.passed : resultCopy.failed}</p>
+              <div className="minigame-actions">
+                {committed && onReplay ? (
+                  <button
+                    className="minigame-secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      minigameSfx.playReset();
+                      onReplay();
+                    }}
+                  >
+                    换一题再试
+                  </button>
+                ) : null}
+                <button
+                  className="minigame-primary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    minigameSfx.playConfirm();
+                    onContinue();
+                  }}
+                >
+                  {committed
+                    ? continueLabel
+                    : busy
+                      ? "正在推演后续剧情…"
+                      : "重新生成后续剧情"}
+                </button>
+              </div>
+            </div>
+          ) : Game ? (
+            <div className="mg-board-surface">
+              <Game
+                key={session.session_id}
+                sessionId={session.session_id}
+                challenge={challenge}
+                busy={busy}
+                onSubmit={onSubmit}
+              />
+            </div>
+          ) : (
+            <div className="minigame-result mg-result-board is-failed">
+              <strong>暂不支持此小游戏</strong>
+              <p>这个挑战类型尚未加载，故事不会被卡住。</p>
+              <button className="minigame-primary" type="button" onClick={onContinue}>
+                返回故事
+              </button>
+            </div>
+          )}
+
+          {error ? <p className="minigame-error" role="alert">{error}</p> : null}
+        </div>
       </section>
     </div>
   );

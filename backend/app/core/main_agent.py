@@ -31,10 +31,15 @@ from .compose_agent import _de_ai, _split_pages, completed_stream_pages
 from .pipeline.story_compose_agent import StoryComposeAgent
 from .genre_prompts import select_genre
 from .llm_gateway import LLMGateway, normalize_narrative_paragraphs
-from .minigame_context import build_memory_sequence_config
+from .minigame_context import (
+    build_dino_runner_config,
+    build_evidence_desk_config,
+    build_memory_sequence_config,
+)
 from .minigame_registry import get_minigame_preset
 from .minigame_scheduler import should_attach_minigame
 from .models import (
+    AppearanceProfile,
     BudgetPlan,
     Choice,
     EventRecord,
@@ -51,7 +56,13 @@ from .models import (
     TimelineRecord,
     utc_now,
 )
-from .speech_segments import attribute_speech_segments_with_llm, build_speech_segments
+from .speech_segments import (
+    attribute_speech_segments_with_llm,
+    backfill_ledger_person_genders,
+    build_speech_segments,
+    infer_person_gender,
+    sync_segment_speakers_to_ledger,
+)
 from .protagonist_name import ensure_ledger_persons_named, pick_protagonist_name
 from .source_trace import source_card, unverified_source
 from .pipeline.topic_agent import TopicInferAgent
@@ -1353,6 +1364,14 @@ class MainAgent:
             title, config = build_memory_sequence_config(
                 node, target, run, base_config=config
             )
+        elif gtype == "evidence_desk":
+            title, config = build_evidence_desk_config(
+                node, target, run, base_config=config
+            )
+        elif gtype == "dino_runner":
+            title, config = build_dino_runner_config(
+                node, target, run, base_config=config
+            )
         target.minigame = MiniGameConfig(
             type=gtype,
             title=title,
@@ -1425,13 +1444,76 @@ class MainAgent:
 
         task.add_done_callback(_cleanup)
 
+    @staticmethod
+    def _has_noisy_legacy_roster(run: StoryRun, target: StoryNode) -> bool:
+        supporting = [
+            p
+            for p in run.ledger.persons
+            if PersonRecord.normalized_role(p.role) != "protagonist"
+            and run.ledger.scope_matches(p.path_scope, target.path_id or "root")
+        ]
+        for p in supporting:
+            if not p.locked and not p.traits and p.observed_behaviors:
+                beh = p.observed_behaviors[-1].strip()
+                if beh.startswith(("。", "，", "！", "？", "」", "”")) or beh.endswith(("「", "“")):
+                    return True
+        return False
+
     async def ensure_node_visual(self, run: StoryRun, node: StoryNode | None = None) -> None:
         """重开存档或轮询节点时，自动修复未落地的分镜计划并续跑中断的配图任务。"""
         target = node or (run.tree.nodes.get(run.tree.current_node_id) if run.tree.current_node_id else None)
         if target is None:
             return
         mutated = False
-        if ensure_ledger_persons_named(run.ledger, seed_prefix=run.run_id):
+        target_narr = target.narrative or "\n".join(target.pages or [])
+        path = target.path_id or "root"
+        llm = getattr(self, "llm", None)
+        if (
+            llm is not None
+            and getattr(llm, "is_live", False)
+            and target_narr.strip()
+            and hasattr(self, "ledger_updater")
+            and self._has_noisy_legacy_roster(run, target)
+        ):
+            try:
+                prototype = self._resolve_prototype(run)
+                # 剔除带明显半截原文碎片的旧脏假人，保留锁定人物与主角
+                clean_existing = [
+                    p
+                    for p in run.ledger.persons
+                    if PersonRecord.normalized_role(p.role) == "protagonist"
+                    or p.locked
+                    or p.traits
+                    or not (
+                        p.observed_behaviors
+                        and (
+                            p.observed_behaviors[-1].strip().startswith(("。", "，", "！", "？", "」", "”"))
+                            or p.observed_behaviors[-1].strip().endswith(("「", "“"))
+                        )
+                    )
+                ]
+                run.ledger.persons = clean_existing
+                rebuilt_delta = await self.ledger_updater.extract_delta(
+                    chosen_label=target.chosen_from_label or "",
+                    narrative=target_narr,
+                    prototype=prototype,
+                    existing_persons=list(run.ledger.persons),
+                    step_index=target.depth,
+                    prior_active_tags=set(),
+                    branch_post=None,
+                )
+                target.ledger_delta = rebuilt_delta.model_dump(mode="json")
+                self._commit_ledger_delta(run, target)
+                mutated = True
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("旧存档人物表深度修复失败 node=%s: %s", target.node_id, exc)
+        if ensure_ledger_persons_named(run.ledger, seed_prefix=run.run_id, narrative=target_narr):
+            mutated = True
+        if backfill_ledger_person_genders(
+            run.ledger,
+            target_narr,
+            path_id=path,
+        ):
             mutated = True
         needs_segment_refresh = bool(
             (target.pages or target.narrative)
@@ -1448,14 +1530,13 @@ class MainAgent:
                 pages=target.pages,
                 narrative=target.narrative,
                 ledger=run.ledger,
-                path_id=target.path_id or "root",
+                path_id=path,
             )
             for seg in rebuilt:
                 if seg.character_id and seg.character_id in prev_voices and not seg.voice_id:
                     seg.voice_id = prev_voices[seg.character_id]
             target.speech_segments = rebuilt
             mutated = bool(target.speech_segments)
-            llm = getattr(self, "llm", None)
             if llm is not None and getattr(llm, "is_live", False) and target.speech_segments:
                 try:
                     await attribute_speech_segments_with_llm(
@@ -1463,10 +1544,50 @@ class MainAgent:
                         pages=target.pages,
                         segments=target.speech_segments,
                         ledger=run.ledger,
-                        path_id=target.path_id or "root",
+                        path_id=path,
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("存档升级卡片人物归属失败 node=%s: %s", target.node_id, exc)
+        elif target.speech_segments:
+            char_segs = [
+                seg
+                for seg in target.speech_segments
+                if seg.beat_type in ("dialogue", "action", "expression")
+            ]
+            if char_segs and all(seg.speaker_gender is None for seg in char_segs):
+                if llm is not None and getattr(llm, "is_live", False) and (target.pages or target.narrative):
+                    try:
+                        if await attribute_speech_segments_with_llm(
+                            llm,
+                            pages=target.pages or [target.narrative],
+                            segments=target.speech_segments,
+                            ledger=run.ledger,
+                            path_id=path,
+                        ):
+                            mutated = True
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("旧存档卡片性别深度标注失败 node=%s: %s", target.node_id, exc)
+                else:
+                    people_by_id = {p.person_id: p for p in run.ledger.persons}
+                    narr_text = target.narrative or "\n".join(target.pages or [])
+                    for seg in char_segs:
+                        inferred = infer_person_gender(
+                            people_by_id.get(seg.character_id) if seg.character_id else None,
+                            speaker_name=seg.speaker_name,
+                            character_id=seg.character_id,
+                            narrative=narr_text,
+                        )
+                        if inferred is not None and seg.speaker_gender != inferred:
+                            seg.speaker_gender = inferred
+                            mutated = True
+        if target.speech_segments and sync_segment_speakers_to_ledger(
+            run.ledger,
+            target.speech_segments,
+            path_id=path,
+            node_id=target.node_id,
+            narrative=target_narr,
+        ):
+            mutated = True
         if target.pages and target.visual_plan is None:
             try:
                 plan = self.visual_plan_agent.build_plan(
@@ -2617,9 +2738,11 @@ class MainAgent:
                 if not cname or cname == protag_name:
                     continue
                 aliases = [str(a).strip() for a in (char_info.get("aliases") or []) if str(a).strip()]
-                traits = [str(t) for t in (char_info.get("traits") or []) if str(t).strip()]
-                behavior = str(char_info.get("behavior") or "").strip()
+                traits = [str(t).strip() for t in (char_info.get("traits") or []) if str(t).strip()]
+                behavior = re.sub(r"\s+", " ", str(char_info.get("behavior") or "").strip()).strip("。，,;；、：:「」\"' ")
                 rel = str(char_info.get("relationship") or "").strip()
+                age_val = str(char_info.get("age") or "").strip()[:16]
+                identity_val = str(char_info.get("identity") or "").strip()
                 existing = next(
                     (
                         p
@@ -2629,7 +2752,24 @@ class MainAgent:
                     ),
                     None,
                 )
+                raw_char_gender = str(char_info.get("gender") or "").strip()
+                norm_char_gender = (
+                    "女"
+                    if raw_char_gender.lower() in {"女", "女性", "female", "f", "woman", "girl"}
+                    else ("男" if raw_char_gender.lower() in {"男", "男性", "male", "m", "man", "boy"} else "")
+                )
                 if existing is not None:
+                    if norm_char_gender and not (existing.gender or "").strip():
+                        existing.gender = norm_char_gender
+                        if not (existing.appearance.gender or "").strip():
+                            existing.appearance.gender = "女性" if norm_char_gender == "女" else "男性"
+                    if age_val and not (existing.age or "").strip():
+                        existing.age = age_val
+                        if not (existing.appearance.age_range or "").strip():
+                            existing.appearance.age_range = age_val
+                    if identity_val and (not (existing.identity or "").strip() or existing.identity == existing.name):
+                        existing.identity = identity_val
+                        existing.identity_hint = identity_val
                     for al in aliases:
                         if al and al != existing.name and al not in existing.aliases:
                             existing.aliases.append(al)
@@ -2640,17 +2780,26 @@ class MainAgent:
                         existing.observed_behaviors.append(behavior)
                     if rel and protag_name not in existing.relationships:
                         existing.relationships[protag_name] = rel
+                    if not existing.first_seen_node:
+                        existing.first_seen_node = node.node_id
                 else:
                     run.ledger.persons.append(PersonRecord(
                         person_id=_new_id("p"),
                         name=cname,
                         aliases=aliases,
                         role=str(char_info.get("role") or "supporting"),
-                        identity=str(char_info.get("identity") or cname),
-                        identity_hint=str(char_info.get("identity") or cname),
+                        gender=norm_char_gender,
+                        age=age_val,
+                        identity=identity_val or cname,
+                        identity_hint=identity_val or cname,
                         traits=traits,
                         relationships={protag_name: rel} if rel else {},
                         observed_behaviors=[behavior] if behavior else [],
+                        appearance=AppearanceProfile(
+                            gender=("女性" if norm_char_gender == "女" else ("男性" if norm_char_gender == "男" else None)),
+                            age_range=age_val or None,
+                        ),
+                        first_seen_node=node.node_id,
                         locked=False,
                         path_scope=path,
                         path_scopes=[path],
@@ -2672,7 +2821,8 @@ class MainAgent:
             person = registry.register(card, path_id=path)
             card.character_id = person.person_id
 
-        ensure_ledger_persons_named(run.ledger, seed_prefix=run.run_id)
+        ensure_ledger_persons_named(run.ledger, seed_prefix=run.run_id, narrative=node.narrative or "")
+        backfill_ledger_person_genders(run.ledger, node.narrative or "", path_id=path)
         for card in node.character_cards:
             if card.character_id:
                 p = next((item for item in run.ledger.persons if item.person_id == card.character_id), None)
@@ -2685,6 +2835,13 @@ class MainAgent:
             narrative=node.narrative,
             ledger=run.ledger,
             path_id=path,
+        )
+        sync_segment_speakers_to_ledger(
+            run.ledger,
+            node.speech_segments,
+            path_id=path,
+            node_id=node.node_id,
+            narrative=node.narrative or "",
         )
 
         # 方案 C 分镜：复用刚生成的说话人结构 + 正文里的轻场景标记做确定性切片。
@@ -2730,17 +2887,21 @@ class MainAgent:
     @staticmethod
     def _needs_segment_upgrade(segments: list[SpeechSegment]) -> bool:
         from .protagonist_name import is_placeholder_character_name
-        from .speech_segments import group2_core_char_len
+        from .speech_segments import NARRATION_MAX_CHARS, group2_core_char_len
 
         if not segments or all(seg.beat_type is None for seg in segments):
             return True
         prev_seg: SpeechSegment | None = None
         for seg in segments:
-            if seg.beat_type in ("dialogue", "action", "expression", "inner") and (
+            if seg.beat_type in ("dialogue", "action", "expression") and (
                 not seg.speaker_name or not seg.character_id or is_placeholder_character_name(seg.speaker_name)
             ):
                 if not seg.text.strip().startswith(("你的", "我的", "他的", "她的", "你们", "我们", "他们", "她们")):
                     return True
+            if seg.beat_type == "inner" and (
+                seg.speaker_name is not None or seg.character_id is not None or seg.speaker_type == "character"
+            ):
+                return True
             if seg.speaker_name and seg.speaker_name != "你" and is_placeholder_character_name(seg.speaker_name):
                 return True
             if seg.beat_type == "narration" and "【" in seg.text:
@@ -2761,8 +2922,16 @@ class MainAgent:
             if (
                 prev_seg is not None
                 and prev_seg.page_index == seg.page_index
+                and prev_seg.beat_type == "narration"
+                and seg.beat_type == "narration"
+                and len(prev_seg.text) + 1 + len(seg.text) <= NARRATION_MAX_CHARS
+            ):
+                return True
+            if (
+                prev_seg is not None
+                and prev_seg.page_index == seg.page_index
                 and prev_seg.beat_type == seg.beat_type
-                and prev_seg.beat_type in ("dialogue", "inner")
+                and prev_seg.beat_type == "dialogue"
                 and prev_seg.character_id
                 and prev_seg.character_id == seg.character_id
                 and not ("【" in prev_seg.text and "【" in seg.text)
@@ -2778,14 +2947,22 @@ class MainAgent:
             return
         try:
             snapshot = [seg.model_copy(deep=True) for seg in node.speech_segments]
+            path = node.path_id or "root"
             changed = await attribute_speech_segments_with_llm(
                 llm,
                 pages=node.pages,
                 segments=snapshot,
                 ledger=run.ledger,
-                path_id=node.path_id or "root",
+                path_id=path,
             )
-            if not changed:
+            synced = sync_segment_speakers_to_ledger(
+                run.ledger,
+                snapshot,
+                path_id=path,
+                node_id=node.node_id,
+                narrative=node.narrative or "",
+            )
+            if not changed and not synced:
                 return
             async with self.run_lock(run.run_id):
                 prev_voices = {
@@ -2805,7 +2982,7 @@ class MainAgent:
                         bible=run.visual_bible,
                         scene_registry=run.scene_registry,
                         ledger=run.ledger,
-                        path_id=node.path_id or "root",
+                        path_id=path,
                     )
                 run.updated_at = utc_now()
                 await self._persist_run(run)

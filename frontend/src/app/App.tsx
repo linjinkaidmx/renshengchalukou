@@ -8,6 +8,7 @@ import { V2StoryPage } from "../v2/pages/StoryPage";
 import { V2TreePage } from "../v2/pages/TreePage";
 import { V2LedgerPage } from "../v2/pages/LedgerPage";
 import { V2EndingPage } from "../v2/pages/EndingPage";
+import { MiniGamePlayPage } from "../v2/pages/MiniGamePlayPage";
 import { MiniGamePlaygroundPage } from "../v2/pages/MiniGamePlaygroundPage";
 import { BgmHost } from "../v2/music/BgmHost";
 
@@ -55,10 +56,12 @@ export function App() {
         <Route path="/v2/archives" element={<V2LandingPage key="archives" />} />
         <Route path="/v2/opening/:runId" element={<StoryRoute Page={V2OpeningPage} />} />
         <Route path="/v2/story/:runId" element={<StoryRoute Page={V2StoryPage} />} />
+        <Route path="/v2/story/:runId/minigame/:gameType/:sessionId" element={<MiniGamePlayPage />} />
         <Route path="/v2/tree/:runId" element={<V2TreePage />} />
         <Route path="/v2/ledger/:runId" element={<V2LedgerPage />} />
         <Route path="/v2/ending/:runId" element={<StoryRoute Page={V2EndingPage} />} />
         <Route path="/v2/minigames" element={<MiniGamePlaygroundPage />} />
+        <Route path="/v2/minigames/:gameType" element={<MiniGamePlayPage />} />
         <Route path="*" element={<Navigate to="/v2" replace />} />
       </Routes>
     </>

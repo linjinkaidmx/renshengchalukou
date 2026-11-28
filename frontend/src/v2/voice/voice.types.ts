@@ -27,12 +27,20 @@ export interface VoiceSpeakOptions {
   stageCue?: string | null;
   instructions?: string | null;
   gender?: string | null;
+  priority?: "high" | "low";
+}
+
+export interface VoicePrewarmItem {
+  segment: SpeechSegment;
+  voiceId?: string | null;
+  options?: VoiceSpeakOptions;
 }
 
 export interface VoiceProvider {
   listVoices(): Promise<VoiceOption[]>;
   speak(segment: SpeechSegment, voiceId?: string | null, options?: VoiceSpeakOptions): Promise<void>;
   prefetch?(segment: SpeechSegment, voiceId?: string | null, options?: VoiceSpeakOptions): void;
+  prewarm?(items: VoicePrewarmItem[]): void;
   pause(): void;
   resume(): void;
   stop(): void;

@@ -1,23 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
-import { MiniGameHost } from "../minigame/MiniGameHost";
-import type { MiniGameCatalogItem, MiniGameSession } from "../types";
+import type { MiniGameCatalogItem } from "../types";
 import "../../styles/v2.css";
-
-interface PlayStats {
-  played: number;
-  passed: number;
-}
+import "../minigame/minigame.css";
 
 export function MiniGamePlaygroundPage() {
+  const nav = useNavigate();
   const [games, setGames] = useState<MiniGameCatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [activeSession, setActiveSession] = useState<MiniGameSession | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [modalError, setModalError] = useState<string | null>(null);
-  const [statsByType, setStatsByType] = useState<Record<string, PlayStats>>({});
 
   useEffect(() => {
     let alive = true;
@@ -40,51 +32,29 @@ export function MiniGamePlaygroundPage() {
     };
   }, []);
 
-  const handleStart = useCallback(async (gameType: string) => {
-    setBusy(true);
-    setModalError(null);
-    setPageError(null);
-    try {
-      const res = await v2Api.startMinigamePreview(gameType);
-      setActiveSession(res.session);
-    } catch (err: unknown) {
-      const msg = String((err as Error)?.message || err);
-      if (activeSession) {
-        setModalError(msg);
-      } else {
-        setPageError(msg);
-      }
-    } finally {
-      setBusy(false);
-    }
-  }, [activeSession]);
+  const featuredGames = games.filter((g) => g.featured);
+  const classicGames = games.filter((g) => !g.featured);
 
-  const handleSubmit = useCallback(
-    async (answer: Record<string, unknown>) => {
-      if (!activeSession || busy) return;
-      setBusy(true);
-      setModalError(null);
-      try {
-        const res = await v2Api.submitMinigamePreview(activeSession.session_id, answer);
-        const updated = res.session;
-        setActiveSession(updated);
-        setStatsByType((prev) => {
-          const cur = prev[updated.game_type] ?? { played: 0, passed: 0 };
-          return {
-            ...prev,
-            [updated.game_type]: {
-              played: cur.played + 1,
-              passed: cur.passed + (updated.result === "passed" ? 1 : 0),
-            },
-          };
-        });
-      } catch (err: unknown) {
-        setModalError(String((err as Error)?.message || err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [activeSession, busy],
+  const renderCard = (game: MiniGameCatalogItem) => (
+    <article className="mg-lab-card" key={game.type}>
+      <div className="mg-lab-card-head">
+        <span className="mg-lab-badge">{game.category}</span>
+        <span className="mg-lab-time">约 {game.estimated_seconds} 秒</span>
+      </div>
+      <h2>{game.title}</h2>
+      {game.inspiration ? <p className="mg-lab-inspiration">{game.inspiration}</p> : null}
+      <p className="mg-lab-summary">{game.summary}</p>
+      <div className="mg-lab-card-foot">
+        <span className="mg-lab-record">独立舞台 · {game.type}</span>
+        <button
+          className="minigame-primary"
+          type="button"
+          onClick={() => nav(`/v2/minigames/${encodeURIComponent(game.type)}`)}
+        >
+          进入独立舞台试玩
+        </button>
+      </div>
+    </article>
   );
 
   return (
@@ -93,13 +63,13 @@ export function MiniGamePlaygroundPage() {
         <Link className="v2-link" to="/v2">
           ← 返回首页
         </Link>
-        <span className="v2-meta">小游戏实验室 · 不影响正式剧情对局</span>
+        <span className="v2-meta">小游戏实验室 · 每款均为独立沉浸页面</span>
       </div>
 
       <section className="v2-hero">
         <h1>过场小游戏实验室</h1>
         <p className="v2-tagline">
-          共 {games.length || 6} 款风格各异的轻挑战。故事开启小游戏开关后，将在关键节点自动轮换触发。
+          共 {games.length || 12} 款风格各异的独立过场挑战。剧情触发时将切入对应独立小游戏页，游玩结束后自动跳回原对话页继续剧情。
         </p>
       </section>
 
@@ -112,56 +82,25 @@ export function MiniGamePlaygroundPage() {
       {loading ? (
         <div className="v2-card">正在加载小游戏目录…</div>
       ) : (
-        <section className="mg-lab-grid" aria-label="小游戏列表">
-          {games.map((game) => {
-            const stat = statsByType[game.type];
-            const statCls = stat
-              ? stat.passed > 0
-                ? "is-passed"
-                : "is-failed"
-              : "";
-            return (
-              <article className="mg-lab-card" key={game.type}>
-                <div className="mg-lab-card-head">
-                  <span className="mg-lab-badge">{game.category}</span>
-                  <span className="mg-lab-time">约 {game.estimated_seconds} 秒</span>
-                </div>
-                <h2>{game.title}</h2>
-                <p className="mg-lab-summary">{game.summary}</p>
-                <div className="mg-lab-card-foot">
-                  <span className={`mg-lab-record ${statCls}`}>
-                    {stat ? `已试玩 ${stat.played} 次 · 通关 ${stat.passed} 次` : `类型：${game.type}`}
-                  </span>
-                  <button
-                    className="minigame-primary"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleStart(game.type)}
-                  >
-                    开始试玩
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </section>
-      )}
+        <>
+          {featuredGames.length > 0 ? (
+            <section className="mg-lab-section" aria-label="旗舰新作小游戏列表">
+              <div className="mg-lab-section-head">
+                <h2>✨ Steam / 4399 灵感 · 6 款旗舰新作</h2>
+                <span className="v2-meta">剧情关键节点默认优先触发</span>
+              </div>
+              <div className="mg-lab-grid">{featuredGames.map(renderCard)}</div>
+            </section>
+          ) : null}
 
-      {activeSession ? (
-        <MiniGameHost
-          session={activeSession}
-          busy={busy}
-          error={modalError}
-          eyebrow="小游戏实验室 · 试玩挑战"
-          continueLabel="返回实验室"
-          onReplay={() => void handleStart(activeSession.game_type)}
-          onSubmit={(ans) => void handleSubmit(ans)}
-          onContinue={() => {
-            setActiveSession(null);
-            setModalError(null);
-          }}
-        />
-      ) : null}
+          <section className="mg-lab-section" aria-label="经典益智小游戏列表">
+            <div className="mg-lab-section-head">
+              <h2>经典益智 · 保留轮换挑战</h2>
+            </div>
+            <div className="mg-lab-grid">{classicGames.map(renderCard)}</div>
+          </section>
+        </>
+      )}
     </main>
   );
 }

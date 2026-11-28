@@ -779,6 +779,12 @@ def test_five_new_minigame_adapters_contracts_and_forged_flag_guards():
     from app.core.minigame_games import is_route_connected
 
     assert set(DEFAULT_MINIGAME_REGISTRY.list_types()) == {
+        "evidence_desk",
+        "dino_runner",
+        "bullet_dodge",
+        "gold_grapple",
+        "stealth_slide",
+        "rhythm_lanes",
         "memory_sequence",
         "timing_strike",
         "minefield_scan",
@@ -897,9 +903,15 @@ def test_minigame_catalog_preview_endpoints_and_gate_types(tmp_path):
     catalog_resp = client.get("/api/v2/minigames/catalog")
     assert catalog_resp.status_code == 200
     games = catalog_resp.json()["games"]
-    assert len(games) == len(MINIGAME_PRESETS) == 6
+    assert len(games) == len(MINIGAME_PRESETS) == 12
 
     valid_answers = {
+        "evidence_desk": {"decisions": []},
+        "dino_runner": {"distance": 0, "survived_ms": 0, "hits": 0, "jumps": 0, "ducks": 0, "events": []},
+        "bullet_dodge": {"survived_ms": 0, "hits": 0, "grazes": 0, "shards": 0, "trajectory": []},
+        "gold_grapple": {"caught_ids": [], "elapsed_ms": 0},
+        "stealth_slide": {"moves": []},
+        "rhythm_lanes": {"hits": []},
         "memory_sequence": {"sequence": []},
         "timing_strike": {"positions": []},
         "minefield_scan": {"flagged": []},

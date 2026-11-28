@@ -311,4 +311,169 @@ describe("HttpTTSProvider", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(playUrls[1]).toBe("blob:prefetched-1");
   });
+
+  it("releases audio src cleanly on stop, avoids caching stream tickets, and aborts other inflight prefetches on speak", async () => {
+    const events: string[] = [];
+    const abortSignals: AbortSignal[] = [];
+
+    class FakeDomAudio {
+      playbackRate = 1;
+      currentTime = 0;
+      src = "";
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(src: string) {
+        this.src = src;
+      }
+      play() {
+        events.push("play");
+        return new Promise<void>(() => {
+          // stay pending until stop()
+        });
+      }
+      pause() {
+        events.push("pause");
+      }
+      removeAttribute(attr: string) {
+        events.push(`removeAttribute:${attr}:${this.onerror === null ? "detached" : "attached"}`);
+        if (attr === "src") {
+          this.src = "";
+          // real browsers fire error if onerror wasn't cleared first
+          this.onerror?.();
+        }
+      }
+      load() {
+        events.push("load");
+      }
+    }
+
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.signal) abortSignals.push(init.signal);
+      const body = init?.body ? (JSON.parse(String(init.body)) as { text?: string }) : {};
+      if (body.text === "预取旧句") {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            events.push("prefetch-aborted");
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => ({ audio_url: "/api/v2/tts/stream/ticket-ephemeral" }),
+      };
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("Audio", FakeDomAudio);
+
+    const provider = new HttpTTSProvider("https://tts.example.com/api", {}, { preferStream: true });
+    provider.prefetch({ ...segment, segment_id: "s-pre", text: "预取旧句" }, "auto:female");
+
+    const curSeg: SpeechSegment = {
+      ...segment,
+      segment_id: "s-cur",
+      speaker_type: "character",
+      character_id: "c1",
+      text: "当前句",
+    };
+    const pendingSpeak = provider.speak(curSeg, "auto:female");
+    // abort other inflight prefetch immediately and reach audio.play()
+    await vi.waitFor(() => expect(events).toContain("prefetch-aborted"));
+    expect(abortSignals[0]?.aborted).toBe(true);
+    await vi.waitFor(() => expect(events).toContain("play"));
+
+    provider.stop();
+    await expect(pendingSpeak).rejects.toMatchObject({ name: "AbortError" });
+    expect(events).toContain("removeAttribute:src:detached");
+    expect(events).toContain("load");
+
+    // stream ticket URL must NOT be cached: speaking curSeg again hits /synthesize again
+    const callsBefore = fetchMock.mock.calls.length;
+    const secondSpeak = provider.speak(curSeg, "auto:female");
+    await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBe(callsBefore + 1));
+    provider.stop();
+    await expect(secondSpeak).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("drains prewarm serially with priority=low, hits cache on speak, and pauses/resumes on cache miss", async () => {
+    let inflightCount = 0;
+    let maxInflight = 0;
+    const callPayloads: Array<Record<string, unknown>> = [];
+    const gates: Record<string, () => void> = {};
+
+    class FakeAudio {
+      playbackRate = 1;
+      currentTime = 0;
+      src = "";
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(src: string) {
+        this.src = src;
+      }
+      play() {
+        queueMicrotask(() => this.onended?.());
+        return Promise.resolve();
+      }
+      pause() {}
+    }
+
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || "{}")) as Record<string, unknown>;
+      callPayloads.push(body);
+      const text = String(body.text || "");
+      inflightCount += 1;
+      maxInflight = Math.max(maxInflight, inflightCount);
+      try {
+        if (text === "预热第二句") {
+          await new Promise<void>((resolve, reject) => {
+            gates[text] = resolve;
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+          });
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "audio/mpeg" }),
+          blob: async () => new Blob([`mp3:${text}`]),
+        };
+      } finally {
+        inflightCount -= 1;
+      }
+    });
+
+    let seq = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:warm-${++seq}`);
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("Audio", FakeAudio);
+
+    const provider = new HttpTTSProvider("https://tts.example.com/api", {}, { preferStream: true });
+    const s1: SpeechSegment = { ...segment, segment_id: "w1", speaker_type: "character", character_id: "c1", text: "预热第一句" };
+    const s2: SpeechSegment = { ...segment, segment_id: "w2", speaker_type: "character", character_id: "c1", text: "预热第二句" };
+    const s3: SpeechSegment = { ...segment, segment_id: "w3", speaker_type: "character", character_id: "c1", text: "预热第三句" };
+    const sMiss: SpeechSegment = { ...segment, segment_id: "w-miss", speaker_type: "character", character_id: "c1", text: "未预热插队句" };
+
+    // 启动串行预热：第1句自动放行完成后，第2句挂在 gates["预热第二句"] 上
+    provider.prewarm([
+      { segment: s1, voiceId: "auto:female" },
+      { segment: s2, voiceId: "auto:female" },
+      { segment: s3, voiceId: "auto:female" },
+    ]);
+    await vi.waitFor(() => expect(callPayloads.map((p) => p.text)).toEqual(["预热第一句", "预热第二句"]));
+    expect(maxInflight).toBe(1);
+    expect(callPayloads[0].priority).toBe("low");
+    expect(callPayloads[1].priority).toBe("low");
+
+    // 播放已预热完成的第 1 句：直接命中本地 blob 缓存，零请求且不打断第 2 句预热
+    const countBeforeHit = callPayloads.length;
+    await provider.speak(s1, "auto:female");
+    expect(callPayloads.length).toBe(countBeforeHit);
+
+    // 播放未预热的插队句：立即中止正在等的「预热第二句」并暂停队列；播完后再自动恢复预热「预热第三句」
+    await provider.speak(sMiss, "auto:female");
+    expect(callPayloads.some((p) => p.text === "未预热插队句" && p.priority === undefined)).toBe(true);
+    await vi.waitFor(() => expect(callPayloads.some((p) => p.text === "预热第三句")).toBe(true));
+  });
 });

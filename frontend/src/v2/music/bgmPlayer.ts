@@ -35,6 +35,9 @@ function writeMutedPref(muted: boolean): void {
 class BgmPlayer {
   /** 当前幕的配乐卡（null = 本幕静默，但保留上一首继续放直到被新曲替换） */
   private currentTrackId = "";
+  private currentTrack: BgmTrackView | null = null;
+  private baseTrackBeforeOverride: BgmTrackView | null = null;
+  private overrideActive = false;
   private currentBaseVolume = 0.6;
   private activeEl: HTMLAudioElement | null = null;
   private standbyEl: HTMLAudioElement | null = null;
@@ -65,9 +68,8 @@ class BgmPlayer {
     }
   }
 
-  /** 幕数据进来统一走这里；track 为 null 表示该幕没有匹配到音乐 → 保持现状 */
-  setTrack(track: BgmTrackView | null): void {
-    if (!track || !track.url || track.track_id === this.currentTrackId) return;
+  private switchToTrack(track: BgmTrackView): void {
+    if (!track.url || track.track_id === this.currentTrackId) return;
     const nextEl = this.standbyEl ?? this.makeEl();
     if (!nextEl) return;
     const prevEl = this.activeEl;
@@ -75,6 +77,7 @@ class BgmPlayer {
       ? track.fade_seconds
       : DEFAULT_FADE_S;
     this.currentTrackId = track.track_id;
+    this.currentTrack = track;
     this.currentBaseVolume = Math.min(Math.max((track.volume ?? 60) / 100, 0), 1);
 
     nextEl.src = track.url;
@@ -86,6 +89,50 @@ class BgmPlayer {
     this.activeEl = nextEl;
     this.standbyEl = prevEl;
     this.startFade(prevEl, nextEl, fadeS);
+  }
+
+  /** 幕数据进来统一走这里；track 为 null 表示该幕没有匹配到音乐 → 保持现状 */
+  setTrack(track: BgmTrackView | null): void {
+    if (!track || !track.url) return;
+    if (this.overrideActive) {
+      this.baseTrackBeforeOverride = track;
+      return;
+    }
+    this.switchToTrack(track);
+  }
+
+  /** 进入小游戏等全屏场景时临时切到专属背景乐，退出后自动恢复原剧情配乐 */
+  pushOverrideTrack(track: BgmTrackView): void {
+    if (!track || !track.url) return;
+    if (!this.overrideActive) {
+      this.baseTrackBeforeOverride = this.currentTrack;
+      this.overrideActive = true;
+    }
+    this.activated = true;
+    this.switchToTrack({
+      ...track,
+      fade_seconds: typeof track.fade_seconds === "number" && track.fade_seconds > 0 ? track.fade_seconds : 0.8,
+    });
+  }
+
+  /** 退出小游戏时恢复此前剧情配乐；若无原配乐则平滑淡出静默 */
+  popOverrideTrack(): void {
+    if (!this.overrideActive) return;
+    this.overrideActive = false;
+    const restore = this.baseTrackBeforeOverride;
+    this.baseTrackBeforeOverride = null;
+    if (restore && restore.url) {
+      this.switchToTrack(restore);
+      return;
+    }
+    this.currentTrackId = "";
+    this.currentTrack = null;
+    const prevEl = this.activeEl;
+    this.activeEl = null;
+    this.standbyEl = prevEl;
+    if (prevEl) {
+      this.fadeOutAndStop(prevEl, 0.6);
+    }
   }
 
   /** 配音开始/结束时压低与恢复 */
@@ -155,6 +202,32 @@ class BgmPlayer {
       }
     }, FADE_TICK_MS);
   }
+  private fadeOutAndStop(outEl: HTMLAudioElement, fadeS: number): void {
+    if (this.fadeTimer !== null) {
+      window.clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    const startVol = outEl.volume;
+    const steps = Math.max(1, Math.round((fadeS * 1000) / FADE_TICK_MS));
+    let step = 0;
+    this.fadeTimer = window.setInterval(() => {
+      step += 1;
+      const t = Math.min(step / steps, 1);
+      try {
+        outEl.volume = Math.max(startVol * (1 - t), 0);
+        if (t >= 1) {
+          outEl.pause();
+          outEl.src = "";
+        }
+      } catch {
+        // 清理失败无碍
+      }
+      if (t >= 1 && this.fadeTimer !== null) {
+        window.clearInterval(this.fadeTimer);
+        this.fadeTimer = null;
+      }
+    }, FADE_TICK_MS);
+  }
 }
 
 export const bgmPlayer = new BgmPlayer();
@@ -163,6 +236,24 @@ export const bgmPlayer = new BgmPlayer();
 export function updateBgmFromNode(node: { bgm?: BgmTrackView | null } | null | undefined): void {
   try {
     bgmPlayer.setTrack(node?.bgm ?? null);
+  } catch {
+    // 音乐永不影响页面
+  }
+}
+
+/** 进入小游戏临时切换专属 BGM */
+export function pushMinigameBgm(track: BgmTrackView): void {
+  try {
+    bgmPlayer.pushOverrideTrack(track);
+  } catch {
+    // 音乐永不影响页面
+  }
+}
+
+/** 离开小游戏恢复剧情原有 BGM */
+export function popMinigameBgm(): void {
+  try {
+    bgmPlayer.popOverrideTrack();
   } catch {
     // 音乐永不影响页面
   }

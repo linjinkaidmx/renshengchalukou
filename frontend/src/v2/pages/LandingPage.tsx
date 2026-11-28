@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
 import { StoryAccountPanel } from "../components/StoryAccountPanel";
-import heroArt from "../../assets/landing-original-hero.webp";
 import { useV2Store } from "../store";
 import type {
   BlueprintTables,
@@ -148,7 +147,13 @@ function GuideBrandIcon({ size = 18 }: { size?: number }) {
 function GuideSkyBackdrop() {
   return (
     <div className="lg-sky" aria-hidden="true">
-      <img className="lg-sky-art" src={heroArt} alt="" decoding="async" />
+      <picture className="lg-sky-picture">
+        <source
+          media="(max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5)"
+          srcSet="/life-crossroads/assets/bg-mobile.jpg"
+        />
+        <img className="lg-sky-art" src="/life-crossroads/assets/bg-desktop.jpg" alt="" decoding="async" />
+      </picture>
       <div className="lg-sky-mist" />
       <div className="lg-sky-stars">
         <i /><i /><i /><i /><i /><i /><i /><i />

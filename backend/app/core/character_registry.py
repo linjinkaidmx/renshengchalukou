@@ -115,6 +115,23 @@ class CharacterRegistry:
                 value.character_id = registered.person_id
             return registered
 
+        # 同一剧情路径上，非泛称的真实中文姓名配角（如「顾屿」）再次出场时复用同一 ID，
+        # 避免因各章 identity_hint 细化不同而产生双份同名分身，导致代词「他/她」消歧失效。
+        norm_in_name = _norm(incoming.name)
+        is_generic = norm_in_name in {_norm(x) for x in _GENERIC_NAMES}
+        if effective_path and norm_in_name and not is_generic:
+            same_path_named = [
+                person for person in self.ledger.persons
+                if PersonRecord.normalized_role(person.role) == PersonRecord.normalized_role(incoming.role)
+                and self._name_matches(person, incoming)
+                and Ledger.person_scope_matches(person, effective_path)
+            ]
+            if len(same_path_named) == 1:
+                registered = self.update(same_path_named[0].person_id, incoming, path_id=effective_path)
+                if is_card:
+                    value.character_id = registered.person_id
+                return registered
+
         if not incoming.person_id or self.query_by_id(incoming.person_id) is not None:
             incoming.person_id = f"character_{uuid4().hex[:12]}"
         if not incoming.path_scopes and incoming.path_scope == "shared" and effective_path != "shared":
@@ -248,16 +265,19 @@ class CharacterRegistry:
     def _from_card(card: CharacterCard, path_id: str | None) -> PersonRecord:
         scope = path_id or card.path_id or "shared"
         evidence = card.narrative_evidence or card.source_text
+        raw_gender = (card.gender or "").strip()
         return PersonRecord(
             person_id=card.character_id or "",
             name=card.name.strip(),
             role="supporting",
+            gender=raw_gender,
             age=card.age_hint or "",
             identity=card.identity_hint,
             identity_hint=card.identity_hint,
             relationships={"protagonist": card.relationship_to_protagonist} if card.relationship_to_protagonist else {},
             observed_behaviors=list(card.behavior_hints),
             appearance=AppearanceProfile(
+                gender=("女性" if raw_gender == "女" else ("男性" if raw_gender == "男" else None)),
                 age_range=card.age_hint,
                 distinctive_features=list(card.appearance_hints),
             ),

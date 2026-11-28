@@ -1,4 +1,4 @@
-/* Galgame 式阅读舞台：全屏背景 + 左侧单立绘 + 右下对话框 */
+/* Galgame 式阅读舞台：全屏背景 + 左侧单立绘 + 底部居中对话框 */
 
 /* 2026-11-27 真·全屏化：卡片与舞台都占满整个视口（100vw × 100vh），
    顶栏/圆点轨已收进右上角控件条与齿轮抽屉，不再占用舞台高度。
@@ -73,7 +73,7 @@ body:has(.gal) {
   background: radial-gradient(ellipse at 50% 30%, rgba(76, 114, 160, 0.36) 0%, var(--bg-canvas-deep) 75%);
 }
 
-/* 立绘：只一位，固定贴屏幕左边；对话框从约六分之一处开始，只压住立绘右缘一点点 */
+/* 立绘：固定贴屏幕左边，底部自然承接居中对话框上方 */
 .gal-portraits {
   position: absolute;
   inset: 0;
@@ -83,7 +83,7 @@ body:has(.gal) {
 
 .gal-portrait {
   position: absolute;
-  bottom: 168px;
+  bottom: 128px;
   height: min(62%, 520px);
   max-width: 34%;
   object-fit: contain;
@@ -96,15 +96,17 @@ body:has(.gal) {
   left: 8px;
 }
 
-/* 对话框：左边缘只留约六分之一给立绘，右边缘贴屏、下边缘留白，整体加高承载放大后的台词 */
+/* 对话框：水平居中，四角圆润，恢复舒适精致的原有字号与排印 */
 .gal-dialog {
   position: absolute;
-  left: 16.667%;
+  left: 0;
   right: 0;
+  margin: 0 auto;
+  width: min(980px, calc(100% - 48px));
   bottom: 20px;
-  min-height: 220px;
-  padding: 22px 30px 66px;
-  border-radius: 20px 0 0 20px;
+  min-height: 132px;
+  padding: 18px 26px 46px;
+  border-radius: 18px;
   background: linear-gradient(180deg, rgba(16, 28, 46, 0.58) 0%, rgba(10, 18, 32, 0.76) 100%);
   border: 1px solid var(--border-default);
   backdrop-filter: var(--glass-backdrop);
@@ -125,9 +127,9 @@ body:has(.gal) {
 
 .gal-dialog-name {
   position: absolute;
-  top: -18px;
-  left: 22px;
-  padding: 5px 18px;
+  top: -16px;
+  left: 20px;
+  padding: 4px 15px;
   border-radius: var(--radius-pill);
   background: linear-gradient(180deg, rgba(28, 44, 70, 0.72), rgba(14, 24, 40, 0.84));
   border: 1px solid var(--border-strong);
@@ -135,16 +137,18 @@ body:has(.gal) {
   -webkit-backdrop-filter: var(--glass-backdrop-sm);
   box-shadow: var(--shadow-sm), var(--glass-rim);
   color: var(--accent-sky-text);
-  font-size: 18px;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
   font-weight: 500;
 }
 
 .gal-dialog-text {
   margin: 4px 0 0;
-  font-size: 32px;
-  line-height: 1.55;
-  min-height: 100px;
-  max-height: 44vh;
+  font-family: var(--font-sans);
+  font-size: 16.5px;
+  line-height: 1.72;
+  min-height: 60px;
+  max-height: 22vh;
   overflow-y: auto;
   letter-spacing: 0.01em;
 }
@@ -172,14 +176,14 @@ body:has(.gal) {
 .gal-end {
   position: absolute;
   color: var(--text-muted);
-  font-size: 18px;
+  font-size: 14px;
 }
 
 .gal-next-hint {
-  right: 10px;
-  bottom: 8px;
-  width: 56px;
-  height: 56px;
+  right: 8px;
+  bottom: 4px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -191,8 +195,8 @@ body:has(.gal) {
 }
 
 .gal-end {
-  right: 28px;
-  bottom: 20px;
+  right: 22px;
+  bottom: 14px;
 }
 
 @keyframes gal-float {
@@ -307,10 +311,10 @@ body:has(.gal) {
 .gal-choices-overlay {
   position: absolute;
   right: 20px;
-  bottom: 270px;
+  bottom: 174px;
   z-index: 4;
   width: min(520px, calc(100% - 40px));
-  max-height: calc(100% - 330px);
+  max-height: calc(100% - 230px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -592,8 +596,8 @@ body:has(.gal) {
   }
 
   .gal-portrait {
-    bottom: 170px;
-    height: 36%;
+    bottom: 112px;
+    height: 42%;
     max-width: 48%;
   }
 
@@ -601,43 +605,45 @@ body:has(.gal) {
 
   .gal-dialog {
     left: 10px;
-    right: 0;
+    right: 10px;
+    width: auto;
     bottom: 12px;
-    min-height: 190px;
-    padding: 18px 18px 58px;
-    border-radius: 16px 0 0 16px;
+    min-height: 116px;
+    padding: 14px 16px 40px;
+    border-radius: 16px;
   }
 
   .gal-dialog-name {
-    top: -16px;
+    top: -15px;
     left: 14px;
-    font-size: 16px;
+    padding: 3px 12px;
+    font-size: 13px;
   }
 
   .gal-dialog-text {
-    font-size: 28px;
-    line-height: 1.5;
-    min-height: 78px;
-    max-height: 42vh;
+    font-size: 15px;
+    line-height: 1.65;
+    min-height: 50px;
+    max-height: 26vh;
   }
 
   .gal-next-hint {
     right: 4px;
-    bottom: 4px;
-    width: 48px;
-    height: 48px;
+    bottom: 2px;
+    width: 40px;
+    height: 40px;
   }
 
   .gal-end {
-    right: 18px;
-    bottom: 14px;
+    right: 14px;
+    bottom: 10px;
   }
 
   .gal-choices-overlay {
     left: 10px;
     right: 10px;
-    bottom: 210px;
+    bottom: 144px;
     width: auto;
-    max-height: calc(100% - 260px);
+    max-height: calc(100% - 196px);
   }
 }

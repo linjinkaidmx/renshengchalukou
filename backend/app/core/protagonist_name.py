@@ -109,7 +109,12 @@ def pick_character_name(
     return primary[start]
 
 
-def ensure_ledger_persons_named(ledger: "Ledger", *, seed_prefix: str = "") -> bool:
+def ensure_ledger_persons_named(
+    ledger: "Ledger",
+    *,
+    seed_prefix: str = "",
+    narrative: str = "",
+) -> bool:
     """将账本中误用为「她/他/前同事/对象/旧书店老板」等占位名的配角替换为真实中文姓名，并把原称谓保留到 aliases。"""
     changed = False
     used: set[str] = set()
@@ -117,14 +122,23 @@ def ensure_ledger_persons_named(ledger: "Ledger", *, seed_prefix: str = "") -> b
         nm = (p.name or "").strip()
         if nm and not is_placeholder_character_name(nm):
             used.add(nm)
-    for p in ledger.persons:
-        role_norm = type(p).normalized_role(p.role)
-        if role_norm == "protagonist":
-            continue
+    non_protag = [p for p in ledger.persons if type(p).normalized_role(p.role) != "protagonist"]
+    sole_npc_gender = ""
+    if len(non_protag) == 1 and narrative:
+        has_she = bool(re.search(r"她(?![们俩])", narrative))
+        has_he = bool(re.search(r"他(?![们俩])", narrative))
+        if has_she and not has_he:
+            sole_npc_gender = "女"
+        elif has_he and not has_she:
+            sole_npc_gender = "男"
+
+    for p in non_protag:
         old_name = (p.name or "").strip()
         if not is_placeholder_character_name(old_name):
             continue
-        hint = " ".join(x for x in (p.gender, old_name, p.identity, p.identity_hint) if x)
+        cur_gender = (p.gender or "").strip()
+        explicit_gender_hint = cur_gender or (sole_npc_gender if len(non_protag) == 1 else "")
+        hint = " ".join(x for x in (explicit_gender_hint, old_name, p.identity, p.identity_hint) if x)
         real_name = pick_character_name(
             seed=f"{seed_prefix}:{p.person_id}:{old_name}",
             gender_hint=hint,
@@ -133,8 +147,15 @@ def ensure_ledger_persons_named(ledger: "Ledger", *, seed_prefix: str = "") -> b
         used.add(real_name)
         if old_name and old_name not in p.aliases:
             p.aliases.append(old_name)
-        if old_name in ("她", "他") and not (p.gender or "").strip():
-            p.gender = "女" if old_name == "她" else "男"
+        if not cur_gender:
+            if old_name in ("她", "他"):
+                p.gender = "女" if old_name == "她" else "男"
+            elif explicit_gender_hint in ("女", "男"):
+                p.gender = explicit_gender_hint
+            elif _FEMALE_HINT_WORDS_RE.search(hint) and not _MALE_HINT_WORDS_RE.search(hint):
+                p.gender = "女"
+            elif _MALE_HINT_WORDS_RE.search(hint) and not _FEMALE_HINT_WORDS_RE.search(hint):
+                p.gender = "男"
         if not (p.identity or "").strip() and old_name not in ("她", "他", ""):
             p.identity = old_name
         p.name = real_name

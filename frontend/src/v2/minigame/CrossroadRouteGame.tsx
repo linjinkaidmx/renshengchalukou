@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { minigameSfx } from "./minigameAudio";
 import { computeConnectedRoute } from "./routeUtils";
 
 interface RouteTile {
@@ -67,7 +68,11 @@ export function CrossroadRouteGame({
 
   const rotateTile = (index: number) => {
     if (busy) return;
-    setVisualTurns((prev) => prev.map((val, idx) => (idx === index ? val + 1 : val)));
+    const nextVisual = visualTurns.map((val, idx) => (idx === index ? val + 1 : val));
+    const nextNormalized = nextVisual.map((t) => ((t % 4) + 4) % 4);
+    const nextRoute = computeConnectedRoute(size, kinds, nextNormalized);
+    minigameSfx.playTileRotate(nextRoute.energized.has(index), nextRoute.connected);
+    setVisualTurns(nextVisual);
   };
 
   return (
@@ -99,7 +104,7 @@ export function CrossroadRouteGame({
             <button
               key={`${tile.r}-${tile.c}`}
               type="button"
-              className={`minigame-route-tile ${isLit ? "is-energized" : ""} ${isStart ? "is-start" : ""} ${isEnd ? "is-end" : ""}`}
+              className={`minigame-route-tile mg-keycap ${isLit ? "is-energized" : ""} ${isStart ? "is-start" : ""} ${isEnd ? "is-end" : ""}`}
               disabled={busy}
               aria-label={`第 ${tile.r + 1} 行第 ${tile.c + 1} 列路段，当前角度 ${(turns % 4) * 90} 度`}
               onClick={() => rotateTile(idx)}
@@ -124,7 +129,10 @@ export function CrossroadRouteGame({
           className="minigame-secondary"
           type="button"
           disabled={busy}
-          onClick={() => setVisualTurns(initialTurns)}
+          onClick={() => {
+            minigameSfx.playReset();
+            setVisualTurns(initialTurns);
+          }}
         >
           重置角度
         </button>
@@ -132,7 +140,10 @@ export function CrossroadRouteGame({
           className="minigame-primary"
           type="button"
           disabled={busy}
-          onClick={() => onSubmit({ rotations: normalizedRotations })}
+          onClick={() => {
+            minigameSfx.playConfirm();
+            onSubmit({ rotations: normalizedRotations });
+          }}
         >
           {busy ? "正在通行…" : connected ? "确认通行" : "提交当前路线"}
         </button>
@@ -142,7 +153,10 @@ export function CrossroadRouteGame({
         className="minigame-skip"
         type="button"
         disabled={busy}
-        onClick={() => onSubmit({ rotations: [] })}
+        onClick={() => {
+          minigameSfx.playBackspace();
+          onSubmit({ rotations: [] });
+        }}
       >
         跳过挑战，接受备用分支
       </button>

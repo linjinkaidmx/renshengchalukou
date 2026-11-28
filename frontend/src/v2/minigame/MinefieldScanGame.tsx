@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { minigameSfx } from "./minigameAudio";
 
 interface MineCell {
   r: number;
@@ -41,6 +42,8 @@ export function MinefieldScanGame({
 
   const toggleFlag = (key: string) => {
     if (busy) return;
+    const willFlag = !flaggedSet.has(key);
+    minigameSfx.playFlagToggle(willFlag);
     setFlagged((prev) =>
       prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
     );
@@ -88,7 +91,7 @@ export function MinefieldScanGame({
             <button
               key={key}
               type="button"
-              className={`minigame-mine-cell is-unknown ${isFlagged ? "is-flagged" : ""}`}
+              className={`minigame-mine-cell mg-keycap is-unknown ${isFlagged ? "is-flagged" : ""}`}
               disabled={busy}
               aria-pressed={isFlagged}
               aria-label={`第 ${cell.r + 1} 行第 ${cell.c + 1} 列，${isFlagged ? "已标记为雷区" : "未知格，点击标雷"}`}
@@ -105,7 +108,10 @@ export function MinefieldScanGame({
           className="minigame-secondary"
           type="button"
           disabled={busy || flagged.length === 0}
-          onClick={() => setFlagged([])}
+          onClick={() => {
+            minigameSfx.playReset();
+            setFlagged([]);
+          }}
         >
           清空标记
         </button>
@@ -113,7 +119,10 @@ export function MinefieldScanGame({
           className="minigame-primary"
           type="button"
           disabled={busy || flagged.length !== mineCount}
-          onClick={() => onSubmit({ flagged })}
+          onClick={() => {
+            minigameSfx.playConfirm();
+            onSubmit({ flagged });
+          }}
         >
           {busy ? "正在排雷…" : "确认排雷"}
         </button>
@@ -123,7 +132,10 @@ export function MinefieldScanGame({
         className="minigame-skip"
         type="button"
         disabled={busy}
-        onClick={() => onSubmit({ flagged: [] })}
+        onClick={() => {
+          minigameSfx.playBackspace();
+          onSubmit({ flagged: [] });
+        }}
       >
         跳过挑战，接受备用分支
       </button>

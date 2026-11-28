@@ -507,7 +507,7 @@ describe("GalStage", () => {
     fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
     fireEvent.click(body);
     expect(container.querySelector(".gal-dialog")?.getAttribute("data-beat-type")).toBe("inner");
-    expect(container.querySelector(".gal-dialog-name")?.textContent).toBe("你");
+    expect(container.querySelector(".gal-dialog-name")).toBeNull();
     expect(body.textContent).toBe("【攥紧衣角】 这下被看穿了");
 
     fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
@@ -604,7 +604,77 @@ describe("GalStage", () => {
     expect(body.textContent).toBe("照片底下跟了一行字");
   });
 
-  it("超长旁白或对话段会自动按句切割，不会一屏塞满整段文字", async () => {
+  it("心理描写无论所属人为谁都不在左上角显示姓名或「你」", () => {
+    vi.useFakeTimers();
+    renderStage({
+      segments: [
+        {
+          segment_id: "in-pro",
+          page_index: 0,
+          order: 1,
+          speaker_type: "character",
+          character_id: "p_pro",
+          speaker_name: "你",
+          beat_type: "inner",
+          text: "心里忽然空了一拍。",
+        },
+        {
+          segment_id: "in-npc",
+          page_index: 0,
+          order: 2,
+          speaker_type: "character",
+          character_id: "p1",
+          speaker_name: "周砚秋",
+          beat_type: "inner",
+          text: "她暗自把钥匙攥紧。",
+        },
+      ],
+    });
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(body);
+    expect(document.querySelector(".gal-dialog")?.getAttribute("data-beat-type")).toBe("inner");
+    expect(document.querySelector(".gal-dialog-name")).toBeNull();
+    expect(body.textContent).toBe("心里忽然空了一拍");
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(document.querySelector(".gal-dialog")?.getAttribute("data-beat-type")).toBe("inner");
+    expect(document.querySelector(".gal-dialog-name")).toBeNull();
+    expect(body.textContent).toBe("她暗自把钥匙攥紧");
+  });
+
+  it("同页连续多句旁白合并成同一张旁白卡，不跨类型或跨页混并", () => {
+    vi.useFakeTimers();
+    const onProgress = vi.fn();
+    renderStage({
+      segments: [
+        { segment_id: "n1", page_index: 0, order: 1, speaker_type: "narrator", character_id: null, beat_type: "narration", text: "楼道灯亮了。" },
+        { segment_id: "n2", page_index: 0, order: 2, speaker_type: "narrator", character_id: null, beat_type: "narration", text: "桌上放着一张旧车票。" },
+        { segment_id: "d1", page_index: 0, order: 3, speaker_type: "character", character_id: "p1", beat_type: "dialogue", text: "走吧。" },
+        { segment_id: "n3", page_index: 0, order: 4, speaker_type: "narrator", character_id: null, beat_type: "narration", text: "风吹过站台。" },
+        { segment_id: "n4", page_index: 1, order: 1, speaker_type: "narrator", character_id: null, beat_type: "narration", text: "下一页换景了。" },
+      ],
+      onProgress,
+    });
+    const body = screen.getByRole("paragraph");
+    fireEvent.click(body);
+    expect(body.textContent).toBe("楼道灯亮了。桌上放着一张旧车票");
+    expect(onProgress).toHaveBeenCalledWith(0, 4);
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(screen.getByText("周砚秋")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(body.textContent).toBe("风吹过站台");
+
+    fireEvent.click(screen.getByRole("button", { name: "继续下一句" }));
+    fireEvent.click(body);
+    expect(body.textContent).toBe("下一页换景了");
+  });
+
+  it("超过 4 行的超长旁白会自动按旁白逻辑拆分成多张均衡卡片", async () => {
     const longText = [
       "你把红手套放回箱子，坐在储物间地板上，背靠着墙。外面天已经黑了，你还没开灯。",
       "手机屏幕的光照在膝盖上，你翻到那条语音，又听了一遍。他描述路线的时候声音里带着风，好像已经骑在路上了。",
@@ -613,19 +683,21 @@ describe("GalStage", () => {
     ].join("");
     const onProgress = vi.fn();
     renderStage({
-      segments: [{ segment_id: "long-1", page_index: 0, order: 1, speaker_type: "narrator", character_id: null, text: longText }],
+      segments: [{ segment_id: "long-1", page_index: 0, order: 1, speaker_type: "narrator", character_id: null, beat_type: "narration", text: longText }],
       onProgress,
     });
 
     await waitFor(() => expect(onProgress).toHaveBeenCalled());
     const totalSegments = onProgress.mock.calls.at(-1)?.[1] ?? 0;
-    expect(totalSegments).toBeGreaterThanOrEqual(3);
-    // 首屏只展示切分后的前段，不直接把整段最后一句塞进首屏
+    expect(totalSegments).toBe(2);
+    // 首屏停在逻辑转折前的两句，不提前塞入后面的段落
     expect(screen.queryByText(/最后那通电话/)).toBeNull();
 
     fireEvent.keyDown(window, { key: "Enter" });
     fireEvent.keyDown(window, { key: "Enter" });
     await waitFor(() => expect(onProgress).toHaveBeenCalledWith(1, totalSegments));
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(screen.getByRole("paragraph").textContent?.startsWith("再后来你们见面就少了")).toBe(true);
   });
 
   it("传入 persistKey 时离开页面再返回能恢复到上次阅读句与完成态", async () => {
@@ -982,5 +1054,116 @@ describe("GalStage", () => {
         persona: expect.objectContaining({ name: "林知夏", gender: "女", age: "24岁", identity: "馆员" }),
       }),
     );
+  });
+
+  it("账本人物 gender 为空且身份中性时，优先读取卡片 speaker_gender=female 并透传给语音接口", () => {
+    vi.useFakeTimers();
+    const speak = vi.fn().mockResolvedValue(undefined);
+    const provider = {
+      listVoices: vi.fn().mockResolvedValue([]),
+      speak,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      stop: vi.fn(),
+    };
+    const neutralLedger = {
+      anchor: { protagonist_name: "傅怀升", gender: "男" },
+      persons: [
+        { person_id: "p_pro", name: "傅怀升", role: "protagonist", gender: "男" },
+        { person_id: "p_sz", name: "桑稚", role: "配角", gender: "", identity: "艺人" },
+      ],
+    } as unknown as Ledger;
+
+    render(
+      <GalStage
+        stageKey="test-speaker-gender-priority"
+        scenes={[]}
+        bgUrls={[]}
+        portraits={[]}
+        voiceProvider={provider}
+        segments={[
+          {
+            segment_id: "seg-sz-1",
+            page_index: 0,
+            order: 1,
+            speaker_type: "character",
+            character_id: "p_sz",
+            speaker_name: "桑稚",
+            beat_type: "dialogue",
+            speaker_gender: "female",
+            text: "我经纪人说，你们的物料下周就发。",
+          },
+        ]}
+        ledger={neutralLedger}
+        onDone={vi.fn()}
+      />,
+    );
+
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect(speak).toHaveBeenLastCalledWith(
+      expect.objectContaining({ segment_id: "seg-sz-1", text: "我经纪人说，你们的物料下周就发" }),
+      "auto:female",
+      expect.objectContaining({
+        gender: "female",
+        persona: expect.objectContaining({ name: "桑稚", gender: "女", identity: "艺人" }),
+      }),
+    );
+  });
+
+  it("非打字态下若首句自动播放被 NotAllowedError 拦截，首次点击先原地解锁重播而不跳过该句", async () => {
+    window.sessionStorage.clear();
+    const persistKey = "test-gal-autoplay-unlock";
+    window.sessionStorage.setItem(persistKey, JSON.stringify({ idx: 1, done: false }));
+
+    const speak = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("play() failed because user didn't interact"), { name: "NotAllowedError" }))
+      .mockResolvedValue(undefined);
+    const provider = {
+      listVoices: vi.fn().mockResolvedValue([]),
+      speak,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const navSegs: SpeechSegment[] = [
+      { segment_id: "seg-0", page_index: 0, order: 1, speaker_type: "narrator", character_id: null, beat_type: "narration", text: "走廊灯灭了。" },
+      { segment_id: "seg-1", page_index: 0, order: 2, speaker_type: "character", character_id: "p1", speaker_name: "周砚秋", beat_type: "dialogue", text: "先别走。" },
+      { segment_id: "seg-2", page_index: 0, order: 3, speaker_type: "character", character_id: "p1", speaker_name: "周砚秋", beat_type: "dialogue", text: "把伞带上。" },
+    ];
+
+    renderStage({ persistKey, segments: navSegs, voiceProvider: provider });
+
+    // 从持久化游标 idx=1 恢复时直接处于非打字完整展示态
+    expect(screen.getByRole("paragraph").textContent).toBe("先别走");
+    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+
+    // 让 rejected promise 的 catch 微任务落地记录 pendingAutoplayRef
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 首次点击：先解锁并重播「先别走」，停留在同一句不跳过
+    fireEvent.click(screen.getByRole("paragraph"));
+    expect(screen.getByRole("paragraph").textContent).toBe("先别走");
+    expect(speak).toHaveBeenCalledTimes(2);
+    expect(speak).toHaveBeenLastCalledWith(
+      expect.objectContaining({ segment_id: "seg-1", text: "先别走" }),
+      expect.any(String),
+      expect.anything(),
+    );
+
+    // 再次点击：正常推进到下一句「把伞带上」
+    fireEvent.click(screen.getByRole("paragraph"));
+    expect(screen.getByText("周砚秋")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(speak).toHaveBeenLastCalledWith(
+        expect.objectContaining({ segment_id: "seg-2", text: "把伞带上" }),
+        expect.any(String),
+        expect.anything(),
+      ),
+    );
+    window.sessionStorage.clear();
   });
 });

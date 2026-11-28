@@ -1,12 +1,12 @@
 import type { SpeechSegment } from "../types";
-import type { VoiceOption, VoiceProvider, VoiceSpeakOptions } from "./voice.types";
+import type { VoiceOption, VoicePrewarmItem, VoiceProvider, VoiceSpeakOptions } from "./voice.types";
 
 interface CachedAudioEntry {
   url: string;
   isObjectUrl: boolean;
 }
 
-const MAX_CACHE_ENTRIES = 30;
+const MAX_CACHE_ENTRIES = 80;
 
 function createAbortError(message: string): Error {
   return typeof DOMException !== "undefined"
@@ -30,6 +30,12 @@ export class HttpTTSProvider implements VoiceProvider {
     string,
     { promise: Promise<string | null>; controller: AbortController }
   >();
+  private prewarmQueue: VoicePrewarmItem[] = [];
+  private prewarmRunning = false;
+  private prewarmPaused = false;
+  private prewarmPauseOwner: number | null = null;
+  private activeSpeakKey: string | null = null;
+  private disposed = false;
   private readonly preferStream: boolean;
 
   constructor(
@@ -130,6 +136,7 @@ export class HttpTTSProvider implements VoiceProvider {
     if (options?.persona) bodyPayload.persona = options.persona;
     if (options?.stageCue) bodyPayload.stage_cue = options.stageCue;
     if (options?.instructions) bodyPayload.instructions = options.instructions;
+    if (options?.priority === "low") bodyPayload.priority = "low";
     if (withStream) bodyPayload.prefer_stream = true;
     return { rate, cacheKey, bodyPayload };
   }
@@ -163,20 +170,26 @@ export class HttpTTSProvider implements VoiceProvider {
       throw createAbortError("TTS playback stopped");
     }
     if (!data.audio_url) throw new Error("TTS 服务没有返回可播放的音频");
-    this.setCachedUrl(cacheKey, data.audio_url, false);
+    if (!data.audio_url.includes("/tts/stream/")) {
+      this.setCachedUrl(cacheKey, data.audio_url, false);
+    }
     return data.audio_url;
   }
 
-  /** 后台提前预合成下一句对话并写入内存缓存（静默容错，不打断当前播放）。 */
-  prefetch(
+  private startPrefetch(
     segment: SpeechSegment,
     voiceId?: string | null,
     options?: VoiceSpeakOptions,
-  ): void {
-    if (!segment.text.trim()) return;
+  ): Promise<string | null> | null {
+    if (this.disposed || !segment.text.trim()) return null;
     const { cacheKey, bodyPayload } = this.buildSpeakParams(segment, voiceId, options, false);
-    if (this.getCachedUrl(cacheKey) || this.inflightPrefetch.has(cacheKey)) {
-      return;
+    const cached = this.getCachedUrl(cacheKey);
+    if (cached) {
+      return Promise.resolve(cached);
+    }
+    const existing = this.inflightPrefetch.get(cacheKey);
+    if (existing) {
+      return existing.promise;
     }
 
     const controller = new AbortController();
@@ -204,6 +217,76 @@ export class HttpTTSProvider implements VoiceProvider {
     })();
 
     this.inflightPrefetch.set(cacheKey, { promise, controller });
+    return promise;
+  }
+
+  /** 后台提前预合成下一句对话并写入内存缓存（静默容错，不打断当前播放）。 */
+  prefetch(
+    segment: SpeechSegment,
+    voiceId?: string | null,
+    options?: VoiceSpeakOptions,
+  ): void {
+    void this.startPrefetch(segment, voiceId, options);
+  }
+
+  /** 串行前瞻预热多句台词：适配后端并发度 1 的限制，同时只中止集合外的过时预取。 */
+  prewarm(items: VoicePrewarmItem[]): void {
+    if (this.disposed) return;
+    const desiredKeys = new Set<string>();
+    const nextQueue: VoicePrewarmItem[] = [];
+    const seenQueueKeys = new Set<string>();
+
+    for (const item of items) {
+      if (!item.segment.text.trim()) continue;
+      const { cacheKey } = this.buildSpeakParams(item.segment, item.voiceId, item.options, false);
+      desiredKeys.add(cacheKey);
+      if (seenQueueKeys.has(cacheKey) || this.getCachedUrl(cacheKey)) {
+        continue;
+      }
+      seenQueueKeys.add(cacheKey);
+      nextQueue.push({
+        segment: item.segment,
+        voiceId: item.voiceId,
+        options: { ...item.options, priority: "low" },
+      });
+    }
+
+    this.prewarmQueue = nextQueue;
+    for (const [pendingKey, entry] of this.inflightPrefetch) {
+      if (!desiredKeys.has(pendingKey) && pendingKey !== this.activeSpeakKey) {
+        entry.controller.abort();
+        this.inflightPrefetch.delete(pendingKey);
+      }
+    }
+
+    if (!this.prewarmPaused && !this.prewarmRunning && this.prewarmQueue.length > 0) {
+      void this.drainPrewarmQueue();
+    }
+  }
+
+  private async drainPrewarmQueue(): Promise<void> {
+    if (this.prewarmRunning) return;
+    this.prewarmRunning = true;
+    try {
+      while (!this.disposed && !this.prewarmPaused && this.prewarmQueue.length > 0) {
+        const item = this.prewarmQueue.shift();
+        if (!item || !item.segment.text.trim()) continue;
+        const { cacheKey } = this.buildSpeakParams(item.segment, item.voiceId, item.options, false);
+        if (this.getCachedUrl(cacheKey)) continue;
+        const pending = this.startPrefetch(item.segment, item.voiceId, {
+          ...item.options,
+          priority: "low",
+        });
+        if (pending) {
+          await pending;
+        }
+      }
+    } finally {
+      this.prewarmRunning = false;
+      if (!this.disposed && !this.prewarmPaused && this.prewarmQueue.length > 0) {
+        void this.drainPrewarmQueue();
+      }
+    }
   }
 
   async speak(
@@ -221,87 +304,105 @@ export class HttpTTSProvider implements VoiceProvider {
       options,
       this.preferStream,
     );
+    this.activeSpeakKey = cacheKey;
     let source = this.getCachedUrl(cacheKey);
+    const cacheHit = Boolean(source);
 
-    if (!source) {
-      const inflight = this.inflightPrefetch.get(cacheKey);
-      if (inflight) {
-        const prefetched = await inflight.promise;
-        if (generation !== this.playbackGeneration) {
-          throw createAbortError("TTS playback stopped");
+    try {
+      if (!source) {
+        // 未命中本地内存缓存时暂停并中止非当前句预热，把后端 TTS 通道完全让给当前句
+        this.prewarmPaused = true;
+        this.prewarmPauseOwner = generation;
+        for (const [pendingKey, entry] of this.inflightPrefetch) {
+          if (pendingKey !== cacheKey) {
+            entry.controller.abort();
+            this.inflightPrefetch.delete(pendingKey);
+          }
         }
-        if (prefetched) {
-          source = prefetched;
+
+        const inflight = this.inflightPrefetch.get(cacheKey);
+        if (inflight) {
+          const prefetched = await inflight.promise;
+          if (generation !== this.playbackGeneration) {
+            throw createAbortError("TTS playback stopped");
+          }
+          if (prefetched) {
+            source = prefetched;
+          }
+        }
+
+        if (!source) {
+          const controller = new AbortController();
+          this.controller = controller;
+          const response = await fetch(this.baseUrl + "/synthesize", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...this.headers },
+            signal: controller.signal,
+            body: JSON.stringify(bodyPayload),
+          });
+          const resolved = await this.resolveAudioSource(
+            response,
+            cacheKey,
+            controller,
+            () => generation !== this.playbackGeneration,
+          );
+          if (this.controller === controller) {
+            this.controller = null;
+          }
+          if (!resolved) {
+            return;
+          }
+          source = resolved;
         }
       }
-    }
 
-    if (!source) {
-      for (const [pendingKey, entry] of this.inflightPrefetch) {
-        if (pendingKey !== cacheKey) {
-          entry.controller.abort();
-          this.inflightPrefetch.delete(pendingKey);
-        }
+      if (generation !== this.playbackGeneration) {
+        throw createAbortError("TTS playback stopped");
       }
 
-      const controller = new AbortController();
-      this.controller = controller;
-      const response = await fetch(this.baseUrl + "/synthesize", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...this.headers },
-        signal: controller.signal,
-        body: JSON.stringify(bodyPayload),
+      const audio = new Audio(source);
+      audio.playbackRate = rate;
+      this.audio = audio;
+      await new Promise<void>((resolve, reject) => {
+        this.currentReject = reject;
+        audio.onended = () => {
+          if (generation !== this.playbackGeneration || this.audio !== audio || this.currentReject !== reject) {
+            return;
+          }
+          this.currentReject = null;
+          this.cleanup();
+          resolve();
+        };
+        audio.onerror = () => {
+          if (generation !== this.playbackGeneration || this.audio !== audio || this.currentReject !== reject) {
+            return;
+          }
+          this.currentReject = null;
+          this.cleanup();
+          this.deleteCachedUrl(cacheKey);
+          reject(new Error("云端 TTS 音频播放失败"));
+        };
+        void audio.play().catch((error: unknown) => {
+          if (generation !== this.playbackGeneration || this.audio !== audio || this.currentReject !== reject) {
+            return;
+          }
+          this.currentReject = null;
+          this.cleanup();
+          reject(error instanceof Error ? error : new Error("浏览器拒绝播放云端音频"));
+        });
       });
-      const resolved = await this.resolveAudioSource(
-        response,
-        cacheKey,
-        controller,
-        () => generation !== this.playbackGeneration,
-      );
-      if (this.controller === controller) {
-        this.controller = null;
+    } finally {
+      if (this.activeSpeakKey === cacheKey && generation === this.playbackGeneration) {
+        this.activeSpeakKey = null;
       }
-      if (!resolved) {
-        return;
+      if (!cacheHit && this.prewarmPauseOwner === generation) {
+        this.prewarmPauseOwner = null;
+        this.prewarmPaused = false;
+        if (!this.disposed && this.prewarmQueue.length > 0) {
+          void this.drainPrewarmQueue();
+        }
       }
-      source = resolved;
     }
-
-    if (generation !== this.playbackGeneration) {
-      throw createAbortError("TTS playback stopped");
-    }
-
-    const audio = new Audio(source);
-    audio.playbackRate = rate;
-    this.audio = audio;
-    await new Promise<void>((resolve, reject) => {
-      this.currentReject = reject;
-      audio.onended = () => {
-        if (generation !== this.playbackGeneration || this.audio !== audio || this.currentReject !== reject) {
-          return;
-        }
-        this.currentReject = null;
-        this.cleanup();
-        resolve();
-      };
-      audio.onerror = () => {
-        if (generation !== this.playbackGeneration || this.audio !== audio || this.currentReject !== reject) {
-          return;
-        }
-        this.currentReject = null;
-        this.cleanup();
-        this.deleteCachedUrl(cacheKey);
-        reject(new Error("云端 TTS 音频播放失败"));
-      };
-      void audio.play().catch((error: unknown) => {
-        if (generation !== this.playbackGeneration || this.audio !== audio || this.currentReject !== reject) {
-          return;
-        }
-        this.currentReject = null;
-        this.cleanup();
-        reject(error instanceof Error ? error : new Error("浏览器拒绝播放云端音频"));
-      });
-    });
   }
 
   pause(): void {
@@ -318,17 +419,33 @@ export class HttpTTSProvider implements VoiceProvider {
     this.currentReject = null;
     this.controller?.abort();
     this.controller = null;
-    if (this.audio) {
-      this.audio.pause();
-      this.audio.currentTime = 0;
-    }
+    const audio = this.audio;
     this.cleanup();
+    if (audio) {
+      audio.pause();
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // ignore unseekable stream
+      }
+      if (typeof audio.removeAttribute === "function") {
+        audio.removeAttribute("src");
+      } else if ("src" in audio) {
+        audio.src = "";
+      }
+      if (typeof audio.load === "function") {
+        audio.load();
+      }
+    }
     if (reject) {
       reject(createAbortError("TTS playback stopped"));
     }
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.prewarmPaused = true;
+    this.prewarmQueue = [];
     this.stop();
     for (const entry of this.inflightPrefetch.values()) {
       entry.controller.abort();

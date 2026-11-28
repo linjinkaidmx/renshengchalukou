@@ -23,7 +23,11 @@ from .genre_prompts import list_genres
 from .identity import Actor, IDENTITIES, get_actor, log_in_mock, log_out
 from .llm_gateway import LLMCallError
 from .main_agent import MainAgent
-from .minigame_context import build_preview_memory_sequence_config
+from .minigame_context import (
+    build_preview_dino_runner_config,
+    build_preview_evidence_desk_config,
+    build_preview_memory_sequence_config,
+)
 from .minigame_registry import (
     DEFAULT_MINIGAME_REGISTRY,
     MiniGameNotFound,
@@ -852,7 +856,7 @@ async def list_tts_voices() -> dict[str, Any]:
 
 
 @router.post("/tts/synthesize")
-async def synthesize_tts_audio(payload: dict[str, Any]) -> Response:
+async def synthesize_tts_audio(payload: dict[str, Any], request: Request) -> Response:
     """将纯对白正文合成为音频（默认免密钥 edge-tts；配置 BREEZE_API_KEY 优先 Breeze，或可通过 TTS_PROVIDER=zhipu 切换智谱）。"""
     beat_type = payload.get("beat_type")
     if beat_type is not None and str(beat_type).strip():
@@ -874,6 +878,7 @@ async def synthesize_tts_audio(payload: dict[str, Any]) -> Response:
     instructions = str(payload.get("instructions") or "").strip() or None
     stage_cue = str(payload.get("stage_cue") or "").strip() or None
     prefer_stream = bool(payload.get("prefer_stream"))
+    low_priority = str(payload.get("priority") or "").strip().lower() == "low"
     req_voice_id = str(payload.get("voice_id") or "") or None
     req_gender = str(payload.get("gender") or "") or None
     req_char_id = str(payload.get("character_id") or "") or None
@@ -915,6 +920,8 @@ async def synthesize_tts_audio(payload: dict[str, Any]) -> Response:
             persona=persona,
             instructions=instructions,
             stage_cue=stage_cue,
+            is_disconnected=request.is_disconnected,
+            low_priority=low_priority,
         )
     except TTSNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail="TTS_NOT_CONFIGURED") from exc
@@ -932,13 +939,13 @@ async def synthesize_tts_audio(payload: dict[str, Any]) -> Response:
 
 
 @router.get("/tts/stream/{ticket_id}")
-async def stream_tts_audio(ticket_id: str) -> StreamingResponse:
+async def stream_tts_audio(ticket_id: str, request: Request) -> StreamingResponse:
     """按流式票据实时透传 MP3 音频分片，关闭代理缓冲以实现 0.5s~1s 首包起播。"""
     svc = TTSService()
     if not svc.has_stream_ticket(ticket_id):
         raise HTTPException(status_code=404, detail="TTS_STREAM_TICKET_NOT_FOUND")
     return StreamingResponse(
-        svc.stream_by_ticket(ticket_id),
+        svc.stream_by_ticket(ticket_id, is_disconnected=request.is_disconnected),
         media_type="audio/mpeg",
         headers={
             "Cache-Control": "no-transform",
@@ -1007,6 +1014,10 @@ async def start_minigame_preview(payload: dict[str, Any]) -> dict[str, Any]:
         config = dict(preset["config"])
         if game_type == "memory_sequence":
             title, config = build_preview_memory_sequence_config()
+        elif game_type == "evidence_desk":
+            title, config = build_preview_evidence_desk_config()
+        elif game_type == "dino_runner":
+            title, config = build_preview_dino_runner_config()
         challenge = adapter.create_challenge(config)
     except MiniGameNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc))

@@ -75,4 +75,43 @@ describe("MiniGameHost", () => {
     fireEvent.click(button);
     expect(onContinue).toHaveBeenCalledOnce();
   });
+
+  it("renders fullscreen stage with story background image or genre fallback and audio controls", () => {
+    const { container } = render(
+      <MiniGameHost
+        session={makeSession({ status: "pending", game_type: "clue_lock", title: "解开档案柜" })}
+        backgroundUrl="/assets/bg-custom.png"
+        storyContext="潜入档案室查验旧记录"
+        onSubmit={vi.fn()}
+        onContinue={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelector(".mg-fullscreen")).toBeInTheDocument();
+    const bgEl = container.querySelector(".mg-stage-bg") as HTMLElement | null;
+    expect(bgEl?.style.backgroundImage).toContain("/assets/bg-custom.png");
+    expect(screen.getByText("当前抉择：潜入档案室查验旧记录")).toBeInTheDocument();
+
+    const sfxBtn = screen.getByRole("button", { name: /音效/ });
+    expect(sfxBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(sfxBtn);
+    expect(sfxBtn).toHaveAttribute("aria-pressed", "false");
+
+    const bgmBtn = screen.getByRole("button", { name: /配乐/ });
+    expect(bgmBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(bgmBtn);
+    expect(bgmBtn).toHaveAttribute("aria-pressed", "false");
+
+    cleanup();
+    const { container: fallbackContainer } = render(
+      <MiniGameHost
+        session={makeSession({ status: "pending", game_type: "timing_strike" })}
+        genre="suspense"
+        onSubmit={vi.fn()}
+        onContinue={vi.fn()}
+      />,
+    );
+    const fallbackBg = fallbackContainer.querySelector(".mg-stage-bg") as HTMLElement | null;
+    expect(fallbackBg?.style.backgroundImage).toContain("/bg-fallback/suspense.png");
+  });
 });

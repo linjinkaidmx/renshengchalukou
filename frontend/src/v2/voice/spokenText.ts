@@ -1,14 +1,18 @@
 import type { Ledger, SpeechSegment } from "../types";
-import type { CharacterVoicePersona } from "./voice.types";
+import {
+  DEFAULT_NARRATOR_VOICE_ID,
+  type CharacterVoicePersona,
+  type VoiceSpeakOptions,
+} from "./voice.types";
 
 const STAGE_CUE_RE = /【([^】]*)】/g;
 const LEADING_PUNCT_RE = /^[\s，,、:：;；。]+/;
 const HAS_SPEECH_CHARS_RE = /[\w\u4e00-\u9fff]/;
 
 const FEMALE_HINT_RE =
-  /(?:女|female|woman|girl|她|奶奶|外婆|姥姥|阿姨|姐姐|妹妹|母亲|妈妈|学姐|女士|女孩|少女|闺蜜|女友|太太|大妈|婆婆|老太太)/i;
+  /(?:女|female|woman|girl|她|奶奶|外婆|姥姥|阿婆|老妇|老太太|婆婆|大妈|大娘|阿姨|母亲|妈妈|姐姐|妹妹|表姐|表妹|学姐|学妹|师姐|师妹|女士|女孩|少女|姑娘|小姐|嫂子|姑姑|闺女|闺蜜|女友|前女友|老婆|妻子|媳妇|太太)/i;
 const MALE_HINT_RE =
-  /(?:男|male|man|boy|他|爷爷|外公|姥爷|大爷|大叔|叔叔|哥哥|弟弟|父亲|爸爸|学长|先生|男孩|少年|男友|老头|老翁|伯伯|舅舅|胡须|胡子)/i;
+  /(?:男|male|man|boy|他|爷爷|外公|姥爷|阿公|老汉|老头|老翁|大爷|大叔|叔叔|大伯|伯伯|舅舅|父亲|爸爸|哥哥|弟弟|表哥|表弟|学长|学弟|师兄|师弟|先生|绅士|男孩|少年|小伙|男友|前男友|老公|丈夫|胡须|胡子)/i;
 
 /** 提取台词中的【动作/神态】提示文本，供云端 TTS 注入表演提示词。 */
 export function extractStageCueText(rawText: string): string {
@@ -104,6 +108,16 @@ export function resolveAutoGenderVoiceId(
   seg: SpeechSegment,
   ledger?: Ledger | null,
 ): string {
+  if (seg.speaker_gender === "female" || seg.speaker_gender === "male") {
+    return `auto:${seg.speaker_gender}`;
+  }
+  const segCid = (seg.character_id || "").trim();
+  if (segCid.startsWith("pronoun:她")) {
+    return "auto:female";
+  }
+  if (segCid.startsWith("pronoun:他")) {
+    return "auto:male";
+  }
   const { isProtag, matchedPerson, matchedProfile } = findMatchedCharacter(seg, ledger);
   const candidates = [
     matchedPerson?.gender,
@@ -149,6 +163,7 @@ export function buildCharacterVoicePersona(
     matchedPerson?.gender ||
     matchedProfile?.appearance?.gender ||
     (isProtag ? ledger?.anchor?.gender : "") ||
+    (seg.speaker_gender === "female" ? "女" : seg.speaker_gender === "male" ? "男" : "") ||
     ""
   ).trim();
   const age = (
@@ -217,4 +232,68 @@ export function buildCharacterVoicePersona(
   if (userDescription) out.user_description = userDescription;
 
   return Object.keys(out).length > 0 ? out : null;
+}
+
+/** 统一解析单句对白的目标音色 ID：角色档案音色 > 账本人物音色 > 台词音色 > 性别自动分配。 */
+export function resolveSegmentVoiceId(
+  seg: SpeechSegment,
+  ledger?: Ledger | null,
+): string {
+  const profile = seg.character_id
+    ? ledger?.characterProfiles?.find((item) => item.characterId === seg.character_id)
+    : undefined;
+  const profileVoice = (
+    (profile as unknown as { voiceId?: string } | undefined)?.voiceId ?? ""
+  ).trim();
+  if (profileVoice && profileVoice !== DEFAULT_NARRATOR_VOICE_ID) {
+    return profileVoice;
+  }
+  const person = seg.character_id
+    ? ledger?.persons?.find((item) => item.person_id === seg.character_id)
+    : undefined;
+  const personVoice = (person?.voice_id ?? "").trim();
+  if (personVoice && personVoice !== DEFAULT_NARRATOR_VOICE_ID) {
+    return personVoice;
+  }
+  const segVoice = (seg.voice_id ?? "").trim();
+  if (segVoice && segVoice !== DEFAULT_NARRATOR_VOICE_ID) {
+    return segVoice;
+  }
+  return resolveAutoGenderVoiceId(seg, ledger);
+}
+
+export interface DialogueSpeakTask {
+  spokenSegment: SpeechSegment;
+  chosenVoice: string;
+  speakOptions?: VoiceSpeakOptions;
+}
+
+/** 统一构建对白朗读/预热任务，保证开场预热、阅读滑窗与实时播放的缓存键完全一致。 */
+export function buildDialogueSpeakTask(
+  targetSeg: SpeechSegment,
+  ledger?: Ledger | null,
+): DialogueSpeakTask | null {
+  const spoken = extractSpokenDialogueText(targetSeg.text);
+  if (!spoken) return null;
+  const chosenVoice = resolveSegmentVoiceId(targetSeg, ledger);
+  const spokenSegment: SpeechSegment = { ...targetSeg, text: spoken };
+  const stageCue = extractStageCueText(targetSeg.text);
+  const persona = buildCharacterVoicePersona(targetSeg, ledger);
+  const explicitGender =
+    chosenVoice === "auto:female"
+      ? "female"
+      : chosenVoice === "auto:male"
+        ? "male"
+        : targetSeg.speaker_gender === "female" || targetSeg.speaker_gender === "male"
+          ? targetSeg.speaker_gender
+          : undefined;
+  const speakOptions: VoiceSpeakOptions | undefined =
+    persona || stageCue || explicitGender
+      ? {
+          ...(persona ? { persona } : {}),
+          ...(stageCue ? { stageCue } : {}),
+          ...(explicitGender ? { gender: explicitGender } : {}),
+        }
+      : undefined;
+  return { spokenSegment, chosenVoice, speakOptions };
 }

@@ -383,6 +383,7 @@ class CharacterCard(BaseModel):
     character_id: str | None = None
     name: str
     role: Literal["supporting"] = "supporting"
+    gender: str = ""
     identity_hint: str = ""
     age_hint: str | None = None
     appearance_hints: list[str] = Field(default_factory=list)
@@ -893,6 +894,7 @@ class SpeechSegment(BaseModel):
     character_id: str | None = None
     speaker_name: str | None = None
     beat_type: Literal["dialogue", "action", "expression", "inner", "environment", "narration"] | None = None
+    speaker_gender: Literal["female", "male", "neutral"] | None = None
     voice_id: str | None = None
     text: str
 

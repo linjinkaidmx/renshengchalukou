@@ -57,6 +57,7 @@ class EngineSettings(BaseModel):
     deepseek_api_keys: str = ""
     deepseek_base_url: str = "https://api.deepseek.com/v1"
     deepseek_model: str = "deepseek-chat"
+    deepseek_thinking_model: str = ""
 
     ark_api_key: str = ""
     ark_api_keys: str = ""
@@ -192,6 +193,7 @@ def get_settings() -> EngineSettings:
         deepseek_api_keys=os.getenv("DEEPSEEK_API_KEYS", ""),
         deepseek_base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"),
         deepseek_model=os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+        deepseek_thinking_model=os.getenv("DEEPSEEK_THINKING_MODEL", ""),
         ark_api_key=os.getenv("ARK_API_KEY", "") or (legacy_api_key if legacy_is_ark else ""),
         ark_api_keys=os.getenv("ARK_API_KEYS", ""),
         ark_base_url=os.getenv("ARK_BASE_URL", "") or (

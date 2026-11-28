@@ -16,7 +16,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any, AsyncIterator, Literal
+from typing import Any, AsyncIterator, Awaitable, Callable, Literal
 import uuid
 from weakref import WeakKeyDictionary
 
@@ -32,11 +32,11 @@ _LEADING_PUNCT_RE = re.compile(r"^[\s，,、:：;；。]+")
 _HAS_SPEECH_CHARS_RE = re.compile(r"[\w\u4e00-\u9fff]")
 
 _FEMALE_GENDER_RE = re.compile(
-    r"(?:女|female|woman|girl|她|少女|女声|女士|女高音|女中音|奶奶|外婆|姥姥|阿姨|姐姐|妹妹|母亲|妈妈|学姐|女孩|闺蜜|女友|太太|大妈|婆婆|老太太)",
+    r"(?:女|female|woman|girl|她|少女|女声|女士|女高音|女中音|奶奶|外婆|姥姥|阿婆|老妇|老太太|婆婆|大妈|大娘|阿姨|姐姐|妹妹|表姐|表妹|母亲|妈妈|学姐|学妹|师姐|师妹|女孩|姑娘|小姐|嫂子|姑姑|闺女|闺蜜|女友|老婆|妻子|媳妇|太太)",
     re.IGNORECASE,
 )
 _MALE_GENDER_RE = re.compile(
-    r"(?:男|male|man|boy|他|少年|男声|先生|男高音|男中音|男低音|绅士|爷爷|外公|姥爷|大爷|大叔|叔叔|哥哥|弟弟|父亲|爸爸|学长|男孩|男友|老头|老翁|伯伯|舅舅|胡须|胡子)",
+    r"(?:男|male|man|boy|他|少年|男声|先生|男高音|男中音|男低音|绅士|爷爷|外公|姥爷|阿公|老汉|大爷|大叔|叔叔|大伯|哥哥|弟弟|表哥|表弟|父亲|爸爸|学长|学弟|师兄|师弟|男孩|小伙|男友|老公|丈夫|老头|老翁|伯伯|舅舅|胡须|胡子)",
     re.IGNORECASE,
 )
 _FANTASY_OR_VILLAIN_RE = re.compile(
@@ -60,6 +60,22 @@ _PERSONA_TONE_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 _BREEZE_LOOP_SEMAPHORES: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
 _REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 _KEEPALIVE_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
+
+
+@dataclass
+class _BreezePriorityState:
+    sem: asyncio.Semaphore
+    live_waiters: int = 0
+    live_idle: asyncio.Event | None = None
+
+    def get_idle_event(self) -> asyncio.Event:
+        if self.live_idle is None:
+            self.live_idle = asyncio.Event()
+            self.live_idle.set()
+        return self.live_idle
+
+
+_BREEZE_PRIORITY_STATES: WeakKeyDictionary[asyncio.AbstractEventLoop, _BreezePriorityState] = WeakKeyDictionary()
 
 _STREAM_TICKET_TTL_SECONDS = 600.0
 _MAX_STREAM_TICKETS = 256
@@ -109,6 +125,74 @@ def _get_breeze_semaphore() -> asyncio.Semaphore:
         sem = asyncio.Semaphore(1)
         _BREEZE_LOOP_SEMAPHORES[loop] = sem
     return sem
+
+
+def _get_breeze_priority_state() -> _BreezePriorityState:
+    loop = asyncio.get_running_loop()
+    sem = _get_breeze_semaphore()
+    state = _BREEZE_PRIORITY_STATES.get(loop)
+    if state is None or state.sem is not sem:
+        state = _BREEZE_PRIORITY_STATES.get(loop)
+        if state is None:
+            state = _BreezePriorityState(sem=sem)
+            _BREEZE_PRIORITY_STATES[loop] = state
+        else:
+            state.sem = sem
+    return state
+
+
+@asynccontextmanager
+async def _acquire_breeze_slot(
+    *,
+    low_priority: bool = False,
+    is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+) -> AsyncIterator[bool]:
+    """协调实时播放（高优）与后台预热（低优）的 Breeze 并发槽位，确保实时请求优先插队。"""
+    state = _get_breeze_priority_state()
+    idle_event = state.get_idle_event()
+
+    if not low_priority:
+        state.live_waiters += 1
+        idle_event.clear()
+        acquired = False
+        try:
+            if is_disconnected is not None and await is_disconnected():
+                yield False
+                return
+            await state.sem.acquire()
+            acquired = True
+            if is_disconnected is not None and await is_disconnected():
+                yield False
+                return
+            yield True
+        finally:
+            if acquired:
+                state.sem.release()
+            state.live_waiters = max(0, state.live_waiters - 1)
+            if state.live_waiters == 0:
+                idle_event.set()
+        return
+
+    while True:
+        if is_disconnected is not None and await is_disconnected():
+            yield False
+            return
+        if state.live_waiters > 0:
+            await idle_event.wait()
+            continue
+        await state.sem.acquire()
+        if is_disconnected is not None and await is_disconnected():
+            state.sem.release()
+            yield False
+            return
+        if state.live_waiters > 0:
+            state.sem.release()
+            continue
+        try:
+            yield True
+        finally:
+            state.sem.release()
+        return
 
 
 @asynccontextmanager
@@ -378,9 +462,9 @@ def build_breeze_instructions(
         else:
             constraint_clause = f"严格限定为儿童声线{detail_suffix}，音色稚嫩清脆、语调轻快，绝不使用成人低沉嗓音"
     elif resolved_gender == "female":
-        constraint_clause = "严格限定为女性声线"
+        constraint_clause = "严格限定为女性声线，音色清晰自然，绝不使用男声"
     elif resolved_gender == "male":
-        constraint_clause = "严格限定为男性声线"
+        constraint_clause = "严格限定为男性声线，音色清晰自然，绝不使用女声"
 
     identity = str(p.get("identity") or p.get("identity_hint") or "").strip()
     if identity.lower() in {"supporting", "protagonist", "配角", "主角"}:
@@ -801,9 +885,14 @@ class TTSService:
         persona: dict[str, Any] | None = None,
         instructions: str | None = None,
         stage_cue: str | None = None,
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+        low_priority: bool = False,
     ) -> tuple[bytes, str] | None:
         spoken = extract_spoken_dialogue_text(raw_text)
         if not spoken:
+            return None
+
+        if is_disconnected is not None and await is_disconnected():
             return None
 
         provider = self.active_provider
@@ -856,12 +945,20 @@ class TTSService:
                     target_voice,
                     speed=clamped_speed,
                     instructions=breeze_instructions,
+                    is_disconnected=is_disconnected,
+                    low_priority=low_priority,
                 )
+                if not audio_bytes and is_disconnected is not None and await is_disconnected():
+                    return None
+                if is_disconnected is not None and await is_disconnected():
+                    return None
                 tmp_path = self.cache_dir / f"{digest}.mp3.tmp.{os.getpid()}"
                 tmp_path.write_bytes(audio_bytes)
                 os.replace(tmp_path, cache_path)
                 return audio_bytes, "audio/mpeg"
             except Exception as exc:
+                if is_disconnected is not None and await is_disconnected():
+                    return None
                 if self.tts_provider != "auto":
                     raise
                 logger.warning("Breeze TTS 合成失败，自动平滑降级为 edge-tts：%s", exc)
@@ -926,6 +1023,8 @@ class TTSService:
         *,
         speed: float = 1.0,
         instructions: str = "",
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+        low_priority: bool = False,
     ) -> bytes:
         url = f"{self.breeze_base_url}/text-to-speech/{voice_id}"
         headers = {
@@ -946,8 +1045,12 @@ class TTSService:
             voice_settings["guidance_scale"] = 3.5 if "严格限定为" in clean_instr else 2.5
         payload["voice_settings"] = voice_settings
 
-        sem = _get_breeze_semaphore()
-        async with sem:
+        async with _acquire_breeze_slot(
+            low_priority=low_priority,
+            is_disconnected=is_disconnected,
+        ) as granted:
+            if not granted:
+                return b""
             async with _borrow_httpx_client(self.timeout) as client:
                 resp = await client.post(
                     url,
@@ -1098,8 +1201,13 @@ class TTSService:
         )
         return PreparedTTS(cached_audio=None, media_type="audio/mpeg", ticket_id=ticket_id)
 
-    async def stream_by_ticket(self, ticket_id: str) -> AsyncIterator[bytes]:
-        """按票据流式产出 MP3 分片，并在结束后原子写入本地磁盘缓存。"""
+    async def stream_by_ticket(
+        self,
+        ticket_id: str,
+        *,
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+    ) -> AsyncIterator[bytes]:
+        """按票据流式产出 MP3 分片，并在结束后原子写入本地磁盘缓存；客户端断开时立刻中止释放并发锁。"""
         _prune_stream_tickets()
         ticket = _STREAM_TICKETS.get(ticket_id)
         if ticket is None:
@@ -1108,6 +1216,8 @@ class TTSService:
         if ticket.cache_path.exists() and ticket.cache_path.stat().st_size > 0:
             data = ticket.cache_path.read_bytes()
             for pos in range(0, len(data), 32768):
+                if is_disconnected is not None and await is_disconnected():
+                    return
                 yield data[pos : pos + 32768]
             return
 
@@ -1125,8 +1235,12 @@ class TTSService:
             buf = bytearray()
             yielded_any = False
             try:
-                sem = _get_breeze_semaphore()
-                async with sem:
+                async with _acquire_breeze_slot(
+                    low_priority=False,
+                    is_disconnected=is_disconnected,
+                ) as granted:
+                    if not granted:
+                        return
                     async with _borrow_httpx_client(self.timeout) as client:
                         async with client.stream(
                             "POST",
@@ -1138,6 +1252,8 @@ class TTSService:
                             if resp.status_code != 200:
                                 resp.raise_for_status()
                             async for chunk in resp.aiter_bytes(chunk_size=4096):
+                                if is_disconnected is not None and await is_disconnected():
+                                    return
                                 if chunk:
                                     yielded_any = True
                                     buf.extend(chunk)
@@ -1149,6 +1265,8 @@ class TTSService:
                     os.replace(tmp_path, ticket.cache_path)
                 return
             except Exception as exc:
+                if is_disconnected is not None and await is_disconnected():
+                    return
                 if yielded_any or ticket.tts_provider_mode != "auto":
                     raise
                 logger.warning("Breeze 流式合成失败，无缝切换 edge-tts 流：%s", exc)
@@ -1176,6 +1294,8 @@ class TTSService:
                 )
 
         # edge-tts 流式输出
+        if is_disconnected is not None and await is_disconnected():
+            return
         try:
             import edge_tts
         except ImportError as exc:
@@ -1186,6 +1306,8 @@ class TTSService:
         comm = edge_tts.Communicate(text=ticket.spoken, voice=ticket.voice_id, rate=rate_str)
         edge_buf = bytearray()
         async for chunk in comm.stream():
+            if is_disconnected is not None and await is_disconnected():
+                return
             if isinstance(chunk, dict) and chunk.get("type") == "audio":
                 data = chunk.get("data")
                 if data:

@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Ledger, SpeechSegment, VisualScene } from "../types";
 import type { VoiceProvider, VoiceSpeakOptions } from "../voice/voice.types";
-import { DEFAULT_NARRATOR_VOICE_ID } from "../voice/voice.types";
+import { bgmDuck } from "../music/bgmPlayer";
 import {
-  buildCharacterVoicePersona,
+  buildDialogueSpeakTask as buildSharedDialogueSpeakTask,
   extractSpokenDialogueText,
-  extractStageCueText,
   isDialogueSegment,
-  resolveAutoGenderVoiceId,
 } from "../voice/spokenText";
 import "./gal.css";
 
@@ -54,6 +52,12 @@ interface GalStageProps {
 export const TYPE_SPEEDS = [30, 12, 60] as const; // 中 / 快 / 慢，逐字间隔毫秒
 export const SPEED_LABELS = ["中速", "快速", "慢速"] as const;
 const GAL_SEGMENT_MAX_CHARS = 78;
+const GAL_NARRATION_LINE_CHARS = 42;
+const GAL_NARRATION_MAX_LINES = 4;
+const GAL_NARRATION_MAX_CHARS = GAL_NARRATION_LINE_CHARS * GAL_NARRATION_MAX_LINES; // 168
+const NARRATION_LOGIC_BREAK_RE =
+  /^(?:然而|但是|不过|可是|只是|偏偏|于是|后来|再后来|之后|不久后|没过多久|过了一会儿|过了片刻|片刻后|良久|与此同时|另一边|而此时|此时|这时|忽然|突然|紧接着|接着|第二天|次日|那天|那年|直到|终于|最后|最终|其实|原来|从那以后|自那以后)/;
+const NARRATION_NO_SEP_ENDING_RE = /[。！？!?…，,;；：:、”’」』]|——$/;
 const SCENE_MARK_INLINE_RE = /---SCENE:([^-\n]{1,40})---/g;
 
 function stripCardTrailingPunct(raw: string): string {
@@ -68,6 +72,160 @@ function stripCardTrailingPunct(raw: string): string {
     }
   }
   return out;
+}
+
+function isNarrationSegment(seg: SpeechSegment): boolean {
+  if (seg.beat_type === "narration") return true;
+  if (!seg.beat_type && seg.speaker_type === "narrator" && !seg.character_id && !seg.speaker_name?.trim()) {
+    return true;
+  }
+  return false;
+}
+
+function joinNarrationUnitTexts(texts: string[]): string {
+  let out = "";
+  for (const raw of texts) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (!out) {
+      out = part;
+    } else if (NARRATION_NO_SEP_ENDING_RE.test(out)) {
+      out = `${out}${part}`;
+    } else {
+      out = `${out}。${part}`;
+    }
+  }
+  return out;
+}
+
+function estimateNarrationLines(text: string): number {
+  let total = 0;
+  for (const line of text.split(/\n/)) {
+    const clean = line.trim();
+    if (clean) {
+      total += Math.max(1, Math.ceil(clean.length / GAL_NARRATION_LINE_CHARS));
+    }
+  }
+  return total;
+}
+
+interface NarrationUnit {
+  text: string;
+  paraBreakBefore: boolean;
+}
+
+function splitNarrationIntoUnits(rawParts: string[]): NarrationUnit[] {
+  const units: NarrationUnit[] = [];
+  for (let rIdx = 0; rIdx < rawParts.length; rIdx += 1) {
+    const trimmed = rawParts[rIdx].trim();
+    if (!trimmed) continue;
+    const subParas = trimmed.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+    for (let pIdx = 0; pIdx < subParas.length; pIdx += 1) {
+      const sub = subParas[pIdx];
+      const paraChanged = units.length > 0 && (pIdx > 0 || rIdx > 0);
+      const sentences = sub.match(/[^。！？!?…]+(?:[。！？!?…]+[”’」』】）)]*|$)/gu) ?? [sub];
+      let firstInSub = true;
+      for (const sentence of sentences) {
+        const s = sentence.trim();
+        if (!s) continue;
+        if (s.length <= GAL_NARRATION_MAX_CHARS) {
+          units.push({ text: s, paraBreakBefore: paraChanged && firstInSub });
+          firstInSub = false;
+          continue;
+        }
+        const clauses = s.match(/[^，；,;、]+(?:[，；,;、]+[”’」』】）)]*|$)/gu) ?? [s];
+        for (const clause of clauses) {
+          const c = clause.trim();
+          if (!c) continue;
+          if (c.length <= GAL_NARRATION_MAX_CHARS) {
+            units.push({ text: c, paraBreakBefore: paraChanged && firstInSub });
+            firstInSub = false;
+          } else {
+            for (let offset = 0; offset < c.length; offset += GAL_NARRATION_MAX_CHARS) {
+              units.push({
+                text: c.slice(offset, offset + GAL_NARRATION_MAX_CHARS),
+                paraBreakBefore: paraChanged && firstInSub,
+              });
+              firstInSub = false;
+            }
+          }
+        }
+      }
+    }
+  }
+  return units;
+}
+
+/**
+ * 连续多句旁白默认合并为同一张卡片；仅在超过约 4 行（168 字）时按段落/逻辑转折/均衡长度切分。
+ */
+function splitNarrationByLogic(rawParts: string[]): string[] {
+  const units = splitNarrationIntoUnits(rawParts);
+  if (!units.length) return [];
+
+  const fullText = joinNarrationUnitTexts(units.map((u) => u.text));
+  if (
+    fullText.length <= GAL_NARRATION_MAX_CHARS &&
+    estimateNarrationLines(fullText) <= GAL_NARRATION_MAX_LINES
+  ) {
+    const cleaned = stripCardTrailingPunct(fullText);
+    return cleaned ? [cleaned] : [];
+  }
+
+  const n = units.length;
+  if (n === 1) {
+    const cleaned = stripCardTrailingPunct(fullText);
+    return cleaned ? [cleaned] : [];
+  }
+
+  const minK = Math.max(2, Math.ceil(fullText.length / GAL_NARRATION_MAX_CHARS));
+  const targetLen = fullText.length / minK;
+
+  const dpCount = new Array<number>(n + 1).fill(Number.POSITIVE_INFINITY);
+  const dpScore = new Array<number>(n + 1).fill(Number.NEGATIVE_INFINITY);
+  const dpPrev = new Array<number>(n + 1).fill(-1);
+  dpCount[0] = 0;
+  dpScore[0] = 0;
+
+  for (let i = 1; i <= n; i += 1) {
+    for (let j = 0; j < i; j += 1) {
+      if (!Number.isFinite(dpCount[j])) continue;
+      const chunk = joinNarrationUnitTexts(units.slice(j, i).map((u) => u.text));
+      if (chunk.length > GAL_NARRATION_MAX_CHARS && i > j + 1) continue;
+      let boundaryBonus = 0;
+      if (j > 0) {
+        if (units[j].paraBreakBefore) boundaryBonus += 35;
+        if (NARRATION_LOGIC_BREAK_RE.test(units[j].text)) boundaryBonus += 25;
+        if (/[！？!?…]\s*$/.test(units[j - 1].text)) boundaryBonus += 10;
+      }
+      const balancePenalty = -Math.abs(chunk.length - targetLen) * 0.4;
+      const orphanPenalty = chunk.length < 22 && n > 1 ? -40 : 0;
+      const candCount = dpCount[j] + 1;
+      const candScore = dpScore[j] + boundaryBonus + balancePenalty + orphanPenalty;
+      if (candCount < dpCount[i] || (candCount === dpCount[i] && candScore > dpScore[i])) {
+        dpCount[i] = candCount;
+        dpScore[i] = candScore;
+        dpPrev[i] = j;
+      }
+    }
+  }
+
+  if (dpPrev[n] === -1) {
+    const cleaned = stripCardTrailingPunct(fullText);
+    return cleaned ? [cleaned] : [];
+  }
+
+  const slices: string[] = [];
+  let idx = n;
+  while (idx > 0) {
+    const prevIdx = dpPrev[idx];
+    if (prevIdx < 0) break;
+    const chunk = stripCardTrailingPunct(joinNarrationUnitTexts(units.slice(prevIdx, idx).map((u) => u.text)));
+    if (chunk) slices.push(chunk);
+    idx = prevIdx;
+  }
+  slices.reverse();
+  return slices;
 }
 
 function packUnits(units: string[], maxChars: number): string[] {
@@ -241,24 +399,54 @@ export function GalStage({
     const sorted = segments
       .filter((seg) => seg.text.trim())
       .sort((a, b) => a.page_index - b.page_index || a.order - b.order);
+    const sceneExpanded = sorted.flatMap((rawSeg) => expandSegmentWithSceneSplit(rawSeg));
     const expanded: SpeechSegment[] = [];
-    for (const rawSeg of sorted) {
-      for (const seg of expandSegmentWithSceneSplit(rawSeg)) {
-        const parts = splitGalText(seg.text);
-        if (parts.length === 0) continue;
-        if (parts.length === 1) {
-          expanded.push({ ...seg, text: formatStageSegmentText(seg, parts[0]) });
-        } else {
-          parts.forEach((part, partIdx) => {
-            expanded.push({
-              ...seg,
-              segment_id: `${seg.segment_id}#${partIdx}`,
-              text: formatStageSegmentText(seg, part),
-            });
-          });
+    let narrationRun: SpeechSegment[] = [];
+
+    const flushNarrationRun = () => {
+      if (!narrationRun.length) return;
+      const base = narrationRun[0];
+      const parts = splitNarrationByLogic(narrationRun.map((item) => item.text));
+      parts.forEach((part, partIdx) => {
+        const cleaned = formatStageSegmentText(base, part);
+        if (!cleaned) return;
+        expanded.push({
+          ...base,
+          segment_id: parts.length === 1 ? base.segment_id : `${base.segment_id}#${partIdx}`,
+          speaker_type: "narrator",
+          character_id: null,
+          speaker_name: null,
+          beat_type: "narration",
+          text: cleaned,
+        });
+      });
+      narrationRun = [];
+    };
+
+    for (const seg of sceneExpanded) {
+      if (isNarrationSegment(seg)) {
+        if (narrationRun.length && narrationRun[0].page_index !== seg.page_index) {
+          flushNarrationRun();
         }
+        narrationRun.push(seg);
+        continue;
+      }
+      flushNarrationRun();
+      const parts = splitGalText(seg.text);
+      if (parts.length === 0) continue;
+      if (parts.length === 1) {
+        expanded.push({ ...seg, text: formatStageSegmentText(seg, parts[0]) });
+      } else {
+        parts.forEach((part, partIdx) => {
+          expanded.push({
+            ...seg,
+            segment_id: `${seg.segment_id}#${partIdx}`,
+            text: formatStageSegmentText(seg, part),
+          });
+        });
       }
     }
+    flushNarrationRun();
     return expanded;
   }, [segments]);
 
@@ -338,7 +526,6 @@ export function GalStage({
   const advance = useCallback(() => {
     if (loadingMessage) return;
     if (
-      typing &&
       pendingAutoplayRef.current &&
       voiceOn &&
       typeof voiceProvider?.speak === "function" &&
@@ -347,10 +534,19 @@ export function GalStage({
       const pending = pendingAutoplayRef.current;
       if (pending.seg.segment_id === seg.segment_id) {
         pendingAutoplayRef.current = null;
-        if (pending.options) {
-          void voiceProvider.speak(pending.seg, pending.voiceId, pending.options).catch(() => {});
-        } else {
-          void voiceProvider.speak(pending.seg, pending.voiceId).catch(() => {});
+        bgmDuck(true);
+        const replayPromise = pending.options
+          ? voiceProvider.speak(pending.seg, pending.voiceId, pending.options)
+          : voiceProvider.speak(pending.seg, pending.voiceId);
+        void replayPromise
+          .catch((err: unknown) => {
+            if (!(err instanceof Error && err.name === "AbortError")) {
+              console.warn("[GalStage] 点击重播语音失败:", err);
+            }
+          })
+          .finally(() => bgmDuck(false));
+        if (!typing) {
+          return;
         }
       }
     }
@@ -433,17 +629,19 @@ export function GalStage({
     (lastSpeakerId && portraitById.has(lastSpeakerId) ? lastSpeakerId : null) ??
     fallbackPortraitId;
 
-  // —— 名字与语音：主角一律标注「你」，其余人物标注对应姓名；四大角色描写卡均展示对应人名 ——
+  // —— 名字与语音：仅对白/动作/神态卡片左上角展示对应人物（主角标注「你」），心理描写/旁白/环境一律不标人名 ——
   const nameFor = useCallback(
     (s: SpeechSegment | undefined): string | null => {
       if (!s) return null;
+      if (s.beat_type === "inner" || s.beat_type === "narration" || s.beat_type === "environment") {
+        return null;
+      }
       const isCharBeat =
         s.speaker_type === "character" ||
         Boolean(s.speaker_name?.trim()) ||
         s.beat_type === "dialogue" ||
         s.beat_type === "action" ||
-        s.beat_type === "expression" ||
-        s.beat_type === "inner";
+        s.beat_type === "expression";
       if (!isCharBeat && !s.character_id) return null;
       if (s.speaker_name === "你") return "你";
       const person = s.character_id
@@ -459,51 +657,9 @@ export function GalStage({
     },
     [ledger],
   );
-  const voiceIdFor = useCallback(
-    (s: SpeechSegment): string => {
-      const profile = s.character_id
-        ? ledger?.characterProfiles?.find((item) => item.characterId === s.character_id)
-        : undefined;
-      const profileVoice = (
-        (profile as unknown as { voiceId?: string } | undefined)?.voiceId ?? ""
-      ).trim();
-      if (profileVoice && profileVoice !== DEFAULT_NARRATOR_VOICE_ID) {
-        return profileVoice;
-      }
-      const person = s.character_id
-        ? ledger?.persons?.find((item) => item.person_id === s.character_id)
-        : undefined;
-      const personVoice = (person?.voice_id ?? "").trim();
-      if (personVoice && personVoice !== DEFAULT_NARRATOR_VOICE_ID) {
-        return personVoice;
-      }
-      const segVoice = (s.voice_id ?? "").trim();
-      if (segVoice && segVoice !== DEFAULT_NARRATOR_VOICE_ID) {
-        return segVoice;
-      }
-      return resolveAutoGenderVoiceId(s, ledger);
-    },
-    [ledger],
-  );
-
   const buildDialogueSpeakTask = useCallback(
-    (targetSeg: SpeechSegment) => {
-      const spoken = extractSpokenDialogueText(targetSeg.text);
-      if (!spoken) return null;
-      const chosenVoice = voiceIdFor(targetSeg);
-      const spokenSegment: SpeechSegment = { ...targetSeg, text: spoken };
-      const stageCue = extractStageCueText(targetSeg.text);
-      const persona = buildCharacterVoicePersona(targetSeg, ledgerRef.current);
-      const speakOptions: VoiceSpeakOptions | undefined =
-        persona || stageCue
-          ? {
-              ...(persona ? { persona } : {}),
-              ...(stageCue ? { stageCue } : {}),
-            }
-          : undefined;
-      return { spokenSegment, chosenVoice, speakOptions };
-    },
-    [voiceIdFor],
+    (targetSeg: SpeechSegment) => buildSharedDialogueSpeakTask(targetSeg, ledgerRef.current),
+    [],
   );
 
   // 逐句朗读：仅语言描写（dialogue）读出，且剥离【动作/神态】提示只读纯台词内容
@@ -512,6 +668,7 @@ export function GalStage({
       voiceProvider.stop();
     }
     pendingAutoplayRef.current = null;
+    bgmDuck(false);
     if (
       !voiceOn ||
       typeof voiceProvider?.speak !== "function" ||
@@ -524,52 +681,89 @@ export function GalStage({
     const task = buildDialogueSpeakTask(seg);
     if (!task) return;
     const { spokenSegment, chosenVoice, speakOptions } = task;
+    let cancelled = false;
+    bgmDuck(true);
     const playPromise = speakOptions
       ? voiceProvider.speak(spokenSegment, chosenVoice, speakOptions)
       : voiceProvider.speak(spokenSegment, chosenVoice);
-    void playPromise.catch((err: unknown) => {
-      if (
-        err instanceof Error &&
-        (err.name === "NotAllowedError" ||
-          /not allowed|user didn't interact|play\(\) failed/i.test(err.message))
-      ) {
-        pendingAutoplayRef.current = {
-          seg: spokenSegment,
-          voiceId: chosenVoice,
-          ...(speakOptions ? { options: speakOptions } : {}),
-        };
-      }
-    });
+    void playPromise
+      .catch((err: unknown) => {
+        if (
+          err instanceof Error &&
+          (err.name === "NotAllowedError" ||
+            /not allowed|user didn't interact|play\(\) failed/i.test(err.message))
+        ) {
+          pendingAutoplayRef.current = {
+            seg: spokenSegment,
+            voiceId: chosenVoice,
+            ...(speakOptions ? { options: speakOptions } : {}),
+          };
+          return;
+        }
+        if (!(err instanceof Error && err.name === "AbortError")) {
+          console.warn("[GalStage] 语音播放失败:", err);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          bgmDuck(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+      bgmDuck(false);
+    };
   }, [voiceOn, idx, voiceProvider, seg, buildDialogueSpeakTask, loadingMessage]);
-  // 后台错峰预合成下一句台词：旁白/动作卡时提前 120ms 预热，对话中则在当前句开播 900ms 后预热下一句
+  // 后台错峰前瞻预热后续最多 5 句对白（旁白/动作阶段 50ms 立即启动，对白中延迟 350ms 避免抢占首包）；
+  // 若注入的是仅实现 prefetch 的旧测试桩，则退回单句 prefetch 保持行为兼容
   useEffect(() => {
     if (!voiceOn || !seg || loadingMessage) return;
-    if (typeof voiceProvider?.prefetch !== "function") return;
-    let nextDialogue: SpeechSegment | null = null;
+    const hasPrewarm = typeof voiceProvider?.prewarm === "function";
+    const hasPrefetch = typeof voiceProvider?.prefetch === "function";
+    if (!hasPrewarm && !hasPrefetch) return;
+
+    const upcomingTasks: NonNullable<ReturnType<typeof buildDialogueSpeakTask>>[] = [];
     for (let j = idx + 1; j < queue.length; j += 1) {
       const cand = queue[j];
-      if (cand && isDialogueSegment(cand) && extractSpokenDialogueText(cand.text)) {
-        nextDialogue = cand;
-        break;
+      if (!cand || !isDialogueSegment(cand) || !extractSpokenDialogueText(cand.text)) {
+        continue;
+      }
+      const task = buildDialogueSpeakTask(cand);
+      if (task) {
+        upcomingTasks.push(task);
+        if (!hasPrewarm || upcomingTasks.length >= 5) {
+          break;
+        }
       }
     }
-    if (!nextDialogue) return;
+    if (!upcomingTasks.length) return;
 
-    const task = buildDialogueSpeakTask(nextDialogue);
-    if (!task) return;
-    const { spokenSegment, chosenVoice, speakOptions } = task;
-    const delayMs = isDialogueSegment(seg) ? 900 : 120;
+    const delayMs = hasPrewarm
+      ? (isDialogueSegment(seg) ? 350 : 50)
+      : (isDialogueSegment(seg) ? 900 : 120);
     const timer = window.setTimeout(() => {
-      if (speakOptions) {
-        voiceProvider.prefetch?.(spokenSegment, chosenVoice, speakOptions);
+      if (hasPrewarm) {
+        voiceProvider.prewarm?.(
+          upcomingTasks.map((t) => ({
+            segment: t.spokenSegment,
+            voiceId: t.chosenVoice,
+            ...(t.speakOptions ? { options: t.speakOptions } : {}),
+          })),
+        );
       } else {
-        voiceProvider.prefetch?.(spokenSegment, chosenVoice);
+        const first = upcomingTasks[0];
+        if (first.speakOptions) {
+          voiceProvider.prefetch?.(first.spokenSegment, first.chosenVoice, first.speakOptions);
+        } else {
+          voiceProvider.prefetch?.(first.spokenSegment, first.chosenVoice);
+        }
       }
     }, delayMs);
     return () => window.clearTimeout(timer);
   }, [voiceOn, idx, queue, voiceProvider, seg, buildDialogueSpeakTask, loadingMessage]);
   useEffect(
     () => () => {
+      bgmDuck(false);
       if (typeof voiceProvider?.stop === "function") {
         voiceProvider.stop();
       }

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { minigameSfx } from "./minigameAudio";
 
 export interface MemorySequenceChallenge {
   sequence?: string[];
@@ -43,12 +44,46 @@ export function MemorySequenceGame({
     revealExpired ? "input" : "showing",
   );
   const [selected, setSelected] = useState<string[]>([]);
+  const [pressedIdx, setPressedIdx] = useState<number | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+
+  const flashPad = useCallback((idx: number) => {
+    setPressedIdx(idx);
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    flashTimerRef.current = window.setTimeout(() => {
+      setPressedIdx(null);
+      flashTimerRef.current = null;
+    }, 150);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (phase !== "showing") return;
-    const timer = window.setTimeout(() => setPhase("input"), displayMs);
+    const timer = window.setTimeout(() => {
+      minigameSfx.playConfirm();
+      setPhase("input");
+    }, displayMs);
     return () => window.clearTimeout(timer);
   }, [sessionId, displayMs, phase]);
+
+  const addSymbol = useCallback(
+    (symbol: string, idx: number) => {
+      if (phase !== "input" || busy || selected.length >= targetLength) return;
+      minigameSfx.playKeyPress(idx);
+      flashPad(idx);
+      setSelected((current) => (current.length < targetLength ? [...current, symbol] : current));
+    },
+    [busy, flashPad, phase, selected.length, targetLength],
+  );
 
   useEffect(() => {
     if (phase !== "input" || busy) return;
@@ -58,12 +93,14 @@ export function MemorySequenceGame({
       const isButton = target?.tagName === "BUTTON";
       if (event.key === "Backspace") {
         event.preventDefault();
+        minigameSfx.playBackspace();
         setSelected((current) => current.slice(0, -1));
         return;
       }
       if (event.key === "Enter" && !isButton) {
         if (targetLength > 0 && selected.length === targetLength) {
           event.preventDefault();
+          minigameSfx.playConfirm();
           onSubmit({ sequence: selected });
         }
         return;
@@ -72,31 +109,22 @@ export function MemorySequenceGame({
         const index = Number(event.key) - 1;
         if (index >= 0 && index < options.length && selected.length < targetLength) {
           event.preventDefault();
-          setSelected((current) =>
-            current.length < targetLength ? [...current, options[index]] : current,
-          );
+          addSymbol(options[index], index);
         }
         return;
       }
       if (event.key.length === 1) {
         const upper = event.key.toUpperCase();
-        const matched = options.find((opt) => opt.length === 1 && opt.toUpperCase() === upper);
-        if (matched && selected.length < targetLength) {
+        const matchIdx = options.findIndex((opt) => opt.length === 1 && opt.toUpperCase() === upper);
+        if (matchIdx >= 0 && selected.length < targetLength) {
           event.preventDefault();
-          setSelected((current) =>
-            current.length < targetLength ? [...current, matched] : current,
-          );
+          addSymbol(options[matchIdx], matchIdx);
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phase, busy, options, selected, targetLength, onSubmit]);
-
-  const addSymbol = (symbol: string) => {
-    if (phase !== "input" || busy || selected.length >= targetLength) return;
-    setSelected((current) => [...current, symbol]);
-  };
+  }, [addSymbol, phase, busy, options, selected, targetLength, onSubmit]);
 
   return (
     <div className="minigame-memory">
@@ -126,7 +154,9 @@ export function MemorySequenceGame({
         <>
           <div className="minigame-sequence minigame-sequence-visible" aria-label="记忆序列">
             {sequence.map((symbol, index) => (
-              <span className="minigame-symbol" key={symbol + "-" + index}>{symbol}</span>
+              <span className="minigame-symbol" key={symbol + "-" + index}>
+                {symbol}
+              </span>
             ))}
           </div>
           <div className="minigame-timer-track" aria-hidden="true">
@@ -139,7 +169,10 @@ export function MemorySequenceGame({
             <button
               className="minigame-secondary"
               type="button"
-              onClick={() => setPhase("input")}
+              onClick={() => {
+                minigameSfx.playConfirm();
+                setPhase("input");
+              }}
             >
               我已记住，开始作答
             </button>
@@ -149,21 +182,30 @@ export function MemorySequenceGame({
         <>
           <div className="minigame-sequence minigame-sequence-answer" aria-label="已选择序列">
             {Array.from({ length: targetLength }, (_, index) => (
-              <span className={"minigame-symbol " + (selected[index] ? "is-selected" : "is-empty")} key={index}>
+              <span
+                className={"minigame-symbol " + (selected[index] ? "is-selected" : "is-empty")}
+                key={index}
+              >
                 {selected[index] ?? "·"}
               </span>
             ))}
           </div>
           <div className="minigame-options" aria-label="可选符号">
-            {options.map((symbol) => (
+            {options.map((symbol, index) => (
               <button
-                className="minigame-option"
+                className={`minigame-option mg-keycap ${pressedIdx === index ? "is-pressed" : ""}`}
                 type="button"
                 key={symbol}
+                aria-label={symbol}
                 disabled={busy || selected.length >= targetLength}
-                onClick={() => addSymbol(symbol)}
+                onClick={() => addSymbol(symbol, index)}
               >
-                {symbol}
+                <span className="mg-keycap-text">{symbol}</span>
+                {index < 9 ? (
+                  <kbd className="mg-pad-kbd" aria-hidden="true">
+                    {index + 1}
+                  </kbd>
+                ) : null}
               </button>
             ))}
           </div>
@@ -175,7 +217,10 @@ export function MemorySequenceGame({
               className="minigame-secondary"
               type="button"
               disabled={busy || selected.length === 0}
-              onClick={() => setSelected((current) => current.slice(0, -1))}
+              onClick={() => {
+                minigameSfx.playBackspace();
+                setSelected((current) => current.slice(0, -1));
+              }}
             >
               退格
             </button>
@@ -183,7 +228,10 @@ export function MemorySequenceGame({
               className="minigame-secondary"
               type="button"
               disabled={busy || selected.length === 0}
-              onClick={() => setSelected([])}
+              onClick={() => {
+                minigameSfx.playReset();
+                setSelected([]);
+              }}
             >
               清空重选
             </button>
@@ -191,7 +239,10 @@ export function MemorySequenceGame({
               className="minigame-primary"
               type="button"
               disabled={busy || targetLength === 0 || selected.length !== targetLength}
-              onClick={() => onSubmit({ sequence: selected })}
+              onClick={() => {
+                minigameSfx.playConfirm();
+                onSubmit({ sequence: selected });
+              }}
             >
               {busy ? "正在判定…" : "提交答案"}
             </button>
@@ -203,7 +254,10 @@ export function MemorySequenceGame({
         className="minigame-skip"
         type="button"
         disabled={busy}
-        onClick={() => onSubmit({ sequence: [] })}
+        onClick={() => {
+          minigameSfx.playBackspace();
+          onSubmit({ sequence: [] });
+        }}
       >
         跳过挑战，接受备用分支
       </button>

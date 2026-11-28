@@ -6,6 +6,14 @@ from copy import deepcopy
 import secrets
 from typing import Any
 
+from .minigame_flagship import (
+    BulletDodgeGame,
+    DinoRunnerGame,
+    EvidenceDeskGame,
+    GoldGrappleGame,
+    RhythmLanesGame,
+    StealthSlideGame,
+)
 from .minigame_games import (
     ClueLockGame,
     CrossroadRouteGame,
@@ -19,9 +27,13 @@ from .minigame_games import (
 )
 
 __all__ = [
+    "BulletDodgeGame",
     "ClueLockGame",
     "CrossroadRouteGame",
     "DEFAULT_MINIGAME_REGISTRY",
+    "DinoRunnerGame",
+    "EvidenceDeskGame",
+    "GoldGrappleGame",
     "MINIGAME_PRESETS",
     "MemorySequenceGame",
     "MinefieldScanGame",
@@ -30,6 +42,8 @@ __all__ = [
     "MiniGameNotFound",
     "MiniGameRegistry",
     "MiniGameValidationError",
+    "RhythmLanesGame",
+    "StealthSlideGame",
     "StroopCalmGame",
     "TimingStrikeGame",
     "get_minigame_preset",
@@ -143,10 +157,89 @@ class MiniGameRegistry:
 
 
 MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
+    # ---- 6 款 Steam / 4399 高质感旗舰新作（故事推进默认优先抽取） ----
+    {
+        "type": "evidence_desk",
+        "title": "台灯证物核查",
+        "category": "推理解谜",
+        "featured": True,
+        "inspiration": "Steam《Papers, Please》核查盖章灵感",
+        "summary": "50 秒内交叉比对系统底档与 3 份案卷，揪出形近字、错账、越权等隐蔽破绽后盖章裁决。",
+        "estimated_seconds": 35,
+        "config": {"time_limit_ms": 50000},
+    },
+    {
+        "type": "dino_runner",
+        "title": "极速小恐龙快跑",
+        "category": "横版跑酷",
+        "featured": True,
+        "inspiration": "Chrome 经典小恐龙 × 4399 横版酷跑",
+        "summary": "操控奔跑小恐龙跳过路障仙人掌、下蹲躲低空飞鸟无人机，极速冲刺 420m 终点。",
+        "estimated_seconds": 18,
+        "config": {
+            "duration_ms": 18000,
+            "target_distance": 420,
+            "max_hits": 1,
+            "min_jumps": 3,
+        },
+    },
+    {
+        "type": "bullet_dodge",
+        "title": "狭路弹幕突围",
+        "category": "动作闪避",
+        "featured": True,
+        "inspiration": "《Undertale》战斗框 × 4399《坚持 20 秒》",
+        "summary": "控制光核在发光战术框内灵活走位 15 秒，擦过预警激光与弹幕并守住 3 格心志护盾。",
+        "estimated_seconds": 16,
+        "config": {
+            "duration_ms": 15000,
+            "max_hits": 2,
+        },
+    },
+    {
+        "type": "gold_grapple",
+        "title": "限时机械打捞",
+        "category": "物理操作",
+        "featured": True,
+        "inspiration": "4399《黄金矿工》经典摆钩机制",
+        "summary": "抓准摆动钢索的角度发射机械爪，抢在 28 秒内打捞高价值密钥与档案箱，避开沉重废铁。",
+        "estimated_seconds": 28,
+        "config": {
+            "duration_ms": 28000,
+            "target_score": 720,
+        },
+    },
+    {
+        "type": "stealth_slide",
+        "title": "暗影冰面潜行",
+        "category": "路径解谜",
+        "featured": True,
+        "inspiration": "经典《冰面滑行》×《潜行大师》",
+        "summary": "在 7×7 暗夜走廊里一滑到底，规划撞墙停点拾取门禁卡，趁巡逻光束错开前冲进撤离门。",
+        "estimated_seconds": 24,
+        "config": {
+            "size": 7,
+        },
+    },
+    {
+        "type": "rhythm_lanes",
+        "title": "四轨心跳节拍",
+        "category": "音乐节奏",
+        "featured": True,
+        "inspiration": "4399《劲舞团》×《Muse Dash》四轨下落",
+        "summary": "随鼓点敲击 D / F / J / K 四个透视霓虹轨道，串联 PERFECT 连击拉满心态能量条。",
+        "estimated_seconds": 18,
+        "config": {
+            "bpm": 120,
+        },
+    },
+    # ---- 既有 6 款经典益智挑战（持续保留兼容与轮换） ----
     {
         "type": "memory_sequence",
         "title": "记住这组线索",
         "category": "记忆",
+        "featured": False,
+        "inspiration": "瞬时记忆线索复现",
         "summary": "在倒计时内记住 4 个关键线索词的顺序，再按原顺序复现。",
         "estimated_seconds": 12,
         "config": {
@@ -160,6 +253,8 @@ MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
         "type": "timing_strike",
         "title": "把握关键时机",
         "category": "反应",
+        "featured": False,
+        "inspiration": "游标节拍拍板",
         "summary": "共 3 轮节拍摆动，在游标落入绿色最佳窗口时点击拍板（命中 2 轮即过关）。",
         "estimated_seconds": 12,
         "config": {
@@ -173,6 +268,8 @@ MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
         "type": "minefield_scan",
         "title": "识破隐匿雷区",
         "category": "推理",
+        "featured": False,
+        "inspiration": "经典数字扫雷推理",
         "summary": "根据盘面上已翻开的数字推算出唯一隐患位置，一次标出全部 3 处暗雷。",
         "estimated_seconds": 18,
         "config": {
@@ -186,6 +283,8 @@ MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
         "type": "stroop_calm",
         "title": "高压之下稳住心态",
         "category": "专注",
+        "featured": False,
+        "inspiration": "斯特鲁普抗干扰试炼",
         "summary": "连续 5 轮文字与颜色相互干扰，看清每轮指令后迅速作答（答对 4 轮过关）。",
         "estimated_seconds": 15,
         "config": {
@@ -198,6 +297,8 @@ MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
         "type": "clue_lock",
         "title": "解开线索密码锁",
         "category": "逻辑",
+        "featured": False,
+        "inspiration": "机械拨盘数字逻辑破译",
         "summary": "综合几条已知验证提示，推理并拨出唯一的 3 位数字密码。",
         "estimated_seconds": 22,
         "config": {
@@ -208,6 +309,8 @@ MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
         "type": "crossroad_route",
         "title": "打通眼前的岔路",
         "category": "空间",
+        "featured": False,
+        "inspiration": "接水管通路机关",
         "summary": "点击旋转棋盘上的路段，将左上「现状」与右下「破局」彻底连通。",
         "estimated_seconds": 16,
         "config": {
@@ -226,10 +329,15 @@ def get_minigame_preset(
     *,
     exclude_types: Collection[str] = (),
 ) -> dict[str, Any]:
-    """按类型获取小游戏预设；未指定时随机挑选一款，优先避开同局已出现过的类型。"""
+    """按类型获取小游戏预设；未指定时优先从尚未出场的 6 款旗舰新作随机抽选，避开同局重复。"""
     if game_type is None:
         excluded = set(exclude_types)
-        pool = [preset for preset in MINIGAME_PRESETS if preset["type"] not in excluded]
+        featured_pool = [
+            preset
+            for preset in MINIGAME_PRESETS
+            if preset.get("featured") and preset["type"] not in excluded
+        ]
+        pool = featured_pool or [preset for preset in MINIGAME_PRESETS if preset["type"] not in excluded]
         preset = secrets.choice(pool or MINIGAME_PRESETS)
     else:
         preset = _PRESETS_BY_TYPE.get(game_type)
@@ -239,7 +347,7 @@ def get_minigame_preset(
 
 
 def list_minigame_catalog() -> list[dict[str, Any]]:
-    """返回前端实验室页面与故事系统共用的小游戏目录。"""
+    """返回前端实验室页面与故事系统共用的小游戏目录（6 款旗舰新作置顶）。"""
     return [
         {
             "type": preset["type"],
@@ -247,6 +355,8 @@ def list_minigame_catalog() -> list[dict[str, Any]]:
             "category": preset["category"],
             "summary": preset["summary"],
             "estimated_seconds": preset["estimated_seconds"],
+            "featured": bool(preset.get("featured")),
+            "inspiration": str(preset.get("inspiration") or ""),
         }
         for preset in MINIGAME_PRESETS
     ]
@@ -254,6 +364,12 @@ def list_minigame_catalog() -> list[dict[str, Any]]:
 
 DEFAULT_MINIGAME_REGISTRY = MiniGameRegistry(
     (
+        EvidenceDeskGame(),
+        DinoRunnerGame(),
+        BulletDodgeGame(),
+        GoldGrappleGame(),
+        StealthSlideGame(),
+        RhythmLanesGame(),
         MemorySequenceGame(),
         TimingStrikeGame(),
         MinefieldScanGame(),

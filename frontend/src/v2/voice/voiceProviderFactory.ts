@@ -1,7 +1,7 @@
 import { BrowserSpeechProvider } from "./BrowserSpeechProvider";
 import { HttpTTSProvider } from "./HttpTTSProvider";
 import type { SpeechSegment } from "../types";
-import type { VoiceOption, VoiceProvider, VoiceSpeakOptions } from "./voice.types";
+import type { VoiceOption, VoicePrewarmItem, VoiceProvider, VoiceSpeakOptions } from "./voice.types";
 
 function isAutoplayBlocked(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
@@ -31,6 +31,11 @@ class HybridVoiceProvider implements VoiceProvider {
   ): void {
     if (this.cloudUnavailable) return;
     this.http.prefetch(segment, voiceId, options);
+  }
+
+  prewarm(items: VoicePrewarmItem[]): void {
+    if (this.cloudUnavailable) return;
+    this.http.prewarm(items);
   }
 
   async listVoices(): Promise<VoiceOption[]> {

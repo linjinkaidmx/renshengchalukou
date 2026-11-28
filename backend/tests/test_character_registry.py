@@ -268,3 +268,32 @@ def test_identity_index_exposes_sibling_identity_without_leaking_relationship_or
     assert index[0]["visibleOnPath"] is False
     assert index[0]["relationshipToProtagonist"] == ""
     assert index[0]["appearanceHints"] == []
+
+
+def test_same_path_named_supporting_character_reuses_existing_id():
+    ledger = Ledger()
+    ledger.persons.append(
+        PersonRecord(
+            person_id="p-8693ca7934",
+            name="顾屿",
+            role="配角",
+            gender="男",
+            identity="同校学生",
+            path_scope="root",
+            path_scopes=["root"],
+        )
+    )
+    registry = CharacterRegistry(ledger)
+    card = _card(
+        "顾屿",
+        identity="同校学生，篮球队替补，打小前锋",
+        relation="",
+        features=[],
+        source_post="post-1",
+        node="node-3",
+        path="root/c1/c2",
+        evidence="顾屿拧开水瓶。",
+    )
+    registered = registry.register(card, path_id="root/c1/c2")
+    assert registered.person_id == "p-8693ca7934"
+    assert len([p for p in ledger.persons if p.name == "顾屿"]) == 1

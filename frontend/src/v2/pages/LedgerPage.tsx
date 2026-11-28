@@ -128,14 +128,31 @@ export function V2LedgerPage() {
           <section className="v2-card">
             <h2 className="v2-h2">人物表（{ledger.persons.length}）</h2>
             <ul className="v2-list">
-              {ledger.persons.map((p) => (
-                <li key={p.person_id}>
-                  <b>{p.name}</b> · {p.role}{p.identity ? `(${p.identity})` : ""} {p.gender} {p.age}
-                  {p.traits.length > 0 ? ` · 特征：${p.traits.join("、")}` : ""}
-                  {p.observed_behaviors && p.observed_behaviors.length > 0 ? ` · 近期举动：${p.observed_behaviors.slice(-1)[0]}` : ""}
-                  {p.locked && " · 已锁定"}
-                </li>
-              ))}
+              {ledger.persons.map((p) => {
+                const roleLabel =
+                  p.role === "protagonist"
+                    ? "主角"
+                    : p.role === "supporting"
+                      ? "配角"
+                      : p.role || "配角";
+                const relEntries = Object.values(p.relationships ?? {}).filter(Boolean);
+                const latestBehavior =
+                  p.observed_behaviors && p.observed_behaviors.length > 0
+                    ? p.observed_behaviors.slice(-1)[0]
+                    : "";
+                return (
+                  <li key={p.person_id}>
+                    <b>{p.name}</b> · {roleLabel}
+                    {p.identity ? `(${p.identity})` : ""}
+                    {p.gender ? ` · ${p.gender}` : ""}
+                    {p.age ? ` · ${p.age}` : ""}
+                    {relEntries.length > 0 ? ` · 关系：${relEntries.join(" / ")}` : ""}
+                    {p.traits.length > 0 ? ` · 性格特征：${p.traits.join("、")}` : ""}
+                    {latestBehavior ? ` · 近期举动：${latestBehavior}` : ""}
+                    {p.locked && " · 已锁定"}
+                  </li>
+                );
+              })}
             </ul>
           </section>
 

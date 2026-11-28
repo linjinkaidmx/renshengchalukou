@@ -276,6 +276,7 @@ class LLMGateway:
         json_mode: bool = False,
         stream: bool = False,
         disable_thinking: bool = False,
+        enable_thinking: bool = False,
         provider: str | None = None,
         model: str | None = None,
         thinking_mode: str | None = None,
@@ -294,19 +295,23 @@ class LLMGateway:
                 payload["stream"] = True
             return payload
 
-        mode = (
-            self._current_thinking_mode if self.settings.llm_disable_thinking else None
-        ) if provider is None else thinking_mode
-        if disable_thinking:
-            # 调用方显式要求关闭思考（正文写作类调用）：推理不吃预算，正文拿满 max_tokens
-            mode = "thinking_obj"
-            eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking)
-        elif self._model_is_thinking:
-            eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking, 8192)
-        elif mode is not None:
-            eff_max_tokens = max_tokens
+        if enable_thinking:
+            mode = thinking_mode if provider is not None else "thinking_enabled_obj"
+            eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking, 4096)
         else:
-            eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking)
+            mode = (
+                self._current_thinking_mode if self.settings.llm_disable_thinking else None
+            ) if provider is None else thinking_mode
+            if disable_thinking:
+                # 调用方显式要求关闭思考（正文写作类调用）：推理不吃预算，正文拿满 max_tokens
+                mode = "thinking_obj"
+                eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking)
+            elif self._model_is_thinking:
+                eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking, 8192)
+            elif mode is not None:
+                eff_max_tokens = max_tokens
+            else:
+                eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking)
         payload: dict[str, Any] = {
             "model": model or self.settings.active_llm_model,
             "messages": [
@@ -316,11 +321,15 @@ class LLMGateway:
             "temperature": temperature,
             "max_tokens": eff_max_tokens,
         }
-        if json_mode:
+        if json_mode and not enable_thinking:
             payload["response_format"] = {"type": "json_object"}
         if stream:
             payload["stream"] = True
-        if mode == "thinking_obj":
+        if mode == "thinking_enabled_obj":
+            payload["thinking"] = {"type": "enabled"}
+        elif mode == "enable_thinking_true":
+            payload["enable_thinking"] = True
+        elif mode == "thinking_obj":
             payload["thinking"] = {"type": "disabled"}
         elif mode == "enable_thinking":
             payload["enable_thinking"] = False
@@ -350,16 +359,27 @@ class LLMGateway:
         max_tokens: int,
         json_mode: bool = False,
         disable_thinking: bool = False,
+        enable_thinking: bool = False,
+        prefer_providers: tuple[str, ...] | None = None,
+        read_timeout: float | None = None,
     ) -> dict[str, Any] | None:
-        candidates = self.settings.llm_endpoints
+        candidates = list(self.settings.llm_endpoints)
         if not candidates:
             if self.strict_required:
                 raise LLMCallError("没有配置可用的大模型供应商 Key。", status_code=503)
             return None
 
+        if prefer_providers:
+            rank = {name.lower(): idx for idx, name in enumerate(prefer_providers)}
+            candidates.sort(key=lambda ep: rank.get(ep.provider.lower(), len(rank)))
+
+        effective_read_timeout = max(
+            self.settings.llm_timeout_seconds,
+            read_timeout if read_timeout is not None else (60.0 if enable_thinking else 0.0),
+        )
         timeout = httpx.Timeout(
             connect=15.0,
-            read=self.settings.llm_timeout_seconds,
+            read=effective_read_timeout,
             write=30.0,
             pool=15.0,
         )
@@ -367,12 +387,25 @@ class LLMGateway:
         for candidate in candidates:
             if candidate.protocol == "zhida":
                 thinking_modes: list[str | None] = [None]
+            elif enable_thinking:
+                if "volces.com" in candidate.base_url.lower() or "deepseek.com" in candidate.base_url.lower():
+                    thinking_modes = ["thinking_enabled_obj", "enable_thinking_true", None]
+                else:
+                    thinking_modes = ["enable_thinking_true", "thinking_enabled_obj", None]
             elif "volces.com" in candidate.base_url.lower() or "deepseek.com" in candidate.base_url.lower():
                 thinking_modes = ["thinking_obj", "enable_thinking", None]
             else:
                 thinking_modes = ["enable_thinking", "thinking_obj", None]
-            if disable_thinking and candidate.protocol != "zhida":
+            if not enable_thinking and disable_thinking and candidate.protocol != "zhida":
                 thinking_modes = ["thinking_obj"] + [m for m in thinking_modes if m != "thinking_obj"]
+
+            target_model = candidate.model
+            if (
+                enable_thinking
+                and candidate.provider.lower() == "deepseek"
+                and self.settings.deepseek_thinking_model.strip()
+            ):
+                target_model = self.settings.deepseek_thinking_model.strip()
 
             mode_index = 0
             attempt = 0
@@ -390,9 +423,10 @@ class LLMGateway:
                     temperature=temperature,
                     max_tokens=max_tokens,
                     json_mode=json_mode,
-                    disable_thinking=disable_thinking,
+                    disable_thinking=disable_thinking and not enable_thinking,
+                    enable_thinking=enable_thinking,
                     provider=candidate.protocol,
-                    model=candidate.model,
+                    model=target_model,
                     thinking_mode=thinking_modes[mode_index],
                 )
                 try:
@@ -515,6 +549,9 @@ class LLMGateway:
         max_tokens: int = 2000,
         expect_dict: bool = True,
         required_keys: tuple[str, ...] | None = None,
+        enable_thinking: bool = False,
+        prefer_providers: tuple[str, ...] | None = None,
+        read_timeout: float | None = None,
     ) -> dict[str, Any] | list[Any] | None:
         if not self.is_live:
             if self.settings.strict_llm:
@@ -525,7 +562,7 @@ class LLMGateway:
         last_err = "LLM 未返回合法 JSON"
         cur_max_tokens = max_tokens
         cur_user = user
-        cur_json_mode = True
+        cur_json_mode = not enable_thinking
         for attempt in range(attempts):
             data = await self._post_completion(
                 system=system,
@@ -533,6 +570,9 @@ class LLMGateway:
                 temperature=temperature,
                 max_tokens=cur_max_tokens,
                 json_mode=cur_json_mode,
+                enable_thinking=enable_thinking,
+                prefer_providers=prefer_providers,
+                read_timeout=read_timeout,
             )
             if not isinstance(data, dict):
                 cur_max_tokens = self._expanded_retry_tokens(cur_max_tokens)

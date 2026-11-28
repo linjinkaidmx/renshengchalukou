@@ -611,3 +611,247 @@ def test_explicit_zhipu_provider_and_disabled_guard(tmp_path, monkeypatch: pytes
     assert disabled.active_provider == "none"
     with pytest.raises(TTSNotConfiguredError):
         asyncio.run(disabled.synthesize("你好"))
+
+
+def test_breeze_recognizes_extended_female_honorifics_without_explicit_gender(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    posts: list[dict] = []
+
+    class _Resp:
+        def __init__(self, status_code: int, *, json_data=None, content: bytes = b"") -> None:
+            self.status_code = status_code
+            self._json = json_data
+            self.content = content
+
+        def json(self):
+            return self._json
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError("err", request=None, response=None)
+
+    class _Client:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def get(self, _url: str, *, headers=None, params=None):
+            return _Resp(
+                200,
+                json_data={
+                    "voices": [
+                        {"voice_id": "voc_male_only", "name": "成熟男声", "gender": "male", "age": "old", "description": "老年男声"},
+                        {"voice_id": "voc_female_apo", "name": "慈祥女长辈", "gender": "female", "age": "old", "description": "老年女声"},
+                    ]
+                },
+            )
+
+        async def post(self, url: str, *, params=None, headers=None, json=None):
+            posts.append({"url": url, "json": json})
+            return _Resp(200, content=b"ID3-APO-MP3")
+
+    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    svc = TTSService(breeze_api_key="brz_apo_test", cache_dir=tmp_path / "tts-apo")
+    res = asyncio.run(
+        svc.synthesize(
+            "快进屋坐着歇会儿。",
+            voice_id="auto:neutral",
+            character_id="p_apo",
+            persona={"name": "孙阿婆", "identity": "邻居老妇"},
+        )
+    )
+    assert res == (b"ID3-APO-MP3", "audio/mpeg")
+    assert posts[0]["url"].endswith("/voc_female_apo")
+    assert "女性声线" in posts[0]["json"]["instructions"]
+
+
+def test_tts_disconnect_short_circuits_stream_and_synthesize_without_caching(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """客户端断开（aborted/skipped）时，stream_by_ticket 与 synthesize 应立即退出，不请求 Breeze 也不写入残缺缓存。"""
+    post_calls: list[str] = []
+    stream_calls: list[str] = []
+
+    class _VoiceResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "voices": [
+                    {"voice_id": "voc_dc_f", "name": "清亮女声", "gender": "female", "age": "young", "description": "年轻女声"},
+                ]
+            }
+
+        def raise_for_status(self) -> None:
+            pass
+
+    class _PartialStreamResp:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def raise_for_status(self) -> None:
+            pass
+
+        async def aiter_bytes(self, chunk_size: int = 4096):
+            yield b"PARTIAL-1-"
+            yield b"PARTIAL-2-"
+
+    class _Client:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def get(self, _url: str, *, headers=None, params=None):
+            return _VoiceResp()
+
+        async def post(self, url: str, **_kwargs):
+            post_calls.append(url)
+            raise AssertionError("should not POST Breeze when client is already disconnected")
+
+        def stream(self, _method: str, url: str, **_kwargs):
+            stream_calls.append(url)
+            return _PartialStreamResp()
+
+    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    cache_dir = tmp_path / "tts-dc"
+    svc = TTSService(breeze_api_key="brz_dc_test", cache_dir=cache_dir)
+
+    async def _always_disconnected() -> bool:
+        return True
+
+    async def _run():
+        # 1. synthesize 在客户端已断开时直接返回 None，不发 Breeze POST、不落盘
+        res = await svc.synthesize(
+            "这句不需要再合成了",
+            voice_id="auto:female",
+            character_id="p_dc",
+            is_disconnected=_always_disconnected,
+        )
+        assert res is None
+        assert post_calls == []
+
+        # 2. stream_by_ticket 在吐出第 1 片后断开，立即中止且不把残缺音频写入缓存目录
+        prepared = await svc.prepare_stream(
+            "我在半路切掉了",
+            voice_id="auto:female",
+            character_id="p_dc",
+        )
+        assert prepared is not None and prepared.ticket_id
+
+        checks = 0
+
+        async def _disconnect_after_first_chunk() -> bool:
+            nonlocal checks
+            checks += 1
+            return checks >= 4  # 前两次进入检查与首片前放行，收到首片前/后即断开
+
+        chunks: list[bytes] = []
+        async for chunk in svc.stream_by_ticket(
+            prepared.ticket_id,
+            is_disconnected=_disconnect_after_first_chunk,
+        ):
+            chunks.append(chunk)
+
+        assert len(stream_calls) == 1
+        assert len(chunks) <= 1
+        assert list(cache_dir.glob("*.mp3")) == []
+
+    asyncio.run(_run())
+
+
+def test_tts_live_request_preempts_queued_low_priority_prewarm(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """当后台预热正在等待 Breeze 槽位时，用户实时点击播放（low_priority=False）必须优先抢占执行。"""
+    order: list[str] = []
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    class _VoiceResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "voices": [
+                    {"voice_id": "voc_prio_f", "name": "清亮女声", "gender": "female", "age": "young", "description": "年轻女声"},
+                ]
+            }
+
+        def raise_for_status(self) -> None:
+            pass
+
+    class _PostResp:
+        status_code = 200
+
+        def __init__(self, content: bytes) -> None:
+            self.content = content
+
+        def raise_for_status(self) -> None:
+            pass
+
+    class _Client:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def get(self, _url: str, *, headers=None, params=None):
+            return _VoiceResp()
+
+        async def post(self, _url: str, *, params=None, headers=None, json=None):
+            text = str((json or {}).get("text") or "")
+            order.append(text)
+            if text == "占位第一句":
+                first_started.set()
+                await release_first.wait()
+            return _PostResp(content=f"MP3:{text}".encode("utf-8"))
+
+    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    svc = TTSService(breeze_api_key="brz_prio_test", cache_dir=tmp_path / "tts-prio")
+
+    async def _run():
+        t_first = asyncio.create_task(
+            svc.synthesize("占位第一句", voice_id="voc_prio_f", low_priority=True)
+        )
+        await first_started.wait()
+
+        t_prewarm_1 = asyncio.create_task(
+            svc.synthesize("后台预热A", voice_id="voc_prio_f", low_priority=True)
+        )
+        t_prewarm_2 = asyncio.create_task(
+            svc.synthesize("后台预热B", voice_id="voc_prio_f", low_priority=True)
+        )
+        await asyncio.sleep(0)
+
+        t_live = asyncio.create_task(
+            svc.synthesize("实时插队句", voice_id="voc_prio_f", low_priority=False)
+        )
+        await asyncio.sleep(0)
+
+        release_first.set()
+        await asyncio.gather(t_first, t_prewarm_1, t_prewarm_2, t_live)
+        assert order[0] == "占位第一句"
+        assert order[1] == "实时插队句"
+        assert set(order[2:]) == {"后台预热A", "后台预热B"}
+
+    asyncio.run(_run())
+
+

@@ -97,7 +97,8 @@ class AppearanceAgent:
                     "只提取正文中真实出现、对剧情有作用的配角，排除主角/叙述者「你」。"
                     "绝对不要把知乎原帖作者、答主、评论者或素材来源当成故事人物；"
                     "也不要根据帖子作者姓名推断角色。只使用正文中明确出现的人物。"
-                    "每个人物返回 name、identity_hint、age_hint、appearance_hints（最多 3 项，"
+                    "每个人物返回 name、gender（只能填 \"女\"、\"男\" 或 \"\"，可由正文称谓或她/他代词明确判断时填女或男，无法确定填 \"\"）、"
+                    "identity_hint、age_hint、appearance_hints（最多 3 项，"
                     "只能来自正文明确写出的可见特征）、behavior_hints、relationship_to_protagonist、"
                     "source_text（正文中的原句/短片段）、character_id。"
                     "人物索引可能包含其他剧情分支的人物：visibleOnPath=false 仅用于确认是否为同一角色并复用 characterId，"
@@ -128,6 +129,13 @@ class AppearanceAgent:
             try:
                 payload = dict(raw_card)
                 payload["role"] = "supporting"
+                raw_gender = str(payload.get("gender") or "").strip()
+                if raw_gender.lower() in {"女", "女性", "female", "f", "woman", "girl"}:
+                    payload["gender"] = "女"
+                elif raw_gender.lower() in {"男", "男性", "male", "m", "man", "boy"}:
+                    payload["gender"] = "男"
+                else:
+                    payload["gender"] = ""
                 payload["source_node_id"] = source_node_id
                 payload["path_id"] = path_id
                 payload["source_post_id"] = source_post_id

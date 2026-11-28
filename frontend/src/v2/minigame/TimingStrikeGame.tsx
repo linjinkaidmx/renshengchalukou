@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { minigameSfx } from "./minigameAudio";
 
 interface TimingRound {
   index: number;
@@ -51,10 +52,21 @@ export function TimingStrikeGame({
   const [cursorPos, setCursorPos] = useState<number>(() =>
     rounds[0] ? triangleWavePos(0, rounds[0].half_period_ms, rounds[0].phase_offset) : 0.5,
   );
+  const [flashState, setFlashState] = useState<"idle" | "hit" | "miss">("idle");
+  const [keyPressed, setKeyPressed] = useState(false);
 
   const cursorRef = useRef(cursorPos);
   const lockRef = useRef(false);
+  const fxTimerRef = useRef<number | null>(null);
+  const pressTimerRef = useRef<number | null>(null);
   const currentRound = rounds[roundIdx];
+
+  useEffect(() => {
+    return () => {
+      if (fxTimerRef.current !== null) window.clearTimeout(fxTimerRef.current);
+      if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     cursorRef.current = cursorPos;
@@ -89,6 +101,19 @@ export function TimingStrikeGame({
     lockRef.current = true;
     const pos = Math.min(1, Math.max(0, Number(cursorRef.current.toFixed(4))));
     const hit = pos >= currentRound.window_start && pos <= currentRound.window_end;
+
+    if (hit) {
+      minigameSfx.playStrikeHit();
+    } else {
+      minigameSfx.playStrikeMiss();
+    }
+    setFlashState(hit ? "hit" : "miss");
+    setKeyPressed(true);
+    if (fxTimerRef.current !== null) window.clearTimeout(fxTimerRef.current);
+    if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+    fxTimerRef.current = window.setTimeout(() => setFlashState("idle"), 340);
+    pressTimerRef.current = window.setTimeout(() => setKeyPressed(false), 150);
+
     const nextRecorded = [...recorded, { pos, hit }];
     setRecorded(nextRecorded);
 
@@ -122,7 +147,7 @@ export function TimingStrikeGame({
   const lastFeedback = recorded[recorded.length - 1];
 
   return (
-    <div className="minigame-timing">
+    <div className={`minigame-timing ${flashState !== "idle" ? `is-flash-${flashState}` : ""}`}>
       <p className="minigame-instruction">
         共 {totalRounds} 轮节拍，在指针落入绿色最佳窗口时按空格或点击「锁定此刻」（命中 {requiredHits} 轮即可过关）。
       </p>
@@ -151,6 +176,7 @@ export function TimingStrikeGame({
       {currentRound ? (
         <div className="minigame-timing-stage">
           <div className="minigame-timing-track" aria-label="时机轨道">
+            <div className="mg-timing-ticks" aria-hidden="true" />
             <div
               className="minigame-timing-window"
               style={{
@@ -172,9 +198,9 @@ export function TimingStrikeGame({
             <p className="minigame-shortcut-hint">支持按 Space 空格键或 Enter 键瞬间拍板</p>
           )}
 
-          <div className="minigame-actions">
+          <div className="minigame-actions mg-strike-actions">
             <button
-              className="minigame-primary minigame-strike-btn"
+              className={`minigame-primary minigame-strike-btn mg-arcade-cta ${keyPressed ? "is-pressed" : ""}`}
               type="button"
               disabled={busy}
               onClick={handleLock}
@@ -193,7 +219,10 @@ export function TimingStrikeGame({
         className="minigame-skip"
         type="button"
         disabled={busy}
-        onClick={() => onSubmit({ positions: [] })}
+        onClick={() => {
+          minigameSfx.playBackspace();
+          onSubmit({ positions: [] });
+        }}
       >
         跳过挑战，接受备用分支
       </button>

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 from typing import Any
@@ -51,12 +52,51 @@ _ROLE_SPECS: tuple[tuple[str, str, str], ...] = (
 _NAMED_SURNAME_RE = re.compile(
     r"([张王李赵刘陈杨黄周吴徐孙朱马胡郭林高何罗](?:总|姐|哥|叔|姨|经理|老师|医生|师兄|师姐))"
 )
+_FEMALE_CHAR_CUE_RE = re.compile(r"(?:她|女|姐|妹|妈|母|妻|嫂|姑|姨|娘|阿婆|老妇|闺蜜|女友|太太|婆婆)")
+_MALE_CHAR_CUE_RE = re.compile(r"(?:他|男|哥|弟|兄|叔|伯|爸|父|夫|爷|大叔|大爷|男友|老公|老头|老翁|小伙)")
 _TRAIT_KEYWORDS = ("冷静", "苛刻", "温和", "犹豫", "警惕", "热心", "强势", "务实", "焦躁", "坦诚", "神秘")
+
+
+def _infer_char_gender_token(hint: str) -> str:
+    text = str(hint or "").strip()
+    if not text:
+        return ""
+    has_f = bool(_FEMALE_CHAR_CUE_RE.search(text))
+    has_m = bool(_MALE_CHAR_CUE_RE.search(text))
+    if has_f and not has_m:
+        return "女"
+    if has_m and not has_f:
+        return "男"
+    return ""
+
+
+_BACKGROUND_NOISE_CTX_RE = re.compile(
+    r"(?:老板娘在|在里屋看电视|邻居家空调|隔壁邻居|楼下有人|窗外|大街上|路边小摊|店里电视|外机滴水)"
+)
+_PARENT_INTERACTION_SPECS: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
+    (("你妈", "妈妈", "母亲"), "女", "主角母亲", "母子/母女关系"),
+    (("你爸", "爸爸", "父亲"), "男", "主角父亲", "父子/父女关系"),
+)
 
 
 def _clean_sentence(text: str, limit: int = 68) -> str:
     s = re.sub(r"\s+", " ", (text or "").strip()).strip("「」\"' ")
     return s[:limit]
+
+
+def _clean_behavior_snippet(text: str, limit: int = 50) -> str:
+    s = re.sub(r"\s+", " ", (text or "").strip())
+    s = s.strip("。，,;；、：:「」\"' ")
+    return s[:limit]
+
+
+def _normalize_gender_label(raw: Any) -> str:
+    val = str(raw or "").strip().lower()
+    if val in {"女", "女性", "女生", "女声", "female", "f", "woman", "girl"}:
+        return "女"
+    if val in {"男", "男性", "男生", "男声", "male", "m", "man", "boy"}:
+        return "男"
+    return ""
 
 
 class LedgerUpdaterAgent(DynamicLLMAgent):
@@ -88,24 +128,53 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
 
         if self.llm.is_live and callable(getattr(self.llm, "chat_json", None)):
             try:
-                existing_names = [p.name for p in existing_persons]
+                existing_summary = [
+                    {
+                        "name": p.name,
+                        "aliases": p.aliases[:4],
+                        "role": "主角" if PersonRecord.normalized_role(p.role) == "protagonist" else "配角",
+                        "gender": p.gender or "",
+                        "age": p.age or "",
+                        "identity": p.identity or p.identity_hint or "",
+                        "traits": p.traits[:4],
+                    }
+                    for p in existing_persons
+                ]
+                excerpt = (narrative or "").strip()[:4000]
                 user_prompt = (
-                    f"主角：{prototype.name}（{prototype.identity}）\n"
-                    f"已有登场人物：{existing_names}\n"
+                    f"主角：{prototype.name}（{prototype.gender or '未知'}，{prototype.age or ''}，{prototype.identity or ''}）\n"
+                    f"已有登场人物档案：{existing_summary}\n"
                     f"本步玩家选择：{chosen_label or '开局'}\n"
-                    f"本步叙事正文：\n{narrative[-1200:]}\n\n"
-                    "请严格抽取本步新发生的结构化因果账本增量（不可编造正文中未写的内容）：\n"
+                    f"本步完整叙事正文：\n{excerpt}\n\n"
+                    "请开启深度思考，仔细核对全文中真正出场并产生对白或直接互动的人物数量、姓名、称谓、性别、年龄、身份、性格特征与本步关键举动（严禁遗漏也严禁编造）：\n"
+                    "【重要筛选规则】\n"
+                    "1. 严禁把纯粹背景/环境描写里一笔带过、未与主角交互的路人写进 new_characters（例如“小卖部老板娘在里屋看电视”“隔壁邻居家空调外机滴水”“楼下有人喊孩子回家吃饭”属于环境描写，绝不入表）！\n"
+                    "2. 凡是在正文里有说话、发消息、互动或核心剧情作用的配角（包括有真名的朋友如「程野」，以及「你妈/妈妈/你爸/前同事」等亲属/关联人）必须全部列出，一个都不能漏。\n"
+                    "3. 如果某配角已在「已有登场人物档案」中出现，需要补全其性别/年龄/性格特征或本步新举动时也可输出同名条目更新；name 优先使用正文真实姓名（如「程野」），仅当原文完全没起名只写了称谓（如「你妈/老板/前同事」）时，为其起一个贴合年龄与性别的2~3字自然中文姓名，并把原文所有称呼（如 [\"你妈\", \"妈\", \"妈妈\"]）写进 aliases。\n"
+                    "4. gender 必须根据称谓、她/他代词、亲属关系严格填写 \"女\" 或 \"男\"（确无任何线索才留空 \"\"）；traits 必须结合正文表现提炼 2~4 个性格特征词；behavior 必须写成10~28字精炼完整的动作/交互概括（严禁截取带半截标点或引号的正文碎片）。\n"
                     '严格输出 JSON：{"time_marker":"故事内时间点","timeline_summary":"15~38字时间线摘要",'
                     '"facts":["客观事实1","客观事实2"],"cause_effect":"因A故B的一句话因果",'
                     '"protagonist_behavior":"主角本步表现出的行动风格",'
-                    '"new_characters":[{"name":"具体中文姓名（若正文中只写了前同事/老板/房东/对象/她/他而未点出真名，必须现场起一个2~3字自然中文人名，严禁用称谓/代词充当name）","aliases":["原文称谓如前同事"],"role":"配角","identity":"身份",'
-                    '"relationship":"与主角关系","traits":["特征"],"behavior":"本步举动"}]}'
+                    '"new_characters":[{"name":"具体中文姓名","aliases":["原文称谓"],"role":"配角","gender":"女/男","age":"年龄或年龄段如18岁/45岁左右","identity":"身份职业或关系",'
+                    '"relationship":"与主角关系","traits":["性格特征1","性格特征2"],"behavior":"本步精炼关键举动"}]}'
                 )
-                data = await self.llm.chat_json(
-                    "你是《人生岔路口》的因果账本记录员，负责准确记录人物关系、时间线与客观事实。",
+                chat_fn = self.llm.chat_json
+                chat_sig = inspect.signature(chat_fn)
+                supports_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in chat_sig.parameters.values())
+                call_kwargs: dict[str, Any] = {
+                    "temperature": 0.1,
+                    "max_tokens": 4096 if (supports_varkw or "enable_thinking" in chat_sig.parameters) else 900,
+                }
+                if supports_varkw or "enable_thinking" in chat_sig.parameters:
+                    call_kwargs["enable_thinking"] = True
+                if supports_varkw or "prefer_providers" in chat_sig.parameters:
+                    call_kwargs["prefer_providers"] = ("deepseek",)
+                if supports_varkw or "read_timeout" in chat_sig.parameters:
+                    call_kwargs["read_timeout"] = 60.0
+                data = await chat_fn(
+                    "你是《人生岔路口》的因果账本与人物档案总监。你必须先深度推理正文中真实出场人物的个数、真实姓名/称谓映射、性别、年龄、性格特征与关键行为，再严谨输出 JSON。",
                     user_prompt,
-                    temperature=0.1,
-                    max_tokens=550,
+                    **call_kwargs,
                 )
                 if isinstance(data, dict):
                     facts = [
@@ -115,16 +184,41 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                     ][:3]
                     used_names = {prototype.name, *(p.name for p in existing_persons if p.name)}
                     raw_chars: list[dict[str, Any]] = []
+                    llm_has_char_list = isinstance(data.get("new_characters"), list)
                     for item in (data.get("new_characters") or []):
                         if not isinstance(item, dict):
                             continue
                         raw_name = str(item.get("name") or "").strip()
-                        if not raw_name:
+                        if not raw_name or raw_name == "你":
                             continue
                         item_copy = dict(item)
-                        aliases = [str(a).strip() for a in (item_copy.get("aliases") or []) if str(a).strip()]
+                        aliases = list(
+                            dict.fromkeys(
+                                str(a).strip() for a in (item_copy.get("aliases") or []) if str(a).strip()
+                            )
+                        )
+                        norm_gender = _normalize_gender_label(item_copy.get("gender"))
+                        if not norm_gender:
+                            norm_gender = _infer_char_gender_token(
+                                " ".join(
+                                    [
+                                        raw_name,
+                                        *aliases,
+                                        str(item_copy.get("identity") or ""),
+                                        str(item_copy.get("relationship") or ""),
+                                    ]
+                                )
+                            )
                         if is_placeholder_character_name(raw_name):
-                            hint = f"{raw_name} {item_copy.get('identity') or ''} {item_copy.get('relationship') or ''}"
+                            hint = " ".join(
+                                [
+                                    norm_gender,
+                                    raw_name,
+                                    *aliases,
+                                    str(item_copy.get("identity") or ""),
+                                    str(item_copy.get("relationship") or ""),
+                                ]
+                            )
                             real_name = pick_character_name(
                                 seed=f"{prototype.name}:{raw_name}",
                                 gender_hint=hint,
@@ -140,8 +234,18 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                             used_names.add(raw_name)
                         if aliases:
                             item_copy["aliases"] = aliases
+                        item_copy["gender"] = norm_gender
+                        item_copy["age"] = str(item_copy.get("age") or "").strip()[:16]
+                        item_copy["traits"] = list(
+                            dict.fromkeys(str(t).strip() for t in (item_copy.get("traits") or []) if str(t).strip())
+                        )[:4]
+                        clean_beh = _clean_behavior_snippet(str(item_copy.get("behavior") or ""), 60)
+                        if clean_beh:
+                            item_copy["behavior"] = clean_beh
+                        else:
+                            item_copy.pop("behavior", None)
                         raw_chars.append(item_copy)
-                        if len(raw_chars) >= 4:
+                        if len(raw_chars) >= 6:
                             break
                     return LedgerDelta(
                         time_marker=str(data.get("time_marker") or det_delta.time_marker).strip()[:20],
@@ -157,7 +261,7 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                         protagonist_behavior=_clean_sentence(
                             str(data.get("protagonist_behavior") or det_delta.protagonist_behavior), 50
                         ),
-                        new_characters=raw_chars or det_delta.new_characters,
+                        new_characters=raw_chars if llm_has_char_list else det_delta.new_characters,
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.debug("LedgerUpdaterAgent LLM 抽取失败，回退确定性账本抽取: %s", exc)
@@ -232,16 +336,70 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                 {
                     "name": cname,
                     "role": "关键人物",
+                    "gender": _infer_char_gender_token(f"{cname} {ctx_window}"),
                     "identity": cname,
                     "relationship": "当前交涉对象",
                     "traits": traits,
-                    "behavior": _clean_sentence(ctx_window, 50),
+                    "behavior": _clean_behavior_snippet(ctx_window, 50),
                 }
             )
 
         seen_names = {prototype.name, *(p.name for p in existing_persons if p.name and not is_placeholder_character_name(p.name))}
+        narr_text = narrative or ""
+        for tokens, p_gender, p_identity, p_rel in _PARENT_INTERACTION_SPECS:
+            hit_tok = next(
+                (
+                    tok
+                    for tok in tokens
+                    if re.search(rf"(?:^|[\n。！？…\s]){re.escape(tok)}(?:把|夹|拿|端|点|停|起身|走|递|问|说|叹)", narr_text)
+                ),
+                None,
+            )
+            if not hit_tok:
+                continue
+            existing_parent = next(
+                (
+                    p
+                    for p in existing_persons
+                    if any(tok in (p.name or "") or tok in (p.identity or "") or tok in (p.aliases or []) for tok in tokens)
+                ),
+                None,
+            )
+            assigned_parent = (
+                existing_parent.name
+                if existing_parent is not None
+                else pick_character_name(
+                    seed=f"{prototype.name}:{p_identity}",
+                    gender_hint=f"{p_gender} {p_identity}",
+                    existing_names=seen_names,
+                )
+            )
+            seen_names.add(assigned_parent)
+            p_idx = narr_text.find(hit_tok)
+            p_ctx = narr_text[max(0, p_idx - 10) : min(len(narr_text), p_idx + 40)]
+            new_characters.append(
+                {
+                    "name": assigned_parent,
+                    "aliases": list(tokens),
+                    "role": "配角" if existing_parent is None else "已有配角演化",
+                    "gender": p_gender,
+                    "identity": p_identity,
+                    "relationship": p_rel,
+                    "traits": [t for t in _TRAIT_KEYWORDS if t in p_ctx],
+                    "behavior": _clean_behavior_snippet(p_ctx, 50),
+                }
+            )
+
         for keyword, role_label, relation in _ROLE_SPECS:
-            if keyword not in (narrative or ""):
+            idx = narr_text.find(keyword)
+            if idx < 0:
+                continue
+            # 跳过纯环境/背景描写中一笔带过的“老板娘在里屋看电视 / 邻居家空调”等非互动路人
+            sent_left = max(narr_text.rfind(sep, 0, idx) for sep in ("。", "\n", "！", "？")) + 1
+            sent_right_cands = [narr_text.find(sep, idx) for sep in ("。", "\n", "！", "？") if narr_text.find(sep, idx) >= 0]
+            sent_right = min(sent_right_cands) if sent_right_cands else len(narr_text)
+            local_sent = narr_text[sent_left:sent_right].strip()
+            if _BACKGROUND_NOISE_CTX_RE.search(local_sent):
                 continue
             existing_match = next(
                 (
@@ -271,23 +429,24 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                     existing_names=seen_names,
                 )
             seen_names.add(assigned_name)
-            idx = (narrative or "").find(keyword)
-            ctx_window = (narrative or "")[max(0, idx - 22) : min(len(narrative or ""), idx + 45)]
+            ctx_window = narr_text[max(0, idx - 22) : min(len(narr_text), idx + 45)]
             traits = [t for t in _TRAIT_KEYWORDS if t in ctx_window]
             exists_already = existing_match is not None
             aliases = list(dict.fromkeys([role_label, keyword]))
+            inferred_gender = _infer_char_gender_token(f"{existing_match.gender if existing_match else ''} {keyword} {relation} {ctx_window}")
             new_characters.append(
                 {
                     "name": assigned_name,
                     "aliases": aliases,
                     "role": "配角" if not exists_already else "已有配角演化",
+                    "gender": inferred_gender,
                     "identity": keyword,
                     "relationship": relation,
                     "traits": traits,
-                    "behavior": _clean_sentence(ctx_window, 50),
+                    "behavior": _clean_behavior_snippet(ctx_window, 50),
                 }
             )
-            if len(new_characters) >= 3:
+            if len(new_characters) >= 4:
                 break
 
         return LedgerDelta(
@@ -298,5 +457,5 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
             added_tags=added_tags,
             removed_tags=removed_tags,
             protagonist_behavior=protag_behavior,
-            new_characters=new_characters[:3],
+            new_characters=new_characters[:5],
         )

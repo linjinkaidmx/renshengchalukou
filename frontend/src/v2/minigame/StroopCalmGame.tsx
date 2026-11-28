@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { minigameSfx } from "./minigameAudio";
 
 interface StroopRound {
   index: number;
@@ -57,8 +58,18 @@ export function StroopCalmGame({
 
   const [roundIdx, setRoundIdx] = useState(0);
   const [answers, setAnswers] = useState<string[]>([]);
+  const [pressedIdx, setPressedIdx] = useState<number | null>(null);
   const submittedRef = useRef(false);
   const answersRef = useRef<string[]>([]);
+  const pressTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pressTimerRef.current !== null) {
+        window.clearTimeout(pressTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     submittedRef.current = false;
@@ -66,8 +77,20 @@ export function StroopCalmGame({
   }, [sessionId]);
 
   const advanceWithAnswer = useCallback(
-    (choiceKey: string) => {
+    (choiceKey: string, idx = -1) => {
       if (busy || submittedRef.current || roundIdx >= totalRounds) return;
+      if (choiceKey && idx >= 0) {
+        minigameSfx.playKeyPress(idx);
+        setPressedIdx(idx);
+        if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+        pressTimerRef.current = window.setTimeout(() => {
+          setPressedIdx(null);
+          pressTimerRef.current = null;
+        }, 120);
+      } else if (!choiceKey) {
+        minigameSfx.playStrikeMiss();
+      }
+
       const nextAnswers = [...answersRef.current, choiceKey];
       answersRef.current = nextAnswers;
       setAnswers(nextAnswers);
@@ -85,7 +108,7 @@ export function StroopCalmGame({
   useEffect(() => {
     if (busy || submittedRef.current || roundIdx >= totalRounds) return;
     const timer = window.setTimeout(() => {
-      advanceWithAnswer("");
+      advanceWithAnswer("", -1);
     }, roundMs);
     return () => window.clearTimeout(timer);
   }, [advanceWithAnswer, busy, roundIdx, roundMs, totalRounds]);
@@ -99,7 +122,7 @@ export function StroopCalmGame({
         const opt = options[index];
         if (opt) {
           event.preventDefault();
-          advanceWithAnswer(opt.key);
+          advanceWithAnswer(opt.key, index);
         }
       }
     };
@@ -159,9 +182,9 @@ export function StroopCalmGame({
               <button
                 key={opt.key}
                 type="button"
-                className="minigame-stroop-btn"
+                className={`minigame-stroop-btn mg-keycap ${pressedIdx === idx ? "is-pressed" : ""}`}
                 disabled={busy}
-                onClick={() => advanceWithAnswer(opt.key)}
+                onClick={() => advanceWithAnswer(opt.key, idx)}
               >
                 <span className="minigame-color-swatch" style={{ background: opt.color }} />
                 <span>{opt.label}</span>
@@ -178,6 +201,7 @@ export function StroopCalmGame({
         type="button"
         disabled={busy}
         onClick={() => {
+          minigameSfx.playBackspace();
           submittedRef.current = true;
           onSubmit({ answers: [] });
         }}

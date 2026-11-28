@@ -9,11 +9,15 @@ import { StorySettings } from "../components/StorySettings";
 import { StoryRecovery } from "../components/StoryRecovery";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
-import { MiniGameHost } from "../minigame/MiniGameHost";
 import { updateBgmFromNode } from "../music/bgmPlayer";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
-import type { MiniGameSession, StoryNode } from "../types";
+import {
+  buildDialogueSpeakTask,
+  extractSpokenDialogueText,
+  isDialogueSegment,
+} from "../voice/spokenText";
+import type { StoryNode } from "../types";
 import { useV2Store } from "../store";
 
 /** 8 个题材包 ID：题材默认背景图按此命名（public/bg-fallback/<id>.png）。 */
@@ -83,6 +87,10 @@ interface StoredMiniGameResume {
   choiceId: string;
   clientRequestId: string;
   sessionId?: string;
+  gameType?: string;
+  backgroundUrl?: string | null;
+  genre?: string | null;
+  storyContext?: string | null;
 }
 
 function readPageProgress(key?: string): number {
@@ -123,7 +131,6 @@ export function V2StoryPage() {
     chooseCustom,
     rewind,
     resume,
-    applyCommittedNode,
     openingSelectionRequired,
   } = useV2Store();
   const [introState, setIntroState] = useState<{ runId: string; phase: "idle" | "exiting" | "entered" }>({
@@ -211,14 +218,12 @@ export function V2StoryPage() {
     }
   };
   const [customInput, setCustomInput] = useState("");
-  const [activeMinigame, setActiveMinigame] = useState<MiniGameSession | null>(null);
   const [minigameBusy, setMinigameBusy] = useState(false);
   const [minigameRecovering, setMinigameRecovering] = useState(false);
   const [minigameError, setMinigameError] = useState<string | null>(null);
   const [voiceStopSignal, setVoiceStopSignal] = useState(0);
   const [autoPlayKey, setAutoPlayKey] = useState<string | null>(null);
   const voiceProvider = useMemo(() => createVoiceProvider(), []);
-  const completedNodeRef = useRef<StoryNode | null>(null);
   const recoveryKeyRef = useRef<string | null>(null);
   const minigameStorageKey = `lks-v2-minigame:${runId}`;
   const currentNodeId = node?.node_id;
@@ -246,17 +251,11 @@ export function V2StoryPage() {
   }, [voiceProvider]);
 
   useEffect(() => {
-    if (activeMinigame) {
-      setVoiceStopSignal((count) => count + 1);
-    }
-  }, [activeMinigame]);
-
-  useEffect(() => {
     if (runId) void resume(runId).catch(() => {});
   }, [runId, resume]);
 
   useEffect(() => {
-    if (!currentNodeId || !runId || activeMinigame || minigameBusy) return;
+    if (!currentNodeId || !runId || minigameBusy) return;
     const recoveryKey = `${runId}:${currentNodeId}`;
     if (recoveryKeyRef.current === recoveryKey) return;
 
@@ -298,24 +297,26 @@ export function V2StoryPage() {
         const session = response.session;
         if (!alive) return;
         stored.sessionId = session.session_id;
+        stored.gameType = session.game_type;
         window.localStorage.setItem(minigameStorageKey, JSON.stringify(stored));
 
-        if (session.status === "pending" && session.node_id === currentNodeId) {
-          completedNodeRef.current = null;
-          setActiveMinigame(session);
-        } else if (
-          (session.status === "passed" || session.status === "failed") &&
+        if (
+          (session.status === "pending" || session.status === "passed" || session.status === "failed") &&
           session.node_id === currentNodeId
         ) {
-          completedNodeRef.current = null;
-          setActiveMinigame(session);
-          const completed = await v2Api.completeMinigame(runId, session.session_id);
-          if (alive) {
-            completedNodeRef.current = completed.node;
-            setActiveMinigame(completed.session);
-          }
-        } else if (session.status === "committed" && session.next_node_id === currentNodeId) {
-          setActiveMinigame(session);
+          setVoiceStopSignal((count) => count + 1);
+          nav(
+            `/v2/story/${encodeURIComponent(runId)}/minigame/${encodeURIComponent(session.game_type)}/${encodeURIComponent(session.session_id)}`,
+            {
+              replace: true,
+              state: {
+                session,
+                backgroundUrl: stored.backgroundUrl ?? null,
+                genre: stored.genre ?? null,
+                storyContext: stored.storyContext ?? null,
+              },
+            },
+          );
         } else {
           window.localStorage.removeItem(minigameStorageKey);
           if (
@@ -340,7 +341,7 @@ export function V2StoryPage() {
         recoveryKeyRef.current = null;
       }
     };
-  }, [currentNodeId, runId, activeMinigame, minigameBusy, minigameStorageKey, run?.pending_choice]);
+  }, [currentNodeId, runId, minigameBusy, minigameStorageKey, run?.pending_choice, nav]);
 
   useEffect(() => {
     if (busy || error) return;
@@ -410,20 +411,37 @@ export function V2StoryPage() {
     const choice = node.choices.find((item) => item.choice_id === choiceId);
     if (choice?.minigame) {
       const clientRequestId = window.crypto?.randomUUID?.() ?? `mg-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const bgUrl = ambientBgUrl || fallbackGenreBg;
+      const ctxHint = node?.branch_point?.decision_trigger || run?.intent?.theme || null;
       const stored: StoredMiniGameResume = {
         nodeId: node.node_id,
         choiceId,
         clientRequestId,
+        backgroundUrl: bgUrl,
+        genre: activeGenreForBg,
+        storyContext: ctxHint,
       };
       window.localStorage.setItem(minigameStorageKey, JSON.stringify(stored));
       setMinigameBusy(true);
       setMinigameError(null);
-      completedNodeRef.current = null;
       try {
         const response = await v2Api.startMinigame(runId, node.node_id, choiceId, clientRequestId);
-        stored.sessionId = response.session.session_id;
+        const session = response.session;
+        stored.sessionId = session.session_id;
+        stored.gameType = session.game_type;
         window.localStorage.setItem(minigameStorageKey, JSON.stringify(stored));
-        setActiveMinigame(response.session);
+        setVoiceStopSignal((count) => count + 1);
+        nav(
+          `/v2/story/${encodeURIComponent(runId)}/minigame/${encodeURIComponent(session.game_type)}/${encodeURIComponent(session.session_id)}`,
+          {
+            state: {
+              session,
+              backgroundUrl: bgUrl,
+              genre: activeGenreForBg,
+              storyContext: ctxHint,
+            },
+          },
+        );
       } catch (startError) {
         window.localStorage.removeItem(minigameStorageKey);
         setMinigameError(startError instanceof Error ? startError.message : "小游戏启动失败");
@@ -436,59 +454,6 @@ export function V2StoryPage() {
     setAutoPlayKey(null);
     setReviewNodeId(null);
     await choose(runId, node.node_id, choiceId);
-  };
-
-  const onMinigameSubmit = async (answer: Record<string, unknown>) => {
-    if (!activeMinigame || minigameBusy) return;
-    const sessionId = activeMinigame.session_id;
-    setMinigameBusy(true);
-    setMinigameError(null);
-    try {
-      // 第 1 步：轻量快速判定（commit=false），毫秒级给出胜负反馈并立即解锁结果画面
-      const judged = await v2Api.completeMinigame(runId, sessionId, answer, { commit: false });
-      completedNodeRef.current = judged.node;
-      setActiveMinigame(judged.session);
-
-      // 第 2 步：若尚未 committed，后台紧接着推进故事生成；玩家此时可先阅读胜负反馈
-      if (judged.session.status === "passed" || judged.session.status === "failed") {
-        const committed = await v2Api.completeMinigame(runId, sessionId);
-        completedNodeRef.current = committed.node;
-        setActiveMinigame(committed.session);
-      }
-    } catch (completeError) {
-      setMinigameError(completeError instanceof Error ? completeError.message : "小游戏判定失败");
-      try {
-        const recovered = await v2Api.getMinigameSession(runId, sessionId);
-        setActiveMinigame(recovered.session);
-      } catch {
-        // 保留原挑战/结果界面，允许用户点击按钮重试生成后续剧情。
-      }
-    } finally {
-      setMinigameBusy(false);
-    }
-  };
-
-  const onMinigameContinue = async () => {
-    if (!activeMinigame || minigameBusy) return;
-    setMinigameBusy(true);
-    setMinigameError(null);
-    try {
-      let nextNode = completedNodeRef.current;
-      if (activeMinigame.status === "passed" || activeMinigame.status === "failed") {
-        const completed = await v2Api.completeMinigame(runId, activeMinigame.session_id);
-        setActiveMinigame(completed.session);
-        nextNode = completed.node;
-      }
-      window.localStorage.removeItem(minigameStorageKey);
-      completedNodeRef.current = null;
-      setActiveMinigame(null);
-      setAutoPlayKey(null);
-      await applyCommittedNode(runId, nextNode);
-    } catch (continueError) {
-      setMinigameError(continueError instanceof Error ? continueError.message : "剧情恢复失败");
-    } finally {
-      setMinigameBusy(false);
-    }
   };
 
   const onChooseCustom = async () => {
@@ -505,8 +470,6 @@ export function V2StoryPage() {
   const onRewind = async (targetNodeId?: string) => {
     if (busy || minigameBusy || minigameRecovering) return;
     window.localStorage.removeItem(minigameStorageKey);
-    completedNodeRef.current = null;
-    setActiveMinigame(null);
     setMinigameError(null);
     setAutoPlayKey(null);
     const res = await rewind(runId, targetNodeId);
@@ -525,6 +488,32 @@ export function V2StoryPage() {
     openingStreaming ||
     (Boolean(node) && galMode && openingGateRunId === runId && introPhase !== "entered");
   const showLegacyPreview = Boolean(preview) && !showOpeningGate && !galMode;
+
+  // 玩家停留在「第一幕已就绪 / 开始你的故事」门禁页时，提前串行预热开场前 4 句对白语音，步入舞台即刻发声
+  useEffect(() => {
+    if (
+      !showOpeningGate ||
+      !voiceOn ||
+      !galMode ||
+      !displaySpeechSegments?.length ||
+      typeof voiceProvider?.prewarm !== "function"
+    ) {
+      return;
+    }
+    const items = displaySpeechSegments
+      .filter((item) => isDialogueSegment(item) && Boolean(extractSpokenDialogueText(item.text)))
+      .slice(0, 4)
+      .map((item) => buildDialogueSpeakTask(item, ledger))
+      .filter((t): t is NonNullable<ReturnType<typeof buildDialogueSpeakTask>> => Boolean(t))
+      .map((t) => ({
+        segment: t.spokenSegment,
+        voiceId: t.chosenVoice,
+        ...(t.speakOptions ? { options: t.speakOptions } : {}),
+      }));
+    if (items.length > 0) {
+      voiceProvider.prewarm(items);
+    }
+  }, [showOpeningGate, voiceOn, galMode, displaySpeechSegments, ledger, voiceProvider]);
   const handleStartStory = () => {
     if (!openingActReady || introPhase !== "idle") return;
     setIntroState({ runId, phase: "exiting" });
@@ -708,7 +697,7 @@ export function V2StoryPage() {
       <div className="v2-story-shell">
         <div className="v2-story-main">
 
-      {!activeMinigame && minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
+      {minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
       {!showOpeningGate && busy && (!galMode || !node) && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
       {showOpeningGate && (
         <section
@@ -1112,16 +1101,6 @@ export function V2StoryPage() {
       )}
         </div>
       </div>
-
-      {activeMinigame && (
-        <MiniGameHost
-          session={activeMinigame}
-          busy={minigameBusy || minigameRecovering}
-          error={minigameError}
-          onSubmit={onMinigameSubmit}
-          onContinue={() => void onMinigameContinue()}
-        />
-      )}
 
     </main>
   );

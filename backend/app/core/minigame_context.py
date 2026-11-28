@@ -611,3 +611,98 @@ def build_preview_memory_sequence_config() -> tuple[str, dict[str, Any]]:
         "mode": chosen_mode,
         "prompt_hint": prompt_hint,
     }
+
+
+def _pick_story_actors_and_place(
+    node: StoryNode,
+    target_choice: Choice,
+    run: StoryRun | None = None,
+) -> tuple[str, str, str]:
+    """从当前幕节点与故事账本中提取主角/配角称呼及代表地点，增强旗舰小游戏代入感。"""
+    actor = "林晚"
+    other = "陈默"
+    candidates: list[str] = []
+    for card in node.character_cards:
+        if card.name and card.name.strip():
+            candidates.append(card.name.strip())
+    if run is not None:
+        for person in run.ledger.persons:
+            if person.normalized_role(person.role) == "protagonist":
+                continue
+            if run.ledger.person_scope_matches(person, node.path_id) and person.name.strip():
+                if person.name.strip() not in candidates:
+                    candidates.append(person.name.strip())
+    if candidates:
+        actor = candidates[0]
+        if len(candidates) > 1:
+            other = candidates[1]
+
+    clues = extract_story_clue_symbols(node, target_choice, run, limit=4)
+    place = next((c for c in clues if len(c) >= 2 and c not in candidates), "三层档案室")
+    return actor, other, place
+
+
+def build_evidence_desk_config(
+    node: StoryNode,
+    target_choice: Choice,
+    run: StoryRun | None = None,
+    *,
+    base_config: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """构造结合剧情人物与地点的证物核查台配置。"""
+    actor, other, place = _pick_story_actors_and_place(node, target_choice, run)
+    raw_label = re.sub(r"\s+", "", target_choice.label or "").strip()
+    short_label = raw_label[:14] + ("…" if len(raw_label) > 14 else "")
+    title = "台灯证物核查"
+    config = dict(base_config or {})
+    config.update(
+        {
+            "actor_name": actor,
+            "other_name": other,
+            "place_name": place,
+            "context_note": f"围绕「{short_label}」比对系统底档与 3 份案卷真伪" if short_label else "",
+        }
+    )
+    return title, config
+
+
+def build_preview_evidence_desk_config() -> tuple[str, dict[str, Any]]:
+    """实验室试玩专用证物核查台配置。"""
+    rng = secrets.SystemRandom()
+    samples = [
+        ("温知许", "陆则衍", "东区档案室", "50 秒内比对系统底档，找出形近字、错账或越权破绽"),
+        ("顾沉", "苏晴", "城西车站", "交叉核验差旅单据、工牌编号与行程先后"),
+        ("沈知", "林晚", "三号实验楼", "复核晚间调拨清单与授权范围"),
+    ]
+    actor, other, place, note = rng.choice(samples)
+    return "台灯证物核查 · 案卷试玩", {
+        "actor_name": actor,
+        "other_name": other,
+        "place_name": place,
+        "context_note": note,
+    }
+
+
+def build_dino_runner_config(
+    node: StoryNode,
+    target_choice: Choice,
+    run: StoryRun | None = None,
+    *,
+    base_config: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """构造结合当前抉择语境的小恐龙极速跑酷配置。"""
+    _actor, _other, place = _pick_story_actors_and_place(node, target_choice, run)
+    raw_label = re.sub(r"\s+", "", target_choice.label or "").strip()
+    short_label = raw_label[:12] + ("…" if len(raw_label) > 12 else "")
+    config = dict(base_config or {})
+    config["theme_label"] = f"冲向{place}" if not short_label else f"{short_label} · 极速突围"
+    return "极速小恐龙快跑", config
+
+
+def build_preview_dino_runner_config() -> tuple[str, dict[str, Any]]:
+    """实验室试玩专用小恐龙快跑配置。"""
+    rng = secrets.SystemRandom()
+    theme_label = rng.choice(["雨夜狂奔 · 赶在锁门前", "街头突围 · 跨越封锁线", "冲刺终点 · 夺回主动权"])
+    return "极速小恐龙快跑 · 横版试玩", {
+        "theme_label": theme_label,
+    }

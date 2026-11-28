@@ -398,6 +398,8 @@ export interface MiniGameCatalogItem {
   category: string;
   summary: string;
   estimated_seconds: number;
+  featured?: boolean;
+  inspiration?: string;
 }
 
 export type MiniGameSessionStatus =
@@ -441,6 +443,7 @@ export interface SpeechSegment {
   character_id: string | null;
   speaker_name?: string | null;
   beat_type?: "dialogue" | "action" | "expression" | "inner" | "environment" | "narration" | null;
+  speaker_gender?: "female" | "male" | "neutral" | null;
   voice_id?: string | null;
   text: string;
 }
