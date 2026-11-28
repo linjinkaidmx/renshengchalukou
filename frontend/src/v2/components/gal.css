@@ -115,7 +115,15 @@ body:has(.gal) {
   color: var(--text-primary);
   cursor: pointer;
   z-index: 2;
+  opacity: 0;
+  transform: translateY(18px);
   transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-slow) ease;
+}
+
+/* 字幕浮现：切换幕时图片先出，字幕短暂延迟后淡入上浮 */
+.gal-dialog.is-visible {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 /* 收起文字：对话框滑出屏幕底部，露出完整画面（背景 + 立绘） */
