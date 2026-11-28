@@ -60,14 +60,15 @@
 .journey-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--catalog-width);
-  min-height: calc(100dvh - var(--masthead-height));
+  height: calc(100dvh - var(--masthead-height));
+  grid-template-rows: minmax(0, 1fr);
   isolation: isolate;
 }
 .stage {
   --u: clamp(.88px, .081vw, 1.5px);
   grid-area: 1 / 1 / 2 / -1;
   height: auto;
-  min-height: 520px;
+  min-height: 0;
 }
 .stage-bg-img { object-position: 30% bottom; }
 .hero-content {
@@ -97,7 +98,9 @@
   line-height: 1.8;
   letter-spacing: .025em;
 }
-.cta-group { align-items: flex-start; width: auto; margin-top: clamp(21px, 3.3vh, 40px); }
+.cta-group { align-items: flex-start; align-self: stretch; width: auto; margin-top: clamp(21px, 3.3vh, 40px); }
+.journey-actions { display: flex; gap: clamp(12px, 1.2vw, 22px); contain: inline-size; }
+.journey-actions .btn-primary { flex: none; }
 .btn-primary {
   width: clamp(176px, 14vw, 244px);
   height: clamp(47px, 3.7vw, 62px);
@@ -163,7 +166,15 @@
   color: #44584d;
 }
 .journal-card__genre { font-size: 12px; letter-spacing: .07em; }
-.journal-card h3 { margin: 3px 0 7px; font-size: clamp(18px, 1.47vw, 28px); line-height: 1.45; }
+.journal-card h3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 3px 0 7px;
+  font-size: clamp(18px, 1.47vw, 28px);
+  line-height: 1.45;
+}
 .journal-card__excerpt {
   display: -webkit-box;
   overflow: hidden;
@@ -230,10 +241,25 @@
 @media (max-width: 1160px) and (max-height: 850px) {
   .journey-archive { margin-block-start: 8vh; }
 }
+@media (min-height: 741px) {
+  .journey-archive:has(.journal-card + .journal-card) {
+    margin-block-start: clamp(20px, min(18vh, 100dvh - var(--masthead-height) - 650px), 230px);
+  }
+}
 @media (max-height: 740px) {
   .hero-content { margin-top: 32px; }
   .journey-archive { margin-block-start: 20px; padding-block: 18px 12px; }
   .journal-card { padding-block: 14px; }
   .journal-card__excerpt { -webkit-line-clamp: 1; }
   .journey-preferences { margin-top: 0; }
+}
+@media (max-height: 650px) {
+  .journey-archive__list .journal-card:nth-child(n + 2) { display: none; }
+}
+@media (max-height: 500px) {
+  .hero-content { margin-top: 12px; padding-bottom: 0; }
+  .hero-title { width: min(30vw, 50vh); margin-top: 4px; }
+  .journey-question, .cta-group { margin-top: 6px; }
+  .journey-archive { margin-block-start: 8px; padding-top: 8px; }
+  .journal-card__excerpt { display: none; }
 }

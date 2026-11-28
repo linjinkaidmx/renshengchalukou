@@ -918,14 +918,11 @@ export function V2LandingPage({ openGuide = false }: { openGuide?: boolean }) {
     return (
       <main className="lg-home sw-archive-hub">
         <StoryAccountPanel>
-          <div className="sw-hub-nav">
-            <Link to="/v2">← 返回首页</Link>
-            <button type="button" onClick={start}>开启另一段人生 →</button>
-          </div>
           <div className="sw-minigame-bar" id="preferences">
+            <button className="sw-start-another" type="button" onClick={start}>开启另一段人生 →</button>
             <MiniGameToggle enabled={enableMinigames} onToggle={toggleMinigames} variant="home" />
             <Link className="sw-lab-entry" to="/v2/minigames">
-              先试玩过场小游戏（6 款实验室）→
+              进入小游戏实验室 →
             </Link>
           </div>
         </StoryAccountPanel>

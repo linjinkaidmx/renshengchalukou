@@ -5,6 +5,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { v2Api } from "../api";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
+import { useReviewNode } from "../useReviewNode";
 import { StoryRecovery } from "../components/StoryRecovery";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
@@ -16,7 +17,7 @@ export function V2EndingPage() {
   const nav = useNavigate();
   const [run, setRun] = useState<StoryRun | null>(null);
   const [history, setHistory] = useState<BranchHistoryItem[]>([]);
-  const [reviewNodeId, setReviewNodeId] = useState<string | null>(null);
+  const [reviewNodeId, setReviewNodeId] = useReviewNode();
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

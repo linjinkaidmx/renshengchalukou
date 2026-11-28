@@ -1,5 +1,5 @@
 /* 故事向导问答流与三表确认页：与新版主页同源的宣纸水彩 · 青绿山水 · 墨玉烫金风格 */
-.lg-page {
+.lg-page, .sw-archive-hub {
   --lg-serif: var(--font-serif);
   --lg-sans: var(--font-sans);
   --lg-paper-base: #f2e8dc;
@@ -16,6 +16,8 @@
   --lg-border: rgba(33, 83, 77, 0.18);
   --lg-border-strong: rgba(33, 83, 77, 0.42);
   --lg-glass: rgba(255, 251, 245, 0.88);
+}
+.lg-page {
   position: relative;
   min-height: 100vh;
   min-height: 100svh;

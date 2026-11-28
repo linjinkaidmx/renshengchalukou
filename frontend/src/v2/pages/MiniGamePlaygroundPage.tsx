@@ -1,18 +1,22 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { v2Api } from "../api";
-import type { MiniGameCatalogItem } from "../types";
+import type { MiniGameCatalogItem, MiniGameRecord } from "../types";
 import "../../styles/v2.css";
 import "../minigame/minigame.css";
 
 export function MiniGamePlaygroundPage() {
   const nav = useNavigate();
   const [games, setGames] = useState<MiniGameCatalogItem[]>([]);
+  const [records, setRecords] = useState<MiniGameRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
+    void v2Api.authMe().then(() => v2Api.minigameRecords()).then(({ records: saved }) => {
+      if (alive) setRecords(saved);
+    }).catch(() => { /* The catalog remains playable while records are unavailable. */ });
     v2Api
       .listMinigameCatalog()
       .then((res) => {
@@ -35,27 +39,30 @@ export function MiniGamePlaygroundPage() {
   const featuredGames = games.filter((g) => g.featured);
   const classicGames = games.filter((g) => !g.featured);
 
-  const renderCard = (game: MiniGameCatalogItem) => (
-    <article className="mg-lab-card" key={game.type}>
-      <div className="mg-lab-card-head">
-        <span className="mg-lab-badge">{game.category}</span>
-        <span className="mg-lab-time">约 {game.estimated_seconds} 秒</span>
-      </div>
-      <h2>{game.title}</h2>
-      {game.inspiration ? <p className="mg-lab-inspiration">{game.inspiration}</p> : null}
-      <p className="mg-lab-summary">{game.summary}</p>
-      <div className="mg-lab-card-foot">
-        <span className="mg-lab-record">独立舞台 · {game.type}</span>
-        <button
-          className="minigame-primary"
-          type="button"
-          onClick={() => nav(`/v2/minigames/${encodeURIComponent(game.type)}`)}
-        >
-          进入独立舞台试玩
-        </button>
-      </div>
-    </article>
-  );
+  const renderCard = (game: MiniGameCatalogItem) => {
+    const record = records.find((item) => item.game_type === game.type);
+    return (
+      <article className="mg-lab-card" key={game.type}>
+        <div className="mg-lab-card-head">
+          <span className="mg-lab-badge">{game.category}</span>
+          <span className="mg-lab-time">约 {game.estimated_seconds} 秒</span>
+        </div>
+        <h2>{game.title}</h2>
+        {game.inspiration ? <p className="mg-lab-inspiration">{game.inspiration}</p> : null}
+        <p className="mg-lab-summary">{game.summary}</p>
+        <div className="mg-lab-card-foot">
+          <span className="mg-lab-record">{record ? `试玩 ${record.play_count} 次 · 通关 ${record.pass_count} 次` : "独立舞台"}</span>
+          <button
+            className="minigame-primary"
+            type="button"
+            onClick={() => nav(`/v2/minigames/${encodeURIComponent(game.type)}`)}
+          >
+            进入独立舞台试玩
+          </button>
+        </div>
+      </article>
+    );
+  };
 
   return (
     <main className="v2-page">

@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterable
 
 from ..config import get_settings
 from .models import StoryRun
+from .identity import Actor
 from .archive_metadata import backfill_title
 
 logger = logging.getLogger("app.core.run_store")
@@ -86,6 +87,16 @@ class StoryRunStore:
                 )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_story_runs_updated ON story_runs(updated_at DESC)"
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS v2_minigame_plays (
+                    session_id TEXT PRIMARY KEY,
+                    user_id TEXT, anon_token TEXT, game_type TEXT NOT NULL,
+                    played_at TEXT NOT NULL, passed INTEGER, score INTEGER
+                )"""
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_v2_plays_owner ON v2_minigame_plays(user_id, anon_token, game_type)"
             )
             conn.commit()
             self._ready_paths.add(key)
@@ -290,6 +301,10 @@ class StoryRunStore:
             claimed = 0
             try:
                 with conn:
+                    conn.execute(
+                        "UPDATE v2_minigame_plays SET user_id=?, anon_token=NULL "
+                        "WHERE user_id IS NULL AND anon_token=?", (user_id, anon_token),
+                    )
                     rows = conn.execute(
                         "SELECT run_id, version, payload_json FROM story_runs "
                         "WHERE anon_token = ? AND user_id IS NULL",
@@ -319,6 +334,46 @@ class StoryRunStore:
             finally:
                 conn.close()
             return claimed
+
+    def start_preview_play(self, session_id: str, game_type: str, at: str, actor: Actor) -> None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    conn.execute(
+                        "INSERT INTO v2_minigame_plays(session_id, user_id, anon_token, game_type, played_at) "
+                        "VALUES (?, ?, ?, ?, ?)", (session_id, actor.user_id, actor.anon_token, game_type, at),
+                    )
+            finally:
+                conn.close()
+
+    def finish_preview_play(self, session_id: str, at: str, passed: bool, score: int | None, actor: Actor) -> bool:
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    updated = conn.execute(
+                        "UPDATE v2_minigame_plays SET played_at=?, passed=?, score=? "
+                        "WHERE session_id=? AND user_id IS ? AND anon_token IS ? AND passed IS NULL",
+                        (at, passed, score, session_id, actor.user_id, actor.anon_token),
+                    )
+                    return updated.rowcount == 1
+            finally:
+                conn.close()
+
+    def minigame_records(self, actor: Actor) -> list[dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT game_type, COUNT(*) AS play_count, COALESCE(SUM(passed), 0) AS pass_count, "
+                    "MAX(score) AS best_score, MAX(played_at) AS last_played_at FROM v2_minigame_plays "
+                    "WHERE user_id IS ? AND anon_token IS ? GROUP BY game_type ORDER BY last_played_at DESC",
+                    (actor.user_id, actor.anon_token),
+                ).fetchall()
+                return [dict(row) for row in rows]
+            finally:
+                conn.close()
 
     def delete(self, run_id: str) -> bool:
         with self._lock:

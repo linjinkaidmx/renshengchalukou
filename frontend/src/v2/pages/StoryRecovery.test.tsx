@@ -167,6 +167,11 @@ describe("P0 archived story recovery", () => {
   });
 
   it("restores the scene background and toolbar progress when reopening, reviewing, and returning to a saved gal story", async () => {
+    // jsdom does not fetch the scene files. Exercise the same load event as a browser.
+    vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(function (this: HTMLImageElement, url: string) {
+      this.setAttribute("src", url);
+      queueMicrotask(() => this.dispatchEvent(new Event("load")));
+    });
     const segRoot = {
       ...root,
       genre: "romance",

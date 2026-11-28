@@ -50,6 +50,7 @@ export function MiniGamePlayPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const completedNodeRef = useRef<StoryNode | null>(null);
+  const pendingPreview = useRef<{ gameType: string; request: ReturnType<typeof v2Api.startMinigamePreview> } | null>(null);
 
   const backgroundUrl = routeState?.backgroundUrl ?? storedCtx.backgroundUrl ?? null;
   const genre = routeState?.genre ?? storedCtx.genre ?? null;
@@ -65,16 +66,21 @@ export function MiniGamePlayPage() {
   }, [isStoryMode, nav, runId]);
 
   const loadPreview = useCallback(async () => {
-    if (!gameType) return;
+    if (!gameType || pendingPreview.current?.gameType === gameType) return;
     setLoading(true);
     setError(null);
+    const request = v2Api.startMinigamePreview(gameType);
+    pendingPreview.current = { gameType, request };
     try {
-      const res = await v2Api.startMinigamePreview(gameType);
-      setSession(res.session);
+      const res = await request;
+      if (pendingPreview.current?.request === request) setSession(res.session);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "小游戏加载失败");
+      if (pendingPreview.current?.request === request) setError(err instanceof Error ? err.message : "小游戏加载失败");
     } finally {
-      setLoading(false);
+      if (pendingPreview.current?.request === request) {
+        pendingPreview.current = null;
+        setLoading(false);
+      }
     }
   }, [gameType]);
 
