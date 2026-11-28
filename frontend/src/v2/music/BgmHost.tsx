@@ -8,6 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import { bgmPlayer } from "./bgmPlayer";
+import "./BgmHost.css";
 
 export function BgmHost() {
   const [muted, setMuted] = useState(() => bgmPlayer.isMuted());
@@ -28,29 +29,17 @@ export function BgmHost() {
   return (
     <button
       type="button"
-      className="bgm-global-btn"
+      className={`bgm-global-btn${muted ? " is-muted" : ""}`}
       aria-label={muted ? "开启背景音乐" : "关闭背景音乐"}
       title={muted ? "开启背景音乐" : "关闭背景音乐"}
       onClick={() => bgmPlayer.toggleMute()}
-      style={{
-        position: "fixed",
-        top: 12,
-        right: 14,
-        zIndex: 1200,
-        width: 34,
-        height: 34,
-        borderRadius: "50%",
-        border: "1px solid rgba(120,110,95,0.35)",
-        background: "rgba(246,241,231,0.85)",
-        cursor: "pointer",
-        fontSize: 15,
-        lineHeight: "32px",
-        textAlign: "center",
-        padding: 0,
-        opacity: muted ? 0.55 : 0.9,
-      }}
     >
-      {muted ? "🔇" : "🎵"}
+      <span aria-hidden="true">{muted ? "🔇" : "🎵"}</span>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M9 18V6l11-2v12M9 9l11-2" />
+        <ellipse cx="6" cy="18.5" rx="3" ry="2.5" /><ellipse cx="17" cy="16.5" rx="3" ry="2.5" />
+        {muted && <path d="m3 3 18 18" />}
+      </svg>
     </button>
   );
 }

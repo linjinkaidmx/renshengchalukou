@@ -29,6 +29,8 @@ export default defineConfig({
     },
   },
   build: {
+    // /assets belongs to the story engine; keep the bundled UI on its own path.
+    assetsDir: "app-assets",
     // The 6.8 MB synthetic graph is lazy-loaded after Intent confirmation; gzip is ~338 KB.
     chunkSizeWarningLimit: 8000,
   },

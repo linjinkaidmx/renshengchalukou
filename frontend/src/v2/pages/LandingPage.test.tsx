@@ -94,7 +94,7 @@ describe("V2LandingPage minigame switch", () => {
     );
 
     fireEvent.click(screen.getByRole("switch", { name: "开启或关闭过场小游戏" }));
-    fireEvent.click(screen.getByRole("button", { name: /开启另一段人生/ }));
+    fireEvent.click(screen.getByRole("button", { name: "开始体验" }));
 
     await waitFor(() => {
       expect(quickStartFromTablesMock).toHaveBeenCalledOnce();
@@ -186,16 +186,16 @@ describe("V2LandingPage minigame switch", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /开启另一段人生/ }));
+    fireEvent.click(screen.getByRole("button", { name: "开始体验" }));
 
     expect(await screen.findByText("岔路问答")).toBeInTheDocument();
     expect(screen.getByText("你想体验哪一段人生故事？")).toBeInTheDocument();
     expect(screen.getByLabelText("向导进度")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "返回首页" }));
-    expect(screen.getByRole("button", { name: /开启另一段人生/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "开始体验" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /开启另一段人生/ }));
+    fireEvent.click(screen.getByRole("button", { name: "开始体验" }));
     expect(await screen.findByText("你想体验哪一段人生故事？")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /职场逆袭/ }));
@@ -259,7 +259,7 @@ describe("V2LandingPage minigame switch", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /开启另一段人生/ }));
+    fireEvent.click(screen.getByRole("button", { name: "开始体验" }));
 
     expect(await screen.findByText("故事设定确认表")).toBeInTheDocument();
     const genderHeading = screen.getByText("主角性别");
@@ -354,7 +354,7 @@ describe("V2LandingPage minigame switch", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /开启另一段人生/ }));
+    fireEvent.click(screen.getByRole("button", { name: "开始体验" }));
     expect(await screen.findByText("你想体验哪一段人生故事？")).toBeInTheDocument();
 
     // 按数字键 1 选中「职场逆袭」，再按 Enter 直接提交
@@ -447,7 +447,7 @@ describe("V2LandingPage minigame switch", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /开启另一段人生/ }));
+    fireEvent.click(screen.getByRole("button", { name: "开始体验" }));
     expect(await screen.findByText("希望故事读起来是什么文风？")).toBeInTheDocument();
 
     // 不渲染自定义选项，且按 0 不会打开自定义输入框

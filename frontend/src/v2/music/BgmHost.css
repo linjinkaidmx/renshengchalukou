@@ -1,0 +1,19 @@
+.bgm-global-btn {
+  position: fixed;
+  top: 12px;
+  right: 14px;
+  z-index: 1200;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(120, 110, 95, .35);
+  border-radius: 50%;
+  background: rgba(246, 241, 231, .85);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 32px;
+  text-align: center;
+  opacity: .9;
+}
+.bgm-global-btn.is-muted { opacity: .55; }
+.bgm-global-btn svg { display: none; }
