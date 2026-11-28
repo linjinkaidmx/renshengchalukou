@@ -1320,3 +1320,413 @@
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
 }
+
+/* ==========================================================================
+   剧本加载过场 / 第一幕准备 / 开场候选页：宣纸水彩 · 青绿山水 · 墨玉烫金局部主题
+   ========================================================================== */
+.v2-page.is-xuan-theme {
+  --v2-muted: #526055;
+  --v2-soft: #626d63;
+  --v2-border: rgba(33, 83, 77, 0.2);
+  --v2-border-strong: rgba(33, 83, 77, 0.42);
+  color: #34352c;
+}
+.v2-page.is-xuan-theme::before {
+  background:
+    radial-gradient(ellipse at 50% 18%, rgba(255, 250, 240, 0.52) 0%, transparent 62%),
+    linear-gradient(
+      180deg,
+      rgba(247, 240, 229, 0.88) 0%,
+      rgba(244, 236, 223, 0.74) 54%,
+      rgba(238, 229, 214, 0.56) 100%
+    ),
+    url("/life-crossroads/assets/bg-desktop.jpg") center bottom / cover no-repeat;
+  background-color: #f2e8dc;
+}
+@media (max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5) {
+  .v2-page.is-xuan-theme::before {
+    background:
+      radial-gradient(ellipse at 50% 18%, rgba(255, 250, 240, 0.52) 0%, transparent 62%),
+      linear-gradient(
+        180deg,
+        rgba(247, 240, 229, 0.88) 0%,
+        rgba(244, 236, 223, 0.74) 54%,
+        rgba(238, 229, 214, 0.56) 100%
+      ),
+      url("/life-crossroads/assets/bg-mobile.jpg") center bottom / cover no-repeat;
+    background-color: #f2e8dc;
+  }
+}
+.v2-page.is-xuan-theme::after {
+  left: 0;
+  right: 0;
+  transform: none;
+  width: 100%;
+  height: clamp(72px, 12vw, 132px);
+  background: linear-gradient(180deg, rgba(242, 232, 220, 0) 0%, rgba(235, 223, 204, 0.72) 100%);
+  opacity: 1;
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+.v2-page.is-xuan-theme button:focus-visible,
+.v2-page.is-xuan-theme a:focus-visible,
+.v2-page.is-xuan-theme input:focus-visible,
+.v2-page.is-xuan-theme textarea:focus-visible,
+.v2-page.is-xuan-theme select:focus-visible {
+  outline: 2px solid #21534d;
+  outline-offset: 2px;
+}
+
+/* 主卡片与古典双线内框 */
+.v2-page.is-xuan-theme .v2-card {
+  position: relative;
+  background: linear-gradient(165deg, rgba(252, 247, 238, 0.97) 0%, rgba(242, 232, 216, 0.95) 100%);
+  border: 1px solid rgba(33, 83, 77, 0.22);
+  border-radius: 18px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 20px 46px rgba(17, 42, 39, 0.14),
+    0 4px 12px rgba(17, 42, 39, 0.06),
+    inset 0 1px 0 rgba(255, 253, 248, 0.92);
+}
+.v2-page.is-xuan-theme .v2-opening-gate {
+  margin-top: clamp(20px, 6vh, 64px);
+}
+.v2-page.is-xuan-theme .v2-opening-gate::before,
+.v2-page.is-xuan-theme .v2-recovery::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(33, 83, 77, 0.13);
+  pointer-events: none;
+}
+.v2-page.is-xuan-theme .v2-opening-gate > *,
+.v2-page.is-xuan-theme .v2-recovery > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* 排版、状态与徽章 */
+.v2-page.is-xuan-theme .v2-h2,
+.v2-page.is-xuan-theme .v2-opening-title {
+  color: #19443e;
+  letter-spacing: 0.04em;
+}
+.v2-page.is-xuan-theme .v2-h3 {
+  color: #526055;
+}
+.v2-page.is-xuan-theme .v2-opening-gate-status {
+  color: #34352c;
+}
+.v2-page.is-xuan-theme .v2-opening-gate-hint,
+.v2-page.is-xuan-theme .v2-recovery-detail,
+.v2-page.is-xuan-theme .v2-opening-sub {
+  color: #526055;
+}
+.v2-page.is-xuan-theme .v2-genre-badge {
+  font-family: var(--v2-serif);
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: #f5f0e5;
+  background: linear-gradient(180deg, #245c57 0%, #1b4a46 100%);
+  border: 1px solid rgba(19, 54, 50, 0.88);
+  box-shadow: 0 3px 8px rgba(25, 68, 62, 0.16);
+}
+.v2-page.is-xuan-theme .v2-note {
+  color: #46534b;
+  background: rgba(255, 251, 245, 0.78);
+  border: 1px dashed rgba(33, 83, 77, 0.24);
+}
+.v2-page.is-xuan-theme .v2-recovery .v2-note {
+  text-align: center;
+}
+.v2-page.is-xuan-theme .v2-busy {
+  color: #19443e;
+  background: rgba(33, 83, 77, 0.09);
+  border-color: rgba(33, 83, 77, 0.24);
+}
+.v2-page.is-xuan-theme .v2-error {
+  color: #8f2d27;
+  background: rgba(185, 68, 68, 0.11);
+  border-color: rgba(185, 68, 68, 0.32);
+}
+
+/* 第一幕 & 恢复加载条（青玉鎏金流光） */
+.v2-opening-gate-progress,
+.v2-recovery-bar {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(33, 83, 77, 0.12);
+  border: 1px solid rgba(33, 83, 77, 0.14);
+  margin: 0 0 14px;
+}
+.v2-recovery-bar {
+  margin: 14px auto 0;
+  max-width: 320px;
+}
+.v2-opening-gate-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #245c57 0%, #2d6d66 65%, #c39d6b 100%);
+  transition: width 0.36s ease;
+}
+.v2-opening-gate-progress-fill.is-indeterminate,
+.v2-recovery-bar::after {
+  content: "";
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(36, 92, 87, 0.25) 0%, #245c57 45%, #c39d6b 100%);
+  animation: v2-xuan-indeterminate 1.65s cubic-bezier(0.36, 0.08, 0.24, 1) infinite;
+}
+@keyframes v2-xuan-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(250%); }
+}
+
+/* 流式正文预览区 & 翻页器 */
+.v2-page.is-xuan-theme .v2-opening-gate .v2-narrative {
+  color: #34352c;
+  background: rgba(255, 253, 248, 0.78);
+  border: 1px solid rgba(33, 83, 77, 0.14);
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+.v2-page.is-xuan-theme .v2-opening-gate-actions {
+  border-top: 1px dashed rgba(33, 83, 77, 0.22);
+}
+.v2-page.is-xuan-theme .v2-pager {
+  border-top: 1px solid #d5c9b0;
+}
+.v2-page.is-xuan-theme .v2-pager-btn {
+  border: 1px solid rgba(33, 83, 77, 0.24);
+  background: rgba(255, 251, 245, 0.86);
+  color: #21534d;
+  box-shadow: none;
+}
+.v2-page.is-xuan-theme .v2-pager-btn:hover:not(:disabled) {
+  border-color: #21534d;
+  background: #fffdf9;
+  color: #19443e;
+}
+.v2-page.is-xuan-theme .v2-pager-btn.primary {
+  border-color: rgba(19, 54, 50, 0.9);
+  background: linear-gradient(180deg, #215652 0%, #1d4e4a 100%);
+  color: #f5f0e5;
+}
+.v2-page.is-xuan-theme .v2-pager-btn.primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #26625d 0%, #205652 100%);
+}
+
+/* 墨玉牌匾主按钮 & 素纸次按钮 */
+.v2-page.is-xuan-theme .v2-primary {
+  border: 1px solid rgba(19, 54, 50, 0.92);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #215652 0%, #1d4e4a 52%, #255c57 100%);
+  color: #f5f0e5;
+  font-family: var(--v2-serif);
+  letter-spacing: 0.1em;
+  box-shadow:
+    0 8px 20px rgba(20, 48, 45, 0.26),
+    inset 0 1px 0 rgba(215, 242, 234, 0.2);
+}
+.v2-page.is-xuan-theme .v2-primary:hover:not(:disabled) {
+  transform: translateY(-1.5px);
+  background: linear-gradient(180deg, #26625d 0%, #205652 52%, #2a6761 100%);
+  box-shadow: 0 12px 26px rgba(20, 56, 52, 0.32);
+}
+.v2-page.is-xuan-theme .v2-secondary-btn {
+  border: 1px solid rgba(33, 83, 77, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 251, 245, 0.86);
+  color: #21534d;
+  box-shadow: none;
+}
+.v2-page.is-xuan-theme .v2-secondary-btn:hover:not(:disabled) {
+  background: #fffdf9;
+  border-color: #21534d;
+  color: #19443e;
+}
+
+/* 开场三选一页（OpeningPage） */
+.v2-page.is-xuan-theme .v2-topbar {
+  background: rgba(252, 247, 238, 0.88);
+  border: 1px solid rgba(33, 83, 77, 0.18);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 8px 24px rgba(25, 68, 62, 0.08),
+    inset 0 1px 0 rgba(255, 253, 249, 0.85);
+}
+.v2-page.is-xuan-theme .v2-link {
+  color: #21534d;
+  font-weight: 500;
+}
+.v2-page.is-xuan-theme .v2-link:hover:not(:disabled) {
+  color: #19443e;
+}
+.v2-page.is-xuan-theme .v2-opening-card {
+  border: 1px solid rgba(33, 83, 77, 0.18);
+  background: rgba(255, 251, 245, 0.84);
+  box-shadow: 0 6px 18px rgba(25, 68, 62, 0.07);
+}
+.v2-page.is-xuan-theme .v2-opening-card:hover {
+  border-color: rgba(33, 83, 77, 0.44);
+  background: rgba(255, 253, 249, 0.96);
+}
+.v2-page.is-xuan-theme .v2-opening-card.selected {
+  border-color: #1d4e4a;
+  background: linear-gradient(155deg, rgba(33, 86, 82, 0.09) 0%, rgba(201, 166, 118, 0.16) 100%);
+  box-shadow:
+    0 8px 22px rgba(25, 68, 62, 0.12),
+    inset 0 0 0 1px rgba(29, 78, 74, 0.24);
+}
+.v2-page.is-xuan-theme .v2-opening-body {
+  color: #34352c;
+}
+.v2-page.is-xuan-theme .v2-chip {
+  border: 1px solid rgba(33, 83, 77, 0.26);
+  background: rgba(255, 251, 245, 0.86);
+  color: #21534d;
+}
+.v2-page.is-xuan-theme .v2-chip.on {
+  border-color: rgba(19, 54, 50, 0.9);
+  background: linear-gradient(180deg, #215652 0%, #1d4e4a 100%);
+  color: #f5f0e5;
+}
+.v2-page.is-xuan-theme .v2-progress-box {
+  background: rgba(255, 251, 245, 0.86);
+  border: 1px solid rgba(33, 83, 77, 0.18);
+  box-shadow: 0 6px 18px rgba(25, 68, 62, 0.07);
+}
+.v2-page.is-xuan-theme .v2-progress-head {
+  color: #19443e;
+}
+.v2-page.is-xuan-theme .v2-progress-bar {
+  background: rgba(33, 83, 77, 0.12);
+}
+.v2-page.is-xuan-theme .v2-progress-fill {
+  background: linear-gradient(90deg, #245c57 0%, #2d6d66 65%, #c39d6b 100%);
+}
+.v2-page.is-xuan-theme .v2-step-pill {
+  background: rgba(255, 251, 245, 0.85);
+  color: #526055;
+  border-color: rgba(33, 83, 77, 0.2);
+}
+.v2-page.is-xuan-theme .v2-step-pill.active {
+  background: rgba(201, 166, 118, 0.24);
+  color: #725124;
+  border-color: rgba(185, 147, 95, 0.5);
+}
+.v2-page.is-xuan-theme .v2-step-pill.done {
+  background: rgba(33, 83, 77, 0.12);
+  color: #19443e;
+  border-color: rgba(33, 83, 77, 0.34);
+}
+
+/* 加载过场期间右上角角标条与齿轮设置抽屉适配 */
+.v2-page.is-xuan-theme .v2-ctrl-badge,
+.v2-page.is-xuan-theme .v2-ctrl-btn {
+  background: rgba(252, 247, 238, 0.9);
+  border: 1px solid rgba(33, 83, 77, 0.22);
+  color: #526055;
+  box-shadow:
+    0 4px 14px rgba(25, 68, 62, 0.08),
+    inset 0 1px 0 rgba(255, 253, 249, 0.85);
+}
+.v2-page.is-xuan-theme .v2-ctrl-btn {
+  color: #21534d;
+}
+.v2-page.is-xuan-theme .v2-ctrl-btn:hover:not(:disabled) {
+  background: #fffdf9;
+  border-color: rgba(33, 83, 77, 0.44);
+  color: #19443e;
+}
+.v2-page.is-xuan-theme .v2-ctrl-btn.on {
+  background: linear-gradient(155deg, rgba(33, 86, 82, 0.12) 0%, rgba(201, 166, 118, 0.18) 100%);
+  border-color: #1d4e4a;
+  color: #19443e;
+  font-weight: 600;
+}
+.v2-page.is-xuan-theme .v2-settings-layer {
+  background: rgba(20, 42, 39, 0.36);
+}
+.v2-page.is-xuan-theme .v2-settings-drawer {
+  background: linear-gradient(165deg, #f8f1e6 0%, #efe4d3 100%);
+  border-left: 1px solid rgba(33, 83, 77, 0.22);
+  color: #34352c;
+}
+.v2-page.is-xuan-theme .v2-settings-head h3,
+.v2-page.is-xuan-theme .v2-settings-step,
+.v2-page.is-xuan-theme .v2-settings-choice {
+  color: #19443e;
+}
+.v2-page.is-xuan-theme .v2-settings-section {
+  border-top-color: rgba(33, 83, 77, 0.14);
+}
+.v2-page.is-xuan-theme .v2-settings-section h4,
+.v2-page.is-xuan-theme .v2-settings-hint,
+.v2-page.is-xuan-theme .v2-settings-summary,
+.v2-page.is-xuan-theme .v2-settings-switch small {
+  color: #526055;
+}
+.v2-page.is-xuan-theme .v2-settings-close,
+.v2-page.is-xuan-theme .v2-settings-nav button,
+.v2-page.is-xuan-theme .v2-settings-item-actions button {
+  background: rgba(255, 251, 245, 0.86);
+  border-color: rgba(33, 83, 77, 0.22);
+  color: #21534d;
+}
+.v2-page.is-xuan-theme .v2-settings-close:hover,
+.v2-page.is-xuan-theme .v2-settings-nav button:hover:not(:disabled),
+.v2-page.is-xuan-theme .v2-settings-item-actions button:hover:not(:disabled) {
+  background: #fffdf9;
+  border-color: #21534d;
+  color: #19443e;
+}
+.v2-page.is-xuan-theme .v2-settings-switch {
+  color: #19443e;
+}
+.v2-page.is-xuan-theme .v2-settings-switch-track {
+  background: #d9d0be;
+  border-color: rgba(33, 83, 77, 0.25);
+}
+.v2-page.is-xuan-theme .v2-settings-switch-track i {
+  background: #fffdf9;
+}
+.v2-page.is-xuan-theme .v2-settings-switch-track.on {
+  background: #215652;
+  border-color: #19443e;
+}
+.v2-page.is-xuan-theme .v2-settings-switch-track.on i {
+  background: #f5f0e5;
+}
+.v2-page.is-xuan-theme .v2-settings-history-item {
+  background: rgba(255, 251, 245, 0.8);
+  border-color: rgba(33, 83, 77, 0.16);
+}
+.v2-page.is-xuan-theme .v2-settings-history-item.is-current {
+  border-color: #1d4e4a;
+  background: linear-gradient(155deg, rgba(33, 86, 82, 0.08) 0%, rgba(201, 166, 118, 0.14) 100%);
+}
+.v2-page.is-xuan-theme .v2-settings-tag.cur {
+  background: #1d4e4a;
+  color: #f5f0e5;
+}
+.v2-page.is-xuan-theme .v2-settings-next {
+  color: #21534d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-opening-gate-progress-fill.is-indeterminate,
+  .v2-recovery-bar::after {
+    animation: none;
+  }
+}

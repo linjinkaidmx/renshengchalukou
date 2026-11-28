@@ -642,7 +642,7 @@ export function V2StoryPage() {
   // Never render an empty reader or allow another choice while recovery is required.
   if (error || (!node && !preview) || (!preview && !pages.length)) {
     return (
-      <main className="v2-page">
+      <main className="v2-page is-xuan-theme">
         <StoryRecovery busy={!error && (busy || !run || openingSelectionRequired || run.status === "completed")}
           error={error || (!busy && run && !openingSelectionRequired && run.status !== "completed" ? "当前剧情尚未生成完成。" : null)}
           message={progress?.message}
@@ -652,8 +652,13 @@ export function V2StoryPage() {
     );
   }
 
+  const openingProgressPct =
+    typeof progress?.progress === "number" && Number.isFinite(progress.progress) && progress.progress > 0
+      ? Math.max(8, Math.min(96, progress.progress))
+      : null;
+
   return (
-    <main className={`v2-page v2-page-with-rail ${ambientBgUrl ? "has-ambient" : ""}`}>
+    <main className={`v2-page v2-page-with-rail ${showOpeningGate ? "is-xuan-theme" : ""} ${ambientBgUrl ? "has-ambient" : ""}`}>
       {ambientBgUrl && (
         <div
           className={`v2-ambient-backdrop ${introPhase === "entered" ? "is-entering" : ""}`}
@@ -715,6 +720,14 @@ export function V2StoryPage() {
               ? "第一幕正文已生成完成，随时可以步入故事舞台。"
               : progress?.message || "正在准备第一幕正文…"}
           </p>
+          {!openingActReady && (
+            <div className="v2-opening-gate-progress" aria-hidden="true">
+              <div
+                className={`v2-opening-gate-progress-fill ${openingProgressPct === null ? "is-indeterminate" : ""}`}
+                style={openingProgressPct !== null ? { width: `${openingProgressPct}%` } : undefined}
+              />
+            </div>
+          )}
           {preview?.pages.length ? (
             <>
               <ParagraphText text={preview.pages[draftIndex] ?? ""} />

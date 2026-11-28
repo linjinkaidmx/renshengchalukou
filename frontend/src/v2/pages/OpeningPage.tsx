@@ -77,21 +77,21 @@ export function V2OpeningPage() {
   const pct = Math.min(100, Math.max(0, progress?.progress ?? 0));
 
   if (error || (!openingCandidates.length && (busy || !run))) {
-    return <main className="v2-page">
+    return <main className="v2-page is-xuan-theme">
       <StoryRecovery busy={!error && (busy || !run)} error={error} message={progress?.message}
         onRetry={() => retryOpeningId ? void onConfirm() : load()}
         onBack={() => nav("/v2#story-archives")} />
     </main>;
   }
   if (!openingCandidates.length && run?.status !== "running" && run?.status !== "completed" && !run?.opening_id) {
-    return <main className="v2-page">
+    return <main className="v2-page is-xuan-theme">
       <StoryRecovery busy={false} error="暂无开局候选，请继续生成。"
         onRetry={load} onBack={() => nav("/v2#story-archives")} />
     </main>;
   }
 
   return (
-    <main className="v2-page">
+    <main className="v2-page is-xuan-theme">
       <div className="v2-topbar">
         <button className="v2-link" onClick={() => nav("/v2")}>← 首页</button>
         <span className="v2-meta">挑选定基文 · 从 5 篇检索中优选 Top 3 开头</span>

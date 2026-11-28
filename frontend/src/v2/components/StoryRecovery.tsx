@@ -12,6 +12,7 @@ export function StoryRecovery({ busy, error, message, onRetry, onBack }: {
         <div role="status" aria-live="polite">
           <h2 className="v2-h2">正在恢复你的故事</h2>
           <p className="v2-note">{message || "正在读取存档并继续当前剧情…"}</p>
+          <div className="v2-recovery-bar" aria-hidden="true" />
         </div>
       ) : (
         <div role="alert">
