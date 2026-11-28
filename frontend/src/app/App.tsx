@@ -19,6 +19,17 @@ function ScrollToTop() {
   return null;
 }
 
+/** The illustrated cover has its own document so its full-screen styles and animation
+ * loop never affect the guide, reader, account panel or minigames. */
+function JourneyCover() {
+  const { hash } = useLocation();
+  useLayoutEffect(() => {
+    const archive = hash === "#story-archives" ? hash : "";
+    window.location.replace("/life-crossroads/index.html" + archive);
+  }, [hash]);
+  return null;
+}
+
 /** 全局挂载 Ask User 弹层：任意组件调用 ask() 后，问题在这里渲染 */
 function AskUserHostRoot() {
   const { current, answer, dismiss } = useAskUser();
@@ -38,8 +49,10 @@ export function App() {
       <BgmHost />
       <Routes>
         {/* 新内核 v2 主线：中枢 + 账本三表 + 滑动窗口树 */}
-        <Route path="/" element={<Navigate to="/v2" replace />} />
-        <Route path="/v2" element={<V2LandingPage />} />
+        <Route path="/" element={<JourneyCover />} />
+        <Route path="/v2" element={<JourneyCover />} />
+        <Route path="/v2/guide" element={<V2LandingPage key="guide" openGuide />} />
+        <Route path="/v2/archives" element={<V2LandingPage key="archives" />} />
         <Route path="/v2/opening/:runId" element={<StoryRoute Page={V2OpeningPage} />} />
         <Route path="/v2/story/:runId" element={<StoryRoute Page={V2StoryPage} />} />
         <Route path="/v2/tree/:runId" element={<V2TreePage />} />
