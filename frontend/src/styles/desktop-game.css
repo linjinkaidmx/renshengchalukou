@@ -109,8 +109,8 @@
   .lg-guide-sidebar .lg-top .t { font-size: clamp(20px, 1.6vw, 31px); }
   .lg-guide-sidebar .lg-top .s { margin-top: 6px; font-size: 14px; }
   .lg-guide-sidebar .lg-top-right { width: 100%; margin: 6px 0 12px; }
-  .lg-guide-sidebar .lg-stepper { grid-template-columns: 1fr; gap: 0; border-top: 1px solid var(--border-default); }
-  .lg-guide-sidebar .lg-stepper-item { padding: 13px 0; border-bottom: 1px solid var(--border-subtle); font-size: 14px; }
+  .lg-guide-sidebar .lg-stepper { grid-template-columns: 1fr; gap: 0; border-top: 1px solid var(--lg-border-strong); }
+  .lg-guide-sidebar .lg-stepper-item { padding: 13px 0; border-bottom: 1px solid var(--lg-border); font-size: 14px; }
   .lg-guide-content { min-width: 0; }
   .lg-guide-content .lg-msg:has(.lg-ask) .lg-body { flex: 1; }
 
@@ -138,5 +138,4 @@
   }
 
   .mg-fullscreen .mg-hud-bar, .mg-fullscreen .mg-stage-arena { max-width: none; }
-  .mg-fullscreen .mg-board-surface { width: 100%; }
 }

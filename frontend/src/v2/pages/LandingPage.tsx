@@ -149,7 +149,7 @@ function GuideSkyBackdrop() {
     <div className="lg-sky" aria-hidden="true">
       <picture className="lg-sky-picture">
         <source
-          media="(max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5)"
+          media="(max-width: 768px) and (orientation: portrait), (max-width: 959px) and (max-aspect-ratio: 4 / 5)"
           srcSet="/life-crossroads/assets/bg-mobile.jpg"
         />
         <img className="lg-sky-art" src="/life-crossroads/assets/bg-desktop.jpg" alt="" decoding="async" />
