@@ -903,7 +903,12 @@ def test_minigame_catalog_preview_endpoints_and_gate_types(tmp_path):
     catalog_resp = client.get("/api/v2/minigames/catalog")
     assert catalog_resp.status_code == 200
     games = catalog_resp.json()["games"]
-    assert len(games) == len(MINIGAME_PRESETS) == 12
+    assert len(games) == len(MINIGAME_PRESETS) == 8
+    retired_types = {"memory_sequence", "timing_strike", "minefield_scan", "crossroad_route"}
+    assert retired_types.isdisjoint({item["type"] for item in games})
+    for retired in retired_types:
+        retired_resp = client.post("/api/v2/minigames/preview/start", json={"game_type": retired})
+        assert retired_resp.status_code == 404
 
     valid_answers = {
         "evidence_desk": {"decisions": []},

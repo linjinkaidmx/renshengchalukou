@@ -161,6 +161,12 @@ class StoryAssetGenerator:
         # 背景场景库（SceneLibrary | None，2026-11-29 起）：库优先、AI 生图兜底。
         self.scene_library = scene_library
 
+    @property
+    def is_library_only(self) -> bool:
+        """当前是否运行在纯本地静态库模式（不触发任何外部生图 API）。"""
+        provider = getattr(self.service, "provider", None)
+        return type(provider).__name__ == "LibraryOnlyProvider"
+
     def _portrait_key(self, character_id: str) -> str:
         return f"char:{character_id}:v{self.style_version}"
 
@@ -189,32 +195,43 @@ class StoryAssetGenerator:
             return None
         return f"/assets/{entry.filename}"
 
+    def _resolve_library_portrait(self, profile: CharacterProfile) -> str | None:
+        """优先从立绘库命中并锁定文件名，避免 speaking 表情差分再次调文生图模型覆盖库图。"""
+        if self.portrait_library is None:
+            return None
+        entry = None
+        if profile.library_file:
+            entry = self.portrait_library.get_by_filename(profile.library_file)
+        if entry is None:
+            entry = self.portrait_library.match(
+                profile.gender, profile.age, profile.appearance,
+                genre=profile.genre, style=profile.style,
+                personality=profile.personality,
+                art_family=profile.art_family,
+                exclude=profile.exclude_files or None,
+            )
+            if entry is not None and not profile.library_file:
+                profile.library_file = entry.filename
+        if entry is None:
+            return None
+        return self._from_library(entry)
+
     async def ensure_portrait(self, profile: CharacterProfile, expression: str = "idle") -> Portrait:
-        """生成角色立绘；expression 非 idle 时用图生图做表情差分，保持脸一致"""
+        """生成角色立绘；命中立绘库时全部表情统一复用库图，未命中再走实时生成与图生图差分。"""
         expr = expression if expression in EXPRESSIONS else "idle"
 
+        # 只要命中立绘库，无论 idle 还是 speaking 均直接返回库图，不再被实时文生图覆盖。
+        lib_url = self._resolve_library_portrait(profile)
+        if lib_url:
+            return Portrait(
+                character_id=profile.character_id,
+                url=lib_url,
+                slot="right",
+                state=expr,
+            )
+
         if expr == "idle":
-            # 1) 已定妆的库图：直接复用同一张，跨章不换脸；这是去重的落地点。
-            entry = None
-            if profile.library_file and self.portrait_library is not None:
-                entry = self.portrait_library.get_by_filename(profile.library_file)
-            # 2) 未定妆：从人物库挑立绘，排除本故事其他角色已占用的（省钱 + 稳定 + 不撞脸）
-            if entry is None and self.portrait_library is not None:
-                entry = self.portrait_library.match(
-                    profile.gender, profile.age, profile.appearance,
-                    genre=profile.genre, style=profile.style,
-                    personality=profile.personality,
-                    art_family=profile.art_family,
-                    exclude=profile.exclude_files or None,
-                )
-            if entry is not None:
-                url = self._from_library(entry)
-                if url:
-                    return Portrait(
-                        character_id=profile.character_id,
-                        url=url, slot="right", state="idle",
-                    )
-            # 3) 库里没有合适的（或画风族不匹配）：走文生图定制，注入画风锚点
+            # 库里没有合适的（或画风族不匹配）：走文生图定制，注入画风锚点
             key = self._portrait_key(profile.character_id)
             anchor = STYLE_ANCHORS.get(profile.art_family, "")
             variation = face_variation(
@@ -287,19 +304,69 @@ class StoryAssetGenerator:
         ]
         return "，".join(p for p in parts if p)
 
-    def _match_scene_library(self, anchor_id: str, scene_desc: str, *,
-                             art_family: str = "", genre: str = "",
-                             exclude: set[str] | None = None):
-        """从背景场景库匹配一张库图；未装配库或语义不沾边时返回 None 走 AI 生图。"""
+    def _scene_from_library(self, entry) -> str | None:
+        """解析场景库图片可访问 URL：若源带前端静态路径直出，否则复制到 /assets 目录。"""
+        url_path = str(getattr(entry, "url_path", "") or getattr(entry, "url", "") or "").strip()
+        if url_path:
+            return url_path
+        provider = getattr(self.service, "provider", None)
+        assets_dir = getattr(provider, "assets_dir", None)
+        if not assets_dir:
+            return None
+        from pathlib import Path
+        import shutil
+        prefix = hashlib.md5(str(getattr(entry, "scene_key", entry.filename)).encode("utf-8")).hexdigest()[:8]
+        dest_name = f"scene_{prefix}_{entry.filename}"
+        dest = Path(assets_dir) / dest_name
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if not dest.exists():
+                shutil.copy2(entry.path, dest)
+        except OSError:
+            return None
+        return f"/assets/{dest_name}"
+
+    def _resolve_library_scene(
+        self,
+        *,
+        anchor_id: str = "",
+        library_key: str = "",
+        place: str = "",
+        time_of_day: str = "",
+        weather: str = "",
+        scene_desc: str = "",
+        genre: str = "",
+        art_family: str = "",
+        exclude_scenes: set[str] | None = None,
+    ) -> tuple[dict, str] | None:
         if self.scene_library is None:
             return None
-        text = f"{anchor_id}，{scene_desc}"
-        try:
-            return self.scene_library.match(
-                text, genre=genre, art_family=art_family, exclude=exclude,
-            )
-        except Exception:  # noqa: BLE001 - 匹配失败不影响生图兜底链路
+        entry = None
+        if library_key:
+            entry = self.scene_library.get_by_key(library_key)
+        if entry is None:
+            prompt_text = scene_desc if place else (f"{anchor_id}，{scene_desc}" if anchor_id and scene_desc else (scene_desc or anchor_id))
+            try:
+                entry = self.scene_library.match(
+                    place=place,
+                    time_of_day=time_of_day,
+                    weather=weather,
+                    prompt=prompt_text,
+                    genre=genre,
+                    art_family=art_family,
+                    exclude=exclude_scenes,
+                    allow_fallback=self.is_library_only,
+                )
+            except TypeError:
+                entry = self.scene_library.match(
+                    prompt_text, genre=genre, art_family=art_family, exclude=exclude_scenes,
+                )
+        if entry is None:
             return None
+        url = self._scene_from_library(entry)
+        if not url:
+            return None
+        return {"url": url, "fit": "cover", "focus": "center"}, str(getattr(entry, "scene_key", "") or url)
 
     async def ensure_scene(
         self,
@@ -309,13 +376,27 @@ class StoryAssetGenerator:
         *,
         style_key: str = "",
         negative_prompt: str = "",
+        library_key: str = "",
+        place: str = "",
+        time_of_day: str = "",
+        weather: str = "",
         genre: str = "",
+        exclude_scenes: set[str] | None = None,
     ) -> dict:
         # 1) 库优先：命中场景库直接秒回同源 URL（零 API 调用、零成本、零等待）
-        entry = self._match_scene_library(anchor_id, scene_desc,
-                                          art_family=art_family, genre=genre)
-        if entry is not None:
-            return {"url": entry.url, "fit": "cover", "focus": "center"}
+        hit = self._resolve_library_scene(
+            anchor_id=anchor_id,
+            library_key=library_key,
+            place=place,
+            time_of_day=time_of_day,
+            weather=weather,
+            scene_desc=scene_desc,
+            genre=genre,
+            art_family=art_family,
+            exclude_scenes=exclude_scenes,
+        )
+        if hit is not None:
+            return hit[0]
         # 2) 兜底：文生图（AI 生图已是背景链路的最后一环）
         key = self._scene_key(anchor_id, style_key=style_key, art_family=art_family)
         req = GenRequest(
@@ -336,28 +417,32 @@ class StoryAssetGenerator:
         style_key: str = "",
         negative_prompt: str = "",
         genre: str = "",
+        scene_metas: list[dict] | None = None,
     ) -> list[dict]:
-        """批量并行出背景图：库优先，未命中的场景再走生图兜底。
-
-        为什么不循环串行调 ensure_scene：一个节点 8 个场景串行要 8×(10~30s)，
-        node.visual 十几分钟才回写，前端轮询 60s 早停了，玩家全程看不到图
-        （2026-11-25 线上实测 15 分钟）。走 ensure_batch 复用服务层 3 并发限流，
-        全批约 1~2 分钟完成。
-
-        2026-11-29 库优先改造：命中的场景直接秒回库图 URL；同一批内 exclude
-        去重——两个场景都命中同一张库图时，第二个走生图，避免连续几页同图。
-        """
+        """批量并行出背景图：库优先，未命中的场景再走生图兜底并支持批内去重。"""
         results: list[dict | None] = [None] * len(scenes)
-        used_urls: set[str] = set()
+        batch_used: set[str] = set()
         pending_idx: list[int] = []
         for i, (anchor_id, scene_desc) in enumerate(scenes):
-            entry = self._match_scene_library(
-                anchor_id, scene_desc,
-                art_family=art_family, genre=genre, exclude=used_urls,
+            meta = scene_metas[i] if scene_metas and i < len(scene_metas) and isinstance(scene_metas[i], dict) else {}
+            ex = set(meta.get("exclude_scenes") or ()) | batch_used
+            hit = self._resolve_library_scene(
+                anchor_id=anchor_id,
+                library_key=str(meta.get("library_key") or ""),
+                place=str(meta.get("place") or ""),
+                time_of_day=str(meta.get("time_of_day") or ""),
+                weather=str(meta.get("weather") or ""),
+                scene_desc=scene_desc,
+                genre=str(meta.get("genre") or genre or ""),
+                art_family=art_family,
+                exclude_scenes=ex or None,
             )
-            if entry is not None:
-                used_urls.add(entry.url)
-                results[i] = {"url": entry.url, "fit": "cover", "focus": "center"}
+            if hit is not None:
+                bg_dict, used_key = hit
+                batch_used.add(used_key)
+                if bg_dict.get("url"):
+                    batch_used.add(bg_dict["url"])
+                results[i] = bg_dict
             else:
                 pending_idx.append(i)
 

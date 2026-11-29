@@ -147,6 +147,25 @@ class SceneEntry:
     time_tags: set[str] = field(default_factory=set)
     weather_tags: set[str] = field(default_factory=set)
 
+    @property
+    def url(self) -> str:
+        """兼容远端 #121 `entry.url` 接口。"""
+        return self.url_path
+
+
+def default_manifest_path() -> str | None:
+    """定位仓库内置静态场景库 manifest（优先 frontend/public/bg-fallback，次选 backend/bg_library）。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    backend_dir = os.path.dirname(here)
+    repo_root = os.path.dirname(backend_dir)
+    for cand in (
+        os.path.join(repo_root, "frontend", "public", "bg-fallback", "manifest.json"),
+        os.path.join(backend_dir, "bg_library", "manifest.json"),
+    ):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
 
 class SceneLibrary:
     """加载静态场景背景库并按「画风族硬隔离 + 地点强命中 + 时段兼容」精确检索。"""
@@ -162,7 +181,25 @@ class SceneLibrary:
     _MIN_SCORE = 6
 
     def __init__(self, library_dir: str, *, url_prefix: str = "") -> None:
-        self.library_dir = library_dir
+        raw_path = (library_dir or "").strip()
+        if raw_path and os.path.isfile(raw_path) and os.path.basename(raw_path).lower().endswith(".json"):
+            self.library_dir = os.path.dirname(raw_path)
+            self._manifest_path = raw_path
+        else:
+            self.library_dir = raw_path
+            self._manifest_path = os.path.join(self.library_dir, "manifest.json") if self.library_dir else ""
+        base_name = os.path.basename(os.path.normpath(self.library_dir)) if self.library_dir else ""
+        if not url_prefix and base_name in ("bg-fallback", "bg_library"):
+            url_prefix = "/bg-fallback"
+        # 当加载仅含清单的 backend/bg_library 时，同步探测 sibling frontend/public/bg-fallback 核实静态文件
+        self._asset_dir = self.library_dir
+        if base_name == "bg_library" and not os.path.isdir(os.path.join(self.library_dir, "scenes")):
+            repo_bg = os.path.join(
+                os.path.dirname(os.path.dirname(self.library_dir)),
+                "frontend", "public", "bg-fallback",
+            )
+            if os.path.isdir(repo_bg):
+                self._asset_dir = repo_bg
         self.url_prefix = url_prefix.rstrip("/")
         self.entries: list[SceneEntry] = []
         self._by_key: dict[str, SceneEntry] = {}
@@ -171,7 +208,7 @@ class SceneLibrary:
     def _load(self) -> None:
         if not self.library_dir or not os.path.isdir(self.library_dir):
             return
-        manifest_path = os.path.join(self.library_dir, "manifest.json")
+        manifest_path = self._manifest_path or os.path.join(self.library_dir, "manifest.json")
         tags_path = os.path.join(self.library_dir, "tags.json")
         extra_tags = self._read_json_dict(tags_path).get("tags", {})
         if not isinstance(extra_tags, dict):
@@ -187,8 +224,8 @@ class SceneLibrary:
             default_family = str(info.get("art_family") or family_for(genre)).strip()
             main_file = str(info.get("main") or "").strip()
             if main_file:
-                main_abs = os.path.join(self.library_dir, main_file)
-                if os.path.isfile(main_abs):
+                main_abs = os.path.join(self._asset_dir, main_file)
+                if os.path.isfile(main_abs) or self.url_prefix == "/bg-fallback":
                     seen_paths.add(os.path.normpath(main_abs))
                     self._register(SceneEntry(
                         scene_key=main_file,
@@ -216,7 +253,7 @@ class SceneLibrary:
                         self._register(entry)
 
         # 自动发现 `scenes/<genre>/*.webp|*.png` 中尚未写入 manifest.json 的新增库图
-        scenes_root = os.path.join(self.library_dir, "scenes")
+        scenes_root = os.path.join(self._asset_dir, "scenes")
         if os.path.isdir(scenes_root):
             for genre in sorted(os.listdir(scenes_root)):
                 genre_dir = os.path.join(scenes_root, genre)
@@ -289,7 +326,7 @@ class SceneLibrary:
         abs_path = ""
         candidates = [file_override] if file_override else ([explicit_filename] if explicit_filename else [f"{stem}{ext}" for ext in _IMAGE_EXTS])
         for cand in candidates:
-            p = os.path.join(self.library_dir, "scenes", genre, cand)
+            p = os.path.join(self._asset_dir, "scenes", genre, cand)
             if os.path.isfile(p):
                 rel_file = cand
                 abs_path = p

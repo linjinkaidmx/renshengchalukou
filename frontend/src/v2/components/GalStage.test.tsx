@@ -1226,4 +1226,79 @@ describe("GalStage", () => {
     );
     window.sessionStorage.clear();
   });
+
+  it("立绘命中浏览器缓存时（img.complete && naturalWidth > 0）即使未再派发 onLoad 也自动淡入", () => {
+    const completeSpy = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+    const widthSpy = vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(600);
+    try {
+      renderStage({
+        portraits: [{ character_id: "p1", url: "/assets/cached_hero.webp" }],
+        segments: [
+          {
+            segment_id: "seg-cached-1",
+            page_index: 0,
+            order: 1,
+            speaker_type: "character",
+            character_id: "p1",
+            speaker_name: "林清霜",
+            beat_type: "dialogue",
+            text: "这一步，我们早就走到了。",
+          },
+        ],
+      });
+      const portraitImg = document.querySelector(".gal-portraits .gal-portrait") as HTMLImageElement | null;
+      expect(portraitImg).not.toBeNull();
+      expect(portraitImg?.classList.contains("is-loaded")).toBe(true);
+    } finally {
+      completeSpy.mockRestore();
+      widthSpy.mockRestore();
+    }
+  });
+
+  it("未具名陌生人（__unknown__ / ???）对话卡片左上角显示 ??? 且不会沿用前一句角色名", () => {
+    renderStage({
+      segments: [
+        {
+          segment_id: "seg-prev",
+          page_index: 0,
+          order: 1,
+          speaker_type: "character",
+          character_id: "p_cen",
+          speaker_name: "岑千山",
+          beat_type: "dialogue",
+          text: "谁在那里？",
+        },
+        {
+          segment_id: "seg-stranger-1",
+          page_index: 0,
+          order: 2,
+          speaker_type: "character",
+          character_id: "__unknown__",
+          speaker_name: "???",
+          beat_type: "dialogue",
+          text: "别别别——我是收药的！",
+        },
+        {
+          segment_id: "seg-stranger-2",
+          page_index: 0,
+          order: 3,
+          speaker_type: "character",
+          character_id: "__unknown__",
+          speaker_name: "？？？",
+          beat_type: "dialogue",
+          text: "我只是路过。",
+        },
+      ],
+    });
+
+    expect(document.querySelector(".gal-dialog-name")?.textContent).toBe("岑千山");
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    expect(document.querySelector(".gal-dialog-name")?.textContent).toBe("???");
+    expect(screen.queryByText("岑千山")).not.toBeInTheDocument();
+
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    expect(document.querySelector(".gal-dialog-name")?.textContent).toBe("???");
+  });
 });

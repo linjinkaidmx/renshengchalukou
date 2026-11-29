@@ -64,16 +64,21 @@ def _build_image_gen():
     为什么带开关：出图按张计费且依赖外部供应商，出问题要能一键退回纯文字版本，
     玩家无感。没配 key 或开关关闭时返回 None，主 Agent 直接跳过出图。
     2026-11-26：方舟 key 撤除后不再强依赖 ARK_API_KEY——只配智谱也能跑全量生图。
+    2026-11-29：支持 ENABLE_IMAGE_GEN=library / local（纯本地静态库模式，无需任何 API key）。
     """
-    if os.getenv("ENABLE_IMAGE_GEN", "false").lower() not in ("1", "true", "yes"):
+    mode = os.getenv("ENABLE_IMAGE_GEN", "false").strip().lower()
+    library_only = mode in ("library", "local")
+    if mode not in ("1", "true", "yes", "library", "local"):
         return None
     try:
         _ensure_backend_on_path()
         from image_assets import (
             AssetService,
             CacheStore,
+            LibraryOnlyProvider,
             StoryAssetGenerator,
             PortraitLibrary,
+            SceneLibrary,
         )
         from image_assets.provider import (
             HTTPProvider,
@@ -82,36 +87,40 @@ def _build_image_gen():
             resolve_image_roles,
         )
 
-        roles = resolve_image_roles(
-            os.getenv("ZHIPU_API_KEY", ""), os.getenv("ARK_API_KEY", "")
-        )
-        if roles is None:
-            return None
-        portrait_role, scene_role = roles
-
         backend_dir = Path(__file__).resolve().parents[2]
         assets_dir = backend_dir / "public" / "assets"
         assets_dir.mkdir(parents=True, exist_ok=True)
-        # 立绘：方舟在位时优先方舟原生 RGBA；否则免费 cogview-3-flash 顶上。
-        if portrait_role == "ark":
-            # 模型名可由环境变量覆盖，不再写死在代码里（旧版 ARK_IMAGE_MODEL 是死配置）。
-            ark_model = os.getenv("ARK_IMAGE_MODEL", "doubao-seedream-5-5-261028")
-            portrait: Any = HTTPProvider(model=ark_model, assets_dir=str(assets_dir))
+        store = None
+        if library_only:
+            provider: Any = LibraryOnlyProvider(assets_dir=str(assets_dir))
         else:
-            portrait = ZhipuProvider(
-                model=os.getenv("ZHIPU_PORTRAIT_MODEL", "cogview-3-flash"),
-                assets_dir=str(assets_dir),
+            roles = resolve_image_roles(
+                os.getenv("ZHIPU_API_KEY", ""), os.getenv("ARK_API_KEY", "")
             )
-        # 场景省钱线：默认走免费 cogview-3-flash（2026-11-26 实测画质够用，一局生图成本≈0）；
-        # 想升画质时把环境变量 ZHIPU_IMAGE_MODEL 设回 cogview-4 即可（¥0.06/张）。
-        scene = None
-        if scene_role == "zhipu":
-            scene = ZhipuProvider(
-                model=os.getenv("ZHIPU_IMAGE_MODEL", "cogview-3-flash"),
-                assets_dir=str(assets_dir),
-            )
-        provider = SceneRoutingProvider(portrait, scene)
-        store = CacheStore(db_path=str(backend_dir / "assets_cache.db"))
+            if roles is None:
+                return None
+            portrait_role, scene_role = roles
+
+            # 立绘：方舟在位时优先方舟原生 RGBA；否则免费 cogview-3-flash 顶上。
+            if portrait_role == "ark":
+                # 模型名可由环境变量覆盖，不再写死在代码里（旧版 ARK_IMAGE_MODEL 是死配置）。
+                ark_model = os.getenv("ARK_IMAGE_MODEL", "doubao-seedream-5-5-261028")
+                portrait: Any = HTTPProvider(model=ark_model, assets_dir=str(assets_dir))
+            else:
+                portrait = ZhipuProvider(
+                    model=os.getenv("ZHIPU_PORTRAIT_MODEL", "cogview-3-flash"),
+                    assets_dir=str(assets_dir),
+                )
+            # 场景省钱线：默认走免费 cogview-3-flash（2026-11-26 实测画质够用，一局生图成本≈0）；
+            # 想升画质时把环境变量 ZHIPU_IMAGE_MODEL 设回 cogview-4 即可（¥0.06/张）。
+            scene = None
+            if scene_role == "zhipu":
+                scene = ZhipuProvider(
+                    model=os.getenv("ZHIPU_IMAGE_MODEL", "cogview-3-flash"),
+                    assets_dir=str(assets_dir),
+                )
+            provider = SceneRoutingProvider(portrait, scene)
+            store = CacheStore(db_path=str(backend_dir / "assets_cache.db"))
         # 超时给足：Seedream 单张 10~30 秒，12 秒几乎必超时被降级成占位图（2026-11-25 线上实锤）。
         service = AssetService(provider, timeout=float(os.getenv("IMAGE_TIMEOUT", "120")), store=store)
         # 人物立绘库：优先从库挑立绘（省钱 + 稳定），匹配不到再走生图 API。
@@ -120,14 +129,26 @@ def _build_image_gen():
             str(backend_dir / "portrait_library")
         if lib_dir and os.path.isdir(lib_dir):
             library = PortraitLibrary(lib_dir)
-        # 背景场景库（2026-11-29 起库优先）：命中 bg-fallback 分情景库直接秒回
-        # 同源 URL，AI 生图降级为兜底。manifest 缺失时库整体停用，行为同旧版。
+        # 背景场景库（2026-11-29 起库优先）：优先匹配预置高质量静态场景图（58 张 WebP），
+        # 在线模式未命中走 AI 兜底，纯本地模式走柔和降级。
         scene_library = None
         try:
-            from image_assets.scene_library import SceneLibrary, default_manifest_path
-            manifest = default_manifest_path()
-            if manifest:
-                scene_library = SceneLibrary(manifest)
+            from image_assets.scene_library import default_manifest_path
+
+            custom_scene_dir = os.getenv("SCENE_LIBRARY_DIR", "").strip()
+            if custom_scene_dir and os.path.isdir(custom_scene_dir):
+                scene_library = SceneLibrary(custom_scene_dir)
+            elif (backend_dir / "scene_library").is_dir():
+                scene_library = SceneLibrary(str(backend_dir / "scene_library"))
+            elif (backend_dir.parent / "frontend" / "public" / "bg-fallback").is_dir():
+                scene_library = SceneLibrary(
+                    str(backend_dir.parent / "frontend" / "public" / "bg-fallback"),
+                    url_prefix="/bg-fallback",
+                )
+            else:
+                manifest = default_manifest_path()
+                if manifest:
+                    scene_library = SceneLibrary(manifest)
         except Exception:  # noqa: BLE001 - 场景库装配失败退回纯 AI 生图
             scene_library = None
         # style_version=7（2026-11-29）：定制立绘 prompt 注入按 character_id 派生的

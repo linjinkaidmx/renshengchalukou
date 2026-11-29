@@ -199,6 +199,7 @@ def test_bullet_dodge_grapple_rhythm_and_stealth_solvability() -> None:
 
 def test_featured_six_games_prioritized_in_registry_and_rotation() -> None:
     featured = {p["type"] for p in MINIGAME_PRESETS if p.get("featured")}
+    classic = {p["type"] for p in MINIGAME_PRESETS if not p.get("featured")}
     assert featured == {
         "evidence_desk",
         "dino_runner",
@@ -207,7 +208,14 @@ def test_featured_six_games_prioritized_in_registry_and_rotation() -> None:
         "stealth_slide",
         "rhythm_lanes",
     }
-    assert set(DEFAULT_MINIGAME_REGISTRY.list_types()) == {p["type"] for p in MINIGAME_PRESETS}
+    assert classic == {"stroop_calm", "clue_lock"}
+    for retired in ("memory_sequence", "timing_strike", "minefield_scan", "crossroad_route"):
+        assert retired not in {p["type"] for p in MINIGAME_PRESETS}
+    assert {p["type"] for p in MINIGAME_PRESETS} <= set(DEFAULT_MINIGAME_REGISTRY.list_types())
     for _ in range(12):
         picked = get_minigame_preset()
         assert picked["type"] in featured
+    # 排除全部 6 款旗舰后，只会在 stroop_calm 与 clue_lock 之间轮换
+    for _ in range(10):
+        fallback_picked = get_minigame_preset(exclude_types=featured)
+        assert fallback_picked["type"] in classic

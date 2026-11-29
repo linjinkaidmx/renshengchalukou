@@ -674,13 +674,22 @@ export function GalStage({
     (speakerId && portraitById.has(speakerId) ? speakerId : null) ??
     (lastSpeakerId && portraitById.has(lastSpeakerId) ? lastSpeakerId : null) ??
     fallbackPortraitId;
-  // 立绘加载完成才淡入（避免立绘大图渐进显示）
-  const [portraitLoaded, setPortraitLoaded] = useState(false);
+  const activePortraitUrl =
+    activePortraitId && portraitById.has(activePortraitId)
+      ? portraitById.get(activePortraitId) ?? null
+      : null;
+  // 立绘加载完成才淡入（按 URL 追踪并检查 img.complete，防止缓存命中或 effect 重置卡在 opacity: 0）
+  const portraitImgRef = useRef<HTMLImageElement | null>(null);
+  const [loadedPortraitUrl, setLoadedPortraitUrl] = useState<string | null>(null);
+  const isPortraitLoaded = Boolean(activePortraitUrl && loadedPortraitUrl === activePortraitUrl);
   useEffect(() => {
-    setPortraitLoaded(false);
-  }, [activePortraitId]);
+    const img = portraitImgRef.current;
+    if (activePortraitUrl && img && img.complete && img.naturalWidth > 0) {
+      setLoadedPortraitUrl(activePortraitUrl);
+    }
+  }, [activePortraitUrl]);
 
-  // —— 名字与语音：仅对白/动作/神态卡片左上角展示对应人物（主角标注「你」），心理描写/旁白/环境一律不标人名 ——
+  // —— 名字与语音：仅对白/动作/神态卡片左上角展示对应人物（主角标注「你」，未具名陌生人标注「???」），心理描写/旁白/环境一律不标人名 ——
   const nameFor = useCallback(
     (s: SpeechSegment | undefined): string | null => {
       if (!s) return null;
@@ -695,16 +704,21 @@ export function GalStage({
         s.beat_type === "expression";
       if (!isCharBeat && !s.character_id) return null;
       if (s.speaker_name === "你") return "你";
+      if (s.character_id === "__unknown__" || s.speaker_name === "???" || s.speaker_name === "？？？") {
+        return "???";
+      }
       const person = s.character_id
         ? ledger?.persons?.find((item) => item.person_id === s.character_id)
         : undefined;
       const role = (person?.role || "").trim().toLowerCase();
       if (role === "protagonist" || role === "主角") return "你";
       if (s.speaker_name) return s.speaker_name;
-      if (!s.character_id) return null;
+      if (!s.character_id) {
+        return s.beat_type === "dialogue" && s.speaker_type === "character" ? "???" : null;
+      }
       const profile = ledger?.characterProfiles?.find((item) => item.characterId === s.character_id);
       if (profile?.name) return profile.name;
-      return person?.name ?? "？？？";
+      return person?.name ?? "???";
     },
     [ledger],
   );
@@ -846,14 +860,15 @@ export function GalStage({
       </div>
 
       <div className="gal-portraits" aria-hidden="true">
-        {activePortraitId && portraitById.has(activePortraitId) && (
+        {activePortraitUrl && (
           <img
-            key={activePortraitId}
-            src={portraitById.get(activePortraitId)}
+            ref={portraitImgRef}
+            key={activePortraitUrl}
+            src={activePortraitUrl}
             alt=""
-            onLoad={() => setPortraitLoaded(true)}
+            onLoad={() => setLoadedPortraitUrl(activePortraitUrl)}
             onError={hideBrokenImg}
-            className={`gal-portrait left ${portraitLoaded ? "is-loaded" : ""}`}
+            className={`gal-portrait left ${isPortraitLoaded ? "is-loaded" : ""}`}
           />
         )}
       </div>

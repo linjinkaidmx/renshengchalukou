@@ -1107,6 +1107,7 @@ class StoryRun(BaseModel):
     # 立绘占用表：character_id -> 库图文件名。定妆时分配并锁定，跨章复用同一张脸，
     # 且保证同故事不同角色不撞同一张立绘。缺省 {} 兼容历史存档。
     portrait_assignments: dict[str, str] = Field(default_factory=dict)
+    scene_assignments: dict[str, str] = Field(default_factory=dict)
     scene_registry: dict[str, dict[str, Any]] = Field(default_factory=dict)  # anchor_id -> 场景摘要
     blueprint_tables: dict[str, Any] | None = None
     opening_search: OpeningSearchPackage | None = None

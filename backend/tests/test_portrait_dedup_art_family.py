@@ -196,3 +196,21 @@ def test_custom_prompt_injects_style_anchor_and_transparent(tmp_path) -> None:
     assert STYLE_ANCHORS[PHOTO_CINEMATIC] in prompt, "未注入画风锚点"
     assert "透明" in PORTRAIT_STYLE and "白底" not in PORTRAIT_STYLE
     assert "短发 西装" in prompt
+
+
+def test_speaking_reuses_library_portrait_without_calling_provider(tmp_path) -> None:
+    """命中立绘库的角色在 speaking 表情下直接复用库图，绝不触发外网图生图覆盖。"""
+    lib = PortraitLibrary(str(SHIPPED))
+    svc = _FakeService(tmp_path)
+    gen = StoryAssetGenerator(svc, style_version=7, portrait_library=lib)
+
+    profile = CharacterProfile(
+        character_id="c_lib", name="林微", gender="女", appearance="黑长直",
+        age=23, genre="romance", art_family=PHOTO_CINEMATIC,
+    )
+    idle = asyncio.run(gen.ensure_portrait(profile, "idle"))
+    speaking = asyncio.run(gen.ensure_portrait(profile, "speaking"))
+
+    assert idle.url.startswith("/assets/")
+    assert speaking.url == idle.url
+    assert not svc.prompts, "命中立绘库后 speaking 不应再调生图模型"

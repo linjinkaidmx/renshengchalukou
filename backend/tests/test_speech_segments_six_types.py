@@ -1660,6 +1660,104 @@ def test_unquoted_bracket_inner_thoughts_never_become_dialogue_for_tts() -> None
             assert s.character_id is None
 
 
+def test_unnamed_stranger_shows_triple_question_mark_not_previous_speaker() -> None:
+    """尚未揭晓名字的陌生人/黑影统一标为 ??? (__unknown__)，绝不用前序角色名字覆盖也不写进账本。"""
+    import asyncio
+    from app.core.main_agent import MainAgent
+    from app.core.speech_segments import (
+        UNKNOWN_SPEAKER_ID,
+        UNKNOWN_SPEAKER_NAME,
+        attribute_speech_segments_with_llm,
+        build_speech_segments,
+        sync_segment_speakers_to_ledger,
+    )
+
+    ledger = Ledger(
+        persons=[
+            PersonRecord(person_id="p-protagonist", name="程野", role="protagonist", gender="男", locked=True),
+            PersonRecord(person_id="p-cen", name="岑千山", role="配角", gender="男"),
+        ]
+    )
+    pages = [
+        (
+            "你没等岑千山答话，脚下一蹬，整个人朝那道黑影压过去。\n\n"
+            "剑锋离那人喉咙还有半尺，黑影先叫了。\n\n"
+            "「别别别——我是收药的！」\n\n"
+            "是个五十来岁的矮个男人，背着一只竹篓。\n\n"
+            "他瘫坐在地上，两只手举过头顶。\n\n"
+            "「我走错路了，听见山上有动静才上来看一眼。」\n\n"
+            "岑千山从你身后走过来，把断剑往下按了按。\n\n"
+            "「老周。」他叫出对方名字，「这个点上山，收什么药？」\n\n"
+            "老周咽了口唾沫。\n\n"
+            "「岑师傅，您这徒弟……剑上怎么还带纹的？」"
+        )
+    ]
+
+    segs = build_speech_segments(
+        node_id="node-stranger",
+        pages=pages,
+        narrative=pages[0],
+        ledger=ledger,
+        path_id="root",
+    )
+    dlgs = [s for s in segs if s.beat_type == "dialogue"]
+    assert len(dlgs) >= 4
+
+    s_herb = next(s for s in dlgs if "我是收药的" in s.text)
+    s_lost = next(s for s in dlgs if "我走错路了" in s.text)
+    s_cen = next(s for s in dlgs if "老周" in s.text)
+    s_zhou = next(s for s in dlgs if "岑师傅" in s.text)
+
+    assert s_herb.character_id == UNKNOWN_SPEAKER_ID
+    assert s_herb.speaker_name == UNKNOWN_SPEAKER_NAME
+    assert s_lost.character_id == UNKNOWN_SPEAKER_ID
+    assert s_lost.speaker_name == UNKNOWN_SPEAKER_NAME
+    assert s_lost.speaker_gender == "male"
+    assert s_cen.speaker_name == "岑千山"
+    assert s_zhou.speaker_name != "岑千山"
+
+    # 测试 LLM 精标输出 "???" / "陌生人" 时统一收敛到 __unknown__ / ???，且不写入账本人物表
+    class _StrangerAttrLLM:
+        is_live = True
+
+        async def chat_json(self, system: str, user: str, **_kwargs):
+            import json
+            pl = json.loads(user)
+            cards = []
+            for c in pl["cards"]:
+                if "收药" in c["text"]:
+                    cards.append({"idx": c["idx"], "beat_type": "dialogue", "speaker": "???", "gender": "male"})
+                elif "走错路" in c["text"]:
+                    cards.append({"idx": c["idx"], "beat_type": "dialogue", "speaker": "陌生人", "gender": "male"})
+                elif "老周" in c["text"]:
+                    cards.append({"idx": c["idx"], "beat_type": "dialogue", "speaker": "岑千山", "gender": "male"})
+                elif "岑师傅" in c["text"]:
+                    cards.append({"idx": c["idx"], "beat_type": "dialogue", "speaker": "老周", "gender": "male"})
+                else:
+                    cards.append({"idx": c["idx"], "beat_type": c["hint_type"] or "narration", "speaker": "", "gender": "neutral"})
+            return {"cards": cards}
+
+    asyncio.run(
+        attribute_speech_segments_with_llm(
+            _StrangerAttrLLM(),
+            pages=pages,
+            segments=segs,
+            ledger=ledger,
+            path_id="root",
+        )
+    )
+    sync_segment_speakers_to_ledger(ledger, segs, path_id="root", node_id="node-stranger", narrative=pages[0])
+
+    assert s_herb.character_id == UNKNOWN_SPEAKER_ID
+    assert s_herb.speaker_name == "???"
+    assert s_lost.character_id == UNKNOWN_SPEAKER_ID
+    assert s_lost.speaker_name == "???"
+    assert s_lost.speaker_gender == "male"
+    assert s_zhou.speaker_name == "老周"
+    assert all(p.person_id != UNKNOWN_SPEAKER_ID and p.name != "???" for p in ledger.persons)
+    assert not MainAgent._needs_segment_upgrade(segs)
+
+
 
 
 

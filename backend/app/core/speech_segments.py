@@ -21,6 +21,81 @@ from .protagonist_name import (
 
 BeatType = Literal["dialogue", "action", "expression", "inner", "environment", "narration"]
 
+UNKNOWN_SPEAKER_ID = "__unknown__"
+UNKNOWN_SPEAKER_NAME = "???"
+
+_UNKNOWN_STRANGER_EXACT = frozenset({
+    "???", "？？？", "?", "？",
+    "陌生人", "神秘人", "未知人物", "未知", "匿名",
+    "黑影", "人影", "身影", "蒙面人", "来人", "来者", "那人",
+    "那道黑影", "那道身影", "那道人影", "那个黑影", "那个身影", "那个人影",
+    "陌生声音", "未知声音", "神秘声音", "一个声音",
+    "陌生男人", "陌生女人", "陌生男子", "陌生女子",
+    "黑衣人", "灰衣人", "白衣人", "青衣人", "红衣人", "斗笠人", "斗篷人",
+    "矮个男人", "高个男人", "瘦高男人", "中年男人", "中年女人",
+    "年轻男人", "年轻女人", "年轻男子", "年轻女子", "陌生青年", "陌生老者", "陌生老人",
+})
+
+_UNKNOWN_STRANGER_NOUN_PAT = (
+    r"(?:(?:那道?|一道?|一个|这名?|那名?|一名?)\s*)?"
+    r"(?:黑影|人影|身影|陌生人|神秘人|蒙面人|黑衣人|灰衣人|白衣人|青衣人|红衣人|斗笠人|斗篷人|来人|来者|"
+    r"陌生(?:男人|女人|男子|女子|青年|少年|少女|老者|老人|声音|嗓音)|"
+    r"(?:矮个|高个|瘦高|微胖|中年|年轻|白发|黑衣|灰衣|白衣|青衣)(?:男人|女人|男子|女子|老者|老人|道士|修士|女修|男修)|"
+    r"(?:沙哑|低沉|陌生|神秘|冰冷|苍老|清冷|阴沉)的声音)"
+)
+_UNKNOWN_STRANGER_SUBJECT_RE = re.compile(_UNKNOWN_STRANGER_NOUN_PAT)
+_UNKNOWN_STRANGER_SPEAK_NOUN_PAT = (
+    r"(?:(?:那道?|一道?|一个|这名?|那名?|一名?)?"
+    r"(?:黑影|人影|身影|陌生人|神秘人|蒙面人|黑衣人|灰衣人|白衣人|青衣人|红衣人|斗笠人|斗篷人|来人|来者|那人|"
+    r"陌生(?:男人|女人|男子|女子|青年|少年|少女|老者|老人|声音|嗓音)|"
+    r"(?:矮个|高个|瘦高|微胖|中年|年轻|白发|黑衣|灰衣|白衣|青衣)(?:男人|女人|男子|女子|老者|老人|道士|修士|女修|男修)|"
+    r"(?:沙哑|低沉|陌生|神秘|冰冷|苍老|清冷|阴沉)的声音))"
+)
+_UNKNOWN_VOICE_VERB_PAT = r"(?:传来|响起|飘来|压低|开口|说道|说|叫了|叫道|喊道|冷笑|轻笑|问道|答道|低语)"
+
+
+def _is_unknown_stranger_label(name: str | None) -> bool:
+    t = str(name or "").strip()
+    if not t:
+        return False
+    if t in _UNKNOWN_STRANGER_EXACT:
+        return True
+    return bool(_UNKNOWN_STRANGER_SUBJECT_RE.fullmatch(t))
+
+
+def _contains_known_person_name(text: str, people: list[PersonRecord]) -> bool:
+    for p in people:
+        if PersonRecord.normalized_role(p.role) == "protagonist":
+            continue
+        for nm in _candidate_names(p):
+            if nm and not is_placeholder_character_name(nm) and nm in text:
+                return True
+    return False
+
+
+def _match_unknown_stranger_speaker(before_line: str, after_same_para: str) -> tuple[str, str] | None:
+    """检测紧邻台词前/后是否以尚未具名的陌生人为主语发声，命中返回 ('__unknown__', '???')。"""
+    before_tail = before_line[-48:]
+    after_head = after_same_para[:48]
+    before_pats = (
+        rf"(?:^|[，。！？；\s”」』\"])({_UNKNOWN_STRANGER_SPEAK_NOUN_PAT})(?:[^，。！？；\n]{{0,12}}(?:，[^，。！？；\n]{{0,12}})?)?(?:{_SPEECH_VERB}|{_UNKNOWN_VOICE_VERB_PAT})\s*[：:，。]?$",
+        rf"(?:^|[，。！？；\s”」』\"])({_UNKNOWN_STRANGER_SPEAK_NOUN_PAT})\s*[：:]$",
+    )
+    for pat in before_pats:
+        for m in reversed(list(re.finditer(pat, before_tail))):
+            prefix = before_tail[: m.start(1)]
+            if _OBJECT_PREP_RE.search(prefix):
+                continue
+            return UNKNOWN_SPEAKER_ID, UNKNOWN_SPEAKER_NAME
+
+    m_after = re.match(
+        rf"^[，。！？； \t]*({_UNKNOWN_STRANGER_SPEAK_NOUN_PAT})(?:[^，。！？；\n]{{0,12}})?(?:{_SPEECH_VERB}|{_UNKNOWN_VOICE_VERB_PAT})",
+        after_head,
+    )
+    if m_after and not _OBJECT_PREP_RE.search(after_head[: m_after.start(1)]):
+        return UNKNOWN_SPEAKER_ID, UNKNOWN_SPEAKER_NAME
+    return None
+
 _SCENE_MARK_RE = re.compile(r"^\s*---SCENE:([^\-\n]{1,40})---\s*$", re.MULTILINE)
 _INLINE_SCENE_MARK_RE = re.compile(r"---SCENE:([^\-\n]{1,40})---")
 
@@ -142,11 +217,11 @@ _STANDALONE_GAZE_RE = re.compile(
 )
 
 _FEMALE_HINT_RE = re.compile(
-    r"(?:女生|女孩|少女|女子|女性|女士|女友|前女友|闺蜜|学姐|学妹|师姐|师妹|女主|太太|妻子|老婆|媳妇|姑娘|小姐|"
+    r"(?:女生|女孩|少女|女子|女人|女性|女士|女修|女声|女友|前女友|闺蜜|学姐|学妹|师姐|师妹|女主|太太|妻子|老婆|媳妇|姑娘|小姐|"
     r"奶奶|外婆|姥姥|阿婆|老妇|老太太|婆婆|大妈|大娘|阿姨|母亲|妈妈|姐姐|妹妹|表姐|表妹|嫂子|姑姑|闺女|她)"
 )
 _MALE_HINT_RE = re.compile(
-    r"(?:男生|男孩|少年|男子|男性|男士|绅士|男友|前男友|学长|学弟|师兄|师弟|男主|先生|丈夫|老公|小伙|"
+    r"(?:男生|男孩|少年|男子|男人|男性|男士|男修|男声|绅士|男友|前男友|学长|学弟|师兄|师弟|男主|先生|丈夫|老公|小伙|"
     r"爷爷|外公|姥爷|阿公|老汉|老头|老翁|大爷|大叔|叔叔|大伯|伯伯|舅舅|父亲|爸爸|哥哥|弟弟|表哥|表弟|他)"
 )
 _POSSESSIVE_VOICE_PAT = r"(?:声音|嗓音|语气|话音|笑声)"
@@ -793,6 +868,23 @@ def _resolve_context_subject_speaker(
         if last_para and not _PURE_SPEECH_TAG_RE.match(last_para):
             if _FOLLOWUP_MSG_RE.match(last_para) and last_speaker is not None:
                 return last_speaker
+            if not _contains_known_person_name(last_para, people) and (
+                _match_unknown_stranger_speaker(last_para, "") is not None
+                or _UNKNOWN_STRANGER_SUBJECT_RE.search(last_para) is not None
+            ):
+                return UNKNOWN_SPEAKER_ID, UNKNOWN_SPEAKER_NAME
+            if (
+                not _contains_known_person_name(since_last_dlg, people)
+                and not re.match(r"^你(?![们])", last_para)
+                and (
+                    _UNKNOWN_STRANGER_SUBJECT_RE.search(since_last_dlg) is not None
+                    or (
+                        last_speaker == (UNKNOWN_SPEAKER_ID, UNKNOWN_SPEAKER_NAME)
+                        and re.match(r"^[她他](?![们俩])", last_para) is not None
+                    )
+                )
+            ):
+                return UNKNOWN_SPEAKER_ID, UNKNOWN_SPEAKER_NAME
             sents = [m.group(0).strip() for m in _SENTENCE_SPLIT_RE.finditer(last_para) if m.group(0).strip()]
             if (
                 sents
@@ -803,6 +895,8 @@ def _resolve_context_subject_speaker(
             for sent in reversed(sents[-2:]):
                 if re.match(r"^你(?:忽然|突然)?(?:想起|记得|回想起)", sent):
                     return protag_id, "你"
+                if not _contains_known_person_name(sent, people) and _UNKNOWN_STRANGER_SUBJECT_RE.search(sent):
+                    return UNKNOWN_SPEAKER_ID, UNKNOWN_SPEAKER_NAME
                 clauses = [c.strip() for c in re.split(r"[，,;；]+", sent) if c.strip()]
                 for cl in reversed(clauses):
                     hit = _resolve_subject_in_clause(cl, people, protag_id, pronoun_map)
@@ -928,8 +1022,18 @@ def _resolve_explicit_speaker(
     if you_hit is not None:
         return you_hit
 
+    unknown_hit = _match_unknown_stranger_speaker(before_line, after_same_para)
+    if unknown_hit is not None:
+        return unknown_hit
+
     named_hit = _resolve_unlisted_named_speaker(before_line, after_same_para, quote_text, pronoun_map)
     if named_hit is not None:
+        if (
+            not _contains_known_person_name(before_line, people)
+            and last_speaker == (UNKNOWN_SPEAKER_ID, UNKNOWN_SPEAKER_NAME)
+            and re.search(rf"[她他]{_POSSESSIVE_BODY_GUARD}(?:[^，。！？；\n]{{0,12}})?(?:{_SPEECH_VERB})?\s*[：:，,]?$", before_line)
+        ):
+            return UNKNOWN_SPEAKER_ID, UNKNOWN_SPEAKER_NAME
         return named_hit
 
     if last_speaker is not None and gap_since_last_quote is not None and "\n" not in gap_since_last_quote:
@@ -2247,6 +2351,8 @@ def _resolve_non_placeholder_actor(
 ) -> tuple[str | None, str | None]:
     if cid is None and raw_name is None:
         return None, None
+    if cid == UNKNOWN_SPEAKER_ID or _is_unknown_stranger_label(raw_name):
+        return UNKNOWN_SPEAKER_ID, UNKNOWN_SPEAKER_NAME
     if cid == protag_id or (raw_name and raw_name.strip() == "你"):
         return protag_id, "你"
 
@@ -2549,6 +2655,8 @@ def build_speech_segments(
         for pc in paired_pieces:
             if pc.beat_type not in ("dialogue", "action", "expression") or not pc.character_id:
                 continue
+            if pc.character_id == UNKNOWN_SPEAKER_ID:
+                continue
             p_rec = people_by_id.get(pc.character_id)
             if p_rec is None or PersonRecord.normalized_role(p_rec.role) == "protagonist":
                 continue
@@ -2590,21 +2698,35 @@ def build_speech_segments(
                     alias_map=placeholder_alias_map,
                     used_names=used_names,
                 )
-                seg_gender = infer_person_gender(
-                    people_by_id.get(final_cid) if final_cid else None,
-                    speaker_name=final_sname,
-                    character_id=final_cid,
-                    narrative=page_text,
-                )
-                if seg_gender is None and final_cid:
-                    pron_f = page_pronoun_map.get("她")
-                    pron_m = page_pronoun_map.get("他")
-                    is_f_map = pron_f is not None and pron_f.person_id == final_cid
-                    is_m_map = pron_m is not None and pron_m.person_id == final_cid
-                    if is_f_map and not is_m_map:
+                if final_cid == UNKNOWN_SPEAKER_ID:
+                    quote_core = _BRACKET_STAGE_CUE_HEAD_RE.sub("", cleaned_text).strip()
+                    pos = page_text.find(quote_core[:12]) if quote_core else -1
+                    local_ctx = page_text[max(0, pos - 140) : pos] if pos >= 0 else ""
+                    prose_ctx = _QUOTED_TEXT.sub(" ", local_ctx)
+                    f_cnt = len(_FEMALE_HINT_RE.findall(prose_ctx))
+                    m_cnt = len(_MALE_HINT_RE.findall(prose_ctx))
+                    if f_cnt > m_cnt:
                         seg_gender = "female"
-                    elif is_m_map and not is_f_map:
+                    elif m_cnt > f_cnt:
                         seg_gender = "male"
+                    else:
+                        seg_gender = None
+                else:
+                    seg_gender = infer_person_gender(
+                        people_by_id.get(final_cid) if final_cid else None,
+                        speaker_name=final_sname,
+                        character_id=final_cid,
+                        narrative=page_text,
+                    )
+                    if seg_gender is None and final_cid:
+                        pron_f = page_pronoun_map.get("她")
+                        pron_m = page_pronoun_map.get("他")
+                        is_f_map = pron_f is not None and pron_f.person_id == final_cid
+                        is_m_map = pron_m is not None and pron_m.person_id == final_cid
+                        if is_f_map and not is_m_map:
+                            seg_gender = "female"
+                        elif is_m_map and not is_f_map:
+                            seg_gender = "male"
             if piece.beat_type in ("action", "expression"):
                 cleaned_text = _format_standalone_stage_text(cleaned_text, final_sname)
             result.append(
@@ -2653,7 +2775,8 @@ _SEGMENT_ATTR_SYSTEM = (
     "   - 第三人称自指拦截：说话人不会用第三人称「她/他」指代自己（例如「你敢不敢先告诉她」里的她指向客厅里的妈妈，绝不可能是妈妈本人说的话）。\n"
     "   - 主角真名兼容：若正文直呼主角名字（如「陈屿」）且与 characters 中主角原名不同，只要文中「你」就是被喊该名的人，主角本人说的话一律标「你」，直呼该名的人一律为配角。\n"
     "   - 若 beat_type 是 inner（心理描写），输出其心理主体的 gender（\"female\" / \"male\"）并在 speaker 暂填主体名以助性别对齐；放心，客户端展示心理卡片左上角仍保持不显示人名。\n"
-    "   - 严禁把「她」「他」「前同事」「老板」「对象」「房东」「同事」「陌生人」作为 speaker！如果正文里还没起名，现场给该配角起一个自然真实的2~3字中文姓名，同时填写明确的 gender。\n"
+    "   - 尚未揭晓名字的陌生人规范：遇到刚出场、正文中尚未点出真实姓名的陌生人（如黑影、蒙面人、神秘人、矮个男人、路遇陌生人、未报姓名的声音，即便后文才揭晓姓名），在其姓名正式揭晓之前的台词/动作/神态卡片，speaker 必须填写 \"???\"，严禁用前序其他角色名字覆盖，也严禁提前剧透后文名字或凭空编造正文未出现的假名；同时仍须结合上下文（如「矮个男人」「女声」「他/她」）尽量给出明确的 gender（\"male\" / \"female\"）。\n"
+    "   - 严禁把「她」「他」「前同事」「老板」「对象」「房东」「同事」作为 speaker！对这些已有具体关系/身份但暂缺本名的长期配角，可沿用账本或上下文称谓起名，但对真正的陌生人一律标 \"???\"。\n"
     "   - 若出现「你的朋友…」「你们…」「走廊有人…」等无法归属单人的表述，判为 narration 或 environment，speaker 设为 \"\"，gender 设为 \"neutral\"。\n"
     "   - 凡是 narration / environment，speaker 一律为 \"\"，gender 为 \"neutral\"。\n"
     "   - 相邻对白 A/B 防互换校验：面对问答或连续交替对白，必须结合称呼（直呼主角姓名或「你」的人绝不是主角）、问答逻辑与紧随其后的「某某的声音响起 / 你抬头，她……」逐句核对，绝不可因两句之间夹着上一说话人的动作描写而把后续整段对话的 A/B 归属整体颠倒！\n"
@@ -2702,8 +2825,10 @@ def _resolve_llm_speaker(
     seed_prefix: str = "",
 ) -> tuple[str, str] | None:
     name = str(raw_speaker or "").strip()
-    if not name or name in {"空", "无", "旁白", "环境", "None", "null", "未知"}:
+    if not name or name in {"空", "无", "旁白", "环境", "None", "null"}:
         return None
+    if _is_unknown_stranger_label(name):
+        return UNKNOWN_SPEAKER_ID, UNKNOWN_SPEAKER_NAME
     protag = next((p for p in people if p.person_id == protag_id or PersonRecord.normalized_role(p.role) == "protagonist"), None)
     if name == "你" or (protag is not None and name == (protag.name or "").strip()):
         return protag_id, "你"
@@ -2989,7 +3114,7 @@ async def attribute_speech_segments_with_llm(
             )
             or item_gender
         )
-        if resolved_gender in ("female", "male"):
+        if resolved_gender in ("female", "male") and cid != UNKNOWN_SPEAKER_ID:
             gender_votes.setdefault(cid, Counter())[resolved_gender] += 1
 
         new_text = seg.text
@@ -3108,7 +3233,13 @@ def sync_segment_speakers_to_ledger(
             continue
         sname = (seg.speaker_name or "").strip()
         cid = (seg.character_id or "").strip()
-        if not sname or sname == "你" or cid == protag_id or is_placeholder_character_name(sname):
+        if (
+            not sname
+            or sname == "你"
+            or sname in ("???", "？？？")
+            or cid in (protag_id, UNKNOWN_SPEAKER_ID)
+            or is_placeholder_character_name(sname)
+        ):
             continue
         if cid.startswith("pronoun:"):
             continue

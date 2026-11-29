@@ -1374,7 +1374,11 @@ class MainAgent:
         )
         if fallback is None:
             return
-        preset = get_minigame_preset(game_type, exclude_types=exclude_types)
+        preset = get_minigame_preset(
+            game_type,
+            exclude_types=exclude_types,
+            include_legacy=bool(game_type),
+        )
         gtype = str(preset["type"])
         title = str(preset["title"])
         config = dict(preset["config"])
@@ -1810,6 +1814,43 @@ class MainAgent:
         # 无论是否命中库图，都把已占用集合注入 profile，供兜底定制图路径感知。
         profile.exclude_files = set(run.portrait_assignments.values())
 
+    def _assign_library_scene(self, run: StoryRun, scene: Any, *, genre: str, art_family: str) -> str:
+        """故事内背景库去重与锁定：同 anchor_id 跨章复用同一背景，不同地点优先不撞图。"""
+        anchor_id = str(getattr(scene, "anchor_id", "") or "").strip()
+        if not anchor_id:
+            return ""
+        assigned = run.scene_assignments.get(anchor_id)
+        if assigned:
+            return assigned
+        scene_lib = getattr(self._image_gen, "scene_library", None) if self._image_gen is not None else None
+        if scene_lib is None:
+            return ""
+        allow_fallback = bool(getattr(self._image_gen, "is_library_only", False))
+        try:
+            entry = scene_lib.match(
+                place=str(getattr(scene, "place", "") or ""),
+                time_of_day=str(getattr(scene, "time_of_day", "") or ""),
+                weather=str(getattr(scene, "weather", "") or ""),
+                prompt=str(getattr(scene, "prompt", "") or ""),
+                genre=genre,
+                art_family=art_family,
+                exclude=set(run.scene_assignments.values()),
+                allow_fallback=allow_fallback,
+            )
+        except TypeError:
+            entry = scene_lib.match(
+                str(getattr(scene, "prompt", "") or anchor_id),
+                genre=genre,
+                art_family=art_family,
+                exclude=set(run.scene_assignments.values()),
+            )
+        if entry is not None:
+            scene_key = str(getattr(entry, "scene_key", "") or getattr(entry, "url", "") or "")
+            if scene_key:
+                run.scene_assignments[anchor_id] = scene_key
+            return scene_key
+        return ""
+
     @staticmethod
     def _supports_kwarg(fn: Any, kw: str) -> bool:
         try:
@@ -1829,18 +1870,29 @@ class MainAgent:
         art_family: str = "",
         style_key: str = "",
         negative_prompt: str = "",
+        library_key: str = "",
+        place: str = "",
+        time_of_day: str = "",
+        weather: str = "",
         genre: str = "",
+        exclude_scenes: set[str] | None = None,
     ) -> dict[str, Any]:
         fn = self._image_gen.ensure_scene
         kwargs: dict[str, Any] = {}
-        if art_family and self._supports_kwarg(fn, "art_family"):
-            kwargs["art_family"] = art_family
-        if style_key and self._supports_kwarg(fn, "style_key"):
-            kwargs["style_key"] = style_key
-        if negative_prompt and self._supports_kwarg(fn, "negative_prompt"):
-            kwargs["negative_prompt"] = negative_prompt
-        if genre and self._supports_kwarg(fn, "genre"):
-            kwargs["genre"] = genre
+        optional = {
+            "art_family": art_family,
+            "style_key": style_key,
+            "negative_prompt": negative_prompt,
+            "library_key": library_key,
+            "place": place,
+            "time_of_day": time_of_day,
+            "weather": weather,
+            "genre": genre,
+            "exclude_scenes": exclude_scenes,
+        }
+        for k, v in optional.items():
+            if v and self._supports_kwarg(fn, k):
+                kwargs[k] = v
         return await fn(anchor_id, prompt, **kwargs)
 
     async def _call_ensure_scenes(
@@ -1851,6 +1903,7 @@ class MainAgent:
         style_key: str = "",
         negative_prompt: str = "",
         genre: str = "",
+        scene_metas: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         fn = self._image_gen.ensure_scenes
         kwargs: dict[str, Any] = {}
@@ -1862,6 +1915,8 @@ class MainAgent:
             kwargs["negative_prompt"] = negative_prompt
         if genre and self._supports_kwarg(fn, "genre"):
             kwargs["genre"] = genre
+        if scene_metas and self._supports_kwarg(fn, "scene_metas"):
+            kwargs["scene_metas"] = scene_metas
         return await fn(scenes, **kwargs)
 
     def _should_prefetch_branch_bg(self) -> bool:
@@ -1922,7 +1977,12 @@ class MainAgent:
                     art_family=bg_family,
                     style_key=style_key,
                     negative_prompt=neg,
+                    library_key=run.scene_assignments.get(first_scene.anchor_id, ""),
+                    place=first_scene.place,
+                    time_of_day=first_scene.time_of_day,
+                    weather=first_scene.weather,
                     genre=bg_genre,
+                    exclude_scenes=set(run.scene_assignments.values()),
                 )
                 url = str((first_bg or {}).get("url") or "")
                 if not url or url.startswith("placeholder://"):
@@ -1958,14 +2018,23 @@ class MainAgent:
 
         task.add_done_callback(_cleanup)
 
-    async def _refine_node_scene_prompts(self, run: StoryRun, node: StoryNode) -> None:
+    async def _refine_node_scene_prompts(
+        self,
+        run: StoryRun,
+        node: StoryNode,
+        *,
+        skip_anchors: set[str] | None = None,
+    ) -> None:
         """在后台出图前用一次轻量 LLM 批量精炼本节点场景的纯环境视觉细节（限时 8 秒，失败静默降级）。"""
         plan = node.visual_plan
         if plan is None or not plan.scenes:
             return
+        skip_set = skip_anchors or set()
         pages = node.pages or []
         to_refine = []
         for scene in plan.scenes:
+            if scene.anchor_id in skip_set:
+                continue
             reg = run.scene_registry.get(scene.anchor_id)
             if isinstance(reg, dict) and reg.get("refined"):
                 if not scene.place and reg.get("place"):
@@ -2078,6 +2147,10 @@ class MainAgent:
                 return True
         return False
 
+    @staticmethod
+    def _has_ready_portrait(portraits: list[dict[str, Any]]) -> bool:
+        return any(str((pt or {}).get("status") or "") == "ready" for pt in portraits)
+
     async def _gen_node_assets(self, node_id: str, profiles, node: StoryNode, run: StoryRun) -> None:
         """按分镜清单出图：多场景节点先并发产出首背景+全立绘并 partial 落库（配合自动进游戏），再补齐其余场景。"""
         from app.core.models import VisualAsset
@@ -2085,14 +2158,24 @@ class MainAgent:
         try:
             node.visual = node.visual or VisualAsset(status="pending")
             plan = node.visual_plan
-            if plan and plan.scenes:
-                await self._refine_node_scene_prompts(run, node)
+            is_library_only = bool(getattr(self._image_gen, "is_library_only", False))
 
             # 画风族与立绘侧同源：背景 prompt 前置同一族锚点，保证人物与背景像同一画师所画。
             bg_genre = getattr(node, "genre", "") or getattr(run.intent, "genre", "") or ""
             bg_family = family_for(bg_genre, getattr(run.intent, "writing_style", "") or "")
             style_key = run.visual_bible.style_fingerprint() if run.visual_bible else ""
             neg = run.visual_bible.negative_prompt if run.visual_bible else ""
+
+            scenes = plan.scenes if plan and plan.scenes else []
+            # 先尝试匹配静态场景库并锁定；命中库图（或纯本地库模式）无需调 LLM 精炼背景 prompt。
+            assigned_map: dict[str, str] = {}
+            for s in scenes:
+                assigned_map[s.anchor_id] = self._assign_library_scene(
+                    run, s, genre=bg_genre, art_family=bg_family,
+                )
+            skip_refine = {aid for aid, lib_key in assigned_map.items() if lib_key}
+            if scenes and not is_library_only and len(skip_refine) < len(scenes):
+                await self._refine_node_scene_prompts(run, node, skip_anchors=skip_refine)
 
             # 立绘：只对分镜里实际出场的人物出图；增量定妆保证跨章同一张脸。
             present_ids = set(plan.present_characters) if plan else set()
@@ -2112,8 +2195,8 @@ class MainAgent:
 
             async def _one_portrait(p, state):
                 portrait = await self._image_gen.ensure_portrait(p, state)
-                # 瞬时超时/限流会降级成占位图，这里即时重试一次（retry_count 记数）。
-                if portrait.url.startswith("placeholder://"):
+                # 瞬时超时/限流会降级成占位图，这里即时重试一次（retry_count 记数）；纯本地库模式不重试。
+                if portrait.url.startswith("placeholder://") and not is_library_only:
                     node.visual.retry_count += 1
                     portrait = await self._image_gen.ensure_portrait(p, state)
                 return {
@@ -2134,11 +2217,21 @@ class MainAgent:
                         out.append(speaking)
                 return out
 
-            scenes = plan.scenes if plan and plan.scenes else []
+            def _scene_meta(s) -> dict[str, Any]:
+                return {
+                    "library_key": assigned_map.get(s.anchor_id, ""),
+                    "place": s.place,
+                    "time_of_day": s.time_of_day,
+                    "weather": s.weather,
+                    "genre": bg_genre,
+                    "exclude_scenes": set(run.scene_assignments.values()),
+                }
+
             if len(scenes) > 1 and hasattr(self._image_gen, "ensure_scene"):
                 # 多场景：首背景 + 立绘并发完成后立刻 partial 落库，前端即可自动淡入游戏舞台；
                 # 其余场景随后异步补齐再置 ready。
                 first_scene = scenes[0]
+                first_meta = _scene_meta(first_scene)
                 first_bg, portraits = await asyncio.gather(
                     self._call_ensure_scene(
                         first_scene.anchor_id,
@@ -2146,6 +2239,7 @@ class MainAgent:
                         art_family=bg_family,
                         style_key=style_key,
                         negative_prompt=neg,
+                        **first_meta,
                     ),
                     _draw_portraits(),
                 )
@@ -2164,12 +2258,16 @@ class MainAgent:
                     style_key=style_key,
                     negative_prompt=neg,
                     genre=bg_genre,
+                    scene_metas=[_scene_meta(s) for s in scenes[1:]],
                 )
                 backgrounds = [first_bg, *rest_bgs]
                 async with self.run_lock(run.run_id):
                     node.visual.background = first_bg
                     node.visual.extra_backgrounds = rest_bgs
-                    node.visual.status = "ready" if self._has_valid_bg(backgrounds) else "failed"
+                    is_ready = self._has_valid_bg(backgrounds) or (
+                        is_library_only and self._has_ready_portrait(portraits)
+                    )
+                    node.visual.status = "ready" if is_ready else "failed"
                     run.updated_at = utc_now()
                     await self._persist_run(run)
             else:
@@ -2180,10 +2278,12 @@ class MainAgent:
                         style_key=style_key,
                         negative_prompt=neg,
                         genre=bg_genre,
+                        scene_metas=[_scene_meta(s) for s in scenes],
                     )
                 else:
                     async def _single_fallback_bg() -> list[dict[str, Any]]:
                         scene_desc = await self._extract_scene(node.narrative, run)
+                        exclude_used = set(run.scene_assignments.values())
                         if hasattr(self._image_gen, "ensure_scene"):
                             return [await self._call_ensure_scene(
                                 node_id,
@@ -2192,6 +2292,7 @@ class MainAgent:
                                 style_key=style_key,
                                 negative_prompt=neg,
                                 genre=bg_genre,
+                                exclude_scenes=exclude_used,
                             )]
                         return await self._call_ensure_scenes(
                             [(node_id, scene_desc)],
@@ -2199,6 +2300,7 @@ class MainAgent:
                             style_key=style_key,
                             negative_prompt=neg,
                             genre=bg_genre,
+                            scene_metas=[{"genre": bg_genre, "exclude_scenes": exclude_used}],
                         )
                     bg_coro = _single_fallback_bg()
 
@@ -2207,7 +2309,10 @@ class MainAgent:
                     node.visual.background = backgrounds[0] if backgrounds else {}
                     node.visual.extra_backgrounds = backgrounds[1:]
                     node.visual.portraits = portraits
-                    node.visual.status = "ready" if self._has_valid_bg(backgrounds) else "failed"
+                    is_ready = self._has_valid_bg(backgrounds) or (
+                        is_library_only and self._has_ready_portrait(portraits)
+                    )
+                    node.visual.status = "ready" if is_ready else "failed"
                     run.updated_at = utc_now()
                     # 图片生成在异步任务里完成，走 run_lock + _persist_run 由 StoryRunStore 统一递增版本，
                     # 避免手动 run.version += 1 在并发写库时触发版本冲突并覆写刚生成的配图。
@@ -3305,7 +3410,8 @@ class MainAgent:
             return True
         prev_seg: SpeechSegment | None = None
         for seg in segments:
-            if seg.beat_type in ("dialogue", "action", "expression") and (
+            is_unknown = seg.character_id == "__unknown__" and seg.speaker_name == "???"
+            if seg.beat_type in ("dialogue", "action", "expression") and not is_unknown and (
                 not seg.speaker_name or not seg.character_id or is_placeholder_character_name(seg.speaker_name)
             ):
                 if not seg.text.strip().startswith(("你的", "我的", "他的", "她的", "你们", "我们", "他们", "她们")):
@@ -3314,7 +3420,7 @@ class MainAgent:
                 seg.speaker_name is not None or seg.character_id is not None or seg.speaker_type == "character"
             ):
                 return True
-            if seg.speaker_name and seg.speaker_name != "你" and is_placeholder_character_name(seg.speaker_name):
+            if seg.speaker_name and seg.speaker_name not in ("你", "???") and is_placeholder_character_name(seg.speaker_name):
                 return True
             if seg.beat_type == "narration" and "【" in seg.text:
                 return True

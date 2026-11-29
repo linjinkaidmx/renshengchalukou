@@ -60,6 +60,28 @@ class MockProvider(ImageProvider):
         )
 
 
+class LibraryOnlyProvider(ImageProvider):
+    """纯本地静态库模式：不调用任何外部文生图 API，仅承载 assets_dir 供静态库拷贝。
+
+    未命中静态库时不发起网络请求，直接返回 placeholder 结果由上层过滤。
+    """
+
+    def __init__(self, assets_dir: str | None = None):
+        self.assets_dir = assets_dir
+        self.calls = 0
+
+    async def generate(self, req: GenRequest) -> GenResult:
+        self.calls += 1
+        key = req.key or hashlib.md5(req.prompt.encode()).hexdigest()[:8]
+        return GenResult(
+            image_url=f"placeholder://library/{key}",
+            seed=req.seed or 0,
+            provider="library-only",
+            cost_ms=0,
+            status="placeholder",
+        )
+
+
 def resolve_image_roles(zhipu_key: str, ark_key: str) -> tuple[str, str | None] | None:
     """按 key 组合决定 (立绘供应商, 场景供应商) 选型；两者皆无时返回 None。
 

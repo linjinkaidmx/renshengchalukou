@@ -263,14 +263,14 @@ def _anchor_id(
         parts = [p.strip() for p in re.split(r"[·・/|]", mark) if p.strip()]
         key = "_".join(parts[:3]) or "未名场景"
         return key
-    # 无标记时：按正文中的地点线索找已有锚点，避免同一地点每次新建。
+    if last_anchor:
+        # 同节点内本页没打新 SCENE 标记时优先沿用当前场景，避免正文提到旧地点导致回忆串场。
+        return last_anchor
+    # 节点首页无标记时：按正文中的地点线索找已有锚点实现跨章复用。
     for anchor, value in seen.items():
         keywords = _registry_keywords(value)
         if any(k and k in page_text for k in _match_tokens(keywords)):
             return anchor
-    if last_anchor:
-        # 同一场景连续几页不重复新建锚点（SCENE 标记只需在换场景时写一次）。
-        return last_anchor
     digest = hashlib.sha256(page_text[:40].encode("utf-8")).hexdigest()[:6]
     return f"场景_{digest}"
 
@@ -381,7 +381,7 @@ class VisualPlanAgent(DynamicLLMAgent):
                     seg.beat_type == "action" or bool(_ACTION_START.match(seg.text.strip()))
                 )
                 mode = "dialogue" if is_dialogue else ("action" if is_action else "narration")
-                if seg.character_id and seg.character_id not in present:
+                if seg.character_id and seg.character_id != "__unknown__" and seg.character_id not in present:
                     present.append(seg.character_id)
                 beats.append(
                     Beat(

@@ -207,3 +207,32 @@ def test_unmarked_dialogue_opening_never_becomes_scene_place():
     assert "笔记还你" not in scene.place
     assert "笔记还你" not in scene.prompt
     assert "教室" in scene.place
+
+
+def test_unmarked_mid_node_page_does_not_jump_back_to_old_registry_scene():
+    """同节点第 2 页无 SCENE 标记时，即使正文提及旧章节地点，也不得串回旧背景。"""
+    registry = {
+        "住院部走廊_上午_晴": {
+            "place": "住院部走廊",
+            "time_of_day": "上午",
+            "weather": "晴",
+            "prompt": "医院走廊",
+        },
+    }
+    pages = [
+        "---SCENE:机场大巴·清晨·多云---\n你坐在靠窗的位置，看着高架桥飞速后退。",
+        "手机里还存着昨天在住院部走廊拍的化验单照片，你深吸了一口气。",
+    ]
+    segs = [s for i, p in enumerate(pages) for s in _narrator(strip_scene_marks(p)[0] if i == 0 else p, i)]
+    plan = VisualPlanAgent().build_plan(
+        node_id="n10",
+        pages=pages,
+        speech_segments=segs,
+        bible=None,
+        scene_registry=registry,
+        ledger=_ledger(),
+        path_id="shared",
+    )
+    assert len(plan.scenes) == 1
+    assert plan.scenes[0].anchor_id == "机场大巴_清晨_多云"
+    assert plan.scenes[0].page_range == [0, 1]

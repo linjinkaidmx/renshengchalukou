@@ -114,4 +114,27 @@ describe("MiniGameHost", () => {
     const fallbackBg = fallbackContainer.querySelector(".mg-stage-bg") as HTMLElement | null;
     expect(fallbackBg?.style.backgroundImage).toContain("/bg-fallback/suspense.webp");
   });
+
+  it("renders brutalist editorial frame marks and crosshairs on both board and result views", () => {
+    const { container } = render(
+      <MiniGameHost
+        session={makeSession({ status: "pending", game_type: "evidence_desk", title: "档案核查" })}
+        onSubmit={vi.fn()}
+        onContinue={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".mg-hud-tags .mg-editorial-mark")).toBeInTheDocument();
+    expect(container.querySelector(".mg-board-surface .mg-editorial-cross")).toBeInTheDocument();
+
+    cleanup();
+    const { container: resultContainer } = render(
+      <MiniGameHost
+        session={makeSession({ status: "passed", result: "passed" })}
+        onSubmit={vi.fn()}
+        onContinue={vi.fn()}
+      />,
+    );
+    expect(resultContainer.querySelector(".mg-result-board .mg-editorial-cross")).toBeInTheDocument();
+    expect(resultContainer.querySelector(".mg-result-seal")?.textContent).toBe("CLEAR");
+  });
 });
