@@ -143,3 +143,34 @@ async def test_archive_reentry_updates_time_not_progress(monkeypatch, tmp_path):
     with pytest.raises(HTTPException) as exc:
         await api.mark_story_played(run.run_id, Actor(anon_token="other"))
     assert exc.value.status_code == 403
+
+
+def test_clean_opening_strips_scene_marks():
+    """场景标记是给配图 Agent 的机器标记，档案摘要/标题兜底里绝不能露出（2026-11-29 线上实测漏出）。"""
+    from app.core.archive_metadata import clean_opening, opening_title
+
+    narrative = "---SCENE:藏经阁后山·卯时·浓雾---\n脚步声到了石阶中段，忽然停住。你把那枚玉简攥进掌心。"
+    clean = clean_opening(narrative)
+    assert "---SCENE:" not in clean
+    assert "藏经阁后山" not in clean
+    assert clean.startswith("脚步声到了石阶中段")
+
+    # 行内形态（模型没单独起行时）也要剥
+    inline = "脚步声到了石阶中段，忽然停住。---SCENE:老屋·深夜·雨---你推开门。"
+    assert "---SCENE:" not in clean_opening(inline)
+
+    # 标题兜底截句同样不能把场景标记带进来
+    title = opening_title("", narrative, THEME)
+    assert "---SCENE:" not in title
+    assert "藏经阁后山" not in title
+
+
+def test_compose_prompt_title_guidelines_present():
+    """取题 prompt 必须带美学要求与示例气质，防流水账式标题（2026-11-29 用户反馈名字不好听）。"""
+    import inspect
+
+    from app.core.pipeline.story_compose_agent import StoryComposeAgent
+    src = inspect.getsource(StoryComposeAgent)
+    assert "像一个短篇小说的名字" in src
+    assert "严禁用题材名或类型词" in src
+    assert "严禁照抄示例" in src
