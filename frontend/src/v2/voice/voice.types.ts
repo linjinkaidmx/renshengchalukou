@@ -27,6 +27,7 @@ export interface VoiceSpeakOptions {
   stageCue?: string | null;
   instructions?: string | null;
   gender?: string | null;
+  age?: string | null;
   priority?: "high" | "low";
 }
 

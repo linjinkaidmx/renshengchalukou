@@ -1,10 +1,10 @@
 {
-  "version": 1,
-  "note": "题材默认背景库：主背景 <genre>.png + 分情景 scenes/<genre>/<scene>.png，全部 1536x948 横版静态图，不依赖生图 API",
+  "version": 2,
+  "note": "题材默认背景库：主背景 <genre>.webp + 分情景 scenes/<genre>/<scene>.webp，全部 1536x948 横版静态图，不依赖生图 API 每题材 art_family 标注画风族，与立绘库共用。 主背景 <genre>.webp + 分情景 scenes/<genre>/<scene>.webp。",
   "genres": {
     "realistic": {
       "label": "现实·克制",
-      "main": "realistic.png",
+      "main": "realistic.webp",
       "scenes": {
         "office-dusk": "黄昏办公室",
         "street-rain": "雨后街道",
@@ -13,11 +13,12 @@
         "hospital-corridor": "医院走廊",
         "subway-night": "深夜地铁站",
         "market-morning": "清晨菜市场"
-      }
+      },
+      "art_family": "photo-cinematic"
     },
     "romance": {
       "label": "言情·温情",
-      "main": "romance.png",
+      "main": "romance.webp",
       "scenes": {
         "cafe-warm": "温馨咖啡馆",
         "park-sakura": "樱花长椅",
@@ -25,11 +26,12 @@
         "restaurant-candle": "烛光晚餐",
         "seaside-boardwalk": "海边栈道",
         "bookstore-cozy": "温暖书店"
-      }
+      },
+      "art_family": "photo-cinematic"
     },
     "healing": {
       "label": "治愈·释然",
-      "main": "healing.png",
+      "main": "healing.webp",
       "scenes": {
         "countryside-morning": "乡间清晨",
         "forest-sunbeam": "森林晨光",
@@ -37,11 +39,12 @@
         "teahouse-window": "茶室窗景",
         "wheatfield-sunset": "麦田夕阳",
         "winter-snow": "冬日暖雪"
-      }
+      },
+      "art_family": "photo-cinematic"
     },
     "angst": {
       "label": "虐心·纠结",
-      "main": "angst.png",
+      "main": "angst.webp",
       "scenes": {
         "hospital-night": "深夜病房",
         "station-farewell": "离别站台",
@@ -49,11 +52,12 @@
         "overpass-rain": "雨中天桥",
         "empty-room": "搬空房间",
         "night-window": "深夜窗前"
-      }
+      },
+      "art_family": "photo-cinematic"
     },
     "uplift": {
       "label": "爽文·逆袭",
-      "main": "uplift.png",
+      "main": "uplift.webp",
       "scenes": {
         "rooftop-night": "天台夜景",
         "boardroom-view": "会议室落地窗",
@@ -61,11 +65,12 @@
         "highway-night": "深夜公路",
         "campus-night": "校园夜色",
         "office-lit": "灯火通明写字楼"
-      }
+      },
+      "art_family": "photo-cinematic"
     },
     "suspense": {
       "label": "悬疑·推理",
-      "main": "suspense.png",
+      "main": "suspense.webp",
       "scenes": {
         "alley-fog": "浓雾小巷",
         "archive-room": "档案室",
@@ -73,11 +78,12 @@
         "old-study": "老宅书房",
         "basement-stairs": "地下室楼梯",
         "fog-forest": "雾中森林"
-      }
+      },
+      "art_family": "photo-cinematic"
     },
     "horror": {
       "label": "恐怖·惊悚",
-      "main": "horror.png",
+      "main": "horror.webp",
       "scenes": {
         "hospital-abandoned": "废弃医院",
         "bathroom-mirror": "破镜洗手间",
@@ -85,11 +91,12 @@
         "graveyard-night": "荒坟野地",
         "broken-mirror": "破裂穿衣镜",
         "cellar-drip": "潮湿水窖"
-      }
+      },
+      "art_family": "photo-cinematic"
     },
     "fantasy": {
       "label": "奇幻·修仙",
-      "main": "fantasy.png",
+      "main": "fantasy.webp",
       "scenes": {
         "immortal-market": "仙城街市",
         "bamboo-sword": "竹林剑冢",
@@ -98,7 +105,8 @@
         "spirit-forest": "灵境森林",
         "sea-of-clouds": "浮空仙山",
         "desert-road": "大漠古道"
-      }
+      },
+      "art_family": "ink-wash"
     }
   }
 }

@@ -336,7 +336,10 @@ async def test_compose_decide_and_foreshadow_roundtrip(monkeypatch: pytest.Monke
 
     class DecideLLM:
         is_live = True
-        async def chat_json(self, system, user, **_kwargs):
+        async def chat_json(self, system, user, *, required_keys=None, **_kwargs):
+            if required_keys == ("pages",):
+                # 序章生成调用：本测试只关心写前决策，返回空页让序章走兜底
+                return {"pages": []}
             decisions["calls"] += 1
             assert "拆分稿" in user or "素材" in user
             return {

@@ -65,18 +65,23 @@ export function MiniGamePlaygroundPage() {
   };
 
   return (
-    <main className="v2-page is-xuan-theme v2-mg-lab-page">
-      <div className="v2-topbar">
+    <main className="v2-page is-xuan-theme v2-mg-lab-page mg-lab-page">
+      <div className="v2-topbar mg-lab-topbar">
         <Link className="v2-link" to="/v2">
           ← 返回首页
         </Link>
         <span className="v2-meta">小游戏实验室 · 每款均为独立沉浸页面</span>
       </div>
 
-      <section className="v2-hero">
+      <section className="v2-hero mg-lab-hero">
+        <span className="mg-editorial-cross" aria-hidden="true" />
+        <div className="mg-lab-hero-kicker">
+          <span className="mg-editorial-mark" aria-hidden="true" />
+          <span>NEO-BRUTALIST ARCADE LAB</span>
+        </div>
         <h1>过场小游戏实验室</h1>
         <p className="v2-tagline">
-          共 {games.length || 12} 款风格各异的独立过场挑战。剧情触发时将切入对应独立小游戏页，游玩结束后自动跳回原对话页继续剧情。
+          共 {games.length || 8} 款风格各异的独立过场挑战。剧情触发时将切入对应独立小游戏页，游玩结束后自动跳回原对话页继续剧情。
         </p>
       </section>
 
@@ -102,7 +107,7 @@ export function MiniGamePlaygroundPage() {
 
           <section className="mg-lab-section" aria-label="经典益智小游戏列表">
             <div className="mg-lab-section-head">
-              <h2>经典益智 · 保留轮换挑战</h2>
+              <h2>经典益智 · 精选保留 {classicGames.length || 2} 款挑战</h2>
             </div>
             <div className="mg-lab-grid">{classicGames.map(renderCard)}</div>
           </section>

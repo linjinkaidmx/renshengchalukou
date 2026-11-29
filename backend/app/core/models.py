@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -225,13 +226,30 @@ class VisualBible(BaseModel):
     style_version 变化即代表风格被换掉，缓存键带它，旧图自动失效。
     """
 
-    art_style: str = ""                    # 画风，如"电影感写实、低饱和、轻胶片颗粒"
+    art_style: str = ""                    # 整局基础画风，如"电影感写实、低饱和、轻胶片颗粒"
+    scene_style: str = ""                  # 纯空景/环境绘画风格与材质，严禁人物/五官/皮肤/服饰描写
     palette: str = ""                      # 主/辅/强调色
     lighting: str = ""                     # 统一光线
     composition: str = ""                  # 构图留白规则（给立绘留位）
+    scene_composition: str = ""            # 纯空景 16:9 满幅构图规则，严禁白边/边框/人物站位描写
     negative_prompt: str = ""              # 全局负面词：文字/水印/多余人物/畸形手
     style_version: int = 1
     locked: bool = True
+
+    def style_fingerprint(self) -> str:
+        """返回整局视觉风格指纹，用于跨对局隔离背景图缓存。"""
+        parts = [
+            (self.scene_style or self.art_style).strip(),
+            self.palette.strip(),
+            self.lighting.strip(),
+            (self.scene_composition or self.composition).strip(),
+            str(self.style_version),
+        ]
+        # 若核心画风字段全空，不生成伪指纹，保持无指纹兼容行为
+        if not any(parts[:-1]):
+            return ""
+        raw = "|".join(parts)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
 
 
 class CharacterVisual(BaseModel):
@@ -895,6 +913,7 @@ class SpeechSegment(BaseModel):
     speaker_name: str | None = None
     beat_type: Literal["dialogue", "action", "expression", "inner", "environment", "narration"] | None = None
     speaker_gender: Literal["female", "male", "neutral"] | None = None
+    speaker_age: str | None = None
     voice_id: str | None = None
     text: str
 
@@ -1086,10 +1105,21 @@ class StoryRun(BaseModel):
     # 整局美术风格 + 场景锚点登记表：开局定一次并锁定，跨章复用同一地点背景。
     # 为什么要落库：不落库则每章重判画风会漂移，刷新/续玩也会丢风格版本。
     visual_bible: VisualBible | None = None
+    # 立绘占用表：character_id -> 库图文件名。定妆时分配并锁定，跨章复用同一张脸，
+    # 且保证同故事不同角色不撞同一张立绘。缺省 {} 兼容历史存档。
+    portrait_assignments: dict[str, str] = Field(default_factory=dict)
+    scene_assignments: dict[str, str] = Field(default_factory=dict)
+    # 音色占用表：character_id -> 具体 voice_id。同一局故事内每位人物独占一种声线，
+    # 且严格与人物权威性别一致；缺省 {} 兼容历史存档。
+    voice_assignments: dict[str, str] = Field(default_factory=dict)
     scene_registry: dict[str, dict[str, Any]] = Field(default_factory=dict)  # anchor_id -> 场景摘要
     blueprint_tables: dict[str, Any] | None = None
     opening_search: OpeningSearchPackage | None = None
     opening_draft: dict[str, Any] = Field(default_factory=dict)
+    # 开局序章（纸嫁衣式沉浸开场）：等图期间以逐页大字流式呈现给玩家。
+    # 与首幕同一张蓝图生成，最后一页停在翻转瞬间，首幕正文从这一刻无缝承接。
+    # 落库是为了断线重连/刷新后仍能复现同一版序章，不重新生成。
+    prologue: list[str] = Field(default_factory=list)
     ledger: Ledger = Field(default_factory=Ledger)
     budget: BudgetPlan = Field(default_factory=BudgetPlan)
     tree: StoryTree = Field(default_factory=lambda: StoryTree(run_id=""))

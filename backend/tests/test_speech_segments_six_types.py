@@ -1660,6 +1660,287 @@ def test_unquoted_bracket_inner_thoughts_never_become_dialogue_for_tts() -> None
             assert s.character_id is None
 
 
+def test_unnamed_stranger_shows_triple_question_mark_not_previous_speaker() -> None:
+    """尚未揭晓名字的陌生人/黑影统一标为 ??? (__unknown__)，绝不用前序角色名字覆盖也不写进账本。"""
+    import asyncio
+    from app.core.main_agent import MainAgent
+    from app.core.speech_segments import (
+        UNKNOWN_SPEAKER_ID,
+        UNKNOWN_SPEAKER_NAME,
+        attribute_speech_segments_with_llm,
+        build_speech_segments,
+        sync_segment_speakers_to_ledger,
+    )
+
+    ledger = Ledger(
+        persons=[
+            PersonRecord(person_id="p-protagonist", name="程野", role="protagonist", gender="男", locked=True),
+            PersonRecord(person_id="p-cen", name="岑千山", role="配角", gender="男"),
+        ]
+    )
+    pages = [
+        (
+            "你没等岑千山答话，脚下一蹬，整个人朝那道黑影压过去。\n\n"
+            "剑锋离那人喉咙还有半尺，黑影先叫了。\n\n"
+            "「别别别——我是收药的！」\n\n"
+            "是个五十来岁的矮个男人，背着一只竹篓。\n\n"
+            "他瘫坐在地上，两只手举过头顶。\n\n"
+            "「我走错路了，听见山上有动静才上来看一眼。」\n\n"
+            "岑千山从你身后走过来，把断剑往下按了按。\n\n"
+            "「老周。」他叫出对方名字，「这个点上山，收什么药？」\n\n"
+            "老周咽了口唾沫。\n\n"
+            "「岑师傅，您这徒弟……剑上怎么还带纹的？」"
+        )
+    ]
+
+    segs = build_speech_segments(
+        node_id="node-stranger",
+        pages=pages,
+        narrative=pages[0],
+        ledger=ledger,
+        path_id="root",
+    )
+    dlgs = [s for s in segs if s.beat_type == "dialogue"]
+    assert len(dlgs) >= 4
+
+    s_herb = next(s for s in dlgs if "我是收药的" in s.text)
+    s_lost = next(s for s in dlgs if "我走错路了" in s.text)
+    s_cen = next(s for s in dlgs if "老周" in s.text)
+    s_zhou = next(s for s in dlgs if "岑师傅" in s.text)
+
+    assert s_herb.character_id == UNKNOWN_SPEAKER_ID
+    assert s_herb.speaker_name == UNKNOWN_SPEAKER_NAME
+    assert s_lost.character_id == UNKNOWN_SPEAKER_ID
+    assert s_lost.speaker_name == UNKNOWN_SPEAKER_NAME
+    assert s_lost.speaker_gender == "male"
+    assert s_cen.speaker_name == "岑千山"
+    assert s_zhou.speaker_name != "岑千山"
+
+    # 测试 LLM 精标输出 "???" / "陌生人" 时统一收敛到 __unknown__ / ???，且不写入账本人物表
+    class _StrangerAttrLLM:
+        is_live = True
+
+        async def chat_json(self, system: str, user: str, **_kwargs):
+            import json
+            pl = json.loads(user)
+            cards = []
+            for c in pl["cards"]:
+                if "收药" in c["text"]:
+                    cards.append({"idx": c["idx"], "beat_type": "dialogue", "speaker": "???", "gender": "male"})
+                elif "走错路" in c["text"]:
+                    cards.append({"idx": c["idx"], "beat_type": "dialogue", "speaker": "陌生人", "gender": "male"})
+                elif "老周" in c["text"]:
+                    cards.append({"idx": c["idx"], "beat_type": "dialogue", "speaker": "岑千山", "gender": "male"})
+                elif "岑师傅" in c["text"]:
+                    cards.append({"idx": c["idx"], "beat_type": "dialogue", "speaker": "老周", "gender": "male"})
+                else:
+                    cards.append({"idx": c["idx"], "beat_type": c["hint_type"] or "narration", "speaker": "", "gender": "neutral"})
+            return {"cards": cards}
+
+    asyncio.run(
+        attribute_speech_segments_with_llm(
+            _StrangerAttrLLM(),
+            pages=pages,
+            segments=segs,
+            ledger=ledger,
+            path_id="root",
+        )
+    )
+    sync_segment_speakers_to_ledger(ledger, segs, path_id="root", node_id="node-stranger", narrative=pages[0])
+
+    assert s_herb.character_id == UNKNOWN_SPEAKER_ID
+    assert s_herb.speaker_name == "???"
+    assert s_lost.character_id == UNKNOWN_SPEAKER_ID
+    assert s_lost.speaker_name == "???"
+    assert s_lost.speaker_gender == "male"
+    assert s_zhou.speaker_name == "老周"
+    assert all(p.person_id != UNKNOWN_SPEAKER_ID and p.name != "???" for p in ledger.persons)
+    assert not MainAgent._needs_segment_upgrade(segs)
+
+
+def test_ensure_story_voice_bindings_enforces_one_to_one_to_one_and_repairs_conflicts(tmp_path) -> None:
+    """角色、音色、说话卡片实现 1对1对1 精确绑定，并自动修复错配性别与纯动作误标对话。"""
+    from app.core.models import IdentityAnchor, SpeechSegment, StoryRun
+    from app.core.speech_segments import (
+        UNKNOWN_SPEAKER_ID,
+        UNKNOWN_SPEAKER_NAME,
+        ensure_story_voice_bindings,
+    )
+    from app.core.tts_service import TTSService
+
+    svc = TTSService(breeze_api_key="", zhipu_api_key="", cache_dir=tmp_path / "tts-bind")
+    run = StoryRun(
+        run_id="run-1on1",
+        ledger=Ledger(
+            anchor=IdentityAnchor(protagonist_name="程野", gender="女", world="realistic"),
+            persons=[
+                PersonRecord(person_id="p_pro", name="程野", role="protagonist", gender="不指定", locked=True),
+                PersonRecord(
+                    person_id="p_f1",
+                    name="林晚",
+                    role="配角",
+                    gender="女",
+                    voice_id="zh-CN-YunxiNeural",  # 刻意预埋男声冲突
+                ),
+                PersonRecord(person_id="p_m1", name="顾屿", role="配角", gender="男"),
+                PersonRecord(person_id="p_m2", name="周延", role="配角", gender="男"),
+            ],
+        ),
+    )
+    segments = [
+        SpeechSegment(
+            segment_id="n1:p0:s0",
+            page_index=0,
+            order=0,
+            speaker_type="character",
+            character_id="__protagonist__",
+            speaker_name="你",
+            beat_type="dialogue",
+            speaker_gender="male",  # 刻意误标男，应被权威女纠正
+            text="魂印的事我自己查。",
+        ),
+        SpeechSegment(
+            segment_id="n1:p0:s1",
+            page_index=0,
+            order=1,
+            speaker_type="character",
+            character_id="speaker:林晚",
+            speaker_name="林晚",
+            beat_type="dialogue",
+            speaker_gender="male",  # 刻意错配性别，应被纠正为 female + 女声音色
+            text="先看账本。",
+        ),
+        SpeechSegment(
+            segment_id="n1:p0:s2",
+            page_index=0,
+            order=2,
+            speaker_type="character",
+            character_id="p_m1",
+            speaker_name="顾屿",
+            beat_type="dialogue",
+            speaker_gender="male",
+            text="我带了手电。",
+        ),
+        SpeechSegment(
+            segment_id="n1:p0:s3",
+            page_index=0,
+            order=3,
+            speaker_type="character",
+            character_id="p_m2",
+            speaker_name="周延",
+            beat_type="dialogue",
+            speaker_gender="male",
+            text="门从里面反锁了。",
+        ),
+        SpeechSegment(
+            segment_id="n1:p0:s4",
+            page_index=0,
+            order=4,
+            speaker_type="character",
+            character_id="p_m1",
+            speaker_name="顾屿",
+            beat_type="dialogue",  # 纯舞台提示无 Spoken 正文，必须降级为 action
+            speaker_gender="male",
+            text="【从傀儡腹中抽出那枚玉简，在掌心掂了掂，递给你】",
+        ),
+        SpeechSegment(
+            segment_id="n1:p0:s5",
+            page_index=0,
+            order=5,
+            speaker_type="character",
+            character_id=UNKNOWN_SPEAKER_ID,
+            speaker_name=UNKNOWN_SPEAKER_NAME,
+            beat_type="dialogue",
+            speaker_gender="male",
+            text="别靠近门缝！",
+        ),
+    ]
+
+    changed = ensure_story_voice_bindings(
+        run,
+        segments,
+        path_id="root",
+        node_id="n1",
+        narrative="魂印在她识海震了一下。",
+        tts_service=svc,
+    )
+    assert changed is True
+
+    # 1. 四名具名角色必须拥有 4 个互不重复、且性别严格匹配的具体 voice_id
+    named_ids = ["p_pro", "p_f1", "p_m1", "p_m2"]
+    assigned_voices = [run.voice_assignments[pid] for pid in named_ids]
+    assert len(set(assigned_voices)) == 4
+    assert all(not v.startswith("auto") for v in assigned_voices)
+    assert svc.get_voice_gender(run.voice_assignments["p_pro"]) == "female"
+    assert svc.get_voice_gender(run.voice_assignments["p_f1"]) == "female"
+    assert svc.get_voice_gender(run.voice_assignments["p_m1"]) == "male"
+    assert svc.get_voice_gender(run.voice_assignments["p_m2"]) == "male"
+
+    by_id = {p.person_id: p for p in run.ledger.persons}
+    assert by_id["p_pro"].gender == "女"
+    for pid in named_ids:
+        assert by_id[pid].voice_id == run.voice_assignments[pid]
+
+    # 2. 卡片严格对齐到规范 person_id + 权威性别 + 唯一音色
+    assert segments[0].character_id == "p_pro"
+    assert segments[0].speaker_gender == "female"
+    assert segments[0].voice_id == run.voice_assignments["p_pro"]
+
+    assert segments[1].character_id == "p_f1"
+    assert segments[1].speaker_gender == "female"
+    assert segments[1].voice_id == run.voice_assignments["p_f1"]
+
+    assert segments[2].voice_id == run.voice_assignments["p_m1"]
+    assert segments[3].voice_id == run.voice_assignments["p_m2"]
+
+    # 3. 纯舞台提示降级为 action 且保留人物归属与音色
+    assert segments[4].beat_type == "action"
+    assert segments[4].character_id == "p_m1"
+
+    # 4. 陌生人绝不写进 ledger/voice_assignments，且独立配音尽量避开已有角色
+    assert UNKNOWN_SPEAKER_ID not in run.voice_assignments
+    assert all(p.person_id != UNKNOWN_SPEAKER_ID for p in run.ledger.persons)
+    assert segments[5].character_id == UNKNOWN_SPEAKER_ID
+    assert segments[5].speaker_name == UNKNOWN_SPEAKER_NAME
+    assert svc.get_voice_gender(segments[5].voice_id) == "male"
+    assert segments[5].voice_id not in set(assigned_voices)
+
+    # 5. 卡片带 speaker_age，且未满 60 岁人物若在旧存档错配了老者音，必须自动纠偏
+    assert segments[0].speaker_age
+    breeze = TTSService(breeze_api_key="brz_bind_age", cache_dir=tmp_path / "tts-bind-age")
+    age_catalog = [
+        {"voice_id": "v_old_f", "name": "老妇", "gender": "female", "age": "old", "description": "老年女声"},
+        {"voice_id": "v_yng_f", "name": "少女", "gender": "female", "age": "young", "description": "青年女声"},
+    ]
+    age_run = StoryRun(
+        run_id="run-age-repair",
+        voice_assignments={"p_yng": "v_old_f"},
+        ledger=Ledger(
+            persons=[PersonRecord(person_id="p_yng", name="阿青", role="配角", gender="女", age="22岁", voice_id="v_old_f")],
+        ),
+    )
+    age_seg = [
+        SpeechSegment(
+            segment_id="n2:p0:s0",
+            page_index=0,
+            order=0,
+            speaker_type="character",
+            character_id="p_yng",
+            speaker_name="阿青",
+            beat_type="dialogue",
+            speaker_gender="female",
+            voice_id="v_old_f",
+            text="前面就是渡口了。",
+        )
+    ]
+    repaired = ensure_story_voice_bindings(age_run, age_seg, path_id="root", tts_service=breeze, voices=age_catalog)
+    assert repaired is True
+    assert age_run.voice_assignments["p_yng"] == "v_yng_f"
+    assert age_seg[0].voice_id == "v_yng_f"
+    assert age_seg[0].speaker_age == "22岁"
+
+
+
 
 
 

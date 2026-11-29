@@ -2,14 +2,24 @@
 """
 人物立绘库：50 张预置透明立绘（RGBA 1024×1536），作为「优先素材池」。
 
-文件名格式：`序号_年龄段_性别+年龄_特征.png`
-  例：`29_壮年_女28岁_女高管.png` → 壮年 / 女 / 28岁 / 女高管
+文件名格式：`序号_年龄段_性别+年龄_特征.webp`
+  例：`29_壮年_女28岁_女高管.webp` → 壮年 / 女 / 28岁 / 女高管
+
+2026-11-28：静态库已从 PNG 转为 WebP（保持原分辨率与 alpha 通道）；
+同时兼容旧 PNG，方便从备份/历史版本回退。
 
 生成立绘时优先从库匹配，匹配不到再走生图 API（省钱 + 稳定）。
+
+2026-11-29 两项约束：
+  1. 故事内去重——match(exclude=已占用文件名) 排除本故事其他角色已用的立绘，
+     配合 StoryRun.portrait_assignments 定妆锁定，保证同故事不同角色不同脸。
+    2. 画风统一——match(art_family=...) 按画风族约束，立绘与背景共用 art_family。
+     2026-11-29 补图 100 张入库后已切 ART_FAMILY_STRICT 硬门槛：异族立绘不进候选。
 """
+import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 def age_to_group(age) -> str | None:
@@ -56,21 +66,41 @@ class PortraitEntry:
     gender: str        # 男 / 女 / 中性
     age: int | None
     traits: str        # 特征描述（如「女高管」「程序员」）
+    tags: dict = field(default_factory=dict)  # tags.json 的人工标注（题材/气质/性格等）
 
 
 class PortraitLibrary:
-    """解析人物立绘文件夹，按性别 + 年龄匹配最合适的立绘。"""
+    """解析人物立绘文件夹，按「题材 + 人设性格 + 性别 + 年龄」综合匹配立绘。
+
+    匹配不到（题材与气质都不沾边）返回 None，调用方转生图 API 做定制。
+    """
 
     def __init__(self, library_dir: str):
         self.library_dir = library_dir
+        self.tags = self._load_tags(library_dir)
         self.entries = self._parse(library_dir)
+
+    @staticmethod
+    def _load_tags(library_dir: str) -> dict[str, dict]:
+        """读取人工标注 tags.json；缺失或损坏时静默降级为无标签库。"""
+        path = os.path.join(library_dir, "tags.json")
+        if not os.path.isfile(path):
+            return {}
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            raw = data.get("tags", {}) if isinstance(data, dict) else {}
+            return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+        except (OSError, ValueError):
+            return {}
 
     def _parse(self, library_dir: str) -> list[PortraitEntry]:
         entries: list[PortraitEntry] = []
         if not os.path.isdir(library_dir):
             return entries
         for f in sorted(os.listdir(library_dir)):
-            if not f.lower().endswith(".png"):
+            # WebP 为当前格式；PNG 兼容回退场景（如从备份恢复旧库）
+            if not f.lower().endswith((".webp", ".png")):
                 continue
             stem = f.rsplit(".", 1)[0]
             parts = stem.split("_")
@@ -92,6 +122,7 @@ class PortraitLibrary:
                 age = int(m.group(1))
 
             traits = "_".join(parts[3:]) if len(parts) > 3 else ""
+            stem = f.rsplit(".", 1)[0]
             entries.append(PortraitEntry(
                 filename=f,
                 path=os.path.join(library_dir, f),
@@ -99,14 +130,72 @@ class PortraitLibrary:
                 gender=gender,
                 age=age,
                 traits=traits,
+                tags=self.tags.get(stem, {}),
             ))
         return entries
 
-    def match(self, gender: str = "", age: int | None = None,
-              appearance: str = "") -> PortraitEntry | None:
-        """匹配最合适的立绘；匹配不到返回 None（调用方转生图 API）。
+    # 画风族权重最高：与背景统一是硬需求，命中同族立绘必须压倒题材/气质匹配。
+    # 阶段一用「强加分」而非硬门槛，避免现有 50 张 anime-cel 被全数排除导致成本翻倍。
+    _W_ART_FAMILY = 8
+    # 题材分权重：命中题材是次强信号，其次视觉风格，再是性格气质/外貌关键词。
+    _W_GENRE = 6
+    _W_STYLE = 4
+    _W_TRAIT = 2
+    _W_KEYWORD = 1
+    # 低于此分视为「库里没有合适角色」，返回 None 让调用方走定制生图。
+    _MIN_SCORE = 3
+    # 阶段二（2026-11-29 启用）：补图 100 张已入库并打标（写实 68 + 水墨 32），
+    # 逐题材男女覆盖验证充足，异族立绘直接不进候选池，画风与背景真正锁死。
+    ART_FAMILY_STRICT = True
 
-        匹配优先级：性别精确 > 年龄段精确 > 年龄最接近。
+    @staticmethod
+    def _words(text) -> set[str]:
+        """把人设/外貌文本切成可用于子串命中的词；中英文逗号、顿号均可分隔。"""
+        if not text:
+            return set()
+        if isinstance(text, (list, tuple, set)):
+            parts = [str(x) for x in text]
+        else:
+            parts = re.split(r"[,，、;；/|\s]+", str(text))
+        return {p.strip() for p in parts if len(p.strip()) >= 2}
+
+    def score_entry(self, entry: PortraitEntry, *, genre: str = "", style: str = "",
+                    appearance: str = "", personality: str = "", age: int | None = None,
+                    art_family: str = "") -> int:
+        """给一张立绘打「与本次故事/人设的契合分」。性别是硬约束，不在此打分。"""
+        tags = entry.tags or {}
+        total = 0
+        if art_family and tags.get("art_family") == art_family:
+            total += self._W_ART_FAMILY
+        if genre and genre in tags.get("genres", []):
+            total += self._W_GENRE
+        if style and style in tags.get("styles", []):
+            total += self._W_STYLE
+        appearance_words = self._words(appearance)
+        persona_words = self._words(personality)
+        for w in tags.get("vibe", []) + tags.get("traits", []):
+            if any(w in p or p in w for p in persona_words):
+                total += self._W_TRAIT
+        for w in tags.get("keywords", []):
+            if any(w in p or p in w for p in appearance_words):
+                total += self._W_KEYWORD
+        # 年龄接近度：0 岁差 +3，每差 6 岁减 1。题材/风格命中时仍可覆盖年龄差。
+        if age is not None and entry.age is not None:
+            total += max(0, 3 - abs(entry.age - age) // 6)
+        return total
+
+    def match(self, gender: str = "", age: int | None = None,
+              appearance: str = "", *, genre: str = "", style: str = "",
+              personality: str = "", art_family: str = "",
+              exclude: set[str] | None = None) -> PortraitEntry | None:
+        """匹配最合适的立绘；匹配不到返回 None（调用方转生图 API 做定制）。
+
+        硬约束：性别精确（中性可顶替空性别）、年龄偏差 <= 30；
+                exclude 中的文件名一律不参与（故事内去重）；
+                阶段二 ART_FAMILY_STRICT=True 时异画风族不参与。
+        软打分：画风族 > 题材 > 视觉风格 > 性格气质 > 外貌关键词。
+        兼容：不传 genre/style/personality 时退化为旧版「性别+年龄最近」行为，
+              保证既有调用与测试不变。
         """
         if not self.entries:
             return None
@@ -126,21 +215,62 @@ class PortraitLibrary:
         else:
             candidates = self.entries
 
-        # 2. 年龄段 / 年龄匹配
-        if age is not None:
-            target_group = age_to_group(age)
-            exact = [e for e in candidates if e.age_group == target_group]
-            if exact:
-                # 同年龄段里挑年龄最接近的
-                return min(exact, key=lambda e: abs((e.age or 999) - age))
-            # 没有精确年龄段，挑年龄最接近的，但偏差超过 20 岁算「不合适」
-            best = min(candidates, key=lambda e: abs((e.age or 999) - age))
-            if best.age is not None and abs(best.age - age) <= 20:
-                return best
+        # 1.5 故事内去重：排除本故事其他角色已占用的立绘。
+        if exclude:
+            candidates = [e for e in candidates if e.filename not in exclude]
+            if not candidates:
+                return None
+
+        # 2. 无题材/风格/人设输入：保持旧版行为（性别 + 年龄段最接近）
+        if not genre and not style and not personality and not appearance:
+            if age is not None:
+                target_group = age_to_group(age)
+                exact = [e for e in candidates if e.age_group == target_group]
+                pool = exact or candidates
+                return min(pool, key=lambda e: abs((e.age or 999) - age))
+            return candidates[0]
+
+        # 3. 题材硬门槛：显式传了题材却库里一张都不命中（如 horror 没有专用立绘），
+        #    直接返回 None 走定制生图，不拿别的题材硬凑。
+        valid_genres = {"realistic", "romance", "healing", "angst", "uplift",
+                        "suspense", "horror", "fantasy"}
+        if genre in valid_genres and not any(
+            genre in (e.tags or {}).get("genres", []) for e in candidates
+        ):
             return None
 
-        # 3. 没年龄信息：返回第一个（可后续扩展特征匹配）
-        return candidates[0]
+        # 3.5 画风族硬门槛（阶段二）：补齐 100 张同族立绘后开启，异族一律不进候选。
+        #     阶段一 ART_FAMILY_STRICT=False，仅靠 score_entry 的强加分优先同族。
+        if self.ART_FAMILY_STRICT and art_family:
+            fam_pool = [e for e in candidates
+                        if (e.tags or {}).get("art_family") == art_family]
+            if not fam_pool:
+                return None
+            candidates = fam_pool
+
+        # 4. 综合打分：题材/风格/人设主导，年龄只作接近度加分，不硬筛。
+        #    年龄差 > 30 岁视为明显不合适，排除（避免给小孩配老人立绘）。
+        pool = [e for e in candidates
+                if age is None or e.age is None or abs(e.age - age) <= 30]
+        if not pool:
+            return None
+        scored = [(self.score_entry(e, genre=genre, style=style,
+                                    appearance=appearance, personality=personality,
+                                    age=age, art_family=art_family), e)
+                  for e in pool]
+        best_score = max(s for s, _ in scored)
+        if best_score < self._MIN_SCORE:
+            return None
+        top = [e for s, e in scored if s == best_score]
+        if age is not None:
+            top.sort(key=lambda e: abs((e.age or 999) - age))
+        return top[0]
+
+    def get_by_filename(self, filename: str) -> PortraitEntry | None:
+        """按文件名取回立绘条目，供已定妆角色跨章复用同一张图。"""
+        if not filename:
+            return None
+        return next((e for e in self.entries if e.filename == filename), None)
 
     def __len__(self) -> int:
         return len(self.entries)

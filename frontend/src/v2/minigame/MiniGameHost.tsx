@@ -207,6 +207,7 @@ export function MiniGameHost({
         <header className="mg-hud-bar">
           <div className="minigame-dialog-header">
             <div className="mg-hud-tags">
+              <span className="mg-editorial-mark" aria-hidden="true" />
               {onBack ? (
                 <button
                   type="button"
@@ -254,6 +255,7 @@ export function MiniGameHost({
         <div className="mg-stage-arena">
           {hasResult ? (
             <div className={"minigame-result mg-result-board " + (isPassed ? "is-passed" : "is-failed")}>
+              <span className="mg-editorial-cross" aria-hidden="true" />
               <span className="mg-result-seal" aria-hidden="true">
                 {isPassed ? "CLEAR" : "RETRY"}
               </span>
@@ -292,6 +294,7 @@ export function MiniGameHost({
             </div>
           ) : Game ? (
             <div className="mg-board-surface">
+              <span className="mg-editorial-cross" aria-hidden="true" />
               <Game
                 key={session.session_id}
                 sessionId={session.session_id}

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ledger, SpeechSegment, VisualScene } from "../types";
+import { DIALOG_THEMES, resolveDialogThemeForRun } from "./dialogThemes";
 import { GalStage } from "./GalStage";
 
 afterEach(() => {
@@ -824,6 +825,50 @@ describe("GalStage", () => {
     expect(onSceneChange).toHaveBeenLastCalledWith("/scene-b.png");
   });
 
+  it("多场景共享占位 URL 时不产生重复 DOM 节点且第三场景下标不漂移", () => {
+    vi.useFakeTimers();
+    const OriginalImage = window.Image;
+    class LoadedMockImage {
+      onload: (() => void) | null = null;
+      set src(_val: string) {
+        window.setTimeout(() => this.onload?.(), 10);
+      }
+    }
+    vi.stubGlobal("Image", LoadedMockImage);
+    try {
+      const onSceneChange = vi.fn();
+      const threePageSegments: SpeechSegment[] = [
+        { segment_id: "p0", page_index: 0, order: 1, speaker_type: "narrator", character_id: null, text: "第一页。" },
+        { segment_id: "p1", page_index: 1, order: 2, speaker_type: "narrator", character_id: null, text: "第二页。" },
+        { segment_id: "p2", page_index: 2, order: 3, speaker_type: "narrator", character_id: null, text: "第三页。" },
+      ];
+      const threeScenes: VisualScene[] = [
+        { scene_id: "sc-0", anchor_id: "a0", page_range: [0, 0] },
+        { scene_id: "sc-1", anchor_id: "a1", page_range: [1, 1] },
+        { scene_id: "sc-2", anchor_id: "a2", page_range: [2, 2] },
+      ];
+
+      renderStage({
+        segments: threePageSegments,
+        scenes: threeScenes,
+        bgUrls: ["/scene-a.png", "/scene-a.png", "/scene-c.png"],
+        onSceneChange,
+      });
+
+      advanceTime(350);
+      expect(document.querySelectorAll(".gal-bg-stack .gal-bg")).toHaveLength(2);
+      const dialog = document.querySelector(".gal-dialog")!;
+      fireEvent.click(dialog);
+      fireEvent.click(dialog);
+      expect(onSceneChange).toHaveBeenLastCalledWith("/scene-a.png");
+      fireEvent.click(dialog);
+      fireEvent.click(dialog);
+      expect(onSceneChange).toHaveBeenLastCalledWith("/scene-c.png");
+    } finally {
+      vi.stubGlobal("Image", OriginalImage);
+    }
+  });
+
   it("仅语言描写默认触发TTS，自动剥离【动作】括号内容并按角色性别自动分配音色", () => {
     vi.useFakeTimers();
     const voiceProvider = {
@@ -947,7 +992,7 @@ describe("GalStage", () => {
     fireEvent.click(body);
     expect(voiceProvider.speak).not.toHaveBeenCalled();
 
-    // 女主 dialogue：页面按空格分隔展示，TTS 只传纯台词并自动配女性音色 + 人设/动作提示词
+    // 女主 dialogue：页面按空格分隔展示，TTS 只传纯台词并直接按人物性别与年龄直选音色，不附加动作提示词
     fireEvent.click(body);
     fireEvent.click(body);
     fireEvent.click(body);
@@ -957,7 +1002,8 @@ describe("GalStage", () => {
       expect.objectContaining({ segment_id: "seg-dlg-f", text: "你怎么出来了" }),
       "auto:female",
       expect.objectContaining({
-        stageCue: "把鞋带绕了第二圈",
+        gender: "female",
+        age: "25岁",
         persona: expect.objectContaining({
           name: "林知夏",
           gender: "女",
@@ -966,6 +1012,7 @@ describe("GalStage", () => {
         }),
       }),
     );
+    expect(voiceProvider.speak.mock.calls[0]?.[2]?.stageCue).toBeUndefined();
 
     // inner 不朗读
     fireEvent.click(body);
@@ -1066,10 +1113,12 @@ describe("GalStage", () => {
       expect.objectContaining({ segment_id: "seg-dlg-next", text: "先把伞收起来吧" }),
       "auto:female",
       expect.objectContaining({
-        stageCue: "轻笑",
+        gender: "female",
+        age: "24岁",
         persona: expect.objectContaining({ name: "林知夏", gender: "女", age: "24岁", identity: "馆员" }),
       }),
     );
+    expect(prefetch.mock.calls[0]?.[2]?.stageCue).toBeUndefined();
   });
 
   it("账本人物 gender 为空且身份中性时，优先读取卡片 speaker_gender=female 并透传给语音接口", () => {
@@ -1181,5 +1230,236 @@ describe("GalStage", () => {
       ),
     );
     window.sessionStorage.clear();
+  });
+
+  it("立绘命中浏览器缓存时（img.complete && naturalWidth > 0）即使未再派发 onLoad 也自动淡入", () => {
+    const completeSpy = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+    const widthSpy = vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(600);
+    try {
+      renderStage({
+        portraits: [{ character_id: "p1", url: "/assets/cached_hero.webp" }],
+        segments: [
+          {
+            segment_id: "seg-cached-1",
+            page_index: 0,
+            order: 1,
+            speaker_type: "character",
+            character_id: "p1",
+            speaker_name: "林清霜",
+            beat_type: "dialogue",
+            text: "这一步，我们早就走到了。",
+          },
+        ],
+      });
+      const portraitImg = document.querySelector(".gal-portraits .gal-portrait") as HTMLImageElement | null;
+      expect(portraitImg).not.toBeNull();
+      expect(portraitImg?.classList.contains("is-loaded")).toBe(true);
+    } finally {
+      completeSpy.mockRestore();
+      widthSpy.mockRestore();
+    }
+  });
+
+  it("未具名陌生人（__unknown__ / ???）对话卡片左上角显示 ??? 且不会沿用前一句角色名", () => {
+    renderStage({
+      segments: [
+        {
+          segment_id: "seg-prev",
+          page_index: 0,
+          order: 1,
+          speaker_type: "character",
+          character_id: "p_cen",
+          speaker_name: "岑千山",
+          beat_type: "dialogue",
+          text: "谁在那里？",
+        },
+        {
+          segment_id: "seg-stranger-1",
+          page_index: 0,
+          order: 2,
+          speaker_type: "character",
+          character_id: "__unknown__",
+          speaker_name: "???",
+          beat_type: "dialogue",
+          text: "别别别——我是收药的！",
+        },
+        {
+          segment_id: "seg-stranger-2",
+          page_index: 0,
+          order: 3,
+          speaker_type: "character",
+          character_id: "__unknown__",
+          speaker_name: "？？？",
+          beat_type: "dialogue",
+          text: "我只是路过。",
+        },
+      ],
+    });
+
+    expect(document.querySelector(".gal-dialog-name")?.textContent).toBe("岑千山");
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    expect(document.querySelector(".gal-dialog-name")?.textContent).toBe("???");
+    expect(screen.queryByText("岑千山")).not.toBeInTheDocument();
+
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    expect(document.querySelector(".gal-dialog-name")?.textContent).toBe("???");
+  });
+
+  it("权威人物性别与唯一 voice_id 优先于错标句级性别，且陌生人 __unknown__ 不混用已有人物音色", async () => {
+    const speak = vi.fn().mockResolvedValue(undefined);
+    const provider = {
+      listVoices: vi.fn().mockResolvedValue([]),
+      speak,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      stop: vi.fn(),
+    };
+    renderStage({
+      voiceProvider: provider,
+      ledger: {
+        anchor: {
+          protagonist_name: "程野",
+          gender: "女",
+          age: "20",
+          background: "",
+          identity: "外门弟子",
+          world: "surreal",
+          person: "second",
+          factual_source_only: false,
+          user_avoid: [],
+        },
+        persons: [
+          {
+            person_id: "p_pro",
+            name: "程野",
+            aliases: [],
+            role: "protagonist",
+            gender: "女",
+            age: "20",
+            background: "",
+            identity: "外门弟子",
+            identity_hint: "",
+            traits: [],
+            locked: true,
+            path_scope: "shared",
+            path_scopes: ["shared"],
+            relationships: {},
+          },
+          {
+            person_id: "p_lin",
+            name: "林晚",
+            aliases: [],
+            role: "配角",
+            gender: "女",
+            age: "22",
+            background: "",
+            identity: "师姐",
+            identity_hint: "",
+            voice_id: "zh-CN-XiaoyiNeural",
+            traits: [],
+            locked: false,
+            path_scope: "root",
+            path_scopes: ["root"],
+            relationships: {},
+          },
+        ],
+        timeline: [],
+        events: [],
+        causality: [],
+      },
+      segments: [
+        {
+          segment_id: "s-pro-mismatch",
+          page_index: 0,
+          order: 1,
+          speaker_type: "character",
+          character_id: "p_pro",
+          speaker_name: "你",
+          beat_type: "dialogue",
+          speaker_gender: "male",
+          text: "把灯笼挑高一点。",
+        },
+        {
+          segment_id: "s-lin-exact",
+          page_index: 0,
+          order: 2,
+          speaker_type: "character",
+          character_id: "p_lin",
+          speaker_name: "林晚",
+          beat_type: "dialogue",
+          speaker_gender: "male",
+          text: "跟紧我的步子。",
+        },
+        {
+          segment_id: "s-unk",
+          page_index: 0,
+          order: 3,
+          speaker_type: "character",
+          character_id: "__unknown__",
+          speaker_name: "???",
+          beat_type: "dialogue",
+          speaker_gender: "male",
+          voice_id: "zh-CN-YunxiNeural",
+          text: "站住，别动！",
+        },
+      ],
+    });
+
+    await waitFor(() =>
+      expect(speak).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ segment_id: "s-pro-mismatch", text: "把灯笼挑高一点" }),
+        "auto:female",
+        expect.objectContaining({ gender: "female" }),
+      ),
+    );
+
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    await waitFor(() =>
+      expect(speak).toHaveBeenLastCalledWith(
+        expect.objectContaining({ segment_id: "s-lin-exact", text: "跟紧我的步子" }),
+        "zh-CN-XiaoyiNeural",
+        expect.objectContaining({ gender: "female" }),
+      ),
+    );
+
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    await waitFor(() =>
+      expect(speak).toHaveBeenLastCalledWith(
+        expect.objectContaining({ segment_id: "s-unk", text: "站住，别动！" }),
+        "zh-CN-YunxiNeural",
+        expect.objectContaining({ gender: "male" }),
+      ),
+    );
+  });
+
+  it("每局新开故事随机抽取 4 种对话卡片风格之一，同局锁定不飘移且渲染对应主题属性", () => {
+    window.localStorage.clear();
+    const seen = new Set<string>();
+    const t1 = resolveDialogThemeForRun("run-theme-1", () => 0.1);
+    const t1Repeat = resolveDialogThemeForRun("run-theme-1", () => 0.9);
+    expect(t1Repeat).toBe(t1);
+    seen.add(t1);
+
+    const t2 = resolveDialogThemeForRun("run-theme-2", () => 0.1);
+    expect(t2).not.toBe(t1);
+    seen.add(t2);
+
+    const t3 = resolveDialogThemeForRun("run-theme-3", () => 0.5);
+    const t4 = resolveDialogThemeForRun("run-theme-4", () => 0.9);
+    seen.add(t3);
+    seen.add(t4);
+    for (const id of seen) {
+      expect(DIALOG_THEMES).toContain(id);
+    }
+
+    renderStage({ dialogTheme: "jade-paper" });
+    expect(document.querySelector(".gal")?.getAttribute("data-dialog-theme")).toBe("jade-paper");
+    expect(document.querySelector(".gal-dialog")?.getAttribute("data-dialog-theme")).toBe("jade-paper");
+    window.localStorage.clear();
   });
 });

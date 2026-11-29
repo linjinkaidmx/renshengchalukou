@@ -1,9 +1,11 @@
 // 故事主流程：每回合 5~6 页沉浸阅读 -> 读完最后一页后做选择 -> 引擎实时搜帖、拼接、子树补层 -> 结局。
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { GalStage, type GalStageControls } from "../components/GalStage";
+import { resolveDialogThemeForRun } from "../components/dialogThemes";
+import { hideBrokenImg } from "../components/imgFallback";
 import { StoryControls } from "../components/StoryControls";
 import { useReviewNode } from "../useReviewNode";
 import { StorySettings } from "../components/StorySettings";
@@ -12,6 +14,13 @@ import { StoryRecovery } from "../components/StoryRecovery";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
 import { bgmPlayer, updateBgmFromNode } from "../music/bgmPlayer";
+import {
+  isTypingMuted,
+  playProloguePageTurn,
+  playTypingTick,
+  primeTypingAudio,
+  setTypingMuted,
+} from "../music/typingSound";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import {
@@ -22,10 +31,33 @@ import {
 import type { StoryNode } from "../types";
 import { useV2Store } from "../store";
 
-/** 8 个题材包 ID：题材默认背景图按此命名（public/bg-fallback/<id>.png）。 */
+/** 8 个题材包 ID：题材默认背景图按此命名（public/bg-fallback/<id>.webp）。 */
 const GENRE_BG_IDS = new Set([
   "realistic", "romance", "healing", "angst", "uplift", "suspense", "horror", "fantasy",
 ]);
+
+function isValidBgUrl(url?: string | null): url is string {
+  return Boolean(url && !url.startsWith("placeholder://"));
+}
+
+/** 按场景槽位对齐背景 URL：中间某个场景失败或仍在 pending 时，用最近有效图占位而不删槽位，避免后续场景下标错位。 */
+export function resolveSceneBgUrls(visual: StoryNode["visual"] | null | undefined, genre: string): string[] {
+  const rawSlots = [visual?.background, ...(visual?.extra_backgrounds ?? [])];
+  const validUrls = rawSlots.map((bg) => (isValidBgUrl(bg?.url) ? bg!.url : null));
+  const firstValid = validUrls.find((u): u is string => Boolean(u));
+  if (firstValid) {
+    let lastValid = firstValid;
+    return validUrls.map((u) => {
+      if (u) {
+        lastValid = u;
+        return u;
+      }
+      return lastValid;
+    });
+  }
+  const bgGenre = GENRE_BG_IDS.has(genre) ? genre : "realistic";
+  return [`/bg-fallback/${bgGenre}.webp`];
+}
 
 function ParagraphText({ text }: { text: string }) {
   return <div className="v2-narrative">{formatReadingParagraphs(text).map((p, i) => <p key={i}>{p}</p>)}</div>;
@@ -76,7 +108,8 @@ function VisualStage({
         <div style={{ display: "flex", justifyContent: "space-around", alignItems: "flex-end", marginTop: -8 }}>
           {visible.map((p, i) => (
             <img key={`${p.character_id}-${p.state}-${i}`} src={p.url} alt=""
-              style={{ maxHeight: 220, maxWidth: "42%", objectFit: "contain" }} />
+              style={{ maxHeight: 220, maxWidth: "42%", objectFit: "contain" }}
+              onError={hideBrokenImg} />
           ))}
         </div>
       )}
@@ -128,6 +161,7 @@ export function V2StoryPage() {
     progress,
     preview,
     openingGateRunId,
+    openingPrologue,
     clearOpeningGate,
     choose,
     chooseCustom,
@@ -140,6 +174,19 @@ export function V2StoryPage() {
     phase: "idle",
   });
   const introPhase = introState.runId === runId ? introState.phase : "idle";
+  // 开场资源是否已就绪（按 runId 存，换局自动失效）：第一张背景图 + 立绘加载完即自动进游戏。
+  const [openingAssetsReadyForRun, setOpeningAssetsReadyForRun] = useState<string | null>(null);
+  const openingAssetsReady = openingAssetsReadyForRun === runId;
+  // 开局序章：等图期间逐页大字流式呈现（纸嫁衣式沉浸开场）。
+  // 一页流完出现「▼ 点击继续」，点击进下一页；流式中点击无效——不可加速不可跳过。
+  const [prologuePageIdx, setProloguePageIdx] = useState(0);
+  const [prologueTyped, setPrologueTyped] = useState(0);
+  const [prologueFinished, setPrologueFinished] = useState(false);
+  // 打字音效开关（记 localStorage，右上角可随时关）；音效合成见 music/typingSound.ts
+  const [prologueMuted, setPrologueMuted] = useState(() => isTypingMuted());
+  useEffect(() => {
+    setTypingMuted(prologueMuted);
+  }, [prologueMuted]);
   const fadeTimerRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
@@ -150,31 +197,57 @@ export function V2StoryPage() {
     };
   }, [runId]);
   const { labelOf } = useV2Genres();
-  // 图片是后台异步生成的：节点落定时 visual=pending，这里轮询到 ready 就补显示，
+  const dialogTheme = useMemo(() => resolveDialogThemeForRun(runId), [runId]);
+  // 图片是后台异步生成的：节点落定时 visual=pending/partial，这里阶梯轮询到 ready 就补显示，
   // 期间正文照常可读；拿不到也无所谓，纯文字始终可用。
   const [liveVisual, setLiveVisual] = useState<StoryNode["visual"]>(null);
+  const preloadedBgRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    setLiveVisual(node?.visual ?? null);
-    // pending（还没出）和 partial（部分图好了、部分还在生成）都要继续轮询补全；
+    const initialVisual = node?.visual ?? null;
+    setLiveVisual(initialVisual);
+    const preloadUrls = (vis: StoryNode["visual"] | null | undefined) => {
+      if (typeof window === "undefined" || typeof window.Image !== "function") return;
+      for (const bg of [vis?.background, ...(vis?.extra_backgrounds ?? [])]) {
+        const url = bg?.url;
+        if (isValidBgUrl(url) && !preloadedBgRef.current.has(url)) {
+          preloadedBgRef.current.add(url);
+          const img = new window.Image();
+          img.src = url;
+        }
+      }
+    };
+    preloadUrls(initialVisual);
+    // pending（还没出）和 partial（首图+立绘已好、其余场景还在生成）都要继续轮询补全；
     // 只有 ready / failed 才是终态。
-    const needPoll = node?.visual?.status === "pending" || node?.visual?.status === "partial";
+    const needPoll = initialVisual?.status === "pending" || initialVisual?.status === "partial";
     if (!node || !needPoll || !runId) return;
     let cancelled = false;
     let ticks = 0;
-    const timer = window.setInterval(async () => {
-      ticks += 1;
-      // 出图实测（3 并发批量背景+立绘）约 2~3 分钟才落库，60 秒窗口不够：
-      // 前端轮询提前停止，图 ready 后页面永远不刷新，表现为"开新局一直没图"。
-      // 延长到 4 分钟（每 5 秒一查，轻量 GET，单节点开销可忽略）。
-      if (cancelled || ticks > 48) { window.clearInterval(timer); return; }
-      try {
-        const { node: fresh } = await v2Api.getNode(runId, node.node_id);
+    let timerId: number | null = null;
+    const scheduleNext = () => {
+      if (cancelled || ticks >= 57) return;
+      // 前 30s 每 2s 轮询快速捕获首图+立绘 partial 落库；之后降至每 5s，总窗口约 4 分钟。
+      const delay = ticks < 15 ? 2000 : 5000;
+      timerId = window.setTimeout(async () => {
+        ticks += 1;
         if (cancelled) return;
-        setLiveVisual(fresh.visual ?? null);
-        if (fresh.visual && (fresh.visual.status === "ready" || fresh.visual.status === "failed")) window.clearInterval(timer);
-      } catch { /* 轮询失败静默退回纯文字 */ }
-    }, 5000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+        try {
+          const { node: fresh } = await v2Api.getNode(runId, node.node_id);
+          if (cancelled) return;
+          setLiveVisual(fresh.visual ?? null);
+          preloadUrls(fresh.visual);
+          if (fresh.visual && (fresh.visual.status === "ready" || fresh.visual.status === "failed")) {
+            return;
+          }
+        } catch { /* 轮询失败静默退回纯文字 */ }
+        scheduleNext();
+      }, delay);
+    };
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
   }, [node?.node_id, node?.visual, runId]);
   const [reviewNodeId, setReviewNodeId] = useReviewNode();
   const reviewItem = reviewNodeId
@@ -379,13 +452,8 @@ export function V2StoryPage() {
   const reviewBgUrls = reviewItem?.visual;
   const galBgUrls = useMemo(() => {
     const visual = reviewItem ? (reviewBgUrls ?? null) : (liveVisual ?? node?.visual ?? null);
-    const urls = [visual?.background, ...(visual?.extra_backgrounds ?? [])]
-      .filter((bg): bg is { url: string } => Boolean(bg?.url && !bg.url.startsWith("placeholder://")))
-      .map((bg) => bg.url);
-    if (urls.length) return urls;
     const rawGenre = (reviewItem ? reviewItem.genre : undefined) || genreId;
-    const bgGenre = GENRE_BG_IDS.has(rawGenre) ? rawGenre : "realistic";
-    return [`/bg-fallback/${bgGenre}.png`];
+    return resolveSceneBgUrls(visual, rawGenre);
   }, [reviewItem, reviewBgUrls, liveVisual, node?.visual, genreId]);
   const galPortraits = useMemo(() => {
     const visual = reviewItem ? (reviewBgUrls ?? null) : (liveVisual ?? node?.visual ?? null);
@@ -393,6 +461,41 @@ export function V2StoryPage() {
       .filter((p) => p.url && !p.url.startsWith("placeholder://") && (p.status ?? "ready") !== "failed")
       .map((p) => ({ character_id: p.character_id, url: p.url }));
   }, [reviewItem, reviewBgUrls, liveVisual, node?.visual]);
+
+  // 开场「第一张背景图 + 立绘」加载判定。用户要「真图加载完再进」，所以：
+  // - visual 仍是 pending（图还在后台生成）时不放行，避免拿题材兜底图冒充加载完成；
+  // - 落定到 ready、主图有效的 partial、或 failed，或压根没启用生图（visual=null）后，才用 new Image()
+  //   真正下载首图 + 立绘，全部完成即进游戏。
+  // 任一失败/弱网超时都放行，绝不把玩家卡在加载页。
+  const openingVisual = liveVisual ?? node?.visual ?? null;
+  const openingVisualSettled = !openingVisual ||
+    openingVisual.status === "ready" ||
+    (openingVisual.status === "partial" && isValidBgUrl(openingVisual.background?.url)) ||
+    openingVisual.status === "failed";
+  const openingAssetsKey = `${galBgUrls[0] ?? ""}|${galPortraits.map((p) => p.url).join(",")}`;
+  const openingAssetsSettledKey = `${openingVisualSettled}|${openingVisual?.status ?? "none"}`;
+  useEffect(() => {
+    if (openingAssetsReady || !openingVisualSettled || !galBgUrls[0]) return;
+    let alive = true;
+    const urls = [galBgUrls[0], ...galPortraits.map((p) => p.url)].filter(Boolean);
+    let left = urls.length;
+    const settle = () => { if (alive && --left <= 0) setOpeningAssetsReadyForRun(runId); };
+    const images = urls.map((url) => {
+      const img = new Image();
+      img.onload = settle;
+      img.onerror = settle;  // 下载失败也算完成，用兜底图不卡死
+      img.src = url;
+      return img;
+    });
+    // 兜底：8 秒还没回调（弱网/缓存异常）就放行。
+    const timer = window.setTimeout(() => { if (alive) setOpeningAssetsReadyForRun(runId); }, 8000);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      images.forEach((img) => { img.onload = null; img.onerror = null; });
+    };
+  }, [openingAssetsKey, openingAssetsSettledKey, openingAssetsReady, runId]);
+
   const reservedFailureChoiceIds = new Set(
     (node?.choices ?? [])
       .map((item) => item.minigame?.failure_choice_id)
@@ -491,7 +594,64 @@ export function V2StoryPage() {
     (Boolean(node) && galMode && openingGateRunId === runId && introPhase !== "entered");
   const showLegacyPreview = Boolean(preview) && !showOpeningGate && !galMode;
 
-  // 玩家停留在「第一幕已就绪 / 开始你的故事」门禁页时，提前串行预热开场前 4 句对白语音，步入舞台即刻发声
+  // ---------------- 开局序章：逐页大字流式 ----------------
+  const gateProloguePages = showOpeningGate ? openingPrologue : [];
+  const showPrologueStage = gateProloguePages.length > 0 && !prologueFinished;
+  const prologuePageText = gateProloguePages[prologuePageIdx] ?? "";
+  const prologuePageDone = prologuePageText.length > 0 && prologueTyped >= prologuePageText.length;
+  // 序章是否挡着进入：有序章且没读完 → 玩家按自己的节奏翻页；无序章（生成失败兜底）不挡
+  const prologueBlocking = gateProloguePages.length > 0 && !prologueFinished;
+  // 换局 / 序章页数变化（新开局推送或重连重放）时重置阅读进度
+  const prologueKey = `${runId}:${gateProloguePages.length}`;
+  useEffect(() => {
+    setProloguePageIdx(0);
+    setPrologueTyped(0);
+    setPrologueFinished(false);
+  }, [prologueKey]);
+  // 逐字流式：65ms/字，一页 2~4 秒流完；翻页节奏由玩家点击控制。每字一声打字滴答。
+  const prologueTypedRef = useRef(0);
+  useEffect(() => {
+    prologueTypedRef.current = prologueTyped;
+  }, [prologueTyped]);
+  useEffect(() => {
+    if (!showOpeningGate || prologueFinished || prologuePageDone || !prologuePageText) return;
+    const timer = window.setInterval(() => {
+      if (prologueTypedRef.current >= prologuePageText.length) return;
+      prologueTypedRef.current += 1;
+      playTypingTick();
+      setPrologueTyped(prologueTypedRef.current);
+    }, 65);
+    return () => window.clearInterval(timer);
+  }, [showOpeningGate, prologueFinished, prologuePageDone, prologueKey, prologuePageText]);
+  // 浏览器自动播放限制：AudioContext 要等一次用户手势才能出声。
+  // 序章开演即尝试唤醒；再挂一次性全局点击兜底（第一次点击翻页后必然解锁）。
+  useEffect(() => {
+    if (!showOpeningGate) return;
+    primeTypingAudio();
+    const unlock = () => primeTypingAudio();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, [showOpeningGate]);
+  const handlePrologueNext = useCallback(() => {
+    if (prologueFinished || !prologuePageDone) return;  // 流式中点击无效：不可加速
+    playProloguePageTurn();
+    if (prologuePageIdx < gateProloguePages.length - 1) {
+      setProloguePageIdx((i) => i + 1);
+      setPrologueTyped(0);
+    } else {
+      setPrologueFinished(true);
+    }
+  }, [prologueFinished, prologuePageDone, prologuePageIdx, gateProloguePages.length]);
+
+  // 总超时兜底：后台出图偶发长时间不落定（>liveVisual 的 4 分钟轮询上限），
+  // 正文就绪 4.5 分钟后强制放行，用题材默认图进游戏，绝不卡死。
+  useEffect(() => {
+    if (openingAssetsReady || !openingActReady) return;
+    const timer = window.setTimeout(() => setOpeningAssetsReadyForRun(runId), 4.5 * 60 * 1000);
+    return () => window.clearTimeout(timer);
+  }, [openingAssetsReady, openingActReady, runId]);
+
+  // 玩家停留在开场准备页时，提前串行预热开场前 4 句对白语音，步入舞台即刻发声
   useEffect(() => {
     if (
       !showOpeningGate ||
@@ -562,8 +722,17 @@ export function V2StoryPage() {
       clearOpeningGate();
     }, 420);
   };
+
+  // 开场自动进入：正文就绪 + 第一张背景图和立绘加载完成后，直接淡入 Gal 舞台，
+  // 不再摊开正文文字、也不再要求玩家手动点「开始你的故事」。
+  // 序章没读完时同样不放行——翻页节奏由玩家控制，读完最后一页即刻进入。
+  // 语音预热仍保留——它在门禁页显示期间预热前几句，进入后即刻发声。
+  useEffect(() => {
+    if (!showOpeningGate || !openingActReady || !openingAssetsReady || prologueBlocking || introPhase !== "idle") return;
+    handleStartStory();
+  }, [showOpeningGate, openingActReady, openingAssetsReady, prologueBlocking, introPhase]);
   const activeGenreForBg = (reviewItem ? reviewItem.genre : undefined) || genreId;
-  const fallbackGenreBg = `/bg-fallback/${GENRE_BG_IDS.has(activeGenreForBg) ? activeGenreForBg : "realistic"}.png`;
+  const fallbackGenreBg = `/bg-fallback/${GENRE_BG_IDS.has(activeGenreForBg) ? activeGenreForBg : "realistic"}.webp`;
   const activeVisual = reviewItem ? (reviewItem.visual ?? null) : (liveVisual ?? node?.visual ?? null);
   const fallbackVisualBg = activeVisual?.background?.url;
   const nonGalBgUrl =
@@ -744,56 +913,51 @@ export function V2StoryPage() {
       {!showOpeningGate && busy && (!galMode || !node) && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
       {showOpeningGate && (
         <section
-          className={`v2-card v2-story v2-opening-gate ${introPhase === "exiting" ? "is-exiting" : ""}`}
+          className={`v2-card v2-story v2-opening-gate ${introPhase === "exiting" ? "is-exiting" : ""} ${showPrologueStage ? "is-prologue" : ""}`}
           aria-label="第一幕正文准备"
+          onClick={showPrologueStage ? handlePrologueNext : undefined}
         >
-          <div className="v2-opening-gate-head">
-            <span className="v2-genre-badge">{openingActReady ? "✨ 第一幕已就绪" : "第一幕序章"}</span>
-            <span className="v2-meta">
-              {openingActReady ? "场景、人物与对白已备妥" : "正在为你寻找并梳理第一幕正文"}
-            </span>
-          </div>
-          <p className="v2-opening-gate-status" role="status" aria-live="polite">
-            {openingActReady
-              ? "第一幕正文已生成完成，随时可以步入故事舞台。"
-              : progress?.message || "正在准备第一幕正文…"}
-          </p>
-          {!openingActReady && (
-            <div className="v2-opening-gate-progress" aria-hidden="true">
-              <div
-                className={`v2-opening-gate-progress-fill ${openingProgressPct === null ? "is-indeterminate" : ""}`}
-                style={openingProgressPct !== null ? { width: `${openingProgressPct}%` } : undefined}
-              />
-            </div>
-          )}
-          {preview?.pages.length ? (
+          {showPrologueStage ? (
             <>
-              <ParagraphText text={preview.pages[draftIndex] ?? ""} />
-              <div className="v2-pager">
-                <button type="button" className="v2-pager-btn" disabled={draftIndex === 0}
-                  onClick={() => setDraftPage({ key: preview.key, index: draftIndex - 1 })}>上一页</button>
-                <span aria-live="polite">第 {draftIndex + 1} / 已生成 {preview.pages.length} 页</span>
-                <button type="button" className="v2-pager-btn primary"
-                  disabled={draftIndex >= preview.pages.length - 1}
-                  onClick={() => setDraftPage({ key: preview.key, index: draftIndex + 1 })}>下一页</button>
+              <div className="v2-prologue-column">
+                <span className="v2-prologue-marker">序 章</span>
+                <p className="v2-prologue-text">
+                  {prologuePageText.slice(0, prologueTyped)}
+                  <span className="v2-prologue-caret" aria-hidden="true" />
+                </p>
+                <div className="v2-prologue-footer">
+                  <span className="v2-prologue-page">第 {prologuePageIdx + 1} / {gateProloguePages.length} 页</span>
+                  {prologuePageDone && <span className="v2-prologue-next">▼ 点击继续</span>}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="v2-prologue-mute"
+                aria-label={prologueMuted ? "开启打字音效" : "关闭打字音效"}
+                onClick={(e) => { e.stopPropagation(); setPrologueMuted((m) => !m); }}
+              >
+                ♪ 音效：{prologueMuted ? "关" : "开"}
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="v2-opening-gate-head">
+                <span className="v2-genre-badge">第一幕序章</span>
+                <span className="v2-meta">正在为你准备画面</span>
+              </div>
+              <p className="v2-opening-gate-status" role="status" aria-live="polite">
+                {openingActReady && !openingAssetsReady
+                  ? "正文已就绪，正在加载场景与人物…"
+                  : progress?.message || "正在准备第一幕…"}
+              </p>
+              <div className="v2-opening-gate-progress" aria-hidden="true">
+                <div
+                  className={`v2-opening-gate-progress-fill ${openingProgressPct === null ? "is-indeterminate" : ""}`}
+                  style={openingProgressPct !== null ? { width: `${openingProgressPct}%` } : undefined}
+                />
               </div>
             </>
-          ) : null}
-          <div className="v2-opening-gate-actions">
-            <button
-              type="button"
-              className="v2-primary v2-start-story-btn"
-              disabled={!openingActReady || introPhase === "exiting"}
-              onClick={handleStartStory}
-            >
-              开始你的故事
-            </button>
-            <p className="v2-opening-gate-hint">
-              {openingActReady
-                ? "点击后将渐出提示页并渐入 Galgame 画面"
-                : "等待第一幕正文准备完成后即可点击开启"}
-            </p>
-          </div>
+          )}
         </section>
       )}
       {showLegacyPreview && preview && (
@@ -891,6 +1055,7 @@ export function V2StoryPage() {
               choicesOverlay={galChoicesOverlay}
               loadingMessage={busy || preview ? (progress?.message || "正在推演下一幕剧情…") : null}
               controls={controls}
+              dialogTheme={dialogTheme}
               onSceneChange={(url) => setAmbientBgState({ key: activeKey, url })}
               onProgress={(index, total) => setGalPosState({ key: activeKey, index, total })}
               onDone={() => setGalDoneKey(activeKey)}

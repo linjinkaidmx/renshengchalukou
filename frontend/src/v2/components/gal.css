@@ -896,6 +896,227 @@ body:has(.gal) {
   30% { opacity: 1; transform: translateY(-2.5px) scale(1.1); }
 }
 
+/* ---------- 对话卡片多风格主题：midnight 为上方默认星夜深蓝 ---------- */
+
+/* 2. 宣纸墨玉（与新版主页 / 向导同源：宣纸底 + 青绿墨玉牌 + 暖金细线） */
+.gal[data-dialog-theme="jade-paper"] .gal-dialog {
+  background: linear-gradient(180deg, rgba(255, 250, 240, 0.90) 0%, rgba(242, 232, 220, 0.95) 100%);
+  border: 1px solid rgba(33, 83, 77, 0.34);
+  box-shadow:
+    0 16px 40px rgba(25, 68, 62, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 0 0 1px rgba(195, 157, 107, 0.22);
+  color: #2c3027;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-dialog-name {
+  background: linear-gradient(180deg, #21534d, #19443e);
+  border: 1px solid rgba(195, 157, 107, 0.72);
+  box-shadow: 0 6px 16px rgba(25, 68, 62, 0.28), inset 0 1px 0 rgba(255, 250, 240, 0.24);
+  color: #f5f0e5;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-dialog-text.is-narrator {
+  color: #526055;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-caret {
+  background: #21534d;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-next-hint,
+.gal[data-dialog-theme="jade-paper"] .gal-end {
+  color: #21534d;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-progress,
+.gal[data-dialog-theme="jade-paper"] .gal-hud-btn,
+.gal[data-dialog-theme="jade-paper"] .gal-choices-rewind,
+.gal[data-dialog-theme="jade-paper"] .gal-choice-custom-trigger,
+.gal[data-dialog-theme="jade-paper"] .gal-loading {
+  background: rgba(255, 250, 240, 0.88);
+  border-color: rgba(33, 83, 77, 0.32);
+  color: #21534d;
+  box-shadow: 0 6px 18px rgba(25, 68, 62, 0.16);
+}
+.gal[data-dialog-theme="jade-paper"] .gal-hud-btn.on {
+  background: linear-gradient(180deg, #21534d, #19443e);
+  border-color: rgba(195, 157, 107, 0.72);
+  color: #f5f0e5;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choices-rewind:hover:not(:disabled),
+.gal[data-dialog-theme="jade-paper"] .gal-choice-custom-trigger:hover:not(:disabled) {
+  background: #fffaf0;
+  border-color: #21534d;
+  color: #19443e;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-strip {
+  background: linear-gradient(135deg, rgba(255, 250, 240, 0.92), rgba(242, 232, 220, 0.96));
+  border-color: rgba(33, 83, 77, 0.30);
+  box-shadow: 0 10px 26px rgba(25, 68, 62, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  color: #2c3027;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-strip:hover:not(:disabled),
+.gal[data-dialog-theme="jade-paper"] .gal-choice-strip:focus-visible {
+  background: linear-gradient(135deg, rgba(235, 243, 236, 0.96), rgba(224, 235, 226, 0.98));
+  border-color: #21534d;
+  box-shadow: 0 12px 28px rgba(25, 68, 62, 0.24);
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-icon {
+  color: #8c6733;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-strip:hover:not(:disabled) .gal-choice-icon {
+  color: #19443e;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-title {
+  color: #19443e;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-tag {
+  color: #21534d;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-hint {
+  color: #526055;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-custom-box {
+  background: rgba(255, 250, 240, 0.95);
+  border-color: #21534d;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-custom-input {
+  color: #2c3027;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-custom-input::placeholder {
+  color: #626d63;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-choice-custom-submit {
+  background: #21534d;
+  border-color: #19443e;
+  color: #f5f0e5;
+}
+
+/* 3. 暖琥珀松烟（电影胶片暖褐古铜玻璃态） */
+.gal[data-dialog-theme="amber-parchment"] .gal-dialog {
+  background: linear-gradient(180deg, rgba(44, 29, 20, 0.72) 0%, rgba(24, 16, 11, 0.88) 100%);
+  border: 1px solid rgba(229, 183, 120, 0.38);
+  box-shadow: 0 18px 42px rgba(14, 7, 3, 0.45), inset 0 1px 0 rgba(255, 226, 182, 0.28);
+  color: #f8efe2;
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-dialog-name {
+  background: linear-gradient(180deg, rgba(90, 56, 30, 0.94), rgba(54, 32, 16, 0.96));
+  border: 1px solid rgba(241, 198, 134, 0.58);
+  box-shadow: 0 6px 16px rgba(18, 9, 3, 0.4), inset 0 1px 0 rgba(255, 228, 186, 0.25);
+  color: #ffe6be;
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-dialog-text.is-narrator {
+  color: #d4bea2;
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-caret {
+  background: #f2c57c;
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-next-hint,
+.gal[data-dialog-theme="amber-parchment"] .gal-end {
+  color: #e6bd82;
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-progress,
+.gal[data-dialog-theme="amber-parchment"] .gal-hud-btn,
+.gal[data-dialog-theme="amber-parchment"] .gal-choices-rewind,
+.gal[data-dialog-theme="amber-parchment"] .gal-choice-custom-trigger,
+.gal[data-dialog-theme="amber-parchment"] .gal-loading {
+  background: rgba(36, 23, 15, 0.72);
+  border-color: rgba(229, 183, 120, 0.34);
+  color: #f6dec0;
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-hud-btn.on {
+  background: rgba(138, 86, 40, 0.78);
+  border-color: rgba(244, 202, 138, 0.68);
+  color: #fff3df;
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-choice-strip {
+  background: linear-gradient(115deg, rgba(50, 32, 21, 0.72), rgba(26, 17, 11, 0.86));
+  border-color: rgba(229, 183, 120, 0.34);
+  color: #f8efe2;
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-choice-strip:hover:not(:disabled),
+.gal[data-dialog-theme="amber-parchment"] .gal-choice-strip:focus-visible {
+  border-color: rgba(245, 204, 142, 0.72);
+  background: linear-gradient(115deg, rgba(92, 58, 34, 0.80), rgba(46, 28, 17, 0.90));
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-choice-icon,
+.gal[data-dialog-theme="amber-parchment"] .gal-choice-tag {
+  color: #f2c57c;
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-choice-hint {
+  color: #d4bea2;
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-choice-custom-box {
+  background: rgba(34, 22, 14, 0.88);
+  border-color: rgba(241, 198, 134, 0.56);
+}
+.gal[data-dialog-theme="amber-parchment"] .gal-choice-custom-submit {
+  background: linear-gradient(160deg, #f3d29e, #dfb06a);
+  border-color: rgba(255, 228, 182, 0.58);
+  color: #2b190c;
+}
+
+/* 4. 绛紫暮岚（暮色暗梅微光玻璃态） */
+.gal[data-dialog-theme="plum-mist"] .gal-dialog {
+  background: linear-gradient(180deg, rgba(40, 22, 44, 0.70) 0%, rgba(22, 12, 28, 0.86) 100%);
+  border: 1px solid rgba(225, 174, 208, 0.36);
+  box-shadow: 0 18px 42px rgba(14, 6, 20, 0.45), inset 0 1px 0 rgba(252, 218, 240, 0.26);
+  color: #f7eef4;
+}
+.gal[data-dialog-theme="plum-mist"] .gal-dialog-name {
+  background: linear-gradient(180deg, rgba(84, 40, 80, 0.92), rgba(50, 22, 50, 0.96));
+  border: 1px solid rgba(236, 182, 218, 0.54);
+  box-shadow: 0 6px 16px rgba(18, 6, 22, 0.4), inset 0 1px 0 rgba(255, 224, 244, 0.24);
+  color: #fde4f3;
+}
+.gal[data-dialog-theme="plum-mist"] .gal-dialog-text.is-narrator {
+  color: #ceb5c9;
+}
+.gal[data-dialog-theme="plum-mist"] .gal-caret {
+  background: #f0a8d0;
+}
+.gal[data-dialog-theme="plum-mist"] .gal-next-hint,
+.gal[data-dialog-theme="plum-mist"] .gal-end {
+  color: #e5add0;
+}
+.gal[data-dialog-theme="plum-mist"] .gal-progress,
+.gal[data-dialog-theme="plum-mist"] .gal-hud-btn,
+.gal[data-dialog-theme="plum-mist"] .gal-choices-rewind,
+.gal[data-dialog-theme="plum-mist"] .gal-choice-custom-trigger,
+.gal[data-dialog-theme="plum-mist"] .gal-loading {
+  background: rgba(34, 18, 38, 0.72);
+  border-color: rgba(225, 174, 208, 0.34);
+  color: #f4d9ea;
+}
+.gal[data-dialog-theme="plum-mist"] .gal-hud-btn.on {
+  background: rgba(124, 58, 112, 0.76);
+  border-color: rgba(242, 188, 224, 0.66);
+  color: #fff2fa;
+}
+.gal[data-dialog-theme="plum-mist"] .gal-choice-strip {
+  background: linear-gradient(115deg, rgba(46, 24, 50, 0.70), rgba(24, 13, 30, 0.86));
+  border-color: rgba(225, 174, 208, 0.34);
+  color: #f7eef4;
+}
+.gal[data-dialog-theme="plum-mist"] .gal-choice-strip:hover:not(:disabled),
+.gal[data-dialog-theme="plum-mist"] .gal-choice-strip:focus-visible {
+  border-color: rgba(242, 188, 224, 0.72);
+  background: linear-gradient(115deg, rgba(84, 42, 86, 0.78), rgba(44, 20, 48, 0.90));
+}
+.gal[data-dialog-theme="plum-mist"] .gal-choice-icon,
+.gal[data-dialog-theme="plum-mist"] .gal-choice-tag {
+  color: #f0a8d0;
+}
+.gal[data-dialog-theme="plum-mist"] .gal-choice-hint {
+  color: #ceb5c9;
+}
+.gal[data-dialog-theme="plum-mist"] .gal-choice-custom-box {
+  background: rgba(32, 16, 36, 0.88);
+  border-color: rgba(236, 182, 218, 0.56);
+}
+.gal[data-dialog-theme="plum-mist"] .gal-choice-custom-submit {
+  background: linear-gradient(160deg, #f7cbe4, #df9dc4);
+  border-color: rgba(255, 220, 242, 0.58);
+  color: #2b1228;
+}
+
+/* 手机竖屏：仍保持真全屏；立绘在左上，对话框贴底、只压住立绘下缘一点点 */
 /* ==========================================================================
    手机竖屏与减弱动效适配
    ========================================================================== */

@@ -65,6 +65,10 @@ function classifyGender(rawGender?: string | null): "female" | "male" | "neutral
 }
 
 function findMatchedCharacter(seg: SpeechSegment, ledger?: Ledger | null) {
+  const segCid = (seg.character_id || "").trim();
+  if (segCid === "__unknown__" || seg.speaker_name === "???") {
+    return { isProtag: false, matchedPerson: undefined, matchedProfile: undefined };
+  }
   const persons = ledger?.persons ?? [];
   const profiles = ledger?.characterProfiles ?? [];
   const isProtag =
@@ -108,6 +112,18 @@ export function resolveAutoGenderVoiceId(
   seg: SpeechSegment,
   ledger?: Ledger | null,
 ): string {
+  const { isProtag, matchedPerson, matchedProfile } = findMatchedCharacter(seg, ledger);
+  const authoritativeCandidates = [
+    matchedPerson?.gender,
+    matchedProfile?.appearance?.gender,
+    isProtag ? ledger?.anchor?.gender : "",
+  ];
+  for (const cand of authoritativeCandidates) {
+    const classified = classifyGender(cand);
+    if (classified !== "neutral") {
+      return `auto:${classified}`;
+    }
+  }
   if (seg.speaker_gender === "female" || seg.speaker_gender === "male") {
     return `auto:${seg.speaker_gender}`;
   }
@@ -118,11 +134,7 @@ export function resolveAutoGenderVoiceId(
   if (segCid.startsWith("pronoun:他")) {
     return "auto:male";
   }
-  const { isProtag, matchedPerson, matchedProfile } = findMatchedCharacter(seg, ledger);
   const candidates = [
-    matchedPerson?.gender,
-    matchedProfile?.appearance?.gender,
-    isProtag ? ledger?.anchor?.gender : "",
     matchedPerson?.identity,
     matchedPerson?.identity_hint,
     matchedProfile?.identityHint,
@@ -239,6 +251,14 @@ export function resolveSegmentVoiceId(
   seg: SpeechSegment,
   ledger?: Ledger | null,
 ): string {
+  const segCid = (seg.character_id || "").trim();
+  const segVoice = (seg.voice_id ?? "").trim();
+  if (segCid === "__unknown__" || seg.speaker_name === "???") {
+    if (segVoice && segVoice !== DEFAULT_NARRATOR_VOICE_ID) {
+      return segVoice;
+    }
+    return resolveAutoGenderVoiceId(seg, ledger);
+  }
   const profile = seg.character_id
     ? ledger?.characterProfiles?.find((item) => item.characterId === seg.character_id)
     : undefined;
@@ -255,7 +275,6 @@ export function resolveSegmentVoiceId(
   if (personVoice && personVoice !== DEFAULT_NARRATOR_VOICE_ID) {
     return personVoice;
   }
-  const segVoice = (seg.voice_id ?? "").trim();
   if (segVoice && segVoice !== DEFAULT_NARRATOR_VOICE_ID) {
     return segVoice;
   }
@@ -268,7 +287,7 @@ export interface DialogueSpeakTask {
   speakOptions?: VoiceSpeakOptions;
 }
 
-/** 统一构建对白朗读/预热任务，保证开场预热、阅读滑窗与实时播放的缓存键完全一致。 */
+/** 统一构建对白朗读/预热任务，直接按人物性别与年龄直选对应音色，不再叠加动作提示词。 */
 export function buildDialogueSpeakTask(
   targetSeg: SpeechSegment,
   ledger?: Ledger | null,
@@ -277,22 +296,37 @@ export function buildDialogueSpeakTask(
   if (!spoken) return null;
   const chosenVoice = resolveSegmentVoiceId(targetSeg, ledger);
   const spokenSegment: SpeechSegment = { ...targetSeg, text: spoken };
-  const stageCue = extractStageCueText(targetSeg.text);
   const persona = buildCharacterVoicePersona(targetSeg, ledger);
+  const { isProtag, matchedPerson, matchedProfile } = findMatchedCharacter(targetSeg, ledger);
+  const authGender = [
+    matchedPerson?.gender,
+    matchedProfile?.appearance?.gender,
+    isProtag ? ledger?.anchor?.gender : "",
+  ]
+    .map((g) => classifyGender(g))
+    .find((g): g is "female" | "male" => g === "female" || g === "male");
   const explicitGender =
-    chosenVoice === "auto:female"
+    authGender ??
+    (chosenVoice === "auto:female"
       ? "female"
       : chosenVoice === "auto:male"
         ? "male"
         : targetSeg.speaker_gender === "female" || targetSeg.speaker_gender === "male"
           ? targetSeg.speaker_gender
-          : undefined;
+          : undefined);
+  const explicitAge = (
+    matchedPerson?.age ||
+    matchedProfile?.appearance?.age_range ||
+    (isProtag ? ledger?.anchor?.age : "") ||
+    targetSeg.speaker_age ||
+    ""
+  ).trim();
   const speakOptions: VoiceSpeakOptions | undefined =
-    persona || stageCue || explicitGender
+    persona || explicitGender || explicitAge
       ? {
           ...(persona ? { persona } : {}),
-          ...(stageCue ? { stageCue } : {}),
           ...(explicitGender ? { gender: explicitGender } : {}),
+          ...(explicitAge ? { age: explicitAge } : {}),
         }
       : undefined;
   return { spokenSegment, chosenVoice, speakOptions };

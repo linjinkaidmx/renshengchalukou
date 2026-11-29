@@ -133,6 +133,7 @@ export class HttpTTSProvider implements VoiceProvider {
       speed: rate,
     };
     if (options?.gender) bodyPayload.gender = options.gender;
+    if (options?.age) bodyPayload.age = options.age;
     if (options?.persona) bodyPayload.persona = options.persona;
     if (options?.stageCue) bodyPayload.stage_cue = options.stageCue;
     if (options?.instructions) bodyPayload.instructions = options.instructions;

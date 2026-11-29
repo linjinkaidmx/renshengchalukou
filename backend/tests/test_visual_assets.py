@@ -150,8 +150,9 @@ def test_ensure_node_visual_reschedules_and_persists_without_version_collision(t
         calls = {"scenes": 0}
 
         class FakeImageGen:
-            async def ensure_scenes(self, scenes):
+            async def ensure_scenes(self, scenes, art_family=""):
                 calls["scenes"] += 1
+                calls["art_family"] = art_family
                 await asyncio.sleep(0.01)
                 return [{"url": f"/assets/scenes/{aid}.png", "status": "ready"} for aid, _ in scenes]
 
@@ -189,6 +190,8 @@ def test_ensure_node_visual_reschedules_and_persists_without_version_collision(t
             await pending_task
 
         assert calls["scenes"] == 1
+        # 背景出图要带画风族（romance → photo-cinematic），与立绘同源
+        assert calls["art_family"] == "photo-cinematic"
         assert node.visual is not None
         assert node.visual.status == "ready"
         assert node.visual.background == {"url": "/assets/scenes/sc1.png", "status": "ready"}
@@ -206,5 +209,223 @@ def test_ensure_node_visual_reschedules_and_persists_without_version_collision(t
         assert history[0]["genre"] == "romance"
         assert history[0]["visual"]["background"]["url"] == "/assets/scenes/sc1.png"
         assert history[0]["visual_plan"]["scenes"][0]["anchor_id"] == "sc1"
+
+    asyncio.run(_run())
+
+
+def test_scene_cache_isolated_by_style_key_and_avoids_duplicate_prompt():
+    """不同画风指纹产出不同缓存 key 避免跨局串画风，且不会重复叠加「无人物」。"""
+    from image_assets.entry import StoryAssetGenerator
+    from image_assets.provider import MockProvider
+    from image_assets.service import AssetService
+
+    async def _run():
+        provider = MockProvider(delay=0.0)
+        service = AssetService(provider)
+        gen = StoryAssetGenerator(service, style_version=7)
+        assert gen._scene_key("天台_夜_雨", style_key="aaa11111", art_family="photo-cinematic") != gen._scene_key(
+            "天台_夜_雨", style_key="bbb22222", art_family="photo-cinematic"
+        )
+        prompt = gen._scene_prompt("16:9宽画幅，画面无人物，空无一人", "photo-cinematic")
+        assert prompt.count("无人物") == 2  # 中段去重不额外叠加“，无人物”，仅保留尾部 BG_NEGATIVE_PROMPT
+
+        await gen.ensure_scene("天台_夜_雨", "日系水彩天台，画面无人物", "anime-cel", style_key="aaa11111")
+        await gen.ensure_scene("天台_夜_雨", "暗黑悬疑天台，画面无人物", "photo-cinematic", style_key="bbb22222")
+        # 相同指纹+画风族+锚点命中缓存，不增加调用
+        await gen.ensure_scene("天台_夜_雨", "日系水彩天台，画面无人物", "anime-cel", style_key="aaa11111")
+        assert provider.calls == 2
+
+    asyncio.run(_run())
+
+
+def test_multi_scene_persists_partial_immediately_before_second_scene_and_portraits(tmp_path):
+    """多场景节点在首图与立绘完成后必须立即 partial 落库（支持自动进游戏），不等后续场景全部画完。"""
+    from app.core.models import Intent, SceneSpec, StoryNode, VisualBible, VisualPlan
+    from app.core.run_store import StoryRunStore
+
+    async def _run():
+        store = StoryRunStore(db_path=tmp_path / "partial.db")
+        statuses_seen: list[tuple[str, str, int]] = []
+        second_gate = asyncio.Event()
+
+        def recording_save(saved_run: StoryRun):
+            store.save(saved_run)
+            n = saved_run.tree.nodes.get("node-multi")
+            if n and n.visual:
+                statuses_seen.append((
+                    n.visual.status,
+                    str((n.visual.background or {}).get("url") or ""),
+                    len(n.visual.portraits or []),
+                ))
+
+        class ProgressiveImageGen:
+            async def ensure_scene(self, anchor_id, prompt, art_family="", *, style_key="", negative_prompt=""):
+                return {"url": f"/assets/{style_key}/{anchor_id}.png", "fit": "cover", "focus": "center"}
+
+            async def ensure_scenes(self, scenes, art_family="", *, style_key="", negative_prompt=""):
+                await second_gate.wait()
+                return [
+                    {"url": f"/assets/{style_key}/{aid}.png", "fit": "cover", "focus": "center"}
+                    for aid, _ in scenes
+                ]
+
+            async def ensure_portrait(self, profile, state="idle"):
+                from image_assets.entry import Portrait
+                return Portrait(character_id=profile.character_id, url=f"/assets/{profile.character_id}_{state}.png", slot="left", state=state)
+
+        agent = MainAgent(image_gen=ProgressiveImageGen(), on_run_mutated=recording_save)
+        run = agent.create_run(Intent(theme="都市", genre="realistic"), entry_mode="direct")
+        run.visual_bible = VisualBible(art_style="电影感写实", scene_style="电影感空景")
+        hero = PersonRecord(person_id="p-hero", name="主角", role="protagonist",
+                            appearance=AppearanceProfile(hairstyle="短发"))
+        run.ledger = Ledger(persons=[hero])
+        node = StoryNode(
+            node_id="node-multi",
+            run_id=run.run_id,
+            parent_id=None,
+            depth=0,
+            path_id="root",
+            narrative="教室里阳光明亮。\n\n傍晚你站在天台吹风。",
+            pages=["教室里阳光明亮。", "傍晚你站在天台吹风。"],
+            visual_plan=VisualPlan(scenes=[
+                SceneSpec(scene_id="sc1", anchor_id="教室_午后", place="教室", page_range=[0, 0], prompt="教室空景"),
+                SceneSpec(scene_id="sc2", anchor_id="天台_傍晚", place="天台", page_range=[1, 1], prompt="天台空景"),
+            ]),
+            visual=VisualAsset(status="pending"),
+        )
+        run.tree.root_id = node.node_id
+        run.tree.current_node_id = node.node_id
+        run.tree.add(node)
+        store.save(run)
+
+        agent._schedule_image(run, node)
+        # 在第二个场景放行之前，主背景和立绘应当已经通过 partial 落库
+        for _ in range(40):
+            await asyncio.sleep(0.01)
+            if any(st == "partial" and url.endswith("/教室_午后.png") and p_cnt == 2 for st, url, p_cnt in statuses_seen):
+                break
+        assert any(st == "partial" and url.endswith("/教室_午后.png") and p_cnt == 2 for st, url, p_cnt in statuses_seen)
+
+        second_gate.set()
+        pending_task = agent._image_tasks.get((run.run_id, node.node_id))
+        if pending_task is not None:
+            await pending_task
+
+        assert node.visual.status == "ready"
+        assert node.visual.extra_backgrounds[0]["url"].endswith("/天台_傍晚.png")
+        assert len(node.visual.portraits) == 2
+
+    asyncio.run(_run())
+
+
+def test_refine_node_scene_prompts_enriches_and_falls_back(monkeypatch):
+    """场景视觉精炼能补充环境静物并过滤人物词，且在 LLM 故障时静默回退。"""
+    from app.core.models import Intent, SceneSpec, StoryNode, VisualBible, VisualPlan
+
+    class LiveLLM:
+        is_live = True
+
+        async def chat_json(self, system, user, **kwargs):
+            return {
+                "scenes": [{
+                    "anchor_id": "场景_abc123",
+                    "place": "旧式街角咖啡馆",
+                    "time_of_day": "雨夜",
+                    "weather": "细雨",
+                    "light": "暖黄吊灯微光",
+                    "mood": "克制怀旧",
+                    "visual_details": "原木吧台，蒙着水雾的玻璃窗，桌上留着你的咖啡杯",
+                }]
+            }
+
+    async def _run():
+        agent = MainAgent(llm=LiveLLM())
+        run = agent.create_run(Intent(theme="重逢", genre="romance"), entry_mode="direct")
+        run.visual_bible = VisualBible(art_style="水彩", scene_style="水彩环境插画")
+        node = StoryNode(
+            node_id="n-ref",
+            run_id=run.run_id,
+            pages=["雨丝打在玻璃窗上，屋里昏暗安静。"],
+            visual_plan=VisualPlan(scenes=[
+                SceneSpec(scene_id="场景_abc123", anchor_id="场景_abc123", place="", page_range=[0, 0], prompt="旧prompt"),
+            ]),
+        )
+        await agent._refine_node_scene_prompts(run, node)
+        scene = node.visual_plan.scenes[0]
+        assert scene.place == "旧式街角咖啡馆"
+        assert "原木吧台" in scene.prompt
+        assert "暖黄吊灯微光" in scene.prompt
+        assert run.scene_registry["场景_abc123"]["refined"] is True
+
+        # 验证报错场景静默降级不抛异常
+        class BrokenLLM:
+            is_live = True
+            async def chat_json(self, *args, **kwargs):
+                raise RuntimeError("timeout")
+
+        agent2 = MainAgent(llm=BrokenLLM())
+        node2 = StoryNode(
+            node_id="n-fail",
+            run_id=run.run_id,
+            pages=["天台的风很大。"],
+            visual_plan=VisualPlan(scenes=[
+                SceneSpec(scene_id="sc-x", anchor_id="sc-x", place="天台", page_range=[0, 0], prompt="保底天台prompt"),
+            ]),
+        )
+        await agent2._refine_node_scene_prompts(run, node2)
+        assert node2.visual_plan.scenes[0].prompt == "保底天台prompt"
+
+    asyncio.run(_run())
+
+
+def test_prefetch_branch_first_bg_only_draws_first_scene_and_cancels_cleanly(tmp_path):
+    """免费场景线在 lookahead 落库后只预画首张背景并存入 partial，切走/清理时能取消未用分支。"""
+    from app.core.models import Intent, StoryNode
+    from app.core.run_store import StoryRunStore
+    from image_assets.provider import ZhipuProvider
+
+    async def _run():
+        store = StoryRunStore(db_path=tmp_path / "prefetch_bg.db")
+        seen: list[str] = []
+
+        class FreeModelImageGen:
+            service = SimpleNamespace(
+                provider=SimpleNamespace(scene_provider=ZhipuProvider(api_key="k", model="cogview-3-flash"))
+            )
+
+            async def ensure_scene(self, anchor_id, prompt, art_family="", *, style_key="", negative_prompt=""):
+                seen.append((anchor_id, art_family))
+                await asyncio.sleep(0.01)
+                return {"url": f"/assets/{anchor_id}.png", "fit": "cover", "focus": "center"}
+
+        agent = MainAgent(image_gen=FreeModelImageGen(), on_run_mutated=store.save)
+        run = agent.create_run(Intent(theme="校园", genre="romance"), entry_mode="direct")
+        parent = StoryNode(node_id="root", run_id=run.run_id, parent_id=None, depth=0, path_id="root", narrative="开头")
+        child = StoryNode(
+            node_id="child-1",
+            run_id=run.run_id,
+            parent_id="root",
+            depth=1,
+            path_id="c1",
+            narrative="---SCENE:教学楼走廊·黄昏·晴---\n下课铃响了。\n\n---SCENE:操场·夜·阴---\n操场空荡荡的。",
+            pages=["---SCENE:教学楼走廊·黄昏·晴---\n下课铃响了。", "---SCENE:操场·夜·阴---\n操场空荡荡的。"],
+        )
+        run.tree.root_id = "root"
+        run.tree.current_node_id = "root"
+        run.tree.add(parent)
+        run.tree.add(child)
+        store.save(run)
+
+        assert agent._should_prefetch_branch_bg() is True
+        agent._schedule_branch_bg_prefetch(run, "root", "c1", child)
+        task = agent._branch_bg_tasks.get((run.run_id, "root", "c1"))
+        assert task is not None
+        await task
+
+        # 只画第一张场景，不预画第二张，立绘尚未生成故保持 pending
+        assert seen == [("教学楼走廊_黄昏_晴", "photo-cinematic")]
+        assert child.visual is not None
+        assert child.visual.status == "pending"
+        assert child.visual.background["url"] == "/assets/教学楼走廊_黄昏_晴.png"
 
     asyncio.run(_run())

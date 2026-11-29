@@ -1,4 +1,27 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700;800&family=Noto+Serif+SC:wght@400;500;600;700&display=swap");
+/* 自托管字体：与 Google 原版同一份 Noto 可变字体切出的子集，字形完全一致。
+   DM Sans 为拉丁字体（36KB）；Noto 中文为 GB2312 全字库（6763 字，杜绝生僻字缺字）。
+   维护：改文案后重跑 backend/scripts/subset_fonts.py，--check 可校验字表覆盖。 */
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans-latin.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Sans SC";
+  src: url("/fonts/noto-sans-full.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Serif SC";
+  src: url("/fonts/noto-serif-full.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
   font-family: var(--font-sans);

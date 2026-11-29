@@ -1,76 +1,90 @@
 /* ==========================================================================
-   全屏沉浸式小游戏舞台 & 实体机械键帽交互样式
+   Brutalist Editorial Web（新粗野主义海报风）小游戏视觉与物理按压交互系统
+   - 五色克制 Token：炭黑 #161514 / 暖纸白 #fff3df / 朱红 #fa4437 / 冰蓝 #abd0ff / 荧光黄 #eeff53
+   - 全直角硬边（border-radius: 0）、实黑边框、硬偏移阴影与三维按压手感
+   - 仅作用于 .minigame-overlay.mg-fullscreen 与 .mg-lab-page，不污染主故事界面
    ========================================================================== */
 
-.minigame-overlay.mg-fullscreen {
-  --mg-accent: #f0b865;
-  --mg-accent-rgb: 240, 184, 101;
-  --mg-ink: #f5efe6;
-  --mg-muted: #c8c0b4;
-  --mg-surface: rgba(18, 20, 26, 0.82);
-  --mg-surface-deep: rgba(11, 13, 18, 0.9);
-  --mg-key-face: linear-gradient(180deg, #323746 0%, #232734 100%);
-  --mg-key-ledge: #131620;
+.minigame-overlay.mg-fullscreen,
+.mg-lab-page {
+  --mg-ink: #161514;
+  --mg-ink-soft: #4e473f;
+  --mg-paper: #fff3df;
+  --mg-paper-alt: #f5e5c8;
+  --mg-white: #ffffff;
+  --mg-red: #fa4437;
+  --mg-blue: #abd0ff;
+  --mg-yellow: #eeff53;
+  --mg-green-ink: #0c6b47;
+  --mg-accent: var(--mg-yellow);
+  --mg-display: "Archivo Black", "Arial Black", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --mg-mono: "Cascadia Mono", "SFMono-Regular", Consolas, ui-monospace, monospace;
+}
 
+.minigame-overlay.mg-fullscreen {
   position: fixed;
   inset: 0;
   z-index: 1300;
   display: flex;
   flex-direction: column;
   padding: 0;
-  overflow-x: hidden;
+  overflow-x: clip;
   overflow-y: auto;
-  background: #0a0c10;
+  background: var(--mg-ink);
   color: var(--mg-ink);
-  animation: mg-stage-enter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
 }
 
-/* 6 款游戏专属主题色盘 */
-.mg-fullscreen.mg-theme-memory {
-  --mg-accent: #7cc4ff;
-  --mg-accent-rgb: 124, 196, 255;
-}
-.mg-fullscreen.mg-theme-timing {
-  --mg-accent: #ff9f43;
-  --mg-accent-rgb: 255, 159, 67;
-}
-.mg-fullscreen.mg-theme-minefield {
-  --mg-accent: #5eead4;
-  --mg-accent-rgb: 94, 234, 212;
-}
-.mg-fullscreen.mg-theme-stroop {
-  --mg-accent: #f6c95d;
-  --mg-accent-rgb: 246, 201, 93;
-}
-.mg-fullscreen.mg-theme-lock {
-  --mg-accent: #e5b84b;
-  --mg-accent-rgb: 229, 184, 75;
-}
+/* 12 款主题色映射到五色高饱和海报主强调色 */
+.mg-fullscreen.mg-theme-evidence,
+.mg-fullscreen.mg-theme-dino,
+.mg-fullscreen.mg-theme-grapple,
+.mg-fullscreen.mg-theme-minefield,
+.mg-fullscreen.mg-theme-lock,
 .mg-fullscreen.mg-theme-route {
-  --mg-accent: #4ade80;
-  --mg-accent-rgb: 74, 222, 128;
+  --mg-accent: var(--mg-yellow);
 }
 
-@keyframes mg-stage-enter {
-  from {
-    opacity: 0;
-    transform: scale(1.015);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+.mg-fullscreen.mg-theme-bullet,
+.mg-fullscreen.mg-theme-stealth,
+.mg-fullscreen.mg-theme-memory,
+.mg-fullscreen.mg-theme-stroop {
+  --mg-accent: var(--mg-blue);
 }
 
-@keyframes mg-bg-drift {
-  0%, 100% {
-    transform: scale(1.04) translate3d(0, 0, 0);
-  }
-  50% {
-    transform: scale(1.09) translate3d(-0.8%, -0.6%, 0);
-  }
+.mg-fullscreen.mg-theme-rhythm,
+.mg-fullscreen.mg-theme-timing {
+  --mg-accent: var(--mg-red);
 }
 
+/* 纯 CSS 几何装饰（零 SVG）：L 形折角标 & 角落十字准星 */
+.mg-editorial-mark {
+  flex: 0 0 auto;
+  display: inline-block;
+  width: 0.72rem;
+  height: 0.72rem;
+  background: var(--mg-ink);
+  clip-path: polygon(0 0, 100% 0, 100% 54%, 54% 54%, 54% 100%, 0 100%);
+}
+
+.mg-editorial-cross {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  z-index: 3;
+  width: 2.1rem;
+  height: 2.1rem;
+  border: 2px solid var(--mg-ink);
+  box-shadow: 3px 3px 0 var(--mg-ink);
+  background:
+    linear-gradient(var(--mg-ink), var(--mg-ink)) center / 1px 100% no-repeat,
+    linear-gradient(var(--mg-ink), var(--mg-ink)) center / 100% 1px no-repeat,
+    var(--mg-yellow);
+  pointer-events: none;
+}
+
+/* 印刷网版剧情底图 + 网格底纹 */
 .mg-stage-bg {
   position: fixed;
   inset: 0;
@@ -78,8 +92,7 @@
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
-  filter: saturate(0.95) brightness(0.62) contrast(1.06);
-  animation: mg-bg-drift 26s ease-in-out infinite;
+  filter: grayscale(0.75) contrast(1.22) brightness(0.46);
   pointer-events: none;
 }
 
@@ -88,13 +101,9 @@
   inset: 0;
   z-index: 1;
   background:
-    radial-gradient(
-      circle at 50% 42%,
-      rgba(var(--mg-accent-rgb), 0.14) 0%,
-      rgba(12, 14, 20, 0.54) 55%,
-      rgba(6, 8, 12, 0.92) 100%
-    ),
-    linear-gradient(180deg, rgba(8, 10, 14, 0.72) 0%, rgba(10, 12, 18, 0.35) 38%, rgba(8, 10, 14, 0.86) 100%);
+    linear-gradient(rgba(255, 243, 223, 0.08) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, rgba(255, 243, 223, 0.08) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(180deg, rgba(22, 21, 20, 0.42) 0%, rgba(22, 21, 20, 0.72) 100%);
   pointer-events: none;
 }
 
@@ -107,7 +116,7 @@
   max-height: none;
   min-height: 100dvh;
   margin: 0;
-  padding: clamp(14px, 2.6vw, 28px) clamp(16px, 4vw, 48px) clamp(24px, 3.5vw, 40px);
+  padding: clamp(14px, 2.8vw, 28px) clamp(14px, 3.8vw, 44px) clamp(24px, 3.6vw, 42px);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -119,21 +128,29 @@
   overflow: visible;
 }
 
-/* 顶部 HUD 导航条 */
+/* 顶部报头 HUD：暖纸白 + 撞色顶带 + 硬阴影 */
 .mg-hud-bar {
   width: 100%;
-  max-width: 1080px;
-  margin: 0 auto 14px;
+  max-width: 1040px;
+  margin: 0 auto 18px;
+  padding: 16px clamp(16px, 2.4vw, 26px);
+  border: 2px solid var(--mg-ink);
+  border-top: 7px solid var(--mg-accent);
+  border-radius: 0;
+  background: var(--mg-paper);
+  color: var(--mg-ink);
+  box-shadow: 6px 6px 0 var(--mg-ink);
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  box-sizing: border-box;
 }
 
 .mg-fullscreen .minigame-dialog-header {
   margin: 0;
+  min-width: 0;
+  flex: 1;
 }
 
 .mg-hud-tags {
@@ -141,42 +158,56 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .mg-fullscreen .minigame-eyebrow {
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: rgba(var(--mg-accent-rgb), 0.16);
-  border: 1px solid rgba(var(--mg-accent-rgb), 0.42);
-  color: var(--mg-accent);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  padding: 3px 9px;
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-ink);
+  color: var(--mg-yellow);
+  font-family: var(--mg-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .mg-hud-category {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-blue);
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
   font-size: 12px;
-  font-weight: 600;
-  color: rgba(245, 239, 230, 0.72);
-  letter-spacing: 0.04em;
+  font-weight: 800;
+  letter-spacing: 0.03em;
 }
 
 .mg-fullscreen .minigame-dialog-header h2 {
   margin: 0;
-  font-family: var(--v2-serif, Georgia, serif);
-  font-size: clamp(24px, 3vw, 34px);
-  line-height: 1.22;
-  color: #ffffff;
-  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.55);
+  font-family: var(--mg-display);
+  font-size: clamp(22px, 3vw, 32px);
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--mg-ink);
+  text-shadow: none;
 }
 
 .mg-hud-context {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: rgba(235, 229, 218, 0.76);
+  margin: 8px 0 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--mg-red);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--mg-ink);
   max-width: 680px;
 }
 
@@ -187,40 +218,104 @@
   flex-shrink: 0;
 }
 
+/* 三维物理按压规范（全组件统一基准） */
+.mg-back-btn,
+.mg-audio-btn,
+.mg-fullscreen .mg-keycap,
+.mg-fullscreen .minigame-primary,
+.mg-fullscreen .minigame-secondary,
+.mg-fullscreen .minigame-option,
+.mg-fullscreen .minigame-stroop-btn,
+.mg-fullscreen .minigame-mine-cell.is-unknown,
+.mg-fullscreen .minigame-route-tile,
+.mg-fullscreen .mg-stamp-btn,
+.mg-fullscreen .mg-strategy-card,
+.mg-fullscreen .mg-dpad-btn,
+.mg-fullscreen .mg-rhythm-pad,
+.mg-fullscreen .mg-dino-btn,
+.mg-lab-page .minigame-primary {
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  box-shadow: 4px 4px 0 var(--mg-ink);
+  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 130ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease;
+}
+
+.mg-back-btn:hover:not(:disabled),
+.mg-audio-btn:hover:not(:disabled),
+.mg-fullscreen .mg-keycap:hover:not(:disabled),
+.mg-fullscreen .minigame-primary:hover:not(:disabled),
+.mg-fullscreen .minigame-secondary:hover:not(:disabled),
+.mg-fullscreen .minigame-option:hover:not(:disabled),
+.mg-fullscreen .minigame-stroop-btn:hover:not(:disabled),
+.mg-fullscreen .minigame-mine-cell.is-unknown:hover:not(:disabled),
+.mg-fullscreen .minigame-route-tile:hover:not(:disabled),
+.mg-fullscreen .mg-stamp-btn:hover:not(:disabled),
+.mg-fullscreen .mg-strategy-card:hover:not(:disabled),
+.mg-fullscreen .mg-dpad-btn:hover:not(:disabled),
+.mg-fullscreen .mg-rhythm-pad:hover:not(:disabled),
+.mg-fullscreen .mg-dino-btn:hover:not(:disabled),
+.mg-lab-page .minigame-primary:hover:not(:disabled) {
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0 var(--mg-ink);
+}
+
+.mg-back-btn:active:not(:disabled),
+.mg-audio-btn:active:not(:disabled),
+.mg-fullscreen .mg-keycap:active:not(:disabled),
+.mg-fullscreen .mg-keycap.is-pressed:not(:disabled),
+.mg-fullscreen .minigame-primary:active:not(:disabled),
+.mg-fullscreen .minigame-primary.is-pressed:not(:disabled),
+.mg-fullscreen .minigame-secondary:active:not(:disabled),
+.mg-fullscreen .minigame-option:active:not(:disabled),
+.mg-fullscreen .minigame-stroop-btn:active:not(:disabled),
+.mg-fullscreen .minigame-mine-cell.is-unknown:active:not(:disabled),
+.mg-fullscreen .minigame-route-tile:active:not(:disabled),
+.mg-fullscreen .mg-stamp-btn:active:not(:disabled),
+.mg-fullscreen .mg-strategy-card:active:not(:disabled),
+.mg-fullscreen .mg-dpad-btn:active:not(:disabled),
+.mg-fullscreen .mg-rhythm-pad:active:not(:disabled),
+.mg-fullscreen .mg-rhythm-pad.is-pressed,
+.mg-fullscreen .mg-dino-btn:active:not(:disabled),
+.mg-fullscreen .mg-dino-btn.is-pressed,
+.mg-lab-page .minigame-primary:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 1px 1px 0 var(--mg-ink);
+}
+
+.mg-fullscreen button:focus-visible,
+.mg-lab-page button:focus-visible,
+.mg-lab-page a:focus-visible {
+  outline: 3px solid var(--mg-red);
+  outline-offset: 2px;
+}
+
+.mg-back-btn,
 .mg-audio-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  min-height: 40px;
-  padding: 7px 14px;
-  border-radius: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(20, 23, 30, 0.76);
-  color: #f7f3eb;
+  min-height: 44px;
+  padding: 6px 14px;
+  background: var(--mg-white);
+  color: var(--mg-ink);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 800;
   cursor: pointer;
-  box-shadow: 0 4px 0 rgba(8, 9, 13, 0.85), 0 8px 18px rgba(0, 0, 0, 0.35);
-  transition: transform 0.08s ease, box-shadow 0.08s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
-.mg-audio-btn:hover {
-  border-color: rgba(var(--mg-accent-rgb), 0.75);
-  background: rgba(30, 34, 44, 0.9);
-}
-
-.mg-audio-btn:active {
-  transform: translateY(3px);
-  box-shadow: 0 1px 0 rgba(8, 9, 13, 0.9);
+.mg-back-btn {
+  min-height: 36px;
+  padding: 4px 12px;
+  background: var(--mg-yellow);
 }
 
 .mg-audio-btn.is-muted {
-  opacity: 0.68;
-  color: #a9a297;
-  border-color: rgba(255, 255, 255, 0.12);
+  background: var(--mg-paper-alt);
+  color: var(--mg-ink-soft);
 }
 
-/* 中央游乐场容器 */
+/* 中央画板：暖纸白 + 双线黑框 + 8px 硬偏移阴影 */
 .mg-stage-arena {
   flex: 1;
   width: 100%;
@@ -229,78 +324,46 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 8px 0 12px;
+  padding: 10px 0 18px;
 }
 
 .mg-board-surface {
+  position: relative;
   width: 100%;
-  padding: clamp(20px, 3vw, 34px) clamp(18px, 3.4vw, 38px);
-  border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-top-color: rgba(255, 255, 255, 0.26);
-  background:
-    linear-gradient(170deg, rgba(28, 32, 42, 0.84) 0%, rgba(16, 19, 26, 0.9) 100%);
-  backdrop-filter: blur(14px);
-  box-shadow:
-    0 28px 80px rgba(0, 0, 0, 0.62),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.55);
+  padding: clamp(20px, 3vw, 34px) clamp(16px, 3.2vw, 36px);
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  border-top: 6px solid var(--mg-ink);
+  background: var(--mg-paper);
+  color: var(--mg-ink);
+  box-shadow: 8px 8px 0 var(--mg-ink);
+  box-sizing: border-box;
 }
 
 .mg-fullscreen .minigame-instruction {
-  margin: 0 0 20px;
+  margin: 0 0 18px;
   font-size: clamp(15px, 1.5vw, 17px);
-  line-height: 1.65;
-  color: #e6dfd4;
+  font-weight: 700;
+  line-height: 1.6;
+  color: var(--mg-ink);
   text-align: center;
 }
 
 .mg-fullscreen .minigame-shortcut-hint {
   margin: 14px 0 0;
-  color: rgba(226, 219, 208, 0.64);
-  font-size: 13px;
+  color: var(--mg-ink-soft);
+  font-family: var(--mg-mono);
+  font-size: 12.5px;
+  font-weight: 700;
   text-align: center;
 }
 
-/* 实体 3D 按键通用机械手盘质感 */
 .mg-fullscreen .mg-keycap {
   position: relative;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-top-color: rgba(255, 255, 255, 0.36);
-  background: var(--mg-key-face);
-  box-shadow:
-    0 6px 0 var(--mg-key-ledge),
-    0 12px 22px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  transition:
-    transform 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.15s ease,
-    background 0.15s ease;
+  background: var(--mg-white);
+  color: var(--mg-ink);
 }
 
-.mg-fullscreen .mg-keycap:hover:not(:disabled) {
-  border-color: rgba(var(--mg-accent-rgb), 0.78);
-  filter: brightness(1.08);
-}
-
-.mg-fullscreen .mg-keycap:active:not(:disabled),
-.mg-fullscreen .mg-keycap.is-pressed:not(:disabled) {
-  transform: translateY(4px);
-  box-shadow:
-    0 2px 0 var(--mg-key-ledge),
-    0 4px 10px rgba(0, 0, 0, 0.4),
-    0 0 18px rgba(var(--mg-accent-rgb), 0.35),
-    inset 0 2px 4px rgba(0, 0, 0, 0.3);
-  border-color: var(--mg-accent);
-}
-
-.mg-fullscreen .mg-keycap:focus-visible {
-  outline: 2px solid var(--mg-accent);
-  outline-offset: 3px;
-}
-
-/* 主/次行动按钮也升级为大键帽手盘 */
 .mg-fullscreen .minigame-actions {
   display: flex;
   flex-wrap: wrap;
@@ -310,204 +373,218 @@
 }
 
 .mg-fullscreen .minigame-primary,
-.mg-fullscreen .minigame-secondary {
-  min-height: 50px;
-  padding: 12px 26px;
-  border-radius: 13px;
-  font-size: 16px;
-  font-weight: 700;
+.mg-fullscreen .minigame-secondary,
+.mg-lab-page .minigame-primary {
+  min-height: 48px;
+  padding: 11px 24px;
+  font-size: 15.5px;
+  font-weight: 900;
   letter-spacing: 0.03em;
   cursor: pointer;
-  transition:
-    transform 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-    filter 0.14s ease;
 }
 
-.mg-fullscreen .minigame-primary {
-  border: 1px solid rgba(255, 240, 214, 0.65);
-  background: linear-gradient(180deg, #ffe0a3 0%, #f0b865 55%, #d6963d 100%);
-  color: #1f1407;
-  box-shadow:
-    0 5px 0 #8a5b1b,
-    0 12px 26px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+.mg-fullscreen .minigame-primary,
+.mg-lab-page .minigame-primary {
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
 }
 
-.mg-fullscreen .minigame-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-}
-
-.mg-fullscreen .minigame-primary:active:not(:disabled),
-.mg-fullscreen .minigame-primary.is-pressed:not(:disabled) {
-  transform: translateY(4px);
-  box-shadow:
-    0 1px 0 #8a5b1b,
-    0 4px 12px rgba(0, 0, 0, 0.4);
+.mg-fullscreen .minigame-primary:hover:not(:disabled),
+.mg-lab-page .minigame-primary:hover:not(:disabled) {
+  background: #f4ff78;
 }
 
 .mg-fullscreen .minigame-secondary {
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: linear-gradient(180deg, #2d3240 0%, #1f232e 100%);
-  color: #efe9de;
-  box-shadow:
-    0 5px 0 #101218,
-    0 10px 20px rgba(0, 0, 0, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
-}
-
-.mg-fullscreen .minigame-secondary:hover:not(:disabled) {
-  border-color: rgba(var(--mg-accent-rgb), 0.65);
-}
-
-.mg-fullscreen .minigame-secondary:active:not(:disabled) {
-  transform: translateY(4px);
-  box-shadow: 0 1px 0 #101218;
+  background: var(--mg-blue);
+  color: var(--mg-ink);
 }
 
 .mg-fullscreen .minigame-primary:disabled,
-.mg-fullscreen .minigame-secondary:disabled {
-  opacity: 0.42;
+.mg-fullscreen .minigame-secondary:disabled,
+.mg-fullscreen .mg-stamp-btn:disabled,
+.mg-fullscreen .minigame-option:disabled,
+.mg-fullscreen .minigame-stroop-btn:disabled,
+.mg-fullscreen .mg-strategy-card:disabled {
+  opacity: 0.48;
   cursor: not-allowed;
   transform: none;
+  box-shadow: 2px 2px 0 var(--mg-ink);
 }
 
 .mg-fullscreen .minigame-skip {
   display: block;
-  margin: 22px auto 0;
-  padding: 6px 12px;
-  border: 0;
+  margin: 20px auto 0;
+  padding: 8px 14px;
+  border: 1.5px dashed var(--mg-ink);
+  border-radius: 0;
   background: transparent;
-  color: rgba(235, 229, 218, 0.56);
-  font-size: 13px;
-  text-decoration: underline;
+  color: var(--mg-ink-soft);
+  font-family: var(--mg-mono);
+  font-size: 12.5px;
+  font-weight: 700;
   cursor: pointer;
 }
 
 .mg-fullscreen .minigame-skip:hover:not(:disabled) {
-  color: rgba(245, 239, 230, 0.88);
+  background: var(--mg-ink);
+  color: var(--mg-paper);
 }
 
-/* 1. Memory Sequence：宽大展示牌与机械键盘阵列 */
+.mg-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+/* =========================================================
+   1. 记忆复现 (MemorySequenceGame)
+   ========================================================= */
 .mg-fullscreen .minigame-sequence {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 14px;
-  margin: 20px 0 24px;
+  gap: 12px;
+  margin: 18px 0 22px;
 }
 
 .mg-fullscreen .minigame-symbol {
-  min-width: clamp(74px, 10vw, 108px);
-  height: clamp(64px, 8vw, 82px);
-  padding: 0 16px;
-  border-radius: 14px;
-  border: 1px solid rgba(var(--mg-accent-rgb), 0.48);
-  background: rgba(var(--mg-accent-rgb), 0.14);
-  color: #ffffff;
-  font-size: clamp(20px, 2.2vw, 26px);
-  font-weight: 800;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  min-width: clamp(72px, 10vw, 104px);
+  height: clamp(60px, 7.6vw, 76px);
+  padding: 0 14px;
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  background: var(--mg-blue);
+  color: var(--mg-ink);
+  box-shadow: 4px 4px 0 var(--mg-ink);
+  font-size: clamp(19px, 2.2vw, 24px);
+  font-weight: 900;
 }
 
 .mg-fullscreen .minigame-symbol.is-empty {
-  background: rgba(12, 14, 20, 0.65);
+  background: var(--mg-white);
   border-style: dashed;
-  border-color: rgba(255, 255, 255, 0.22);
-  color: rgba(255, 255, 255, 0.32);
-  box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.45);
+  border-color: var(--mg-ink);
+  color: var(--mg-ink-soft);
+  box-shadow: none;
 }
 
 .mg-fullscreen .minigame-symbol.is-selected {
-  border-color: var(--mg-accent);
-  background: rgba(var(--mg-accent-rgb), 0.24);
-  animation: mg-pop-in 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
 }
 
-@keyframes mg-pop-in {
-  from {
-    transform: scale(0.88);
-  }
-  to {
-    transform: scale(1);
-  }
+.mg-fullscreen .minigame-timer-track {
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  background: var(--mg-white);
+  height: 12px;
+  margin: 0 auto 18px;
+}
+
+.mg-fullscreen .minigame-timer-bar {
+  background: var(--mg-red);
 }
 
 .mg-fullscreen .minigame-options {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
   gap: 14px;
   max-width: 760px;
   margin: 0 auto;
 }
 
 .mg-fullscreen .minigame-option {
-  min-height: 78px;
+  min-height: 74px;
   padding: 12px 14px;
-  border-radius: 16px;
-  color: #f8f5ef;
-  font-size: 20px;
-  font-weight: 800;
+  background: var(--mg-white);
+  color: var(--mg-ink);
+  font-size: 19px;
+  font-weight: 900;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
+.mg-fullscreen .minigame-option:hover:not(:disabled) {
+  background: var(--mg-blue);
+}
+
 .mg-pad-kbd {
   position: absolute;
-  top: 8px;
-  right: 10px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: rgba(10, 12, 16, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  color: rgba(255, 255, 255, 0.72);
+  top: 6px;
+  right: 8px;
+  padding: 1px 6px;
+  border-radius: 0;
+  background: var(--mg-ink);
+  border: 1px solid var(--mg-ink);
+  color: var(--mg-yellow);
+  font-family: var(--mg-mono);
   font-size: 11px;
-  font-family: inherit;
-  font-weight: 700;
-  line-height: 1.3;
+  font-weight: 800;
 }
 
-/* 2. Timing Strike：街机高能节拍仪表盘 */
-@keyframes mg-hit-ring {
-  0% {
-    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.5);
-  }
-  100% {
-    box-shadow: 0 0 0 26px rgba(74, 222, 128, 0);
-  }
+/* =========================================================
+   2. 精准拍板 (TimingStrikeGame)
+   ========================================================= */
+.mg-fullscreen .minigame-round-badges {
+  gap: 8px;
+  margin-bottom: 16px;
 }
 
-@keyframes mg-miss-shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-6px); }
-  75% { transform: translateX(6px); }
+.mg-fullscreen .minigame-round-badge {
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-white);
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
+  font-weight: 800;
 }
 
-.mg-fullscreen .minigame-timing.is-flash-hit .minigame-timing-track {
-  border-color: #4ade80;
-  animation: mg-hit-ring 0.34s ease-out;
+.mg-fullscreen .minigame-round-badge.is-active {
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
 }
 
-.mg-fullscreen .minigame-timing.is-flash-miss .minigame-timing-track {
-  border-color: #fb7185;
-  animation: mg-miss-shake 0.24s ease-in-out;
+.mg-fullscreen .minigame-round-badge.is-hit {
+  background: var(--mg-ink);
+  color: var(--mg-yellow);
+}
+
+.mg-fullscreen .minigame-round-badge.is-miss {
+  background: var(--mg-red);
+  color: var(--mg-white);
+}
+
+.mg-fullscreen .minigame-round-stat {
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
+  font-weight: 900;
 }
 
 .mg-fullscreen .minigame-timing-stage {
   max-width: 780px;
   margin: 0 auto;
-  padding: 20px 0 8px;
+  padding: 16px 0 8px;
 }
 
 .mg-fullscreen .minigame-timing-track {
   position: relative;
-  height: 58px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #0d111a 0%, #161c28 100%);
-  border: 2px solid rgba(255, 255, 255, 0.22);
-  box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.65), 0 12px 30px rgba(0, 0, 0, 0.42);
-  margin-bottom: 18px;
+  height: 54px;
+  border-radius: 0;
+  background: var(--mg-ink);
+  border: 2px solid var(--mg-ink);
+  box-shadow: 5px 5px 0 var(--mg-red);
+  margin-bottom: 20px;
 }
 
 .mg-timing-ticks {
@@ -515,8 +592,8 @@
   inset: 0;
   background-image: repeating-linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0.09) 0,
-    rgba(255, 255, 255, 0.09) 1px,
+    rgba(255, 243, 223, 0.16) 0,
+    rgba(255, 243, 223, 0.16) 1px,
     transparent 1px,
     transparent 5%
   );
@@ -526,110 +603,197 @@
 .mg-fullscreen .minigame-timing-window {
   top: 4px;
   bottom: 4px;
-  background: linear-gradient(180deg, rgba(52, 211, 153, 0.45), rgba(16, 185, 129, 0.28));
-  border: 2px solid #5eead4;
-  box-shadow: 0 0 22px rgba(94, 234, 212, 0.45);
+  border-radius: 0;
+  background: rgba(238, 255, 83, 0.34);
+  border: 2px solid var(--mg-yellow);
 }
 
 .mg-fullscreen .minigame-timing-cursor {
-  width: 18px;
-  height: 46px;
-  border-radius: 9px;
-  background: linear-gradient(180deg, #ffffff 0%, #ffd996 100%);
-  border: 2px solid #2b1d08;
-  box-shadow: 0 0 16px rgba(255, 217, 150, 0.85), 0 4px 12px rgba(0, 0, 0, 0.55);
+  width: 14px;
+  height: 44px;
+  border-radius: 0;
+  background: var(--mg-yellow);
+  border: 2px solid var(--mg-ink);
+  box-shadow: 0 0 0 2px var(--mg-paper);
+}
+
+.mg-fullscreen .minigame-inline-feedback {
+  margin-top: 12px;
+  font-family: var(--mg-mono);
+  font-weight: 900;
+}
+
+.mg-fullscreen .minigame-inline-feedback.is-hit {
+  color: var(--mg-green-ink);
+}
+
+.mg-fullscreen .minigame-inline-feedback.is-miss {
+  color: #b4180d;
 }
 
 .mg-arcade-cta {
-  min-width: min(360px, 100%);
-  min-height: 66px !important;
-  font-size: 20px !important;
-  border-radius: 16px !important;
+  min-width: min(340px, 100%);
+  min-height: 60px !important;
+  font-size: 19px !important;
 }
 
-/* 3. Minefield Scan：大尺寸战术排雷板 */
+/* =========================================================
+   3. 战术排雷 (MinefieldScanGame)
+   ========================================================= */
 .mg-fullscreen .minigame-minefield-meta {
   max-width: 440px;
-  margin: 0 auto 16px;
-  font-size: 15px;
+  margin: 0 auto 14px;
+  padding: 8px 12px;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-blue);
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
+  font-size: 14px;
+  font-weight: 800;
 }
 
 .mg-fullscreen .minigame-mine-grid {
-  gap: 12px;
+  gap: 8px;
   max-width: 430px;
 }
 
 .mg-fullscreen .minigame-mine-cell {
-  border-radius: 15px;
-  font-size: clamp(22px, 2.8vw, 28px);
+  border-radius: 0;
+  font-family: var(--mg-display);
+  font-size: clamp(20px, 2.6vw, 26px);
+  font-weight: 900;
 }
 
 .mg-fullscreen .minigame-mine-cell.is-revealed {
-  background: rgba(12, 16, 24, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.55);
+  background: var(--mg-paper-alt);
+  border: 2px solid var(--mg-ink);
+  color: var(--mg-ink);
+  box-shadow: none;
+}
+
+.mg-fullscreen .minigame-mine-cell.is-clue-0 { color: rgba(22, 21, 20, 0.25); }
+.mg-fullscreen .minigame-mine-cell.is-clue-1 { color: #0b57d0; }
+.mg-fullscreen .minigame-mine-cell.is-clue-2 { color: #0c6b47; }
+.mg-fullscreen .minigame-mine-cell.is-clue-3 { color: #c81e1e; }
+.mg-fullscreen .minigame-mine-cell.is-clue-4 { color: #5b21b6; }
+
+.mg-fullscreen .minigame-mine-cell.is-unknown {
+  background: var(--mg-white);
+  color: var(--mg-ink);
+}
+
+.mg-fullscreen .minigame-mine-cell.is-unknown:hover:not(:disabled) {
+  background: var(--mg-blue);
 }
 
 .mg-fullscreen .minigame-mine-cell.is-unknown.is-flagged {
-  background: linear-gradient(180deg, #b45309 0%, #78350f 100%);
-  border-color: #fbbf24;
-  box-shadow: 0 6px 0 #451a03, 0 0 22px rgba(251, 191, 36, 0.35);
+  background: var(--mg-red);
+  color: var(--mg-paper);
 }
 
-/* 4. Stroop Calm：高对比纸感标题卡 + 巨型街机四色键 */
+/* =========================================================
+   4. 高压抗扰 (StroopCalmGame)
+   ========================================================= */
 .mg-fullscreen .minigame-stroop-progress {
   max-width: 680px;
-  margin: 0 auto 16px;
+  margin: 0 auto 14px;
+}
+
+.mg-fullscreen .minigame-stroop-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-white);
+}
+
+.mg-fullscreen .minigame-stroop-dot.is-active {
+  background: var(--mg-yellow);
+  transform: scale(1.15);
+}
+
+.mg-fullscreen .minigame-stroop-dot.is-done {
+  background: var(--mg-ink);
 }
 
 .mg-fullscreen .minigame-stroop-rule {
   max-width: 680px;
   margin: 0 auto 14px;
-  padding: 11px 18px;
-  font-size: 16px;
-  border-radius: 12px;
+  padding: 10px 16px;
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  font-size: 15.5px;
+  font-weight: 900;
+}
+
+.mg-fullscreen .minigame-stroop-rule.is-ink {
+  background: var(--mg-blue);
+  color: var(--mg-ink);
+}
+
+.mg-fullscreen .minigame-stroop-rule.is-word {
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
 }
 
 .mg-fullscreen .minigame-stroop-card {
   max-width: 680px;
-  height: clamp(132px, 20vh, 176px);
+  height: clamp(128px, 19vh, 170px);
   margin: 0 auto 16px;
-  border-radius: 20px;
-  background: linear-gradient(165deg, #fbf7ee 0%, #ede4d3 100%);
-  border: 2px solid rgba(255, 255, 255, 0.72);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 2px 0 #ffffff;
+  border-radius: 0;
+  background: var(--mg-white);
+  border: 2px solid var(--mg-ink);
+  box-shadow: 6px 6px 0 var(--mg-ink);
 }
 
 .mg-fullscreen .minigame-stroop-word {
-  font-size: clamp(58px, 7vw, 82px);
+  font-family: var(--mg-display);
+  font-size: clamp(54px, 7vw, 78px);
   font-weight: 900;
 }
 
 .mg-fullscreen .minigame-stroop-options {
   max-width: 680px;
   margin: 0 auto;
-  gap: 14px;
+  gap: 12px;
 }
 
 .mg-fullscreen .minigame-stroop-btn {
-  min-height: 78px;
-  padding: 0 20px;
-  border-radius: 16px;
-  font-size: 20px;
-  color: #ffffff;
+  min-height: 68px;
+  padding: 0 18px;
+  background: var(--mg-ink);
+  color: var(--mg-paper);
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.mg-fullscreen .minigame-stroop-btn:hover:not(:disabled) {
+  background: #2b2927;
 }
 
 .mg-fullscreen .minigame-color-swatch {
-  width: 24px;
-  height: 24px;
-  box-shadow: 0 0 12px rgba(255, 255, 255, 0.25);
+  width: 22px;
+  height: 22px;
+  border-radius: 0;
+  border: 2px solid var(--mg-white);
 }
 
-/* 5. Clue Lock：左线索档案 + 右机械密码盘双栏 */
+.mg-fullscreen .minigame-key-badge {
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
+  font-weight: 800;
+}
+
+/* =========================================================
+   5. 密码破译 (ClueLockGame)
+   ========================================================= */
 .mg-lock-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 26px;
+  gap: 22px;
   align-items: center;
 }
 
@@ -639,224 +803,160 @@
 }
 
 .mg-fullscreen .minigame-lock-clue {
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: rgba(12, 14, 20, 0.76);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 12px 14px;
+  border-radius: 0;
+  background: var(--mg-white);
+  border: 2px solid var(--mg-ink);
+  box-shadow: 4px 4px 0 var(--mg-ink);
 }
 
 .mg-fullscreen .minigame-clue-digit {
-  width: 38px;
-  height: 44px;
+  width: 36px;
+  height: 42px;
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-ink);
+  color: var(--mg-yellow);
+  font-family: var(--mg-mono);
   font-size: 20px;
-  border-radius: 10px;
+  font-weight: 900;
 }
 
 .mg-fullscreen .minigame-clue-desc {
-  font-size: 14px;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--mg-ink);
+}
+
+.mg-fullscreen .minigame-clue-desc.is-zero {
+  color: var(--mg-ink-soft);
 }
 
 .mg-lock-console {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 20px;
-  border-radius: 20px;
-  background: rgba(10, 12, 17, 0.68);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 3px 12px rgba(0, 0, 0, 0.55);
+  padding: 18px;
+  border-radius: 0;
+  background: var(--mg-blue);
+  border: 2px solid var(--mg-ink);
+  box-shadow: 5px 5px 0 var(--mg-ink);
 }
 
 .mg-fullscreen .minigame-lock-dials {
-  gap: 18px;
+  gap: 14px;
   margin: 4px 0 8px;
 }
 
 .mg-fullscreen .minigame-dial {
-  padding: 10px 14px;
-  border-radius: 18px;
-  border: 2px solid rgba(255, 255, 255, 0.22);
-  background: linear-gradient(180deg, #2b303c 0%, #1c2029 100%);
-  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.45);
-  transition: border-color 0.15s ease, transform 0.12s ease;
+  padding: 10px 12px;
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  background: var(--mg-white);
+  box-shadow: 4px 4px 0 var(--mg-ink);
 }
 
 .mg-fullscreen .minigame-dial.is-active {
-  border-color: var(--mg-accent);
-  box-shadow: 0 0 24px rgba(var(--mg-accent-rgb), 0.32), 0 10px 22px rgba(0, 0, 0, 0.45);
+  background: var(--mg-yellow);
 }
 
 .mg-fullscreen .minigame-dial.is-pulsing {
-  transform: scale(1.04);
+  transform: translate(-1px, -1px);
 }
 
 .mg-fullscreen .minigame-dial-step {
-  width: 64px;
-  height: 38px;
-  border-radius: 10px;
-  font-size: 15px;
-  color: #f8f5ef;
+  width: 58px;
+  height: 36px;
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-ink);
+  color: var(--mg-paper);
+  font-weight: 800;
+}
+
+.mg-fullscreen .minigame-dial-step:hover:not(:disabled) {
+  background: var(--mg-red);
+  color: var(--mg-white);
 }
 
 .mg-fullscreen .minigame-dial-value {
-  font-size: 38px;
+  font-family: var(--mg-display);
+  font-size: 36px;
   line-height: 1.2;
-  min-width: 52px;
+  min-width: 48px;
   padding: 6px 0;
-  color: #fff6e4;
-}
-
-/* 6. Crossroad Route：大尺寸发光管路棋盘 */
-.mg-fullscreen .minigame-route-status {
-  max-width: 440px;
-  margin: 0 auto 16px;
-  font-size: 14px;
-}
-
-.mg-fullscreen .minigame-route-grid {
-  gap: 12px;
-  max-width: 440px;
-}
-
-.mg-fullscreen .minigame-route-tile {
-  border-radius: 16px;
-}
-
-.mg-fullscreen .minigame-route-tile.is-energized {
-  border-color: rgba(74, 222, 128, 0.72);
-  background: linear-gradient(180deg, rgba(22, 66, 48, 0.9) 0%, rgba(14, 42, 31, 0.96) 100%);
-  box-shadow: 0 6px 0 #072216, 0 0 22px rgba(74, 222, 128, 0.25);
-}
-
-.mg-fullscreen .minigame-route-tile.is-energized .minigame-route-svg {
-  stroke: #6ee7b7;
-  filter: drop-shadow(0 0 6px rgba(110, 231, 183, 0.75));
-}
-
-/* 全屏结算板 */
-.mg-result-board {
-  max-width: 600px;
-  width: 100%;
-  margin: 0 auto;
-  padding: clamp(28px, 4vw, 44px);
-  border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: linear-gradient(170deg, rgba(26, 30, 40, 0.9) 0%, rgba(15, 18, 25, 0.95) 100%);
-  backdrop-filter: blur(16px);
-  text-align: center;
-  justify-items: center;
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
-}
-
-.mg-result-seal {
-  display: inline-flex;
-  padding: 4px 14px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  border: 1px solid rgba(var(--mg-accent-rgb), 0.45);
-  background: rgba(var(--mg-accent-rgb), 0.16);
-  color: var(--mg-accent);
-}
-
-.mg-result-board.is-passed .mg-result-seal {
-  border-color: rgba(110, 231, 183, 0.55);
-  background: rgba(16, 185, 129, 0.18);
-  color: #6ee7b7;
-}
-
-.mg-result-board strong {
-  font-family: var(--v2-serif, Georgia, serif);
-  font-size: clamp(26px, 3vw, 32px);
-}
-
-.mg-result-board p {
-  font-size: 16px;
-  color: #ddd5c7;
-  max-width: 460px;
-}
-
-@media (max-width: 760px) {
-  .mg-hud-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
-  }
-  .mg-hud-audio {
-    justify-content: flex-end;
-  }
-  .mg-lock-layout {
-    grid-template-columns: 1fr;
-    gap: 16px;
-  }
-  .mg-fullscreen .minigame-options {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .mg-fullscreen .minigame-dial-step {
-    width: 54px;
-    height: 36px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .minigame-overlay.mg-fullscreen,
-  .mg-stage-bg,
-  .mg-fullscreen .minigame-symbol.is-selected {
-    animation: none !important;
-  }
-  .mg-fullscreen .mg-keycap,
-  .mg-fullscreen .minigame-primary,
-  .mg-fullscreen .minigame-secondary,
-  .mg-audio-btn {
-    transition: none;
-  }
+  color: var(--mg-ink);
 }
 
 /* =========================================================
-   6 款 Steam / 4399 旗舰新作专属视觉与街机质感样式
+   6. 局势贯通 (CrossroadRouteGame)
    ========================================================= */
+.mg-fullscreen .minigame-route-status {
+  max-width: 440px;
+  margin: 0 auto 14px;
+  font-size: 13.5px;
+}
 
-.mg-hud-back-row {
-  display: flex;
-  align-items: center;
+.mg-fullscreen .minigame-route-anchor {
+  color: var(--mg-ink);
+  font-weight: 800;
+}
+
+.mg-fullscreen .minigame-route-badge {
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-white);
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
+  font-weight: 800;
+}
+
+.mg-fullscreen .minigame-route-badge.is-connected {
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
+}
+
+.mg-fullscreen .minigame-route-grid {
   gap: 10px;
+  max-width: 430px;
 }
 
-.mg-back-btn {
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(17, 22, 33, 0.72);
-  color: #f3ece0;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 0.12s ease, background 0.15s ease;
+.mg-fullscreen .minigame-route-tile {
+  background: var(--mg-ink);
 }
 
-.mg-back-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-  transform: translateY(-1px);
+.mg-fullscreen .minigame-route-tile.is-energized {
+  background: var(--mg-ink);
+  border-color: var(--mg-ink);
+  box-shadow: 4px 4px 0 var(--mg-yellow);
 }
 
-.mg-kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(15, 23, 42, 0.78);
-  color: #f8fafc;
-  font-size: 11.5px;
-  font-weight: 700;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+.mg-fullscreen .minigame-route-svg {
+  stroke: #7a7368;
 }
 
-/* 1. 证物核查台 (evidence_desk) */
+.mg-fullscreen .minigame-route-tile.is-energized .minigame-route-svg {
+  stroke: var(--mg-yellow);
+  filter: none;
+}
+
+.mg-fullscreen .minigame-tile-tag {
+  border-radius: 0;
+  border: 1px solid var(--mg-ink);
+  background: var(--mg-blue);
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
+  font-weight: 900;
+}
+
+.mg-fullscreen .minigame-tile-tag.is-goal {
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
+}
+
+/* =========================================================
+   7. 证物核查台 (EvidenceDeskGame)
+   ========================================================= */
 .mg-evidence-topbar {
   display: grid;
   gap: 8px;
@@ -870,46 +970,48 @@
 }
 
 .mg-doc-pill {
-  padding: 4px 12px;
-  border-radius: 999px;
+  padding: 5px 12px;
+  border-radius: 0;
+  font-family: var(--mg-mono);
   font-size: 12.5px;
-  font-weight: 700;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.06);
-  color: #cbd5e1;
+  font-weight: 800;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-white);
+  color: var(--mg-ink);
 }
 
 .mg-doc-pill.is-active {
-  border-color: rgba(245, 158, 11, 0.65);
-  background: rgba(245, 158, 11, 0.18);
-  color: #fde68a;
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
+  box-shadow: 3px 3px 0 var(--mg-ink);
 }
 
 .mg-doc-pill.is-approved {
-  border-color: rgba(52, 211, 153, 0.55);
-  color: #6ee7b7;
+  background: var(--mg-ink);
+  color: var(--mg-yellow);
 }
 
 .mg-doc-pill.is-rejected {
-  border-color: rgba(244, 63, 94, 0.55);
-  color: #fda4af;
+  background: var(--mg-red);
+  color: var(--mg-white);
 }
 
 .mg-desk-surface {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(240px, 0.85fr);
-  gap: 16px;
+  gap: 18px;
   align-items: stretch;
+  margin-top: 12px;
 }
 
 .mg-paper-sheet {
   position: relative;
   padding: 18px 20px;
-  border-radius: 14px;
-  background: linear-gradient(165deg, #f5ecd8 0%, #eadbbf 100%);
-  color: #2c241b;
-  border: 1px solid #cdb891;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  border-radius: 0;
+  background: var(--mg-white);
+  color: var(--mg-ink);
+  border: 2px solid var(--mg-ink);
+  box-shadow: 6px 6px 0 var(--mg-ink);
   overflow: hidden;
   display: grid;
   gap: 14px;
@@ -926,38 +1028,43 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  border-bottom: 2px solid rgba(120, 82, 42, 0.28);
+  gap: 12px;
+  border-bottom: 2px solid var(--mg-ink);
   padding-bottom: 10px;
 }
 
 .mg-paper-head h3 {
   margin: 4px 0 2px;
-  font-family: var(--v2-serif, Georgia, serif);
+  font-family: var(--mg-display);
   font-size: 20px;
-  color: #1f1912;
+  font-weight: 900;
+  color: var(--mg-ink);
 }
 
 .mg-paper-serial {
-  font-family: ui-monospace, Menlo, monospace;
+  font-family: var(--mg-mono);
   font-size: 11.5px;
   font-weight: 800;
-  letter-spacing: 0.12em;
-  color: #991b1b;
+  letter-spacing: 0.1em;
+  color: var(--mg-red);
 }
 
 .mg-paper-subtitle {
   margin: 0;
   font-size: 13px;
-  color: #5c4d3c;
+  font-weight: 600;
+  color: var(--mg-ink-soft);
 }
 
 .mg-paper-clip {
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: 1px dashed rgba(153, 27, 27, 0.45);
-  color: #991b1b;
+  padding: 4px 9px;
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 900;
 }
 
 .mg-paper-fields {
@@ -974,24 +1081,31 @@
   gap: 10px;
   width: 100%;
   padding: 10px 12px;
-  border-radius: 10px;
-  border: 1.5px solid rgba(107, 83, 53, 0.22);
-  background: rgba(255, 252, 245, 0.62);
-  color: #1f1912;
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-paper);
+  color: var(--mg-ink);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.1s ease, background 0.15s ease;
+  transition: transform 110ms ease, box-shadow 110ms ease, background 110ms ease;
 }
 
 .mg-paper-field:hover:not(:disabled) {
-  border-color: #b45309;
-  background: rgba(255, 255, 255, 0.9);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--mg-ink);
+  background: var(--mg-blue);
 }
 
 .mg-paper-field.is-circled {
-  border-color: #dc2626;
-  background: rgba(254, 226, 226, 0.72);
-  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.24);
+  border: 2px solid var(--mg-ink);
+  background: var(--mg-red);
+  color: var(--mg-white);
+  box-shadow: 3px 3px 0 var(--mg-ink);
+}
+
+.mg-paper-field.is-circled .mg-field-label,
+.mg-paper-field.is-circled .mg-field-value {
+  color: var(--mg-white);
 }
 
 .mg-field-label {
@@ -999,72 +1113,61 @@
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: #5c4d3c;
+  font-weight: 700;
+  color: var(--mg-ink-soft);
 }
 
 .mg-field-value {
-  font-size: 14.5px;
-  font-weight: 700;
-  color: #18120c;
+  font-family: var(--mg-mono);
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--mg-ink);
 }
 
 .mg-red-circle-tag {
   padding: 2px 8px;
-  border-radius: 999px;
-  background: #dc2626;
-  color: #fff;
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 900;
 }
 
 .mg-stamp-imprint {
   position: absolute;
-  right: 22px;
-  bottom: 22px;
+  right: 20px;
+  bottom: 20px;
   z-index: 4;
   padding: 8px 16px;
   border: 4px solid currentColor;
-  border-radius: 10px;
+  border-radius: 0;
+  font-family: var(--mg-display);
   font-size: 18px;
   font-weight: 900;
   letter-spacing: 0.08em;
-  transform: rotate(-11deg);
+  transform: rotate(-10deg);
+  box-shadow: 4px 4px 0 var(--mg-ink);
   pointer-events: none;
-  animation: mg-stamp-drop 0.22s cubic-bezier(0.22, 1.5, 0.36, 1);
 }
 
 .mg-stamp-imprint.is-approve {
-  color: #047857;
-  background: rgba(236, 253, 245, 0.88);
+  color: var(--mg-ink);
+  background: var(--mg-yellow);
 }
 
 .mg-stamp-imprint.is-reject {
-  color: #b91c1c;
-  background: rgba(254, 242, 242, 0.88);
-}
-
-@keyframes mg-stamp-drop {
-  0% { transform: scale(1.9) rotate(-18deg); opacity: 0; }
-  100% { transform: scale(1) rotate(-11deg); opacity: 1; }
-}
-
-.mg-evidence-desk.is-shaking-approve,
-.mg-evidence-desk.is-shaking-reject {
-  animation: mg-desk-jolt 0.26s ease;
-}
-
-@keyframes mg-desk-jolt {
-  0%, 100% { transform: translate(0, 0); }
-  25% { transform: translate(-4px, 3px); }
-  55% { transform: translate(4px, -2px); }
-  80% { transform: translate(-2px, 1px); }
+  color: var(--mg-white);
+  background: var(--mg-red);
 }
 
 .mg-rule-clipboard {
   padding: 16px;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(20, 24, 34, 0.82);
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  background: var(--mg-blue);
+  color: var(--mg-ink);
+  box-shadow: 5px 5px 0 var(--mg-ink);
   display: grid;
   gap: 10px;
   align-content: start;
@@ -1072,9 +1175,12 @@
 
 .mg-rule-clipboard h4 {
   margin: 0;
-  font-size: 14px;
-  color: #fca5a5;
-  letter-spacing: 0.06em;
+  font-family: var(--mg-mono);
+  font-size: 13.5px;
+  font-weight: 900;
+  color: var(--mg-ink);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .mg-rule-list {
@@ -1083,15 +1189,17 @@
   display: grid;
   gap: 8px;
   font-size: 13.5px;
+  font-weight: 700;
   line-height: 1.5;
-  color: #e2e8f0;
+  color: var(--mg-ink);
 }
 
 .mg-stamp-tips {
   padding-top: 8px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.15);
+  border-top: 1.5px dashed var(--mg-ink);
   font-size: 12.5px;
-  color: #94a3b8;
+  font-weight: 700;
+  color: var(--mg-ink);
   display: grid;
   gap: 4px;
 }
@@ -1104,264 +1212,159 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 12px;
+  gap: 14px;
+  margin-top: 14px;
 }
 
 .mg-stamp-btn {
-  min-width: 170px;
+  min-width: 176px;
   padding: 10px 18px;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  color: #fff;
   cursor: pointer;
   display: grid;
   gap: 3px;
   text-align: center;
-  box-shadow: 0 6px 0 rgba(0, 0, 0, 0.42), 0 12px 24px rgba(0, 0, 0, 0.35);
-  transition: transform 0.1s ease, box-shadow 0.1s ease;
-}
-
-.mg-stamp-btn:active:not(:disabled) {
-  transform: translateY(4px);
-  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.42);
 }
 
 .mg-stamp-btn.is-approve {
-  background: linear-gradient(180deg, #10b981 0%, #047857 100%);
-  border-color: rgba(110, 231, 183, 0.55);
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
 }
 
 .mg-stamp-btn.is-reject {
-  background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
-  border-color: rgba(253, 164, 175, 0.55);
+  background: var(--mg-red);
+  color: var(--mg-white);
 }
 
 .mg-stamp-cap {
   font-size: 16px;
-  font-weight: 800;
+  font-weight: 900;
 }
 
-/* 2. 情绪天平 (emotion_scale) */
-.mg-scale-hud {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.mg-scale-badge-row {
-  display: flex;
-  flex-wrap: wrap;
+/* 系统备案底档对照表 */
+.mg-ref-ledger {
+  padding: 10px 12px;
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  background: var(--mg-paper);
+  color: var(--mg-ink);
+  display: grid;
   gap: 8px;
 }
 
-.mg-scale-pill {
-  padding: 4px 10px;
-  border-radius: 999px;
+.mg-ref-ledger h4 {
+  margin: 0;
+  font-family: var(--mg-mono);
   font-size: 12.5px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #e2e8f0;
+  font-weight: 900;
+  color: var(--mg-ink);
 }
 
-.mg-scale-pill.is-turn {
-  border-color: rgba(234, 179, 8, 0.55);
-  color: #fde047;
-}
-
-.mg-scale-meter {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  font-weight: 700;
-  color: #fde68a;
-}
-
-.mg-scale-meter-track {
-  width: 128px;
-  height: 9px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-}
-
-.mg-scale-meter-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #f59e0b, #34d399);
-  transition: width 0.35s ease;
-}
-
-.mg-balance-stage {
-  display: flex;
-  justify-content: center;
-}
-
-.mg-balance-svg {
-  width: min(360px, 100%);
-  height: 115px;
-}
-
-.mg-opponent-card {
-  padding: 14px 18px;
-  border-radius: 16px;
-  border: 1px solid rgba(234, 179, 8, 0.32);
-  background: rgba(15, 20, 30, 0.82);
+.mg-ref-list {
+  margin: 0;
   display: grid;
+  gap: 5px;
+}
+
+.mg-ref-row {
+  display: flex;
+  justify-content: space-between;
   gap: 8px;
+  font-size: 12.5px;
+  border-bottom: 1px solid rgba(22, 21, 20, 0.25);
+  padding-bottom: 4px;
 }
 
-.mg-opponent-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+.mg-ref-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
 }
 
-.mg-intent-badge {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: rgba(244, 63, 94, 0.22);
-  border: 1px solid rgba(253, 164, 175, 0.45);
-  color: #fda4af;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.mg-opponent-line {
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.55;
-  color: #f8fafc;
-}
-
-.mg-round-flash {
-  margin: 0;
-  font-size: 13px;
+.mg-ref-row dt {
+  color: var(--mg-ink-soft);
   font-weight: 700;
-  color: #93c5fd;
+  flex-shrink: 0;
 }
 
-.mg-round-flash.is-crit {
-  color: #6ee7b7;
+.mg-ref-row dd {
+  margin: 0;
+  color: var(--mg-ink);
+  font-weight: 900;
+  text-align: right;
+  font-family: var(--mg-mono);
 }
 
-.mg-round-flash.is-loss {
-  color: #fda4af;
-}
-
-.mg-hand-cards {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.mg-strategy-card {
-  position: relative;
-  padding: 14px 12px;
-  border-radius: 14px;
-  border: 1.5px solid rgba(234, 179, 8, 0.38);
-  background: linear-gradient(175deg, rgba(40, 34, 24, 0.92), rgba(20, 18, 15, 0.96));
-  color: #fef3c7;
-  cursor: pointer;
+.mg-rules-block {
   display: grid;
   gap: 6px;
-  text-align: left;
-  box-shadow: 0 5px 0 rgba(0, 0, 0, 0.42);
-  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.mg-strategy-card:hover:not(:disabled) {
-  transform: translateY(-4px);
-  border-color: #fde047;
-  box-shadow: 0 9px 0 rgba(0, 0, 0, 0.42), 0 0 18px rgba(250, 204, 21, 0.24);
-}
-
-.mg-strategy-card strong {
-  font-size: 15.5px;
-}
-
-.mg-strategy-card small {
-  font-size: 12px;
-  color: #cbd5e1;
-}
-
-.mg-card-hotkey {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.1);
-  font-size: 11px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* 3~6. Canvas 街机新作公共框与HUD */
+/* =========================================================
+   8. Canvas 街机新作公共框与 HUD（Bullet / Grapple / Stealth / Rhythm / Dino）
+   ========================================================= */
 .mg-arcade-hud {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  margin-bottom: 12px;
 }
 
 .mg-hud-badge {
-  padding: 5px 12px;
-  border-radius: 999px;
+  padding: 5px 11px;
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-white);
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
   font-size: 13px;
-  font-weight: 700;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(15, 23, 42, 0.78);
-  color: #e2e8f0;
+  font-weight: 800;
 }
 
-.mg-hud-badge.is-shield {
-  color: #7dd3fc;
-  border-color: rgba(56, 189, 248, 0.48);
+.mg-hud-badge.is-shield,
+.mg-hud-badge.is-key {
+  background: var(--mg-blue);
+  color: var(--mg-ink);
 }
 
 .mg-hud-badge.is-timer {
-  color: #fde68a;
-  border-color: rgba(251, 191, 36, 0.45);
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
 }
 
 .mg-hud-badge.is-score,
 .mg-hud-badge.is-combo {
-  color: #f9a8d4;
-  border-color: rgba(244, 114, 182, 0.48);
-}
-
-.mg-hud-badge.is-key {
-  color: #7dd3fc;
+  background: var(--mg-red);
+  color: var(--mg-white);
 }
 
 .mg-hud-badge.is-passed {
-  color: #6ee7b7;
-  border-color: rgba(52, 211, 153, 0.55);
+  background: var(--mg-ink);
+  color: var(--mg-yellow);
 }
 
 .mg-inline-bar {
   flex: 1 1 120px;
   max-width: 240px;
-  height: 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  height: 12px;
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  background: var(--mg-white);
   overflow: hidden;
 }
 
 .mg-inline-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, #f59e0b, #fde047);
+  background: var(--mg-red);
   transition: width 0.2s ease;
 }
 
 .mg-inline-bar-fill.is-pink {
-  background: linear-gradient(90deg, #38bdf8, #f472b6);
+  background: var(--mg-blue);
+}
+
+.mg-inline-bar-fill.is-emerald {
+  background: var(--mg-ink);
 }
 
 .mg-canvas-frame {
@@ -1370,39 +1373,37 @@
   margin: 0 auto;
   padding: 8px;
   box-sizing: border-box;
-  border-radius: 16px;
-  background: rgba(8, 12, 22, 0.92);
-  border: 2px solid rgba(255, 255, 255, 0.2);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55);
+  border-radius: 0;
+  background: var(--mg-ink);
+  border: 2px solid var(--mg-ink);
+  border-top: 6px solid var(--mg-accent);
+  box-shadow: 7px 7px 0 var(--mg-ink);
   max-width: 100%;
 }
 
 .mg-canvas-frame.is-neon-sky {
-  border-color: rgba(56, 189, 248, 0.65);
-  box-shadow: 0 0 28px rgba(56, 189, 248, 0.24), 0 20px 48px rgba(0, 0, 0, 0.6);
+  border-top-color: var(--mg-blue);
 }
 
-.mg-canvas-frame.is-neon-amber {
-  border-color: rgba(251, 191, 36, 0.58);
-  box-shadow: 0 0 24px rgba(251, 191, 36, 0.2), 0 20px 48px rgba(0, 0, 0, 0.6);
+.mg-canvas-frame.is-neon-amber,
+.mg-canvas-frame.is-neon-emerald {
+  border-top-color: var(--mg-yellow);
 }
 
 .mg-canvas-frame.is-neon-teal {
   width: fit-content;
-  border-color: rgba(45, 212, 191, 0.6);
-  box-shadow: 0 0 24px rgba(45, 212, 191, 0.2), 0 20px 48px rgba(0, 0, 0, 0.6);
+  border-top-color: var(--mg-blue);
 }
 
 .mg-canvas-frame.is-neon-pink {
-  border-color: rgba(244, 114, 182, 0.65);
-  box-shadow: 0 0 28px rgba(244, 114, 182, 0.24), 0 20px 48px rgba(0, 0, 0, 0.6);
+  border-top-color: var(--mg-red);
 }
 
 .mg-arcade-canvas {
   display: block;
   width: 100%;
   height: auto;
-  border-radius: 10px;
+  border-radius: 0;
   touch-action: none;
   cursor: crosshair;
 }
@@ -1419,7 +1420,7 @@
   display: block;
   width: min(340px, 78vw);
   height: auto;
-  border-radius: 10px;
+  border-radius: 0;
 }
 
 .mg-dpad-panel {
@@ -1438,16 +1439,21 @@
 .mg-dpad-btn {
   width: 56px;
   height: 52px;
+  background: var(--mg-white);
+  color: var(--mg-ink);
   font-size: 20px;
-  font-weight: 800;
-  border-radius: 12px;
+  font-weight: 900;
+}
+
+.mg-dpad-btn:hover:not(:disabled) {
+  background: var(--mg-blue);
 }
 
 .mg-stealth-subactions {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .mg-rhythm-cabinet {
@@ -1465,11 +1471,12 @@
 
 .mg-rhythm-pad {
   position: relative;
-  height: 58px;
-  border-radius: 12px;
-  font-size: 20px;
-  font-weight: 800;
-  color: #f8fafc;
+  height: 56px;
+  background: var(--mg-white);
+  color: var(--mg-ink);
+  font-family: var(--mg-display);
+  font-size: 19px;
+  font-weight: 900;
   overflow: hidden;
 }
 
@@ -1477,113 +1484,19 @@
   content: "";
   position: absolute;
   top: 0;
-  left: 12%;
-  right: 12%;
-  height: 3px;
-  border-radius: 0 0 4px 4px;
-  opacity: 0.9;
+  left: 0;
+  right: 0;
+  height: 5px;
 }
 
-.mg-rhythm-pad.lane-0::before { background: #38bdf8; }
-.mg-rhythm-pad.lane-1::before { background: #a78bfa; }
-.mg-rhythm-pad.lane-2::before { background: #f472b6; }
-.mg-rhythm-pad.lane-3::before { background: #fbbf24; }
+.mg-rhythm-pad.lane-0::before { background: var(--mg-blue); }
+.mg-rhythm-pad.lane-1::before { background: var(--mg-ink); }
+.mg-rhythm-pad.lane-2::before { background: var(--mg-red); }
+.mg-rhythm-pad.lane-3::before { background: var(--mg-yellow); }
 
-.mg-rhythm-pad.lane-0.is-pressed { border-color: #38bdf8; background: rgba(56, 189, 248, 0.24); box-shadow: 0 0 18px rgba(56, 189, 248, 0.55); transform: translateY(3px); }
-.mg-rhythm-pad.lane-1.is-pressed { border-color: #a78bfa; background: rgba(167, 139, 250, 0.24); box-shadow: 0 0 18px rgba(167, 139, 250, 0.55); transform: translateY(3px); }
-.mg-rhythm-pad.lane-2.is-pressed { border-color: #f472b6; background: rgba(244, 114, 182, 0.24); box-shadow: 0 0 18px rgba(244, 114, 182, 0.55); transform: translateY(3px); }
-.mg-rhythm-pad.lane-3.is-pressed { border-color: #fbbf24; background: rgba(251, 191, 36, 0.24); box-shadow: 0 0 18px rgba(251, 191, 36, 0.55); transform: translateY(3px); }
-
-/* 实验室分区标题 */
-.mg-lab-section {
-  display: grid;
-  gap: 14px;
-  margin-top: 22px;
-}
-
-.mg-lab-section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.mg-lab-section-head h2 {
-  margin: 0;
-  font-size: 20px;
-}
-
-.mg-lab-inspiration {
-  margin: 0;
-  font-size: 12px;
-  color: #fde68a;
-  opacity: 0.9;
-}
-
-/* 系统备案底档对照表 */
-.mg-ref-ledger {
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(251, 191, 36, 0.35);
-  background: rgba(245, 158, 11, 0.08);
-  display: grid;
-  gap: 8px;
-}
-
-.mg-ref-ledger h4 {
-  margin: 0;
-  font-size: 13px;
-  color: #fde68a;
-  letter-spacing: 0.04em;
-}
-
-.mg-ref-list {
-  margin: 0;
-  display: grid;
-  gap: 5px;
-}
-
-.mg-ref-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
-  border-bottom: 1px dashed rgba(255, 255, 255, 0.1);
-  padding-bottom: 4px;
-}
-
-.mg-ref-row:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
-}
-
-.mg-ref-row dt {
-  color: #94a3b8;
-  flex-shrink: 0;
-}
-
-.mg-ref-row dd {
-  margin: 0;
-  color: #fef3c7;
-  font-weight: 700;
-  text-align: right;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.mg-rules-block {
-  display: grid;
-  gap: 6px;
-}
-
-/* 小恐龙快跑画框与键帽 */
-.mg-canvas-frame.is-neon-emerald {
-  border-color: rgba(52, 211, 153, 0.62);
-  box-shadow: 0 0 26px rgba(16, 185, 129, 0.24), 0 20px 48px rgba(0, 0, 0, 0.6);
-}
-
-.mg-inline-bar-fill.is-emerald {
-  background: linear-gradient(90deg, #10b981, #fde047);
+.mg-rhythm-pad.is-pressed {
+  background: var(--mg-yellow);
+  color: var(--mg-ink);
 }
 
 .mg-dino-controls {
@@ -1591,15 +1504,17 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
+  margin-top: 12px;
 }
 
 .mg-dino-btn {
   min-width: 170px;
+  min-height: 48px;
   padding: 10px 18px;
-  border-radius: 12px;
+  background: var(--mg-white);
+  color: var(--mg-ink);
   font-size: 15px;
-  font-weight: 700;
-  color: #f8fafc;
+  font-weight: 900;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1607,20 +1522,451 @@
 }
 
 .mg-dino-btn.is-jump {
-  border-color: rgba(52, 211, 153, 0.55);
+  background: var(--mg-yellow);
 }
 
 .mg-dino-btn.is-duck.is-pressed {
-  border-color: #fbbf24;
-  background: rgba(251, 191, 36, 0.2);
-  transform: translateY(3px);
+  background: var(--mg-blue);
 }
 
+/* 策略卡牌兜底样式（保持高对比） */
+.mg-scale-hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mg-scale-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mg-scale-pill {
+  padding: 4px 10px;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-white);
+  color: var(--mg-ink);
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.mg-scale-pill.is-turn {
+  background: var(--mg-yellow);
+}
+
+.mg-hand-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mg-strategy-card {
+  position: relative;
+  padding: 14px 12px;
+  background: var(--mg-white);
+  color: var(--mg-ink);
+  cursor: pointer;
+  display: grid;
+  gap: 6px;
+  text-align: left;
+}
+
+.mg-strategy-card:hover:not(:disabled) {
+  background: var(--mg-yellow);
+}
+
+.mg-strategy-card strong {
+  font-size: 15.5px;
+}
+
+.mg-strategy-card small {
+  font-size: 12px;
+  color: var(--mg-ink-soft);
+}
+
+.mg-card-hotkey {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--mg-ink);
+  background: var(--mg-ink);
+  color: var(--mg-yellow);
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* =========================================================
+   9. 海报回执结算板 (.mg-result-board)
+   ========================================================= */
+.mg-result-board {
+  position: relative;
+  max-width: 600px;
+  width: 100%;
+  margin: 0 auto;
+  padding: clamp(26px, 4vw, 40px);
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  border-top: 8px solid var(--mg-ink);
+  background: var(--mg-paper);
+  color: var(--mg-ink);
+  text-align: center;
+  justify-items: center;
+  box-shadow: 8px 8px 0 var(--mg-ink);
+  box-sizing: border-box;
+}
+
+.mg-result-board.is-passed {
+  border-top-color: var(--mg-yellow);
+}
+
+.mg-result-board.is-failed {
+  border-top-color: var(--mg-red);
+}
+
+.mg-result-seal {
+  display: inline-flex;
+  padding: 4px 14px;
+  border-radius: 0;
+  border: 2px solid var(--mg-ink);
+  box-shadow: 3px 3px 0 var(--mg-ink);
+  font-family: var(--mg-display);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  background: var(--mg-ink);
+  color: var(--mg-yellow);
+  transform: rotate(-3deg);
+}
+
+.mg-result-board.is-failed .mg-result-seal {
+  background: var(--mg-red);
+  color: var(--mg-white);
+}
+
+.mg-result-board strong {
+  font-family: var(--mg-display);
+  font-size: clamp(26px, 3vw, 34px);
+  font-weight: 900;
+  color: var(--mg-ink) !important;
+}
+
+.mg-result-board p {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--mg-ink) !important;
+  max-width: 460px;
+}
+
+.mg-fullscreen .minigame-error {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 2px solid var(--mg-ink);
+  background: var(--mg-red);
+  color: var(--mg-white);
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 4px 4px 0 var(--mg-ink);
+}
+
+/* =========================================================
+   10. 小游戏实验室目录页 (.mg-lab-page) 撞色海报风
+   ========================================================= */
+.mg-lab-page {
+  background: var(--mg-blue);
+  color: var(--mg-ink);
+  overflow-x: clip;
+}
+
+.mg-lab-page .mg-lab-topbar {
+  border: 2px solid var(--mg-ink);
+  border-radius: 0;
+  background: var(--mg-paper);
+  padding: 10px 16px;
+  box-shadow: 4px 4px 0 var(--mg-ink);
+}
+
+.mg-lab-page .mg-lab-topbar .v2-link,
+.mg-lab-page .mg-lab-topbar .v2-meta {
+  color: var(--mg-ink);
+  font-weight: 800;
+}
+
+.mg-lab-page .mg-lab-hero {
+  position: relative;
+  border: 2px solid var(--mg-ink);
+  border-top: 8px solid var(--mg-red);
+  border-radius: 0;
+  background: var(--mg-paper);
+  color: var(--mg-ink);
+  padding: clamp(20px, 3vw, 32px);
+  box-shadow: 7px 7px 0 var(--mg-ink);
+  margin-top: 16px;
+}
+
+.mg-lab-hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mg-mono);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  margin-bottom: 8px;
+}
+
+.mg-lab-page .mg-lab-hero h1 {
+  margin: 0;
+  font-family: var(--mg-display);
+  font-size: clamp(28px, 4vw, 42px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--mg-ink);
+}
+
+.mg-lab-page .mg-lab-hero .v2-tagline {
+  margin-top: 10px;
+  color: var(--mg-ink);
+  font-weight: 600;
+}
+
+.mg-lab-section {
+  display: grid;
+  gap: 14px;
+  margin-top: 26px;
+}
+
+.mg-lab-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 2px solid var(--mg-ink);
+  background: var(--mg-paper);
+  box-shadow: 4px 4px 0 var(--mg-ink);
+}
+
+.mg-lab-section-head h2 {
+  margin: 0;
+  font-family: var(--mg-display);
+  font-size: 20px;
+  color: var(--mg-ink);
+}
+
+.mg-lab-section-head .v2-meta {
+  color: var(--mg-ink);
+  font-family: var(--mg-mono);
+  font-weight: 800;
+}
+
+.mg-lab-inspiration {
+  margin: 0;
+  display: inline-block;
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-yellow);
+  font-family: var(--mg-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--mg-ink);
+}
+
+.mg-lab-page .mg-lab-card {
+  border: 2px solid var(--mg-ink);
+  border-radius: 0;
+  background: var(--mg-paper);
+  color: var(--mg-ink);
+  box-shadow: 5px 5px 0 var(--mg-ink);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.mg-lab-page .mg-lab-card:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 7px 7px 0 var(--mg-ink);
+}
+
+.mg-lab-page .mg-lab-badge {
+  border-radius: 0;
+  border: 1.5px solid var(--mg-ink);
+  background: var(--mg-ink);
+  color: var(--mg-yellow);
+  font-family: var(--mg-mono);
+  font-weight: 800;
+}
+
+.mg-lab-page .mg-lab-time,
+.mg-lab-page .mg-lab-summary,
+.mg-lab-page .mg-lab-record {
+  color: var(--mg-ink-soft);
+}
+
+.mg-lab-page .mg-lab-card h2 {
+  color: var(--mg-ink);
+  font-family: var(--mg-display);
+}
+
+/* =========================================================
+   11. 差异化幕布入场与无障碍降级保护
+   ========================================================= */
+@keyframes mg-curtain-reveal {
+  from {
+    opacity: 0.4;
+    clip-path: inset(-14px 100% -14px -14px);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(-14px);
+  }
+}
+
+@keyframes mg-stamp-drop {
+  0% { transform: scale(1.75) rotate(-16deg); opacity: 0; }
+  100% { transform: scale(1) rotate(-10deg); opacity: 1; }
+}
+
+@keyframes mg-desk-jolt {
+  0%, 100% { transform: translate(0, 0); }
+  25% { transform: translate(-4px, 3px); }
+  55% { transform: translate(4px, -2px); }
+  80% { transform: translate(-2px, 1px); }
+}
+
+@keyframes mg-hit-ring {
+  0% { box-shadow: 5px 5px 0 var(--mg-ink), 0 0 0 0 var(--mg-yellow); }
+  100% { box-shadow: 5px 5px 0 var(--mg-ink), 0 0 0 18px rgba(238, 255, 83, 0); }
+}
+
+@keyframes mg-miss-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-6px); }
+  75% { transform: translateX(6px); }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .mg-board-surface,
+  .mg-result-board {
+    animation: mg-curtain-reveal 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .mg-stamp-imprint {
+    animation: mg-stamp-drop 220ms cubic-bezier(0.22, 1.5, 0.36, 1);
+  }
+
+  .mg-evidence-desk.is-shaking-approve,
+  .mg-evidence-desk.is-shaking-reject {
+    animation: mg-desk-jolt 260ms ease;
+  }
+
+  .mg-fullscreen .minigame-timing.is-flash-hit .minigame-timing-track {
+    animation: mg-hit-ring 340ms ease-out;
+  }
+
+  .mg-fullscreen .minigame-timing.is-flash-miss .minigame-timing-track {
+    animation: mg-miss-shake 240ms ease-in-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mg-board-surface,
+  .mg-result-board,
+  .mg-stamp-imprint,
+  .mg-evidence-desk.is-shaking-approve,
+  .mg-evidence-desk.is-shaking-reject,
+  .mg-fullscreen .minigame-timing.is-flash-hit .minigame-timing-track,
+  .mg-fullscreen .minigame-timing.is-flash-miss .minigame-timing-track {
+    animation: none !important;
+  }
+
+  .mg-back-btn,
+  .mg-audio-btn,
+  .mg-fullscreen .mg-keycap,
+  .mg-fullscreen .minigame-primary,
+  .mg-fullscreen .minigame-secondary,
+  .mg-fullscreen .minigame-option,
+  .mg-fullscreen .minigame-stroop-btn,
+  .mg-fullscreen .minigame-mine-cell.is-unknown,
+  .mg-fullscreen .minigame-route-tile,
+  .mg-fullscreen .mg-stamp-btn,
+  .mg-fullscreen .mg-strategy-card,
+  .mg-fullscreen .mg-dpad-btn,
+  .mg-fullscreen .mg-rhythm-pad,
+  .mg-fullscreen .mg-dino-btn,
+  .mg-lab-page .minigame-primary,
+  .mg-lab-page .mg-lab-card {
+    transition: none;
+  }
+}
+
+/* =========================================================
+   12. 移动端响应式适配（覆盖 390px 手机零横向溢出）
+   ========================================================= */
 @media (max-width: 760px) {
+  .mg-hud-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .mg-hud-audio {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+
   .mg-desk-surface {
     grid-template-columns: 1fr;
   }
+
+  .mg-lock-layout {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
   .mg-hand-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mg-fullscreen .minigame-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mg-fullscreen .minigame-dial-step {
+    width: 52px;
+    height: 36px;
+  }
+
+  .mg-editorial-cross {
+    top: -10px;
+    right: -10px;
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .mg-fullscreen .mg-stage-shell {
+    padding: 12px 12px 24px;
+  }
+
+  .mg-board-surface,
+  .mg-result-board {
+    box-shadow: 5px 5px 0 var(--mg-ink);
+  }
+
+  .mg-hud-bar {
+    box-shadow: 4px 4px 0 var(--mg-ink);
+  }
+
+  .mg-fullscreen .minigame-stroop-options {
+    grid-template-columns: 1fr;
   }
 }

@@ -4,9 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>人生岔路口 · 互动叙事体验</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* 自托管 Noto Serif SC 子集（187 个首页用字 + 标点拉丁），字形与 Google 原版一致。
+       可变字重 200-900 一个文件覆盖全部字重；换首页文案后需重跑 backend/scripts/subset_fonts.py。 */
+    @font-face {
+      font-family: "Noto Serif SC";
+      src: url("/fonts/noto-serif-home.woff2") format("woff2");
+      font-weight: 200 900;
+      font-style: normal;
+      font-display: swap;
+    }
+  </style>
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./archive.css" />
   <link rel="stylesheet" href="./desktop.css" media="(min-width: 960px)" />

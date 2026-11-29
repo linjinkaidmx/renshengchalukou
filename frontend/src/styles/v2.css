@@ -1490,6 +1490,104 @@
   100% { transform: translateX(250%); }
 }
 
+/* 开局序章：纸嫁衣式沉浸开场——全屏纯黑、居中竖条大字、逐页流式、点击翻页（不可加速）。
+   特异性带上 .v2-page 并放在 xuan-theme 规则之后，保证任何题材主题下都是纯黑幕、无卡片无边框。 */
+.v2-page .v2-opening-gate.is-prologue {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 24px;
+  background: #050506;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.v2-page .v2-opening-gate.is-prologue::before {
+  content: none;  /* 撤掉古典双线内框 */
+}
+/* 居中窄竖条：560px 纸卷式排版区，两侧大片留黑 */
+.v2-prologue-column {
+  width: min(560px, calc(100vw - 48px));
+  min-height: min(64vh, 560px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.v2-prologue-marker {
+  font-family: var(--v2-serif);
+  font-size: 14px;
+  letter-spacing: 0.6em;
+  color: #c9b98a;
+  text-align: center;
+}
+.v2-prologue-text {
+  font-family: var(--v2-serif);
+  font-size: clamp(26px, 3.2vw, 38px);
+  line-height: 2;
+  color: #f5f3ec;
+  min-height: 4.2em;
+  margin: clamp(20px, 4vh, 40px) 0 0;
+  white-space: pre-wrap;
+  text-align: left;
+  text-shadow: 0 0 24px rgba(245, 243, 236, 0.08);
+}
+.v2-prologue-caret {
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-left: 6px;
+  background: #c9b98a;
+  vertical-align: -0.12em;
+  animation: v2-prologue-caret 1.05s steps(2, start) infinite;
+}
+@keyframes v2-prologue-caret {
+  50% { opacity: 0; }
+}
+.v2-prologue-footer {
+  margin-top: auto;
+  padding-top: 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #6f6f77;
+  font-size: 13px;
+}
+.v2-prologue-next {
+  color: #c9b98a;
+  animation: v2-prologue-next-pulse 1.6s ease-in-out infinite;
+}
+@keyframes v2-prologue-next-pulse {
+  50% { opacity: 0.35; }
+}
+/* 打字音效开关：右上角一粒小字，点击只切音效不翻页（特异性高于 xuan-theme 的子元素规则） */
+.v2-page .v2-opening-gate.is-prologue .v2-prologue-mute {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  padding: 6px 12px;
+  background: transparent;
+  border: 1px solid rgba(201, 185, 138, 0.28);
+  border-radius: 999px;
+  color: #c9b98a;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+.v2-prologue-mute:hover {
+  border-color: rgba(201, 185, 138, 0.6);
+  color: #e6d9b0;
+}
+
 /* 流式正文预览区 & 翻页器 */
 .v2-page.is-xuan-theme .v2-opening-gate .v2-narrative {
   color: #34352c;

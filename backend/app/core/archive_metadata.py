@@ -17,6 +17,11 @@ _GENERIC = {
     "现实克制", "言情温情", "治愈释然", "虐心纠结", "爽文逆袭", "恐怖惊悚", "奇幻科幻",
 }
 
+# 场景标记（---SCENE:地点·时间·天气---）：给配图 Agent 用的机器标记，
+# 档案页摘要/标题兜底里绝不能露出来（2026-11-29 线上实测漏出过）。
+_SCENE_MARK_RE = re.compile(r"^\s*---SCENE:[^\-\n]{1,40}---\s*$", re.MULTILINE)
+_INLINE_SCENE_MARK_RE = re.compile(r"---SCENE:[^\-\n]{1,40}---")
+
 
 def _key(text: str) -> str:
     return re.sub(r"[\W_]+", "", text).casefold()
@@ -45,6 +50,8 @@ def _is_placeholder(title: str, intent: Intent | None) -> bool:
 def clean_opening(text: str) -> str:
     text = sanitize_story_prose(text or "")
     text = re.sub(r"---PAGE---|<<<[^>]+>>>", " ", text)
+    text = _SCENE_MARK_RE.sub(" ", text)
+    text = _INLINE_SCENE_MARK_RE.sub(" ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 

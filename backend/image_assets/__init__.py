@@ -19,16 +19,18 @@ def _load_env():
 
 _load_env()
 
-from .provider import ImageProvider, MockProvider, HTTPProvider, GenRequest, GenResult
+from .provider import ImageProvider, MockProvider, LibraryOnlyProvider, HTTPProvider, GenRequest, GenResult
 from .service import AssetService
 from .storage import CacheStore
 from .transparent import make_transparent, TransparentResult
 from .entry import StoryAssetGenerator, LayeredAsset, Portrait, CharacterProfile
 from .portrait_library import PortraitLibrary, PortraitEntry
+from .scene_library import SceneLibrary, SceneEntry
 
 __all__ = [
-    "ImageProvider", "MockProvider", "HTTPProvider", "GenRequest", "GenResult",
+    "ImageProvider", "MockProvider", "LibraryOnlyProvider", "HTTPProvider", "GenRequest", "GenResult",
     "AssetService", "CacheStore", "make_transparent", "TransparentResult",
     "StoryAssetGenerator", "LayeredAsset", "Portrait", "CharacterProfile",
     "PortraitLibrary", "PortraitEntry",
+    "SceneLibrary", "SceneEntry",
 ]

@@ -12,7 +12,7 @@ const DEFAULT_MINIGAME_THEME: MinigameThemeMeta = {
   categoryLabel: "关键抉择 · 破局挑战",
   themeClass: "mg-theme-default",
   accentColor: "#f0b865",
-  defaultScene: "/bg-fallback/scenes/suspense/rainy-crossing.png",
+  defaultScene: "/bg-fallback/scenes/suspense/rainy-crossing.webp",
   bgm: {
     track_id: "mg-bgm-default",
     title: "Turn Suspense",
@@ -32,7 +32,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "案卷核验 · 破绽盖章",
     themeClass: "mg-theme-evidence",
     accentColor: "#f59e0b",
-    defaultScene: "/bg-fallback/scenes/suspense/archive-room.png",
+    defaultScene: "/bg-fallback/scenes/suspense/archive-room.webp",
     bgm: {
       track_id: "mg-bgm-evidence",
       title: "Comfortable Mystery",
@@ -50,7 +50,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "横版跑酷 · 极速跨越",
     themeClass: "mg-theme-dino",
     accentColor: "#34d399",
-    defaultScene: "/bg-fallback/scenes/suspense/rainy-crossing.png",
+    defaultScene: "/bg-fallback/scenes/suspense/rainy-crossing.webp",
     bgm: {
       track_id: "mg-bgm-dino",
       title: "Strive Forward",
@@ -68,7 +68,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "狭路闪避 · 心志突围",
     themeClass: "mg-theme-bullet",
     accentColor: "#38bdf8",
-    defaultScene: "/bg-fallback/scenes/suspense/rainy-crossing.png",
+    defaultScene: "/bg-fallback/scenes/suspense/rainy-crossing.webp",
     bgm: {
       track_id: "mg-bgm-bullet",
       title: "Tense Chase",
@@ -86,7 +86,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "限时打捞 · 机械摆钩",
     themeClass: "mg-theme-grapple",
     accentColor: "#fbbf24",
-    defaultScene: "/bg-fallback/scenes/suspense/old-study.png",
+    defaultScene: "/bg-fallback/scenes/suspense/old-study.webp",
     bgm: {
       track_id: "mg-bgm-grapple",
       title: "Strive Forward",
@@ -104,7 +104,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "暗影滑行 · 潜入撤离",
     themeClass: "mg-theme-stealth",
     accentColor: "#2dd4bf",
-    defaultScene: "/bg-fallback/scenes/suspense/alley-fog.png",
+    defaultScene: "/bg-fallback/scenes/suspense/alley-fog.webp",
     bgm: {
       track_id: "mg-bgm-stealth",
       title: "Darkest Child",
@@ -122,7 +122,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "四轨心跳 · 霓虹节拍",
     themeClass: "mg-theme-rhythm",
     accentColor: "#f472b6",
-    defaultScene: "/bg-fallback/scenes/uplift/rooftop-night.png",
+    defaultScene: "/bg-fallback/scenes/uplift/rooftop-night.webp",
     bgm: {
       track_id: "mg-bgm-rhythm",
       title: "Highlight Achieve",
@@ -140,7 +140,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "瞬时记忆 · 线索复现",
     themeClass: "mg-theme-memory",
     accentColor: "#6ec6ff",
-    defaultScene: "/bg-fallback/scenes/suspense/archive-room.png",
+    defaultScene: "/bg-fallback/scenes/suspense/archive-room.webp",
     bgm: {
       track_id: "mg-bgm-memory",
       title: "Comfortable Mystery",
@@ -158,7 +158,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "极限反应 · 精准拍板",
     themeClass: "mg-theme-timing",
     accentColor: "#ff9d47",
-    defaultScene: "/bg-fallback/scenes/uplift/boxing-gym.png",
+    defaultScene: "/bg-fallback/scenes/uplift/boxing-gym.webp",
     bgm: {
       track_id: "mg-bgm-timing",
       title: "Tense Chase",
@@ -176,7 +176,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "战术排雷 · 危险侦查",
     themeClass: "mg-theme-minefield",
     accentColor: "#5eead4",
-    defaultScene: "/bg-fallback/scenes/suspense/alley-fog.png",
+    defaultScene: "/bg-fallback/scenes/suspense/alley-fog.webp",
     bgm: {
       track_id: "mg-bgm-minefield",
       title: "Turn Suspense",
@@ -194,7 +194,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "高压抗扰 · 冷静决断",
     themeClass: "mg-theme-stroop",
     accentColor: "#f7c96e",
-    defaultScene: "/bg-fallback/scenes/uplift/boardroom-view.png",
+    defaultScene: "/bg-fallback/scenes/uplift/boardroom-view.webp",
     bgm: {
       track_id: "mg-bgm-stroop",
       title: "Darkest Child",
@@ -212,7 +212,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "密码破译 · 机密开启",
     themeClass: "mg-theme-lock",
     accentColor: "#eab308",
-    defaultScene: "/bg-fallback/scenes/suspense/old-study.png",
+    defaultScene: "/bg-fallback/scenes/suspense/old-study.webp",
     bgm: {
       track_id: "mg-bgm-lock",
       title: "Comfortable Mystery",
@@ -230,7 +230,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
     categoryLabel: "人生岔路 · 局势贯通",
     themeClass: "mg-theme-route",
     accentColor: "#34d399",
-    defaultScene: "/bg-fallback/scenes/suspense/rainy-crossing.png",
+    defaultScene: "/bg-fallback/scenes/suspense/rainy-crossing.webp",
     bgm: {
       track_id: "mg-bgm-route",
       title: "Strive Forward",
@@ -247,31 +247,31 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
 };
 
 const CONTEXT_SCENE_RULES: Array<[RegExp, string]> = [
-  [/办公室|工位|公司|加班|老板|主管/, "/bg-fallback/scenes/realistic/office-dusk.png"],
-  [/会议|谈判|汇报|竞标|高管/, "/bg-fallback/scenes/uplift/boardroom-view.png"],
-  [/医院|病房|诊所|医生|手术/, "/bg-fallback/scenes/realistic/hospital-corridor.png"],
-  [/学校|教室|考场|同学|老师|毕业/, "/bg-fallback/scenes/realistic/classroom-afternoon.png"],
-  [/地铁|车站|高铁|站台|赶车/, "/bg-fallback/scenes/realistic/subway-night.png"],
-  [/咖啡|表白|约会|书店|告白/, "/bg-fallback/scenes/romance/cafe-warm.png"],
-  [/海边|沙滩|海岸/, "/bg-fallback/scenes/romance/seaside-boardwalk.png"],
-  [/雨夜|雨水|路口|岔路|街头/, "/bg-fallback/scenes/suspense/rainy-crossing.png"],
-  [/档案|资料|记录|密码|保险柜/, "/bg-fallback/scenes/suspense/archive-room.png"],
-  [/书房|老宅|钥匙|古宅/, "/bg-fallback/scenes/suspense/old-study.png"],
-  [/森林|村庄|山间|郊外|乡间/, "/bg-fallback/scenes/healing/forest-sunbeam.png"],
-  [/天台|夜景|城市|高楼/, "/bg-fallback/scenes/uplift/rooftop-night.png"],
-  [/拳馆|对决|比赛|擂台/, "/bg-fallback/scenes/uplift/boxing-gym.png"],
-  [/修仙|仙|剑|灵|奇幻|魔法/, "/bg-fallback/scenes/fantasy/bamboo-sword.png"],
+  [/办公室|工位|公司|加班|老板|主管/, "/bg-fallback/scenes/realistic/office-dusk.webp"],
+  [/会议|谈判|汇报|竞标|高管/, "/bg-fallback/scenes/uplift/boardroom-view.webp"],
+  [/医院|病房|诊所|医生|手术/, "/bg-fallback/scenes/realistic/hospital-corridor.webp"],
+  [/学校|教室|考场|同学|老师|毕业/, "/bg-fallback/scenes/realistic/classroom-afternoon.webp"],
+  [/地铁|车站|高铁|站台|赶车/, "/bg-fallback/scenes/realistic/subway-night.webp"],
+  [/咖啡|表白|约会|书店|告白/, "/bg-fallback/scenes/romance/cafe-warm.webp"],
+  [/海边|沙滩|海岸/, "/bg-fallback/scenes/romance/seaside-boardwalk.webp"],
+  [/雨夜|雨水|路口|岔路|街头/, "/bg-fallback/scenes/suspense/rainy-crossing.webp"],
+  [/档案|资料|记录|密码|保险柜/, "/bg-fallback/scenes/suspense/archive-room.webp"],
+  [/书房|老宅|钥匙|古宅/, "/bg-fallback/scenes/suspense/old-study.webp"],
+  [/森林|村庄|山间|郊外|乡间/, "/bg-fallback/scenes/healing/forest-sunbeam.webp"],
+  [/天台|夜景|城市|高楼/, "/bg-fallback/scenes/uplift/rooftop-night.webp"],
+  [/拳馆|对决|比赛|擂台/, "/bg-fallback/scenes/uplift/boxing-gym.webp"],
+  [/修仙|仙|剑|灵|奇幻|魔法/, "/bg-fallback/scenes/fantasy/bamboo-sword.webp"],
 ];
 
 const GENRE_MAIN_SCENES: Record<string, string> = {
-  realistic: "/bg-fallback/realistic.png",
-  romance: "/bg-fallback/romance.png",
-  healing: "/bg-fallback/healing.png",
-  angst: "/bg-fallback/angst.png",
-  uplift: "/bg-fallback/uplift.png",
-  suspense: "/bg-fallback/suspense.png",
-  horror: "/bg-fallback/horror.png",
-  fantasy: "/bg-fallback/fantasy.png",
+  realistic: "/bg-fallback/realistic.webp",
+  romance: "/bg-fallback/romance.webp",
+  healing: "/bg-fallback/healing.webp",
+  angst: "/bg-fallback/angst.webp",
+  uplift: "/bg-fallback/uplift.webp",
+  suspense: "/bg-fallback/suspense.webp",
+  horror: "/bg-fallback/horror.webp",
+  fantasy: "/bg-fallback/fantasy.webp",
 };
 
 export function getMinigameTheme(gameType: string): MinigameThemeMeta {

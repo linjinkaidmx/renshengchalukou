@@ -453,6 +453,7 @@ export interface SpeechSegment {
   speaker_name?: string | null;
   beat_type?: "dialogue" | "action" | "expression" | "inner" | "environment" | "narration" | null;
   speaker_gender?: "female" | "male" | "neutral" | null;
+  speaker_age?: string | null;
   voice_id?: string | null;
   text: string;
 }
@@ -624,4 +625,6 @@ export interface StoryRun {
   opening_preview?: string | null;
   current_stage?: number;
   total_stages?: number;
+  /** 开局序章（纸嫁衣式沉浸开场，逐页大字）；空数组表示本局无序章（走兜底）。 */
+  prologue?: string[];
 }

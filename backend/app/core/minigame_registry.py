@@ -233,7 +233,37 @@ MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
             "bpm": 120,
         },
     },
-    # ---- 既有 6 款经典益智挑战（持续保留兼容与轮换） ----
+    # ---- 既有经典益智挑战（仅保留 stroop_calm / clue_lock 两款） ----
+    {
+        "type": "stroop_calm",
+        "title": "高压之下稳住心态",
+        "category": "专注",
+        "featured": False,
+        "inspiration": "斯特鲁普抗干扰试炼",
+        "summary": "连续 5 轮文字与颜色相互干扰，看清每轮指令后迅速作答（答对 4 轮过关）。",
+        "estimated_seconds": 15,
+        "config": {
+            "rounds": 5,
+            "required_correct": 4,
+            "round_ms": 2800,
+        },
+    },
+    {
+        "type": "clue_lock",
+        "title": "解开线索密码锁",
+        "category": "逻辑",
+        "featured": False,
+        "inspiration": "机械拨盘数字逻辑破译",
+        "summary": "综合几条已知验证提示，推理并拨出唯一的 3 位数字密码。",
+        "estimated_seconds": 22,
+        "config": {
+            "digits": 3,
+        },
+    },
+)
+
+# 历史下线经典益智预设：不再列入目录与自动抽选池，仅用于兼容既有存档/显式测试传参
+_LEGACY_MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
     {
         "type": "memory_sequence",
         "title": "记住这组线索",
@@ -280,32 +310,6 @@ MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
         },
     },
     {
-        "type": "stroop_calm",
-        "title": "高压之下稳住心态",
-        "category": "专注",
-        "featured": False,
-        "inspiration": "斯特鲁普抗干扰试炼",
-        "summary": "连续 5 轮文字与颜色相互干扰，看清每轮指令后迅速作答（答对 4 轮过关）。",
-        "estimated_seconds": 15,
-        "config": {
-            "rounds": 5,
-            "required_correct": 4,
-            "round_ms": 2800,
-        },
-    },
-    {
-        "type": "clue_lock",
-        "title": "解开线索密码锁",
-        "category": "逻辑",
-        "featured": False,
-        "inspiration": "机械拨盘数字逻辑破译",
-        "summary": "综合几条已知验证提示，推理并拨出唯一的 3 位数字密码。",
-        "estimated_seconds": 22,
-        "config": {
-            "digits": 3,
-        },
-    },
-    {
         "type": "crossroad_route",
         "title": "打通眼前的岔路",
         "category": "空间",
@@ -322,14 +326,18 @@ MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
 _PRESETS_BY_TYPE: dict[str, dict[str, Any]] = {
     preset["type"]: preset for preset in MINIGAME_PRESETS
 }
+_LEGACY_PRESETS_BY_TYPE: dict[str, dict[str, Any]] = {
+    preset["type"]: preset for preset in _LEGACY_MINIGAME_PRESETS
+}
 
 
 def get_minigame_preset(
     game_type: str | None = None,
     *,
     exclude_types: Collection[str] = (),
+    include_legacy: bool = False,
 ) -> dict[str, Any]:
-    """按类型获取小游戏预设；未指定时优先从尚未出场的 6 款旗舰新作随机抽选，避开同局重复。"""
+    """按类型获取小游戏预设；未指定时仅从 8 款现役目录（优先 6 款旗舰新作）中抽选。"""
     if game_type is None:
         excluded = set(exclude_types)
         featured_pool = [
@@ -341,6 +349,8 @@ def get_minigame_preset(
         preset = secrets.choice(pool or MINIGAME_PRESETS)
     else:
         preset = _PRESETS_BY_TYPE.get(game_type)
+        if preset is None and include_legacy:
+            preset = _LEGACY_PRESETS_BY_TYPE.get(game_type)
         if preset is None:
             raise MiniGameNotFound(f"不支持的小游戏类型: {game_type}")
     return deepcopy(preset)

@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../api";
 import type { StoryNode, StoryRun } from "../types";
-import { V2StoryPage } from "./StoryPage";
+import { V2StoryPage, resolveSceneBgUrls } from "./StoryPage";
 import { V2EndingPage } from "./EndingPage";
 import { V2OpeningPage } from "./OpeningPage";
 
@@ -162,8 +162,8 @@ describe("P0 archived story recovery", () => {
     const { container } = openPage();
     expect(await screen.findByText(root.narrative)).toBeInTheDocument();
     const ambient = container.querySelector(".v2-ambient-backdrop");
-    expect(ambient).toHaveAttribute("style", expect.stringContaining("/bg-fallback/realistic.png"));
-    expect(container.querySelector(".v2-visual-stage")?.innerHTML).toContain("/bg-fallback/realistic.png");
+    expect(ambient).toHaveAttribute("style", expect.stringContaining("/bg-fallback/realistic.webp"));
+    expect(container.querySelector(".v2-visual-stage")?.innerHTML).toContain("/bg-fallback/realistic.webp");
   });
 
   it("restores the scene background and toolbar progress when reopening, reviewing, and returning to a saved gal story", async () => {
@@ -258,59 +258,206 @@ describe("P0 archived story recovery", () => {
     await expectScene("/assets/scenes/cur.png");
   });
 
-  it("shows 开始你的故事 gate during first-act generation and cross-fades into GalStage on click", async () => {
+  it("shows a text-free prepare gate during first act, then auto-enters GalStage once first image loads", async () => {
+    // jsdom 不会真的下载图片：让 new Image() 同步触发 onload，模拟「首图加载完成」。
+    const OriginalImage = globalThis.Image;
+    globalThis.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+    } as unknown as typeof Image;
+
+    try {
+      current = run("opening");
+      let finishOpening!: (val: { run: StoryRun; node: StoryNode; choices: StoryNode["choices"] }) => void;
+      vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+        (_id, onEvent) =>
+          new Promise((resolve) => {
+            onEvent?.({
+              event: "progress",
+              data: { stage: "digesting", progress: 45, message: "已选定《校园甜文》，正在精读拆分..." },
+            });
+            finishOpening = resolve;
+          }),
+      );
+
+      const { container } = openPage();
+      expect(await screen.findByText("已选定《校园甜文》，正在精读拆分...")).toBeInTheDocument();
+      // 开场页不再摊开正文、不再有「开始你的故事」按钮
+      expect(screen.queryByRole("button", { name: "开始你的故事" })).not.toBeInTheDocument();
+      expect(container.querySelector(".gal")).toBeNull();
+
+      const firstActGalNode: StoryNode = {
+        ...root,
+        speech_segments: [
+          {
+            segment_id: "seg-1",
+            page_index: 0,
+            order: 1,
+            speaker_type: "character",
+            character_id: "p_npc",
+            speaker_name: "林晚",
+            beat_type: "dialogue",
+            text: "【抬头看了眼时间】时候不早了，我送你先回去吧。",
+          },
+        ],
+        visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
+      };
+      current = run("running", firstActGalNode);
+      finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
+
+      // 无需点击：正文就绪 + 首图加载完成后自动淡入 GalStage
+      await waitFor(
+        () => {
+          expect(container.querySelector(".gal")).not.toBeNull();
+        },
+        { timeout: 2500 },
+      );
+      expect(container.querySelector(".v2-story.gal-stage-enter")).not.toBeNull();
+      expect(screen.getByText("林晚")).toBeInTheDocument();
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
+  it("stays on the prepare gate (no narrative text) while first-act images are still pending", async () => {
     current = run("opening");
     let finishOpening!: (val: { run: StoryRun; node: StoryNode; choices: StoryNode["choices"] }) => void;
     vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
-      (_id, onEvent) =>
-        new Promise((resolve) => {
-          onEvent?.({
-            event: "progress",
-            data: { stage: "digesting", progress: 45, message: "已选定《校园甜文》，正在精读拆分..." },
-          });
-          finishOpening = resolve;
-        }),
+      (_id) => new Promise((resolve) => { finishOpening = resolve; }),
+    );
+    const { container } = openPage();
+    await waitFor(() => expect(finishOpening).toBeTypeOf("function"));
+
+    // 正文落定但图仍 pending：不能放行，也不该把正文摊在屏幕上
+    const pendingVisualNode: StoryNode = {
+      ...root,
+      speech_segments: [{
+        segment_id: "seg-1", page_index: 0, order: 1, speaker_type: "character",
+        character_id: "p_npc", speaker_name: "林晚", beat_type: "dialogue", text: "你好。",
+      }],
+      visual: { background: null, portraits: [], status: "pending" },
+    };
+    current = run("running", pendingVisualNode);
+    finishOpening({ run: current, node: pendingVisualNode, choices: pendingVisualNode.choices });
+
+    await screen.findByText("正在为你准备画面");
+    // 不展示正文文字、不进 Gal
+    expect(screen.queryByText(root.narrative)).not.toBeInTheDocument();
+    expect(container.querySelector(".gal")).toBeNull();
+  });
+
+  it("shows the prologue as paged large text; clicking is required page by page before entering", async () => {
+    // jsdom 不会真的下载图片：让 new Image() 同步触发 onload，模拟「首图加载完成」。
+    const OriginalImage = globalThis.Image;
+    globalThis.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+    } as unknown as typeof Image;
+
+    try {
+      current = run("opening");
+      let finishOpening!: (val: { run: StoryRun; node: StoryNode; choices: StoryNode["choices"] }) => void;
+      vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+        (_id, onEvent) =>
+          new Promise((resolve) => {
+            onEvent?.({
+              event: "prologue",
+              data: { pages: ["第一页的序章文字。", "第二页停在翻转的瞬间。"] },
+            });
+            finishOpening = resolve;
+          }),
+      );
+
+      const { container } = openPage();
+      // 序章页出现并逐字流式：等第一页整页文字流完（此时该页已可点击翻页）
+      await waitFor(() =>
+        expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。"),
+        { timeout: 3000 },
+      );
+      expect(container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull();
+      // 第一页流完，点击进第二页
+      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
+      // 顺便让正文与图片就绪——但序章没读完仍不能进
+      const firstActGalNode: StoryNode = {
+        ...root,
+        speech_segments: [{
+          segment_id: "seg-1", page_index: 0, order: 1, speaker_type: "character",
+          character_id: "p_npc", speaker_name: "林晚", beat_type: "dialogue", text: "你好。",
+        }],
+        visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
+      };
+      current = run("running", firstActGalNode);
+      finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
+
+      // 第二页流完出现「点击继续」；此时图已就绪，但玩家还没读完序章——不进 Gal
+      await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
+      await waitFor(() =>
+        expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第二页停在翻转的瞬间。"),
+        { timeout: 3000 },
+      );
+      expect(container.querySelector(".gal")).toBeNull();
+      // 最后一页点击完成 → 序章读完 → 素材已就绪，自动淡入 Gal 舞台
+      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
+      await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
+      expect(screen.getByText("林晚")).toBeInTheDocument();
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
+  it("resolveSceneBgUrls keeps slot index alignment when middle scenes are pending or failed", () => {
+    expect(
+      resolveSceneBgUrls(
+        {
+          background: { url: "/assets/scene-0.png" },
+          extra_backgrounds: [
+            { url: "placeholder://scene-1" },
+            { url: "/assets/scene-2.png" },
+          ],
+          portraits: [],
+          status: "partial",
+        },
+        "realistic",
+      ),
+    ).toEqual(["/assets/scene-0.png", "/assets/scene-0.png", "/assets/scene-2.png"]);
+
+    expect(
+      resolveSceneBgUrls(
+        {
+          background: { url: "placeholder://scene-0" },
+          extra_backgrounds: [{ url: "placeholder://scene-1" }],
+          portraits: [],
+          status: "failed",
+        },
+        "suspense",
+      ),
+    ).toEqual(["/bg-fallback/suspense.webp"]);
+  });
+
+  it("prologue mute toggle switches sound only and never advances the page", async () => {
+    current = run("opening");
+    // 生成流保持挂起（序章期间本来就在等图），只推 prologue 事件
+    vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+      (_id, onEvent) => {
+        onEvent?.({
+          event: "prologue",
+          data: { pages: ["第一页的序章文字。", "第二页停在翻转的瞬间。"] },
+        });
+        return new Promise(() => {});
+      },
     );
 
     const { container } = openPage();
-    expect(await screen.findByText("已选定《校园甜文》，正在精读拆分...")).toBeInTheDocument();
-    const startBtn = screen.getByRole("button", { name: "开始你的故事" });
-    expect(startBtn).toBeDisabled();
-    expect(container.querySelector(".gal")).toBeNull();
-
-    const firstActGalNode: StoryNode = {
-      ...root,
-      speech_segments: [
-        {
-          segment_id: "seg-1",
-          page_index: 0,
-          order: 1,
-          speaker_type: "character",
-          character_id: "p_npc",
-          speaker_name: "林晚",
-          beat_type: "dialogue",
-          text: "【抬头看了眼时间】时候不早了，我送你先回去吧。",
-        },
-      ],
-      visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
-    };
-    current = run("running", firstActGalNode);
-    finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
-
-    await waitFor(() => expect(screen.getByRole("button", { name: "开始你的故事" })).toBeEnabled());
-    // 未点击「开始你的故事」前仍停留在开场过场卡片，尚未切入 Galgame 舞台
-    expect(container.querySelector(".gal")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "开始你的故事" }));
-    expect(container.querySelector(".v2-opening-gate")).toHaveClass("is-exiting");
-
-    await waitFor(
-      () => {
-        expect(container.querySelector(".gal")).not.toBeNull();
-      },
-      { timeout: 1500 },
+    await waitFor(() =>
+      expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。"),
+      { timeout: 3000 },
     );
-    expect(container.querySelector(".v2-story.gal-stage-enter")).not.toBeNull();
-    expect(screen.getByText("林晚")).toBeInTheDocument();
+    await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
+    // 点音效开关：只切音效，绝不触发翻页——仍停在第 1 页
+    fireEvent.click(container.querySelector(".v2-prologue-mute")!);
+    expect(container.querySelector(".v2-prologue-page")?.textContent).toContain("1 / 2");
+    expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。");
   });
 });

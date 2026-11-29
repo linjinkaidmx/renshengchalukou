@@ -98,14 +98,14 @@ def create_app() -> FastAPI:
 
     app.include_router(core_router)
 
-    # 生图资产静态挂载：/assets/xxx.png -> backend/public/assets/xxx.png。
-    # 目录不存在时跳过（没开出图开关就不建目录），不影响主服务。
+    # 生图资产静态挂载：/assets/xxx.webp -> backend/public/assets/xxx.webp。
+    # 始终创建目录并挂载，确保纯本地静态库模式与热更新开图都能直接对外服务 /assets。
     from pathlib import Path
     from fastapi.staticfiles import StaticFiles
 
     assets_dir = Path(__file__).resolve().parents[1] / "public" / "assets"
-    if assets_dir.is_dir():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
     # BGM 曲库静态挂载：/music/xxx.mp3 -> backend/music_library/approved/xxx.mp3。
     # 只暴露正式曲；候选池文件不对外。目录不存在时跳过，不影响主服务。

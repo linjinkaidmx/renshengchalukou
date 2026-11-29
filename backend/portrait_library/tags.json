@@ -1,0 +1,4753 @@
+{
+  "version": 2,
+  "note": "人工标注的立绘库标签：题材/视觉风格/气质/性格/角色定位/外貌关键词。51–150 为本次补图，新增 art_family 字段（photo-cinematic / ink-wash）。",
+  "image_count": 150,
+  "unlabeled": [],
+  "tags": {
+    "01_幼儿_男4岁_雨衣": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "童真",
+        "活泼",
+        "可爱"
+      ],
+      "traits": [
+        "天真",
+        "好奇",
+        "开朗"
+      ],
+      "roles": [
+        "儿童",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "雨衣",
+        "小孩",
+        "幼儿",
+        "短发"
+      ],
+      "art_family": "anime-cel"
+    },
+    "02_幼儿_女5岁_双马尾眼镜": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "聪慧",
+        "可爱",
+        "乖巧"
+      ],
+      "traits": [
+        "聪明",
+        "认真",
+        "好奇"
+      ],
+      "roles": [
+        "儿童",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "双马尾",
+        "眼镜",
+        "红裙",
+        "幼儿"
+      ],
+      "art_family": "anime-cel"
+    },
+    "03_幼儿_男6岁_倔强弹珠": {
+      "genres": [
+        "realistic",
+        "uplift",
+        "angst"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "倔强",
+        "好胜",
+        "童真"
+      ],
+      "traits": [
+        "倔强",
+        "不服输",
+        "坚毅"
+      ],
+      "roles": [
+        "儿童",
+        "主角"
+      ],
+      "keywords": [
+        "背带裤",
+        "弹珠",
+        "短发",
+        "幼儿"
+      ],
+      "art_family": "anime-cel"
+    },
+    "04_幼儿_女4岁_困倦布熊": {
+      "genres": [
+        "healing",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "安静",
+        "软萌",
+        "慵懒"
+      ],
+      "traits": [
+        "温柔",
+        "内向",
+        "安静"
+      ],
+      "roles": [
+        "儿童",
+        "配角"
+      ],
+      "keywords": [
+        "玩偶",
+        "布熊",
+        "睡衣",
+        "幼儿"
+      ],
+      "art_family": "anime-cel"
+    },
+    "05_儿童_男8岁_棒球帽书包": {
+      "genres": [
+        "realistic",
+        "uplift",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "阳光",
+        "活力",
+        "普通"
+      ],
+      "traits": [
+        "开朗",
+        "活泼",
+        "友善"
+      ],
+      "roles": [
+        "小学生",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "棒球帽",
+        "书包",
+        "小学生",
+        "短发"
+      ],
+      "art_family": "anime-cel"
+    },
+    "06_儿童_女9岁_抱书小学生": {
+      "genres": [
+        "healing",
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "文静",
+        "认真",
+        "乖巧"
+      ],
+      "traits": [
+        "文静",
+        "认真",
+        "内向"
+      ],
+      "roles": [
+        "小学生",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "水手服",
+        "书",
+        "小学生",
+        "黑发"
+      ],
+      "art_family": "anime-cel"
+    },
+    "07_儿童_男10岁_足球少年": {
+      "genres": [
+        "uplift",
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "阳光",
+        "活力",
+        "热血"
+      ],
+      "traits": [
+        "开朗",
+        "坚毅",
+        "好胜"
+      ],
+      "roles": [
+        "少年",
+        "主角"
+      ],
+      "keywords": [
+        "足球",
+        "运动服",
+        "短发",
+        "球鞋"
+      ],
+      "art_family": "anime-cel"
+    },
+    "08_儿童_女7岁_画画女孩": {
+      "genres": [
+        "healing",
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "文艺",
+        "安静",
+        "童真"
+      ],
+      "traits": [
+        "温柔",
+        "细腻",
+        "内向"
+      ],
+      "roles": [
+        "儿童",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "背带裤",
+        "画画",
+        "短发",
+        "儿童"
+      ],
+      "art_family": "anime-cel"
+    },
+    "09_儿童_男9岁_牙套酷小孩": {
+      "genres": [
+        "realistic",
+        "uplift",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "自信",
+        "新潮",
+        "活泼"
+      ],
+      "traits": [
+        "自信",
+        "开朗",
+        "幽默"
+      ],
+      "roles": [
+        "儿童",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "牙套",
+        "条纹衫",
+        "短发",
+        "儿童"
+      ],
+      "art_family": "anime-cel"
+    },
+    "10_少年_女12岁_抱书初中生": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "文静",
+        "认真",
+        "青涩"
+      ],
+      "traits": [
+        "文静",
+        "认真",
+        "内向"
+      ],
+      "roles": [
+        "初中生",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "校服",
+        "书",
+        "初中生",
+        "黑发"
+      ],
+      "art_family": "anime-cel"
+    },
+    "11_少年_男13岁_眼镜理科生": {
+      "genres": [
+        "realistic",
+        "uplift",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "理性",
+        "冷静",
+        "书卷气"
+      ],
+      "traits": [
+        "理性",
+        "冷静",
+        "聪明",
+        "认真"
+      ],
+      "roles": [
+        "初中生",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "眼镜",
+        "校服",
+        "短发",
+        "理科"
+      ],
+      "art_family": "anime-cel"
+    },
+    "12_少年_女11岁_素描本少女": {
+      "genres": [
+        "healing",
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "文艺",
+        "安静",
+        "细腻"
+      ],
+      "traits": [
+        "细腻",
+        "内向",
+        "温柔"
+      ],
+      "roles": [
+        "少女",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "素描本",
+        "画画",
+        "长发",
+        "学生"
+      ],
+      "art_family": "anime-cel"
+    },
+    "13_少年_男12岁_剑道部": {
+      "genres": [
+        "uplift",
+        "fantasy",
+        "realistic"
+      ],
+      "styles": [
+        "modern",
+        "ancient"
+      ],
+      "vibe": [
+        "坚毅",
+        "自律",
+        "英气"
+      ],
+      "traits": [
+        "坚毅",
+        "自律",
+        "冷静"
+      ],
+      "roles": [
+        "少年",
+        "主角"
+      ],
+      "keywords": [
+        "剑道",
+        "竹刀",
+        "剑道服",
+        "短发"
+      ],
+      "art_family": "anime-cel"
+    },
+    "14_少女_女14岁_冷淡优等生": {
+      "genres": [
+        "angst",
+        "realistic",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "冷淡",
+        "疏离",
+        "优等生"
+      ],
+      "traits": [
+        "冷淡",
+        "理性",
+        "独立",
+        "认真"
+      ],
+      "roles": [
+        "初中生",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "黑长直",
+        "校服",
+        "冷淡",
+        "优等生"
+      ],
+      "art_family": "anime-cel"
+    },
+    "15_少年_男14岁_朋克叛逆": {
+      "genres": [
+        "angst",
+        "uplift",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "叛逆",
+        "冷峻",
+        "张扬"
+      ],
+      "traits": [
+        "叛逆",
+        "桀骜",
+        "独立"
+      ],
+      "roles": [
+        "少年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "朋克",
+        "黑衣",
+        "莫西干",
+        "叛逆"
+      ],
+      "art_family": "anime-cel"
+    },
+    "16_少女_女16岁_吉他阳光": {
+      "genres": [
+        "uplift",
+        "romance",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "阳光",
+        "文艺",
+        "开朗"
+      ],
+      "traits": [
+        "开朗",
+        "热情",
+        "自由"
+      ],
+      "roles": [
+        "高中生",
+        "主角"
+      ],
+      "keywords": [
+        "吉他",
+        "长发",
+        "裙子",
+        "音乐"
+      ],
+      "art_family": "anime-cel"
+    },
+    "17_少年_男17岁_棒球部": {
+      "genres": [
+        "uplift",
+        "romance",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "阳光",
+        "热血",
+        "运动"
+      ],
+      "traits": [
+        "开朗",
+        "坚毅",
+        "友善"
+      ],
+      "roles": [
+        "高中生",
+        "主角"
+      ],
+      "keywords": [
+        "棒球",
+        "棒球服",
+        "短发",
+        "运动"
+      ],
+      "art_family": "anime-cel"
+    },
+    "18_少女_女15岁_俏皮黑水手": {
+      "genres": [
+        "romance",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "俏皮",
+        "活泼",
+        "青春"
+      ],
+      "traits": [
+        "活泼",
+        "俏皮",
+        "开朗"
+      ],
+      "roles": [
+        "高中生",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "水手服",
+        "黑袜",
+        "短发",
+        "学生"
+      ],
+      "art_family": "anime-cel"
+    },
+    "19_少年_男16岁_和风剑客": {
+      "genres": [
+        "fantasy",
+        "uplift",
+        "suspense"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "vibe": [
+        "冷峻",
+        "英气",
+        "孤高"
+      ],
+      "traits": [
+        "冷静",
+        "坚毅",
+        "独立",
+        "孤高"
+      ],
+      "roles": [
+        "剑客",
+        "主角"
+      ],
+      "keywords": [
+        "和风",
+        "剑",
+        "白发",
+        "剑道服",
+        "古风"
+      ],
+      "art_family": "anime-cel"
+    },
+    "20_少女_女18岁_旗袍端庄": {
+      "genres": [
+        "fantasy",
+        "romance",
+        "realistic"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "vibe": [
+        "端庄",
+        "优雅",
+        "古典"
+      ],
+      "traits": [
+        "温柔",
+        "端庄",
+        "内敛",
+        "坚定"
+      ],
+      "roles": [
+        "千金",
+        "主角",
+        "长辈"
+      ],
+      "keywords": [
+        "旗袍",
+        "红裙",
+        "长发",
+        "古风"
+      ],
+      "art_family": "anime-cel"
+    },
+    "21_青年_中性18岁_小提琴少年": {
+      "genres": [
+        "healing",
+        "romance",
+        "fantasy"
+      ],
+      "styles": [
+        "modern",
+        "ancient"
+      ],
+      "vibe": [
+        "文艺",
+        "清冷",
+        "优雅"
+      ],
+      "traits": [
+        "细腻",
+        "冷静",
+        "温柔"
+      ],
+      "roles": [
+        "艺术生",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "小提琴",
+        "中性",
+        "白发",
+        "艺术"
+      ],
+      "art_family": "anime-cel"
+    },
+    "22_青年_男22岁_大学生": {
+      "genres": [
+        "realistic",
+        "romance",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "普通",
+        "沉稳",
+        "干净"
+      ],
+      "traits": [
+        "踏实",
+        "温和",
+        "普通"
+      ],
+      "roles": [
+        "大学生",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "西装",
+        "大学生",
+        "短发",
+        "青年"
+      ],
+      "art_family": "anime-cel"
+    },
+    "23_青年_女21岁_温柔针织": {
+      "genres": [
+        "healing",
+        "romance",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "温柔",
+        "治愈",
+        "恬静"
+      ],
+      "traits": [
+        "温柔",
+        "体贴",
+        "安静"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "恋人"
+      ],
+      "keywords": [
+        "针织衫",
+        "长裙",
+        "长发",
+        "温柔"
+      ],
+      "art_family": "anime-cel"
+    },
+    "24_青年_男24岁_职场新人": {
+      "genres": [
+        "realistic",
+        "uplift",
+        "angst"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "干练",
+        "认真",
+        "青涩"
+      ],
+      "traits": [
+        "认真",
+        "上进",
+        "踏实"
+      ],
+      "roles": [
+        "职场新人",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "西装",
+        "领带",
+        "职场",
+        "短发"
+      ],
+      "art_family": "anime-cel"
+    },
+    "25_青年_女23岁_女机修师": {
+      "genres": [
+        "realistic",
+        "uplift",
+        "fantasy"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "干练",
+        "爽朗",
+        "专业"
+      ],
+      "traits": [
+        "干练",
+        "独立",
+        "直率"
+      ],
+      "roles": [
+        "技师",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "工装",
+        "机修",
+        "短发",
+        "工具"
+      ],
+      "art_family": "anime-cel"
+    },
+    "26_青年_男20岁_篮球少年": {
+      "genres": [
+        "uplift",
+        "romance",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "阳光",
+        "热血",
+        "运动"
+      ],
+      "traits": [
+        "开朗",
+        "好胜",
+        "友善"
+      ],
+      "roles": [
+        "大学生",
+        "主角"
+      ],
+      "keywords": [
+        "篮球",
+        "球衣",
+        "短发",
+        "运动"
+      ],
+      "art_family": "anime-cel"
+    },
+    "27_青年_女25岁_医生": {
+      "genres": [
+        "healing",
+        "realistic",
+        "angst"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "专业",
+        "冷静",
+        "温柔"
+      ],
+      "traits": [
+        "冷静",
+        "专业",
+        "理性",
+        "温柔"
+      ],
+      "roles": [
+        "医生",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "白大褂",
+        "医生",
+        "长发",
+        "职业"
+      ],
+      "art_family": "anime-cel"
+    },
+    "28_青年_男21岁_画师": {
+      "genres": [
+        "healing",
+        "romance",
+        "realistic"
+      ],
+      "styles": [
+        "modern",
+        "ancient"
+      ],
+      "vibe": [
+        "文艺",
+        "安静",
+        "温柔"
+      ],
+      "traits": [
+        "细腻",
+        "内向",
+        "温柔"
+      ],
+      "roles": [
+        "画师",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "画师",
+        "衬衫",
+        "长发",
+        "艺术"
+      ],
+      "art_family": "anime-cel"
+    },
+    "29_壮年_女28岁_女高管": {
+      "genres": [
+        "realistic",
+        "angst",
+        "romance"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "干练",
+        "强势",
+        "冷艳"
+      ],
+      "traits": [
+        "强势",
+        "理性",
+        "独立",
+        "果断"
+      ],
+      "roles": [
+        "高管",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "西装",
+        "职业装",
+        "短发",
+        "高管"
+      ],
+      "art_family": "anime-cel"
+    },
+    "30_壮年_男30岁_建筑师": {
+      "genres": [
+        "realistic",
+        "healing",
+        "romance"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "沉稳",
+        "专业",
+        "温和"
+      ],
+      "traits": [
+        "沉稳",
+        "认真",
+        "可靠"
+      ],
+      "roles": [
+        "建筑师",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "风衣",
+        "建筑师",
+        "短发",
+        "职业"
+      ],
+      "art_family": "anime-cel"
+    },
+    "31_壮年_女32岁_面包师": {
+      "genres": [
+        "healing",
+        "realistic",
+        "romance"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "温暖",
+        "亲切",
+        "朴实"
+      ],
+      "traits": [
+        "温柔",
+        "踏实",
+        "开朗"
+      ],
+      "roles": [
+        "面包师",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "围裙",
+        "面包师",
+        "长发",
+        "烘焙"
+      ],
+      "art_family": "anime-cel"
+    },
+    "32_壮年_男27岁_佣兵": {
+      "genres": [
+        "suspense",
+        "fantasy",
+        "angst"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "硬朗",
+        "冷峻",
+        "危险"
+      ],
+      "traits": [
+        "冷静",
+        "坚毅",
+        "孤高",
+        "果断"
+      ],
+      "roles": [
+        "佣兵",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "迷彩",
+        "佣兵",
+        "战术",
+        "短发"
+      ],
+      "art_family": "anime-cel"
+    },
+    "33_壮年_女30岁_瑜伽教练": {
+      "genres": [
+        "healing",
+        "uplift",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "健康",
+        "温柔",
+        "活力"
+      ],
+      "traits": [
+        "温柔",
+        "自律",
+        "开朗"
+      ],
+      "roles": [
+        "教练",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "瑜伽",
+        "运动装",
+        "长发",
+        "健身"
+      ],
+      "art_family": "anime-cel"
+    },
+    "34_壮年_男34岁_疲惫社畜": {
+      "genres": [
+        "angst",
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "疲惫",
+        "木讷",
+        "压抑"
+      ],
+      "traits": [
+        "疲惫",
+        "隐忍",
+        "老实",
+        "内向"
+      ],
+      "roles": [
+        "上班族",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "衬衫",
+        "眼镜",
+        "公文包",
+        "社畜"
+      ],
+      "art_family": "anime-cel"
+    },
+    "35_壮年_女26岁_偶像歌手": {
+      "genres": [
+        "uplift",
+        "romance",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "闪耀",
+        "活泼",
+        "自信"
+      ],
+      "traits": [
+        "自信",
+        "开朗",
+        "努力"
+      ],
+      "roles": [
+        "偶像",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "偶像",
+        "舞台服",
+        "双马尾",
+        "歌手"
+      ],
+      "art_family": "anime-cel"
+    },
+    "36_中年_男42岁_书法家": {
+      "genres": [
+        "fantasy",
+        "healing",
+        "realistic"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "vibe": [
+        "儒雅",
+        "沉稳",
+        "仙风"
+      ],
+      "traits": [
+        "沉稳",
+        "内敛",
+        "儒雅",
+        "专注"
+      ],
+      "roles": [
+        "书法家",
+        "长辈",
+        "配角"
+      ],
+      "keywords": [
+        "长衫",
+        "毛笔",
+        "书法",
+        "古风"
+      ],
+      "art_family": "anime-cel"
+    },
+    "37_中年_女45岁_校长": {
+      "genres": [
+        "realistic",
+        "healing",
+        "angst"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "威严",
+        "端庄",
+        "理性"
+      ],
+      "traits": [
+        "威严",
+        "理性",
+        "负责",
+        "果断"
+      ],
+      "roles": [
+        "校长",
+        "长辈",
+        "配角"
+      ],
+      "keywords": [
+        "西装",
+        "校长",
+        "短发",
+        "职业"
+      ],
+      "art_family": "anime-cel"
+    },
+    "38_中年_男38岁_摇滚乐手": {
+      "genres": [
+        "angst",
+        "uplift",
+        "romance"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "叛逆",
+        "狂放",
+        "沧桑"
+      ],
+      "traits": [
+        "叛逆",
+        "自由",
+        "桀骜"
+      ],
+      "roles": [
+        "乐手",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "皮衣",
+        "吉他",
+        "长发",
+        "摇滚"
+      ],
+      "art_family": "anime-cel"
+    },
+    "39_中年_女40岁_市场摊主": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "朴实",
+        "热情",
+        "干练"
+      ],
+      "traits": [
+        "热情",
+        "踏实",
+        "直率"
+      ],
+      "roles": [
+        "摊主",
+        "长辈",
+        "配角"
+      ],
+      "keywords": [
+        "围裙",
+        "市场",
+        "短发",
+        "市民"
+      ],
+      "art_family": "anime-cel"
+    },
+    "40_中年_男47岁_警察": {
+      "genres": [
+        "suspense",
+        "realistic",
+        "angst"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "正直",
+        "硬朗",
+        "可靠"
+      ],
+      "traits": [
+        "正直",
+        "坚毅",
+        "负责",
+        "冷静"
+      ],
+      "roles": [
+        "警察",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "警服",
+        "警察",
+        "短发",
+        "制服"
+      ],
+      "art_family": "anime-cel"
+    },
+    "41_中年_女36岁_程序员": {
+      "genres": [
+        "realistic",
+        "uplift",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "理性",
+        "低调",
+        "专注"
+      ],
+      "traits": [
+        "理性",
+        "专注",
+        "内向",
+        "聪明"
+      ],
+      "roles": [
+        "程序员",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "卫衣",
+        "眼镜",
+        "程序员",
+        "短发"
+      ],
+      "art_family": "anime-cel"
+    },
+    "42_中老年_男58岁_退休工程师": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "沉稳",
+        "慈和",
+        "阅历"
+      ],
+      "traits": [
+        "沉稳",
+        "温和",
+        "认真"
+      ],
+      "roles": [
+        "长辈",
+        "配角",
+        "导师"
+      ],
+      "keywords": [
+        "退休",
+        "工程师",
+        "白发",
+        "老人"
+      ],
+      "art_family": "anime-cel"
+    },
+    "43_中老年_女55岁_广场舞阿姨": {
+      "genres": [
+        "healing",
+        "uplift",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "热情",
+        "开朗",
+        "活力"
+      ],
+      "traits": [
+        "热情",
+        "开朗",
+        "爱热闹"
+      ],
+      "roles": [
+        "长辈",
+        "配角"
+      ],
+      "keywords": [
+        "广场舞",
+        "扇子",
+        "短发",
+        "阿姨"
+      ],
+      "art_family": "anime-cel"
+    },
+    "44_中老年_男62岁_铁匠": {
+      "genres": [
+        "fantasy",
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "ancient",
+        "modern"
+      ],
+      "vibe": [
+        "质朴",
+        "硬朗",
+        "厚重"
+      ],
+      "traits": [
+        "踏实",
+        "坚毅",
+        "沉默"
+      ],
+      "roles": [
+        "铁匠",
+        "长辈",
+        "配角"
+      ],
+      "keywords": [
+        "铁匠",
+        "围裙",
+        "锤子",
+        "灰发"
+      ],
+      "art_family": "anime-cel"
+    },
+    "45_中老年_女60岁_旗袍老太太": {
+      "genres": [
+        "fantasy",
+        "romance",
+        "healing"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "vibe": [
+        "优雅",
+        "端庄",
+        "从容"
+      ],
+      "traits": [
+        "从容",
+        "端庄",
+        "温和"
+      ],
+      "roles": [
+        "长辈",
+        "配角",
+        "祖母"
+      ],
+      "keywords": [
+        "旗袍",
+        "银发",
+        "老太太",
+        "古风"
+      ],
+      "art_family": "anime-cel"
+    },
+    "46_中老年_男51岁_小馆主厨": {
+      "genres": [
+        "healing",
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "亲切",
+        "朴实",
+        "手艺"
+      ],
+      "traits": [
+        "亲切",
+        "踏实",
+        "专注"
+      ],
+      "roles": [
+        "厨师",
+        "长辈",
+        "配角"
+      ],
+      "keywords": [
+        "厨师服",
+        "围裙",
+        "主厨",
+        "短发"
+      ],
+      "art_family": "anime-cel"
+    },
+    "47_老年_男72岁_太极宗师": {
+      "genres": [
+        "fantasy",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "vibe": [
+        "仙风道骨",
+        "沉稳",
+        "威严"
+      ],
+      "traits": [
+        "沉稳",
+        "内敛",
+        "智慧",
+        "威严"
+      ],
+      "roles": [
+        "宗师",
+        "长辈",
+        "导师"
+      ],
+      "keywords": [
+        "太极",
+        "白衣",
+        "白须",
+        "古风",
+        "宗师"
+      ],
+      "art_family": "anime-cel"
+    },
+    "48_老年_女70岁_慈祥奶奶": {
+      "genres": [
+        "healing",
+        "realistic",
+        "angst"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "慈祥",
+        "温暖",
+        "包容"
+      ],
+      "traits": [
+        "慈祥",
+        "温柔",
+        "包容"
+      ],
+      "roles": [
+        "长辈",
+        "配角",
+        "祖母"
+      ],
+      "keywords": [
+        "奶奶",
+        "银发",
+        "开衫",
+        "老人"
+      ],
+      "art_family": "anime-cel"
+    },
+    "49_老年_男80岁_翻相册老人": {
+      "genres": [
+        "angst",
+        "healing",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "怀旧",
+        "沧桑",
+        "沉默"
+      ],
+      "traits": [
+        "怀旧",
+        "沉默",
+        "温和"
+      ],
+      "roles": [
+        "长辈",
+        "配角",
+        "祖父"
+      ],
+      "keywords": [
+        "相册",
+        "老人",
+        "白发",
+        "回忆"
+      ],
+      "art_family": "anime-cel"
+    },
+    "50_老年_女66岁_抱猫馆员": {
+      "genres": [
+        "healing",
+        "fantasy",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "vibe": [
+        "温柔",
+        "安静",
+        "神秘"
+      ],
+      "traits": [
+        "温柔",
+        "安静",
+        "细腻"
+      ],
+      "roles": [
+        "馆员",
+        "长辈",
+        "配角"
+      ],
+      "keywords": [
+        "猫",
+        "馆员",
+        "银发",
+        "图书"
+      ],
+      "art_family": "anime-cel"
+    },
+    "51_青年_男22岁_外卖骑手": {
+      "genres": [
+        "realistic",
+        "angst",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "疲惫",
+        "坚毅",
+        "朴实"
+      ],
+      "traits": [
+        "坚韧",
+        "踏实",
+        "不服输"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "外卖",
+        "冲锋衣",
+        "头盔",
+        "保温箱",
+        "短发"
+      ]
+    },
+    "52_青年_女23岁_便利店店员": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "温和",
+        "亲切",
+        "清新"
+      ],
+      "traits": [
+        "友善",
+        "耐心",
+        "热忱"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "便利店",
+        "围裙",
+        "工牌",
+        "齐肩发"
+      ]
+    },
+    "53_中年_女45岁_保洁阿姨": {
+      "genres": [
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "朴实",
+        "亲切",
+        "乐观"
+      ],
+      "traits": [
+        "勤劳",
+        "善良",
+        "坚韧"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "保洁",
+        "工装",
+        "抹布",
+        "短发",
+        "细纹"
+      ]
+    },
+    "54_中年_男48岁_小区保安": {
+      "genres": [
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "沉稳",
+        "可靠",
+        "正直"
+      ],
+      "traits": [
+        "尽责",
+        "稳重",
+        "有安全感"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "保安",
+        "制服",
+        "肩章",
+        "寸头"
+      ]
+    },
+    "55_青年_女24岁_奶茶店员": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "阳光",
+        "活泼",
+        "热情"
+      ],
+      "traits": [
+        "开朗",
+        "勤快",
+        "爱笑"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "奶茶",
+        "围裙",
+        "马尾",
+        "活泼"
+      ]
+    },
+    "56_壮年_男32岁_网约车司机": {
+      "genres": [
+        "realistic",
+        "romance",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "温和",
+        "健谈",
+        "沉稳"
+      ],
+      "traits": [
+        "随和",
+        "细心",
+        "顾家"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "网约车",
+        "polo衫",
+        "手机支架",
+        "短发"
+      ]
+    },
+    "57_中年_女42岁_社区护士": {
+      "genres": [
+        "realistic",
+        "healing",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "专业",
+        "温和",
+        "耐心"
+      ],
+      "traits": [
+        "负责",
+        "细心",
+        "共情"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "护士服",
+        "听诊器",
+        "短发",
+        "专业"
+      ]
+    },
+    "58_壮年_男30岁_快递站分拣员": {
+      "genres": [
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "干练",
+        "踏实",
+        "利落"
+      ],
+      "traits": [
+        "勤快",
+        "务实",
+        "肯干"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "快递",
+        "马甲",
+        "扫描枪",
+        "短发"
+      ]
+    },
+    "59_青年_女21岁_大学生兼职": {
+      "genres": [
+        "realistic",
+        "romance",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "青涩",
+        "清新",
+        "乖巧"
+      ],
+      "traits": [
+        "单纯",
+        "认真",
+        "上进"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "大学生",
+        "白T恤",
+        "帆布包",
+        "黑长直"
+      ]
+    },
+    "60_壮年_男35岁_理发师": {
+      "genres": [
+        "realistic",
+        "romance"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "自信",
+        "干练",
+        "时髦"
+      ],
+      "traits": [
+        "利落",
+        "审美在线",
+        "健谈"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "理发师",
+        "围裙",
+        "剪刀",
+        "短发"
+      ]
+    },
+    "61_中年_女39岁_早餐店老板娘": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "热情",
+        "爽朗",
+        "亲切"
+      ],
+      "traits": [
+        "能干",
+        "爽快",
+        "好客"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "早餐店",
+        "围裙",
+        "盘发",
+        "爽朗"
+      ]
+    },
+    "62_壮年_男31岁_健身教练": {
+      "genres": [
+        "realistic",
+        "uplift",
+        "romance"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "阳光",
+        "健康",
+        "自信"
+      ],
+      "traits": [
+        "自律",
+        "开朗",
+        "可靠"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "健身",
+        "运动背心",
+        "肌肉",
+        "短发"
+      ]
+    },
+    "63_青年_女22岁_宠物店员": {
+      "genres": [
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "温柔",
+        "有爱心",
+        "软萌"
+      ],
+      "traits": [
+        "耐心",
+        "善良",
+        "细腻"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "宠物",
+        "卫衣",
+        "橘猫",
+        "短发"
+      ]
+    },
+    "64_中年_男50岁_出租车司机": {
+      "genres": [
+        "realistic",
+        "angst",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "沧桑",
+        "温和",
+        "朴实"
+      ],
+      "traits": [
+        "豁达",
+        "沉稳",
+        "念旧"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "出租车",
+        "格子衬衫",
+        "微秃",
+        "沧桑"
+      ]
+    },
+    "65_青年_男20岁_大学生兼职": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "青涩",
+        "真诚",
+        "清爽"
+      ],
+      "traits": [
+        "踏实",
+        "腼腆",
+        "上进"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "大学生",
+        "连帽卫衣",
+        "双肩包",
+        "短发"
+      ]
+    },
+    "66_中年_女41岁_家政钟点工": {
+      "genres": [
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "朴实",
+        "亲切",
+        "干净"
+      ],
+      "traits": [
+        "勤快",
+        "细心",
+        "温和"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "家政",
+        "工作服",
+        "喷壶",
+        "短发"
+      ]
+    },
+    "67_壮年_男34岁_手机维修师": {
+      "genres": [
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "专注",
+        "认真",
+        "内敛"
+      ],
+      "traits": [
+        "严谨",
+        "手巧",
+        "踏实"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "维修",
+        "工装",
+        "螺丝刀",
+        "手机",
+        "短发"
+      ]
+    },
+    "68_青年_女25岁_花店店员": {
+      "genres": [
+        "realistic",
+        "romance",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "温柔",
+        "文艺",
+        "恬静"
+      ],
+      "traits": [
+        "细腻",
+        "浪漫",
+        "耐心"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "花店",
+        "针织衫",
+        "满天星",
+        "长发"
+      ]
+    },
+    "69_中老年_男56岁_门卫大爷": {
+      "genres": [
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "和蔼",
+        "可亲",
+        "慈祥"
+      ],
+      "traits": [
+        "热心",
+        "厚道",
+        "念旧"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "门卫",
+        "制服",
+        "登记本",
+        "花白头发"
+      ]
+    },
+    "70_中老年_女58岁_食堂阿姨": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "热情",
+        "朴实",
+        "爽朗"
+      ],
+      "traits": [
+        "勤快",
+        "大方",
+        "亲切"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "食堂",
+        "围裙",
+        "工作帽",
+        "餐盘",
+        "微卷短发"
+      ]
+    },
+    "71_青年_男23岁_健身房前台": {
+      "genres": [
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "精神",
+        "饱满",
+        "利落"
+      ],
+      "traits": [
+        "热情",
+        "干练",
+        "阳光"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "健身房",
+        "polo衫",
+        "前台",
+        "短发"
+      ]
+    },
+    "72_壮年_女28岁_HR专员": {
+      "genres": [
+        "realistic",
+        "romance",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "干练",
+        "亲和",
+        "利落"
+      ],
+      "traits": [
+        "周全",
+        "敏锐",
+        "大方"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "HR",
+        "西装外套",
+        "文件夹",
+        "齐肩短发"
+      ]
+    },
+    "73_中年_男43岁_装修工": {
+      "genres": [
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "憨厚",
+        "朴实",
+        "踏实"
+      ],
+      "traits": [
+        "肯干",
+        "稳重",
+        "厚道"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "装修",
+        "工装",
+        "卷尺",
+        "短发"
+      ]
+    },
+    "74_青年_女20岁_图书馆管理员": {
+      "genres": [
+        "realistic",
+        "healing",
+        "romance"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "文静",
+        "知性",
+        "恬静"
+      ],
+      "traits": [
+        "内敛",
+        "爱书",
+        "温和"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "图书馆",
+        "衬衫",
+        "书本",
+        "黑长直"
+      ]
+    },
+    "75_壮年_男29岁_咖啡师": {
+      "genres": [
+        "realistic",
+        "romance",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "专注",
+        "有气质",
+        "沉静"
+      ],
+      "traits": [
+        "细腻",
+        "内敛",
+        "审美"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "咖啡师",
+        "围裙",
+        "咖啡壶",
+        "短发"
+      ]
+    },
+    "76_中年_女40岁_药店店员": {
+      "genres": [
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "专业",
+        "细致",
+        "耐心"
+      ],
+      "traits": [
+        "负责",
+        "温和",
+        "谨慎"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "药店",
+        "白大褂",
+        "短发",
+        "专业"
+      ]
+    },
+    "77_青年_男21岁_流水线工人": {
+      "genres": [
+        "realistic",
+        "angst",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "踏实",
+        "沉稳",
+        "肯干"
+      ],
+      "traits": [
+        "耐劳",
+        "单纯",
+        "坚韧"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "流水线",
+        "工装",
+        "手套",
+        "短发"
+      ]
+    },
+    "78_壮年_女30岁_舞蹈老师": {
+      "genres": [
+        "realistic",
+        "romance",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "优雅",
+        "自信",
+        "从容"
+      ],
+      "traits": [
+        "自律",
+        "柔美",
+        "大方"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "舞蹈",
+        "练功服",
+        "盘发",
+        "优雅"
+      ]
+    },
+    "79_中年_男47岁_公交司机": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "沉稳",
+        "可靠",
+        "平和"
+      ],
+      "traits": [
+        "尽责",
+        "稳重",
+        "耐心"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "公交司机",
+        "制服",
+        "短发",
+        "沉稳"
+      ]
+    },
+    "80_老年_女68岁_裁缝奶奶": {
+      "genres": [
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "慈祥",
+        "宁静",
+        "温和"
+      ],
+      "traits": [
+        "细致",
+        "坚韧",
+        "宽厚"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "裁缝",
+        "老花镜",
+        "针线",
+        "银发盘起"
+      ]
+    },
+    "81_少年_男16岁_高中生": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "阳光",
+        "青涩",
+        "朝气"
+      ],
+      "traits": [
+        "开朗",
+        "认真",
+        "热血"
+      ],
+      "roles": [
+        "少年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "高中生",
+        "校服",
+        "书包",
+        "短发"
+      ]
+    },
+    "82_少女_女15岁_高中生": {
+      "genres": [
+        "realistic",
+        "romance",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "清新",
+        "甜美",
+        "文静"
+      ],
+      "traits": [
+        "乖巧",
+        "认真",
+        "腼腆"
+      ],
+      "roles": [
+        "少年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "高中生",
+        "校服",
+        "课本",
+        "齐刘海长发"
+      ]
+    },
+    "83_儿童_男10岁_小学生": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "灿烂",
+        "活泼",
+        "天真"
+      ],
+      "traits": [
+        "开朗",
+        "懂事",
+        "好奇"
+      ],
+      "roles": [
+        "儿童",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "小学生",
+        "校服",
+        "红领巾",
+        "短发"
+      ]
+    },
+    "84_儿童_女9岁_小学生": {
+      "genres": [
+        "realistic",
+        "healing",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "天真",
+        "可爱",
+        "乖巧"
+      ],
+      "traits": [
+        "灵动",
+        "腼腆",
+        "懂事"
+      ],
+      "roles": [
+        "儿童",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "小学生",
+        "校服",
+        "书包",
+        "双马尾"
+      ]
+    },
+    "85_幼儿_男5岁_幼儿园": {
+      "genres": [
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "童真",
+        "烂漫",
+        "软萌"
+      ],
+      "traits": [
+        "天真",
+        "好动",
+        "可爱"
+      ],
+      "roles": [
+        "儿童",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "幼儿园",
+        "园服",
+        "玩具车",
+        "短发"
+      ]
+    },
+    "86_幼儿_女4岁_幼儿园": {
+      "genres": [
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "软萌",
+        "可爱",
+        "恬静"
+      ],
+      "traits": [
+        "乖巧",
+        "天真",
+        "黏人"
+      ],
+      "roles": [
+        "儿童",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "幼儿园",
+        "粉色园服",
+        "布偶",
+        "齐耳短发"
+      ]
+    },
+    "87_青年_女24岁_兽医": {
+      "genres": [
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "温柔",
+        "专业",
+        "耐心"
+      ],
+      "traits": [
+        "细心",
+        "善良",
+        "负责"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "兽医",
+        "手术服",
+        "听诊器",
+        "短发"
+      ]
+    },
+    "88_壮年_男33岁_摄影师": {
+      "genres": [
+        "realistic",
+        "romance"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "文艺",
+        "沉稳",
+        "内敛"
+      ],
+      "traits": [
+        "敏锐",
+        "细腻",
+        "随性"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "摄影师",
+        "衬衫",
+        "相机",
+        "中长发"
+      ]
+    },
+    "89_中年_女38岁_心理咨询师": {
+      "genres": [
+        "realistic",
+        "healing",
+        "angst"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "温和",
+        "洞察",
+        "沉静"
+      ],
+      "traits": [
+        "包容",
+        "敏锐",
+        "稳重"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "咨询师",
+        "针织开衫",
+        "长发",
+        "温和"
+      ]
+    },
+    "90_壮年_男27岁_调酒师": {
+      "genres": [
+        "realistic",
+        "romance",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "从容",
+        "有魅力",
+        "利落"
+      ],
+      "traits": [
+        "社交",
+        "干练",
+        "神秘"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "调酒师",
+        "马甲",
+        "调酒杯",
+        "短发"
+      ]
+    },
+    "91_壮年_男35岁_刑警": {
+      "genres": [
+        "suspense",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "锐利",
+        "冷静",
+        "硬朗"
+      ],
+      "traits": [
+        "正直",
+        "果断",
+        "坚韧"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "刑警",
+        "警服夹克",
+        "短发",
+        "锐利眼神"
+      ]
+    },
+    "92_青年_女26岁_法医": {
+      "genres": [
+        "suspense",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "理性",
+        "冷静",
+        "干练"
+      ],
+      "traits": [
+        "严谨",
+        "克制",
+        "专业"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "法医",
+        "白大褂",
+        "口罩",
+        "黑长直"
+      ]
+    },
+    "93_中年_男44岁_私家侦探": {
+      "genres": [
+        "suspense",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "沧桑",
+        "敏锐",
+        "狡黠"
+      ],
+      "traits": [
+        "精明",
+        "执着",
+        "观察入微"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "侦探",
+        "风衣",
+        "短发",
+        "烟"
+      ]
+    },
+    "94_壮年_女31岁_律师": {
+      "genres": [
+        "suspense",
+        "realistic",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "冷静",
+        "强势",
+        "干练"
+      ],
+      "traits": [
+        "果决",
+        "善辩",
+        "自尊"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "律师",
+        "西装套裙",
+        "案卷",
+        "盘发"
+      ]
+    },
+    "95_中年_男46岁_检察官": {
+      "genres": [
+        "suspense",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "威严",
+        "公正",
+        "沉稳"
+      ],
+      "traits": [
+        "刚正",
+        "严谨",
+        "不徇私"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "检察官",
+        "西装",
+        "金丝眼镜",
+        "短发"
+      ]
+    },
+    "96_青年_女25岁_报社记者": {
+      "genres": [
+        "suspense",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "机敏",
+        "执着",
+        "干练"
+      ],
+      "traits": [
+        "敏锐",
+        "勇敢",
+        "好问"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "记者",
+        "风衣",
+        "录音笔",
+        "记事本",
+        "齐肩发"
+      ]
+    },
+    "97_壮年_男33岁_精神科医生": {
+      "genres": [
+        "suspense",
+        "realistic",
+        "horror"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "深邃",
+        "平静",
+        "神秘"
+      ],
+      "traits": [
+        "理性",
+        "共情",
+        "难测"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "医生",
+        "白大褂",
+        "短发",
+        "深邃眼神"
+      ]
+    },
+    "98_中年_男42岁_锁匠": {
+      "genres": [
+        "suspense",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "低调",
+        "精明",
+        "寡言"
+      ],
+      "traits": [
+        "手巧",
+        "谨慎",
+        "世故"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "锁匠",
+        "工装外套",
+        "工具",
+        "短发"
+      ]
+    },
+    "99_中老年_女55岁_二手店主": {
+      "genres": [
+        "suspense",
+        "horror",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "精明",
+        "世故",
+        "神秘"
+      ],
+      "traits": [
+        "打量",
+        "藏事",
+        "圆滑"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "旧货店",
+        "围裙",
+        "灰白短发",
+        "世故眼神"
+      ]
+    },
+    "100_青年_男22岁_深夜便利店员": {
+      "genres": [
+        "suspense",
+        "horror",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "疲惫",
+        "警惕",
+        "落寞"
+      ],
+      "traits": [
+        "敏感",
+        "谨慎",
+        "内敛"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "便利店",
+        "制服马甲",
+        "夜班",
+        "短发"
+      ]
+    },
+    "101_壮年_女30岁_痕迹检验员": {
+      "genres": [
+        "suspense",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "专注",
+        "严谨",
+        "冷静"
+      ],
+      "traits": [
+        "细致",
+        "克制",
+        "专业"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "痕检",
+        "防护服",
+        "手套",
+        "短发"
+      ]
+    },
+    "102_中年_男39岁_线人": {
+      "genres": [
+        "suspense",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "游移",
+        "紧张",
+        "市侩"
+      ],
+      "traits": [
+        "油滑",
+        "谨慎",
+        "胆小"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "线人",
+        "夹克",
+        "立领",
+        "帽檐"
+      ]
+    },
+    "103_青年_女24岁_夜班护士": {
+      "genres": [
+        "horror",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "空洞",
+        "惊惧",
+        "苍白"
+      ],
+      "traits": [
+        "崩溃",
+        "压抑",
+        "脆弱"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "护士",
+        "夜班",
+        "凌乱长发",
+        "苍白"
+      ]
+    },
+    "104_中老年_男60岁_守墓人": {
+      "genres": [
+        "horror",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "枯槁",
+        "阴郁",
+        "沉默"
+      ],
+      "traits": [
+        "孤僻",
+        "麻木",
+        "寡言"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "守墓人",
+        "旧棉袄",
+        "花白乱发",
+        "阴沉"
+      ]
+    },
+    "105_中年_男45岁_废弃学校保安": {
+      "genres": [
+        "horror",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "紧张",
+        "多疑",
+        "疲惫"
+      ],
+      "traits": [
+        "警惕",
+        "神经质",
+        "怯懦"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "保安",
+        "褪色制服",
+        "手电筒",
+        "短发"
+      ]
+    },
+    "106_壮年_女32岁_通灵师": {
+      "genres": [
+        "horror",
+        "fantasy",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "幽深",
+        "迷离",
+        "诡异"
+      ],
+      "traits": [
+        "神秘",
+        "疏离",
+        "难测"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "通灵",
+        "长裙",
+        "黑长发",
+        "幽深眼神"
+      ]
+    },
+    "107_中老年_女58岁_占卜师": {
+      "genres": [
+        "horror",
+        "fantasy",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "诡谲",
+        "神秘",
+        "疏离"
+      ],
+      "traits": [
+        "莫测",
+        "圆滑",
+        "阴森"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "占卜",
+        "披肩",
+        "水晶球",
+        "银发"
+      ]
+    },
+    "108_老年_男72岁_诡异老住户": {
+      "genres": [
+        "horror"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "阴鸷",
+        "佝偻",
+        "古怪"
+      ],
+      "traits": [
+        "孤僻",
+        "阴沉",
+        "不祥"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "老住户",
+        "睡衣",
+        "稀疏白发",
+        "阴鸷眼神"
+      ]
+    },
+    "109_青年_女22岁_失踪者家属": {
+      "genres": [
+        "horror",
+        "angst",
+        "realistic"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "恍惚",
+        "悲伤",
+        "绝望"
+      ],
+      "traits": [
+        "憔悴",
+        "执念",
+        "脆弱"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "家属",
+        "旧衣物",
+        "长发枯槁",
+        "青黑眼底"
+      ]
+    },
+    "110_壮年_男34岁_邪教信徒": {
+      "genres": [
+        "horror",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "狂热",
+        "空洞",
+        "阴森"
+      ],
+      "traits": [
+        "偏执",
+        "盲从",
+        "危险"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "信徒",
+        "连帽衫",
+        "短发",
+        "狂热眼神"
+      ]
+    },
+    "111_青年_男20岁_精神病院病人": {
+      "genres": [
+        "horror",
+        "angst"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "迷离",
+        "恍惚",
+        "苍白"
+      ],
+      "traits": [
+        "迟钝",
+        "无助",
+        "脆弱"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "病人",
+        "病号服",
+        "凌乱短发",
+        "苍白阴郁"
+      ]
+    },
+    "112_中年_女41岁_凶宅中介": {
+      "genres": [
+        "horror",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "阴冷",
+        "虚伪",
+        "精致"
+      ],
+      "traits": [
+        "圆滑",
+        "算计",
+        "冷漠"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "中介",
+        "西装套裙",
+        "精致妆容",
+        "阴冷眼神"
+      ]
+    },
+    "113_青年_女23岁_灵异电台主播": {
+      "genres": [
+        "horror",
+        "suspense"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "紧张",
+        "压抑",
+        "不安"
+      ],
+      "traits": [
+        "敏感",
+        "要强",
+        "胆怯"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "电台",
+        "耳机",
+        "长发",
+        "暗色调"
+      ]
+    },
+    "114_少女_女17岁_人偶感少女": {
+      "genres": [
+        "horror",
+        "fantasy"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "空洞",
+        "诡谲",
+        "瓷白"
+      ],
+      "traits": [
+        "非人感",
+        "乖戾",
+        "阴森"
+      ],
+      "roles": [
+        "少年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "人偶",
+        "洛丽塔裙",
+        "黑长直",
+        "苍白"
+      ]
+    },
+    "115_青年_男22岁_落魄书生": {
+      "genres": [
+        "fantasy",
+        "angst"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "清瘦",
+        "文雅",
+        "忧郁"
+      ],
+      "traits": [
+        "清高",
+        "执着",
+        "落魄"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "书生",
+        "青布长衫",
+        "发髻",
+        "书卷"
+      ]
+    },
+    "116_青年_女21岁_侠女": {
+      "genres": [
+        "fantasy",
+        "uplift"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "飒爽",
+        "英气",
+        "利落"
+      ],
+      "traits": [
+        "果敢",
+        "仗义",
+        "洒脱"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "侠女",
+        "劲装",
+        "斗篷",
+        "佩剑",
+        "束发"
+      ]
+    },
+    "117_中年_男45岁_道长": {
+      "genres": [
+        "fantasy"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "仙风道骨",
+        "深邃",
+        "超然"
+      ],
+      "traits": [
+        "出世",
+        "慈悲",
+        "睿智"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "道士",
+        "道袍",
+        "拂尘",
+        "白发束冠"
+      ]
+    },
+    "118_青年_男25岁_年轻僧人": {
+      "genres": [
+        "fantasy",
+        "healing"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "宁静",
+        "祥和",
+        "慈悲"
+      ],
+      "traits": [
+        "温和",
+        "淡泊",
+        "坚定"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "僧人",
+        "僧衣",
+        "光头",
+        "合十"
+      ]
+    },
+    "119_青年_女23岁_琴师": {
+      "genres": [
+        "fantasy",
+        "romance"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "清雅",
+        "脱俗",
+        "恬静"
+      ],
+      "traits": [
+        "温柔",
+        "高洁",
+        "内敛"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "琴师",
+        "襦裙",
+        "古琴",
+        "长发"
+      ]
+    },
+    "120_壮年_男32岁_画师": {
+      "genres": [
+        "fantasy"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "文雅",
+        "洒脱",
+        "专注"
+      ],
+      "traits": [
+        "风流",
+        "敏锐",
+        "不羁"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "画师",
+        "青衫",
+        "毛笔",
+        "画卷",
+        "束发"
+      ]
+    },
+    "121_中年_男50岁_茶博士": {
+      "genres": [
+        "fantasy",
+        "healing"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "从容",
+        "睿智",
+        "和气"
+      ],
+      "traits": [
+        "通透",
+        "周到",
+        "世故"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "茶博士",
+        "长衫",
+        "茶壶",
+        "短须"
+      ]
+    },
+    "122_壮年_女30岁_客栈老板娘": {
+      "genres": [
+        "fantasy",
+        "romance"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "精明",
+        "干练",
+        "风情"
+      ],
+      "traits": [
+        "圆滑",
+        "热情",
+        "泼辣"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "老板娘",
+        "襦裙",
+        "盘发",
+        "风情"
+      ]
+    },
+    "123_少年_男14岁_药童": {
+      "genres": [
+        "fantasy",
+        "healing"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "机灵",
+        "天真",
+        "勤快"
+      ],
+      "traits": [
+        "乖巧",
+        "好奇",
+        "伶俐"
+      ],
+      "roles": [
+        "少年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "药童",
+        "布衣",
+        "药箱",
+        "总角"
+      ]
+    },
+    "124_青年_男24岁_剑修": {
+      "genres": [
+        "fantasy",
+        "uplift"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "清冷",
+        "孤高",
+        "出尘"
+      ],
+      "traits": [
+        "孤傲",
+        "坚定",
+        "高洁"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "剑修",
+        "剑袍",
+        "负剑",
+        "白发"
+      ]
+    },
+    "125_中老年_男58岁_宗门长老": {
+      "genres": [
+        "fantasy"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "威严",
+        "慈和",
+        "沉稳"
+      ],
+      "traits": [
+        "护短",
+        "通透",
+        "持重"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "长老",
+        "道袍",
+        "银发白须",
+        "威严"
+      ]
+    },
+    "126_壮年_男36岁_魔教教主": {
+      "genres": [
+        "fantasy",
+        "suspense"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "邪魅",
+        "张扬",
+        "霸气"
+      ],
+      "traits": [
+        "腹黑",
+        "强势",
+        "桀骜"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "教主",
+        "锦袍",
+        "黑发",
+        "邪魅眼神"
+      ]
+    },
+    "127_青年_女22岁_宫廷乐师": {
+      "genres": [
+        "fantasy",
+        "romance"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "端庄",
+        "优雅",
+        "温婉"
+      ],
+      "traits": [
+        "自持",
+        "细腻",
+        "高贵"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "乐师",
+        "宫装",
+        "琵琶",
+        "发髻"
+      ]
+    },
+    "128_中年_男48岁_太医": {
+      "genres": [
+        "fantasy",
+        "realistic"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "沉稳",
+        "谨慎",
+        "谦和"
+      ],
+      "traits": [
+        "严谨",
+        "谨慎",
+        "仁厚"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "太医",
+        "官服",
+        "药箱",
+        "花白胡须"
+      ]
+    },
+    "129_壮年_男33岁_捕快": {
+      "genres": [
+        "fantasy",
+        "uplift"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "刚正",
+        "干练",
+        "凛然"
+      ],
+      "traits": [
+        "正直",
+        "果敢",
+        "尽责"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "捕快",
+        "捕快服",
+        "佩刀",
+        "束发"
+      ]
+    },
+    "130_中老年_男52岁_说书人": {
+      "genres": [
+        "fantasy",
+        "uplift"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "眉飞色舞",
+        "市井",
+        "风趣"
+      ],
+      "traits": [
+        "健谈",
+        "通透",
+        "世故"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "说书人",
+        "长袍",
+        "折扇",
+        "短须"
+      ]
+    },
+    "131_青年_女20岁_戏班花旦": {
+      "genres": [
+        "fantasy",
+        "romance"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "妩媚",
+        "灵动",
+        "明艳"
+      ],
+      "traits": [
+        "投入",
+        "骄傲",
+        "柔情"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "花旦",
+        "戏服",
+        "水袖",
+        "戏曲妆容"
+      ]
+    },
+    "132_壮年_女29岁_绣娘": {
+      "genres": [
+        "fantasy",
+        "healing",
+        "romance"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "温婉",
+        "纤细",
+        "安静"
+      ],
+      "traits": [
+        "心灵手巧",
+        "内敛",
+        "温柔"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "绣娘",
+        "襦裙",
+        "绣品",
+        "盘发"
+      ]
+    },
+    "133_中年_男44岁_镖师": {
+      "genres": [
+        "fantasy",
+        "uplift"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "豪迈",
+        "厚重",
+        "刚健"
+      ],
+      "traits": [
+        "仗义",
+        "勇猛",
+        "稳重"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "镖师",
+        "劲装",
+        "长枪",
+        "短须"
+      ]
+    },
+    "134_老年_男70岁_隐士": {
+      "genres": [
+        "fantasy",
+        "healing"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "超然",
+        "从容",
+        "出尘"
+      ],
+      "traits": [
+        "淡泊",
+        "旷达",
+        "慈祥"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "隐士",
+        "粗布长袍",
+        "钓竿",
+        "白发白须"
+      ]
+    },
+    "135_少女_女16岁_郡主": {
+      "genres": [
+        "fantasy",
+        "romance"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "娇俏",
+        "高贵",
+        "明艳"
+      ],
+      "traits": [
+        "傲娇",
+        "天真",
+        "尊贵"
+      ],
+      "roles": [
+        "少年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "郡主",
+        "宫装",
+        "双环髻",
+        "娇俏"
+      ]
+    },
+    "136_少年_男13岁_书童": {
+      "genres": [
+        "fantasy",
+        "healing"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "机灵",
+        "可爱",
+        "乖巧"
+      ],
+      "traits": [
+        "伶俐",
+        "勤快",
+        "好奇"
+      ],
+      "roles": [
+        "少年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "书童",
+        "布衣",
+        "书卷",
+        "总角"
+      ]
+    },
+    "137_青年_女19岁_卖花女": {
+      "genres": [
+        "fantasy",
+        "romance",
+        "healing"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "清新",
+        "灵动",
+        "纯朴"
+      ],
+      "traits": [
+        "活泼",
+        "善良",
+        "勤快"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "卖花女",
+        "素裙",
+        "花篮",
+        "双髻"
+      ]
+    },
+    "138_中年_男46岁_铁匠": {
+      "genres": [
+        "fantasy",
+        "uplift"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "质朴",
+        "硬朗",
+        "憨厚"
+      ],
+      "traits": [
+        "勤劳",
+        "耿直",
+        "可靠"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "铁匠",
+        "围裙",
+        "铁锤",
+        "短发"
+      ]
+    },
+    "139_老年_男68岁_渔翁": {
+      "genres": [
+        "fantasy",
+        "healing"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "慈祥",
+        "从容",
+        "淡泊"
+      ],
+      "traits": [
+        "豁达",
+        "随和",
+        "自在"
+      ],
+      "roles": [
+        "长辈",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "渔翁",
+        "蓑衣",
+        "斗笠",
+        "白发"
+      ]
+    },
+    "140_中年_女40岁_鸨母": {
+      "genres": [
+        "fantasy",
+        "suspense"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "世故",
+        "圆滑",
+        "浓艳"
+      ],
+      "traits": [
+        "精明",
+        "八面玲珑",
+        "势利"
+      ],
+      "roles": [
+        "中年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "鸨母",
+        "锦绣长裙",
+        "发髻",
+        "浓妆"
+      ]
+    },
+    "141_青年_男23岁_镖局少东家": {
+      "genres": [
+        "fantasy",
+        "uplift"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "意气风发",
+        "爽朗",
+        "英气"
+      ],
+      "traits": [
+        "进取",
+        "仗义",
+        "骄傲"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "少东家",
+        "劲装",
+        "锦缎",
+        "束发"
+      ]
+    },
+    "142_少女_女17岁_舞剑少女": {
+      "genres": [
+        "fantasy",
+        "uplift"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "灵动",
+        "飘逸",
+        "明快"
+      ],
+      "traits": [
+        "飒爽",
+        "单纯",
+        "热爱"
+      ],
+      "roles": [
+        "少年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "舞剑",
+        "舞衣",
+        "木剑",
+        "双髻"
+      ]
+    },
+    "143_青年_女26岁_白衣医仙": {
+      "genres": [
+        "fantasy",
+        "healing",
+        "romance"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "清冷",
+        "温柔",
+        "出尘"
+      ],
+      "traits": [
+        "仁心",
+        "高洁",
+        "疏离"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "医仙",
+        "白衣",
+        "药葫芦",
+        "长发"
+      ]
+    },
+    "144_青年_男21岁_游方书生": {
+      "genres": [
+        "fantasy",
+        "romance"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "儒雅",
+        "洒脱",
+        "漂泊"
+      ],
+      "traits": [
+        "风流",
+        "善良",
+        "不羁"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "书生",
+        "青衫",
+        "油纸伞",
+        "束发"
+      ]
+    },
+    "145_青年_中性24岁_独立音乐人": {
+      "genres": [
+        "realistic",
+        "romance",
+        "uplift"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "文艺",
+        "自由",
+        "随性"
+      ],
+      "traits": [
+        "热忱",
+        "不羁",
+        "敏感"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "音乐人",
+        "吉他",
+        "衬衫",
+        "短发"
+      ]
+    },
+    "146_青年_中性23岁_调香师": {
+      "genres": [
+        "realistic",
+        "romance"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "清冷",
+        "精致",
+        "安静"
+      ],
+      "traits": [
+        "细腻",
+        "克制",
+        "审美"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "调香师",
+        "香瓶",
+        "衬衫",
+        "短发"
+      ]
+    },
+    "147_壮年_中性30岁_花艺师": {
+      "genres": [
+        "realistic",
+        "healing"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "温柔",
+        "沉静",
+        "素雅"
+      ],
+      "traits": [
+        "耐心",
+        "细腻",
+        "随和"
+      ],
+      "roles": [
+        "壮年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "花艺师",
+        "花剪",
+        "工装",
+        "中长发"
+      ]
+    },
+    "148_青年_中性22岁_极简白衬衫": {
+      "genres": [
+        "realistic",
+        "romance"
+      ],
+      "styles": [
+        "modern"
+      ],
+      "art_family": "photo-cinematic",
+      "vibe": [
+        "清澈",
+        "干净",
+        "中性"
+      ],
+      "traits": [
+        "平和",
+        "内敛",
+        "纯粹"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "白衬衫",
+        "短发",
+        "清澈眼神"
+      ]
+    },
+    "149_青年_中性25岁_游方道士": {
+      "genres": [
+        "fantasy"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "清冷",
+        "超然",
+        "出尘"
+      ],
+      "traits": [
+        "淡泊",
+        "孤高",
+        "自在"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "道士",
+        "道袍",
+        "拂尘",
+        "束发"
+      ]
+    },
+    "150_青年_中性21岁_无性别剑客": {
+      "genres": [
+        "fantasy",
+        "uplift"
+      ],
+      "styles": [
+        "ancient"
+      ],
+      "art_family": "ink-wash",
+      "vibe": [
+        "清冷",
+        "孤绝",
+        "凌厉"
+      ],
+      "traits": [
+        "孤傲",
+        "坚定",
+        "绝尘"
+      ],
+      "roles": [
+        "青年",
+        "主角",
+        "配角"
+      ],
+      "keywords": [
+        "剑客",
+        "剑袍",
+        "负剑",
+        "白发"
+      ]
+    }
+  }
+}
