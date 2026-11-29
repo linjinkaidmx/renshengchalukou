@@ -7,10 +7,11 @@ import { GalStage, type GalStageControls } from "../components/GalStage";
 import { StoryControls } from "../components/StoryControls";
 import { useReviewNode } from "../useReviewNode";
 import { StorySettings } from "../components/StorySettings";
+import { syncGalFontScale } from "../components/galFontScale";
 import { StoryRecovery } from "../components/StoryRecovery";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
-import { updateBgmFromNode } from "../music/bgmPlayer";
+import { bgmPlayer, updateBgmFromNode } from "../music/bgmPlayer";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import {
@@ -515,6 +516,42 @@ export function V2StoryPage() {
       voiceProvider.prewarm(items);
     }
   }, [showOpeningGate, voiceOn, galMode, displaySpeechSegments, ledger, voiceProvider]);
+
+  // 同步玩家上次选择的字幕字号，并绑定视觉小说高频快捷键（A 自动 / H 收字 / V 朗读 / M 音乐）
+  useEffect(() => {
+    syncGalFontScale();
+  }, []);
+  useEffect(() => {
+    if (showOpeningGate || settingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest("input, textarea, select, [contenteditable='true']")
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === "a" && galMode) {
+        e.preventDefault();
+        setAuto((v) => !v);
+      } else if (key === "h" && galMode) {
+        e.preventDefault();
+        setCollapsed((v) => !v);
+      } else if (key === "v" && voiceProvider) {
+        e.preventDefault();
+        if (galMode) setVoiceOn((v) => !v);
+        else setNormalVoiceOn((v) => !v);
+      } else if (key === "m") {
+        e.preventDefault();
+        bgmPlayer.toggleMute();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showOpeningGate, settingsOpen, galMode, voiceProvider]);
+
   const handleStartStory = () => {
     if (!openingActReady || introPhase !== "idle") return;
     setIntroState({ runId, phase: "exiting" });
@@ -584,7 +621,7 @@ export function V2StoryPage() {
               <span className="gal-choice-body">
                 <span className="gal-choice-title">
                   {c.label}
-                  {c.minigame && <em className="gal-choice-tag">🎮 挑战</em>}
+                  {c.minigame && <em className="gal-choice-tag">✦ 挑战关卡</em>}
                   {isReservedFallback && <em className="gal-choice-tag">备用分支</em>}
                 </span>
                 {c.hint && <span className="gal-choice-hint">{c.hint}</span>}

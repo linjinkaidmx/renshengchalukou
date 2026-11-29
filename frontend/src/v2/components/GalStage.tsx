@@ -821,13 +821,37 @@ export function GalStage({
     [voiceProvider]
   );
 
+  const [ripple, setRipple] = useState<{ id: number; x: number; y: number } | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  const triggerDialogRipple = useCallback(
+    (clientX?: number, clientY?: number) => {
+      if (loadingMessage || collapsed || done) return;
+      const el = dialogRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const x = typeof clientX === "number" && rect.width > 0 ? clientX - rect.left : rect.width - 36;
+      const y = typeof clientY === "number" && rect.height > 0 ? clientY - rect.top : rect.height - 26;
+      setRipple({ id: Date.now() + Math.random(), x, y });
+    },
+    [loadingMessage, collapsed, done],
+  );
+
   const speakerName = nameFor(seg);
   const isNarrator = !speakerName;
+  const progressRatio = queue.length > 0 ? Math.min(1, (idx + 1) / queue.length) : 0;
 
   if (!queue.length) return null;
 
   return (
-    <section className="gal" aria-label="剧情舞台" onClick={advance}>
+    <section
+      className="gal"
+      aria-label="剧情舞台"
+      onClick={(e) => {
+        triggerDialogRipple(e.clientX, e.clientY);
+        advance();
+      }}
+    >
       <div className="gal-bg-stack" aria-hidden="true">
         {!currentBgLoaded ? (
           <div className="gal-bg is-current gal-bg-fallback" />
@@ -841,6 +865,8 @@ export function GalStage({
           ))
         )}
       </div>
+
+      <div className="gal-vignette" aria-hidden="true" />
 
       <div className="gal-portraits" aria-hidden="true">
         {activePortraitId && portraitById.has(activePortraitId) && (
@@ -902,11 +928,30 @@ export function GalStage({
       )}
 
       <div
-        className={`gal-dialog ${collapsed ? "is-collapsed" : ""} ${introDone ? "is-visible" : ""}`}
+        ref={dialogRef}
+        className={`gal-dialog ${collapsed ? "is-collapsed" : ""} ${introDone ? "is-visible" : ""} ${speakerName ? "has-speaker" : ""}`}
         data-beat-type={seg?.beat_type ?? undefined}
         inert={collapsed}
       >
-        {speakerName && <div className="gal-dialog-name">{speakerName}</div>}
+        <span
+          className="gal-dialog-filament"
+          aria-hidden="true"
+          style={{ transform: `scaleX(${progressRatio})` }}
+        />
+        {ripple && (
+          <span
+            key={ripple.id}
+            className="gal-dialog-ripple"
+            aria-hidden="true"
+            style={{ left: ripple.x, top: ripple.y }}
+            onAnimationEnd={() => setRipple(null)}
+          />
+        )}
+        {speakerName && (
+          <div key={speakerName} className="gal-dialog-name">
+            {speakerName}
+          </div>
+        )}
         <p className={`gal-dialog-text ${isNarrator ? "is-narrator" : ""}`}>
           {text.slice(0, chars)}
           {typing && <span className="gal-caret" />}
@@ -919,10 +964,16 @@ export function GalStage({
             disabled={Boolean(loadingMessage)}
             onClick={(event) => {
               event.stopPropagation();
+              triggerDialogRipple(event.clientX, event.clientY);
               advance();
             }}
           >
-            <span aria-hidden="true">▼</span>
+            <span aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+                <path d="M4.5 6.2L9 10.6L13.5 6.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M6.5 11.4L9 13.8L11.5 11.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" opacity="0.62" />
+              </svg>
+            </span>
           </button>
         )}
         {done && <span className="gal-end">本回合完</span>}

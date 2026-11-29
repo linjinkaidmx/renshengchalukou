@@ -15,36 +15,146 @@
   .desktop-fullscreen {
     position: fixed;
     z-index: 1301;
-    bottom: 14px;
+    bottom: 16px;
     left: 18px;
     display: flex;
     align-items: center;
     gap: 8px;
-    color: #d8e5f3;
+    color: var(--stage-ivory, #f5f0e5);
+    transition: opacity 280ms var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1));
   }
   .desktop-fullscreen button {
+    position: relative;
+    overflow: hidden;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 7px;
-    min-height: 40px;
-    padding: 4px 11px;
-    border: 1px solid #a3b8cf56;
-    border-radius: 4px;
-    background: #1b2d44ec;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--stage-border, rgba(201, 166, 118, 0.26));
+    border-radius: 999px;
+    background: var(--stage-glass-pill, rgba(16, 36, 33, 0.74));
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    box-shadow: var(--stage-shadow-sm);
     color: inherit;
-    font: 14px/1.4 var(--font-sans);
+    font: 500 12.5px/1 var(--font-serif);
+    letter-spacing: 0.08em;
+    transition:
+      transform 240ms var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)),
+      background 220ms ease,
+      border-color 220ms ease,
+      box-shadow 240ms var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)),
+      color 200ms ease;
   }
-  .desktop-fullscreen button:hover { border-color: currentColor; }
-  .desktop-fullscreen [role="status"] { padding: 6px 10px; background: #1b2d44; color: white; font-size: 13px; }
+  .desktop-fullscreen__sheen {
+    position: absolute;
+    top: -30%;
+    left: -70%;
+    width: 48%;
+    height: 160%;
+    background: linear-gradient(110deg, transparent 0%, rgba(245, 236, 214, 0.16) 50%, transparent 100%);
+    transform: skewX(-18deg) translateX(0);
+    pointer-events: none;
+    transition: transform 640ms var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1));
+  }
+  .desktop-fullscreen button svg,
+  .desktop-fullscreen__label {
+    position: relative;
+    z-index: 1;
+  }
+  .desktop-fullscreen button svg {
+    color: var(--stage-gold-bright, #e4cca2);
+    transition: transform 240ms var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1));
+  }
+  .desktop-fullscreen button:hover {
+    transform: translateY(-1.5px);
+    background: var(--stage-glass-hover, rgba(33, 76, 70, 0.86));
+    border-color: var(--stage-border-strong, rgba(226, 202, 162, 0.54));
+    box-shadow: 0 10px 24px rgba(4, 14, 12, 0.42), inset 0 1px 0 rgba(245, 240, 229, 0.22);
+  }
+  .desktop-fullscreen button:hover .desktop-fullscreen__sheen {
+    transform: skewX(-18deg) translateX(440%);
+  }
+  .desktop-fullscreen button:hover svg {
+    transform: scale(1.08);
+  }
+  .desktop-fullscreen button:active {
+    transform: translateY(0.5px) scale(0.96);
+    transition-duration: 90ms;
+  }
+  .desktop-fullscreen button[aria-pressed="true"] {
+    background: var(--stage-plaque-active, linear-gradient(180deg, #245c57 0%, #1a4743 100%));
+    border-color: var(--stage-border-strong, rgba(226, 202, 162, 0.54));
+  }
+  .desktop-fullscreen [role="status"] {
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--stage-border);
+    background: rgba(16, 36, 33, 0.92);
+    color: var(--stage-ivory, #f5f0e5);
+    font-size: 12px;
+    box-shadow: var(--stage-shadow-sm);
+  }
   .desktop-fullscreen.on-cover {
     inset: 0 var(--game-gutter) auto auto;
     height: clamp(60px, 7.6vh, 78px);
     color: #224c42;
   }
-  .desktop-fullscreen.on-cover button { background: #f7f1e5; border-color: #b5bcab; }
+  .desktop-fullscreen.on-cover button {
+    border-radius: 4px;
+    min-height: 40px;
+    background: #f7f1e5;
+    border-color: #b5bcab;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    font: 14px/1.4 var(--font-sans);
+    letter-spacing: 0;
+  }
+  .desktop-fullscreen.on-cover button svg { color: currentColor; }
+  .desktop-fullscreen.on-cover button:hover {
+    transform: none;
+    background: #fffdf9;
+    border-color: #224c42;
+    box-shadow: none;
+  }
   .desktop-fullscreen.on-cover [role="status"] { position: absolute; top: 100%; right: 0; white-space: nowrap; }
-  body:has(.gal):not(:has(.minigame-dialog)) .desktop-fullscreen { inset: 12px auto auto 18px; }
+  body:has(.v2-page.is-xuan-theme) .desktop-fullscreen:not(.on-cover) {
+    color: #19443e;
+  }
+  body:has(.v2-page.is-xuan-theme) .desktop-fullscreen:not(.on-cover) button {
+    background: rgba(252, 247, 238, 0.9);
+    border-color: rgba(33, 83, 77, 0.24);
+    box-shadow: 0 4px 14px rgba(25, 68, 62, 0.08), inset 0 1px 0 rgba(255, 253, 249, 0.85);
+  }
+  body:has(.v2-page.is-xuan-theme) .desktop-fullscreen:not(.on-cover) button svg {
+    color: #21534d;
+  }
+  body:has(.v2-page.is-xuan-theme) .desktop-fullscreen:not(.on-cover) button:hover {
+    background: #fffdf9;
+    border-color: rgba(33, 83, 77, 0.46);
+  }
+  body:has(.gal):not(:has(.minigame-dialog)) .desktop-fullscreen {
+    inset: 14px auto auto 16px;
+    opacity: 0.88;
+  }
+  body:has(.gal):not(:has(.minigame-dialog)) .desktop-fullscreen:hover,
+  body:has(.gal):not(:has(.minigame-dialog)) .desktop-fullscreen:focus-within {
+    opacity: 1;
+  }
+  body:has(.gal-dialog.is-collapsed):not(:has(.minigame-dialog)) .desktop-fullscreen {
+    opacity: 0.34;
+  }
+  body:has(.gal-dialog.is-collapsed):not(:has(.minigame-dialog)) .desktop-fullscreen:hover,
+  body:has(.gal-dialog.is-collapsed):not(:has(.minigame-dialog)) .desktop-fullscreen:focus-within {
+    opacity: 1;
+  }
+  body:has(.gal):not(:has(.minigame-dialog)) .desktop-fullscreen button {
+    min-height: 34px;
+    padding: 0 13px;
+  }
 
   .v2-page, .v2-page.v2-page-with-rail {
     width: 100%;

@@ -46,19 +46,19 @@ export function V2LedgerPage() {
   };
 
   return (
-    <main className="v2-page v2-ledger-page">
+    <main className="v2-page is-xuan-theme v2-ledger-page">
       <div className="v2-topbar">
         <button className="v2-link" onClick={() => nav(`/v2/story/${runId}`)}>← 回到故事</button>
         <span className="v2-meta">故事账本 · 三张表 & 流水线蓝图</span>
       </div>
       {error ? (
-        <div className="v2-recovery">
+        <div className="v2-card v2-recovery">
           <p className="v2-recovery-detail">{error}</p>
           <div className="v2-recovery-actions">
-            <button onClick={() => setLoadKey((k) => k + 1)}>重试</button>
+            <button className="v2-primary" onClick={() => setLoadKey((k) => k + 1)}>重试</button>
           </div>
         </div>
-      ) : !ledger ? <p>加载账本…</p> : (
+      ) : !ledger ? <div className="v2-card"><p className="v2-busy">正在翻开故事账本…</p></div> : (
         <>
           <section className="v2-card">
             <h2 className="v2-h2">身份锚（开局浇死，全程不变）</h2>

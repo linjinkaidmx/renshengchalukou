@@ -102,13 +102,13 @@ export function V2EndingPage() {
   };
 
   if (loading || error || !run || !pages.length) {
-    return <main className="v2-page">
+    return <main className="v2-page is-xuan-theme">
       <StoryRecovery busy={loading} error={error || (!loading ? "结局尚未完整保存，已保留原存档。" : null)}
         onRetry={() => void load()} onBack={() => nav("/v2#story-archives")} />
     </main>;
   }
   return (
-    <main className="v2-page v2-page-with-rail v2-ending-page">
+    <main className="v2-page is-xuan-theme v2-page-with-rail v2-ending-page">
       <div className="v2-topbar v2-reader-topbar">
         <div className="v2-reader-heading">
         <button className="v2-link" onClick={() => nav("/v2")}>← 首页</button>
