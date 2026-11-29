@@ -154,10 +154,12 @@ EXPRESSIONS = {
 
 class StoryAssetGenerator:
     def __init__(self, service: AssetService, style_version: int = 1,
-                 portrait_library=None):
+                 portrait_library=None, scene_library=None):
         self.service = service
         self.style_version = style_version
         self.portrait_library = portrait_library  # PortraitLibrary | None
+        # 背景场景库（SceneLibrary | None，2026-11-29 起）：库优先、AI 生图兜底。
+        self.scene_library = scene_library
 
     def _portrait_key(self, character_id: str) -> str:
         return f"char:{character_id}:v{self.style_version}"
@@ -285,6 +287,20 @@ class StoryAssetGenerator:
         ]
         return "，".join(p for p in parts if p)
 
+    def _match_scene_library(self, anchor_id: str, scene_desc: str, *,
+                             art_family: str = "", genre: str = "",
+                             exclude: set[str] | None = None):
+        """从背景场景库匹配一张库图；未装配库或语义不沾边时返回 None 走 AI 生图。"""
+        if self.scene_library is None:
+            return None
+        text = f"{anchor_id}，{scene_desc}"
+        try:
+            return self.scene_library.match(
+                text, genre=genre, art_family=art_family, exclude=exclude,
+            )
+        except Exception:  # noqa: BLE001 - 匹配失败不影响生图兜底链路
+            return None
+
     async def ensure_scene(
         self,
         anchor_id: str,
@@ -293,7 +309,14 @@ class StoryAssetGenerator:
         *,
         style_key: str = "",
         negative_prompt: str = "",
+        genre: str = "",
     ) -> dict:
+        # 1) 库优先：命中场景库直接秒回同源 URL（零 API 调用、零成本、零等待）
+        entry = self._match_scene_library(anchor_id, scene_desc,
+                                          art_family=art_family, genre=genre)
+        if entry is not None:
+            return {"url": entry.url, "fit": "cover", "focus": "center"}
+        # 2) 兜底：文生图（AI 生图已是背景链路的最后一环）
         key = self._scene_key(anchor_id, style_key=style_key, art_family=art_family)
         req = GenRequest(
             prompt=self._scene_prompt(scene_desc, art_family),
@@ -312,26 +335,48 @@ class StoryAssetGenerator:
         *,
         style_key: str = "",
         negative_prompt: str = "",
+        genre: str = "",
     ) -> list[dict]:
-        """批量并行出背景图。
+        """批量并行出背景图：库优先，未命中的场景再走生图兜底。
 
         为什么不循环串行调 ensure_scene：一个节点 8 个场景串行要 8×(10~30s)，
         node.visual 十几分钟才回写，前端轮询 60s 早停了，玩家全程看不到图
         （2026-11-25 线上实测 15 分钟）。走 ensure_batch 复用服务层 3 并发限流，
         全批约 1~2 分钟完成。
+
+        2026-11-29 库优先改造：命中的场景直接秒回库图 URL；同一批内 exclude
+        去重——两个场景都命中同一张库图时，第二个走生图，避免连续几页同图。
         """
-        pairs: list[tuple[str, GenRequest]] = []
-        for anchor_id, scene_desc in scenes:
-            key = self._scene_key(anchor_id, style_key=style_key, art_family=art_family)
-            pairs.append((key, GenRequest(
-                prompt=self._scene_prompt(scene_desc, art_family),
-                negative_prompt=negative_prompt,
-                aspect="16:9",
-                transparent=False,
-                key=key,
-            )))
-        results = await self.service.ensure_batch(pairs)
-        return [{"url": r.image_url, "fit": "cover", "focus": "center"} for r in results]
+        results: list[dict | None] = [None] * len(scenes)
+        used_urls: set[str] = set()
+        pending_idx: list[int] = []
+        for i, (anchor_id, scene_desc) in enumerate(scenes):
+            entry = self._match_scene_library(
+                anchor_id, scene_desc,
+                art_family=art_family, genre=genre, exclude=used_urls,
+            )
+            if entry is not None:
+                used_urls.add(entry.url)
+                results[i] = {"url": entry.url, "fit": "cover", "focus": "center"}
+            else:
+                pending_idx.append(i)
+
+        if pending_idx:
+            pairs: list[tuple[str, GenRequest]] = []
+            for i in pending_idx:
+                anchor_id, scene_desc = scenes[i]
+                key = self._scene_key(anchor_id, style_key=style_key, art_family=art_family)
+                pairs.append((key, GenRequest(
+                    prompt=self._scene_prompt(scene_desc, art_family),
+                    negative_prompt=negative_prompt,
+                    aspect="16:9",
+                    transparent=False,
+                    key=key,
+                )))
+            generated = await self.service.ensure_batch(pairs)
+            for i, r in zip(pending_idx, generated):
+                results[i] = {"url": r.image_url, "fit": "cover", "focus": "center"}
+        return [r or {"url": "", "fit": "cover", "focus": "center"} for r in results]
 
     async def compose(self, node_id: str, background_anchor: str, scene_desc: str,
                       portraits: list[CharacterProfile]) -> LayeredAsset:
