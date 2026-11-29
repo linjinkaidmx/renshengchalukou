@@ -346,4 +346,64 @@ describe("P0 archived story recovery", () => {
     expect(screen.queryByText(root.narrative)).not.toBeInTheDocument();
     expect(container.querySelector(".gal")).toBeNull();
   });
+
+  it("shows the prologue as paged large text; clicking is required page by page before entering", async () => {
+    // jsdom 不会真的下载图片：让 new Image() 同步触发 onload，模拟「首图加载完成」。
+    const OriginalImage = globalThis.Image;
+    globalThis.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+    } as unknown as typeof Image;
+
+    try {
+      current = run("opening");
+      let finishOpening!: (val: { run: StoryRun; node: StoryNode; choices: StoryNode["choices"] }) => void;
+      vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+        (_id, onEvent) =>
+          new Promise((resolve) => {
+            onEvent?.({
+              event: "prologue",
+              data: { pages: ["第一页的序章文字。", "第二页停在翻转的瞬间。"] },
+            });
+            finishOpening = resolve;
+          }),
+      );
+
+      const { container } = openPage();
+      // 序章页出现并逐字流式：等第一页整页文字流完（此时该页已可点击翻页）
+      await waitFor(() =>
+        expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。"),
+        { timeout: 3000 },
+      );
+      expect(container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull();
+      // 第一页流完，点击进第二页
+      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
+      // 顺便让正文与图片就绪——但序章没读完仍不能进
+      const firstActGalNode: StoryNode = {
+        ...root,
+        speech_segments: [{
+          segment_id: "seg-1", page_index: 0, order: 1, speaker_type: "character",
+          character_id: "p_npc", speaker_name: "林晚", beat_type: "dialogue", text: "你好。",
+        }],
+        visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
+      };
+      current = run("running", firstActGalNode);
+      finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
+
+      // 第二页流完出现「点击继续」；此时图已就绪，但玩家还没读完序章——不进 Gal
+      await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
+      await waitFor(() =>
+        expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第二页停在翻转的瞬间。"),
+        { timeout: 3000 },
+      );
+      expect(container.querySelector(".gal")).toBeNull();
+      // 最后一页点击完成 → 序章读完 → 素材已就绪，自动淡入 Gal 舞台
+      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
+      await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
+      expect(screen.getByText("林晚")).toBeInTheDocument();
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
 });

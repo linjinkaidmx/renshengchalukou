@@ -1490,6 +1490,68 @@
   100% { transform: translateX(250%); }
 }
 
+/* 开局序章：纸嫁衣式沉浸开场——黑底大字、逐页流式、点击翻页（不可加速） */
+.v2-opening-gate.is-prologue {
+  min-height: 68vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(28px, 5vw, 56px) clamp(24px, 6vw, 72px);
+  background: #101013;
+  border: 1px solid #2a2a2e;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.v2-opening-gate.is-prologue::before {
+  border-color: rgba(201, 185, 138, 0.16);
+}
+.v2-prologue-marker {
+  font-family: var(--v2-serif);
+  font-size: 14px;
+  letter-spacing: 0.6em;
+  color: #c9b98a;
+}
+.v2-prologue-text {
+  font-family: var(--v2-serif);
+  font-size: clamp(24px, 3.2vw, 38px);
+  line-height: 2;
+  color: #ecebe6;
+  min-height: 4.2em;
+  margin: clamp(16px, 3vh, 32px) 0 0;
+  white-space: pre-wrap;
+  text-align: left;
+}
+.v2-prologue-caret {
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-left: 6px;
+  background: #c9b98a;
+  vertical-align: -0.12em;
+  animation: v2-prologue-caret 1.05s steps(2, start) infinite;
+}
+@keyframes v2-prologue-caret {
+  50% { opacity: 0; }
+}
+.v2-prologue-footer {
+  margin-top: auto;
+  padding-top: 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #6f6f77;
+  font-size: 13px;
+}
+.v2-prologue-next {
+  color: #c9b98a;
+  animation: v2-prologue-next-pulse 1.6s ease-in-out infinite;
+}
+@keyframes v2-prologue-next-pulse {
+  50% { opacity: 0.35; }
+}
+
 /* 流式正文预览区 & 翻页器 */
 .v2-page.is-xuan-theme .v2-opening-gate .v2-narrative {
   color: #34352c;

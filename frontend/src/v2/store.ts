@@ -70,6 +70,8 @@ export function useV2Store() {
   const [error, setError] = useState<string | null>(null);
   const [openingSelectionRequired, setOpeningSelectionRequired] = useState(false);
   const [openingGateRunId, setOpeningGateRunId] = useState<string | null>(null);
+  // 开局序章：等图期间逐页大字流式呈现（后端 prologue 事件推送）
+  const [openingPrologue, setOpeningPrologue] = useState<string[]>([]);
 
   const [preview, setPreview] = useState<Preview | null>(null);
   const actionRef = useRef(false);
@@ -86,6 +88,11 @@ export function useV2Store() {
     } else if (ev.event === "pages" && Array.isArray(ev.data.pages)) {
       const pages = (ev.data.pages as unknown[]).filter((page): page is string => typeof page === "string" && Boolean(page.trim()));
       setPreview((old) => old?.key === key && old.pages.length > pages.length ? old : { key, pages });
+    } else if (ev.event === "prologue" && Array.isArray(ev.data.pages)) {
+      const pages = (ev.data.pages as unknown[]).filter((page): page is string =>
+        typeof page === "string" && page.trim().length > 0);
+      // 只增不减：重连重放事件时保持已收到的较长版本
+      setOpeningPrologue((old) => (old.length >= pages.length ? old : pages));
     }
   }, []);
 
@@ -339,6 +346,7 @@ export function useV2Store() {
       if (["intent", "opening", "running"].includes(fresh.status)) {
         const key = "opening:" + runId;
         setOpeningGateRunId(runId);
+        setOpeningPrologue([]);  // 新开局/重连重放前清掉上一局的序章
         setPreview({ key, pages: [] });
         const result = await v2Api.quickOpenStream(runId, (ev) => showEvent(key, ev));
         adoptRun(result.run);
@@ -377,6 +385,7 @@ export function useV2Store() {
     progress,
     preview,
     openingGateRunId,
+    openingPrologue,
     clearOpeningGate,
     busy,
     error,

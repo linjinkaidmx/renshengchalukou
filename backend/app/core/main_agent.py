@@ -522,6 +522,16 @@ class MainAgent:
         ):
             if ev.get("event") == "decision":
                 await self._persist_run(run)
+            elif ev.get("event") == "prologue":
+                # 序章落库：刷新/断线重连后仍能复现同一版序章（compose 侧走 draft 复用）。
+                prologue_pages = [
+                    p for p in (ev.get("pages") or [])
+                    if isinstance(p, str) and p.strip()
+                ]
+                if prologue_pages:
+                    run.prologue = prologue_pages
+                    await self._persist_run(run)
+                    yield {"event": "prologue", "data": {"pages": prologue_pages}}
             elif ev.get("event") == "delta":
                 yield {"event": "delta", "data": {"text": ev.get("text") or ""}}
             elif ev.get("event") == "pages":

@@ -1093,6 +1093,10 @@ class StoryRun(BaseModel):
     blueprint_tables: dict[str, Any] | None = None
     opening_search: OpeningSearchPackage | None = None
     opening_draft: dict[str, Any] = Field(default_factory=dict)
+    # 开局序章（纸嫁衣式沉浸开场）：等图期间以逐页大字流式呈现给玩家。
+    # 与首幕同一张蓝图生成，最后一页停在翻转瞬间，首幕正文从这一刻无缝承接。
+    # 落库是为了断线重连/刷新后仍能复现同一版序章，不重新生成。
+    prologue: list[str] = Field(default_factory=list)
     ledger: Ledger = Field(default_factory=Ledger)
     budget: BudgetPlan = Field(default_factory=BudgetPlan)
     tree: StoryTree = Field(default_factory=lambda: StoryTree(run_id=""))

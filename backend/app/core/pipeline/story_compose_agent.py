@@ -129,6 +129,31 @@ def _digest_text(digest: SourceDigest | None, posts: list[Any]) -> str:
     return "\n".join(lines) or "（本次检索没有可用素材，请完全依靠信息包自行创作）"
 
 
+# ---------------------------------------------------------------------------
+# 开局序章：纸嫁衣式沉浸开场（等图期间逐页大字流式呈现）
+# ---------------------------------------------------------------------------
+
+_PROLOGUE_SYSTEM = (
+    "你是互动叙事游戏《人生岔路口》的序章写手。序章不是背景说明书，"
+    "而是一场正在发生的戏：用真实细节把读者泡进场景，情绪一路爬到顶点，"
+    "在最高点当场翻转，戛然而止——第一章正文将从这一刻接着写。"
+    "只输出严格合法的 JSON 对象，不要 Markdown、不要解释。"
+)
+
+# 每个题材的「顶点情绪 → 翻转方向」。序章的灵魂在这一翻：
+# 熟悉的东西一点点堆到你放松，再在你最没防备时变掉（参考纸嫁衣：喜堂→灵堂）。
+_PROLOGUE_FLIP_HINTS: dict[str, str] = {
+    "realistic": "日常的盼头被现实变故击中（盼望→变故）",
+    "romance": "心动的顶点突然裂开一道缝（甜蜜→不安）",
+    "healing": "最冷的时刻忽然透进一点暖光（低谷→转机）",
+    "angst": "最幸福的瞬间被生生撕碎（幸福→撕裂）",
+    "uplift": "跌到谷底的那一瞬露出转机的影子（绝望→不甘）",
+    "suspense": "平静的日常突然露出反常的一角（正常→诡异）",
+    "horror": "喜庆或熟悉的一切瞬间异化（喜→惧，可借中式婚俗/民俗仪式的异化）",
+    "fantasy": "平凡日子突然撞进未知的门（平凡→未知）",
+}
+
+
 class StoryComposeAgent(DynamicLLMAgent):
     """拼接 Agent：写前决策 -> 写整章正文 + 2~3 个选项 -> 回传伏笔种子。"""
 
@@ -205,6 +230,80 @@ class StoryComposeAgent(DynamicLLMAgent):
             reason=str(data.get("reason") or "")[:160],
         )
 
+    # ---- 开局序章：与首幕同一张蓝图，结构化保证承接 -------------------------
+
+    async def compose_prologue(
+        self,
+        intent: Intent,
+        digest: SourceDigest | None = None,
+        posts: list[Any] | None = None,
+        decision: ComposeDecision | None = None,
+        gap: Any | None = None,
+    ) -> list[str]:
+        """生成开局序章：6~8 页、每页 2~3 个短句，最后一页停在翻转瞬间。
+
+        为什么在 decision 之后单独调一次 LLM：序章要与首幕承接，必须拿到
+        写前决策（素材取舍/情节安排/缺口方向）才能落笔；同一张蓝图长出来的
+        序章和正文天然一致，比「正文写完再倒推序章」的关联强得多。
+        任何失败都返回空列表——序章只是体验增强，绝不能挡开局。
+        """
+        if self.llm is None or not getattr(self.llm, "is_live", False):
+            return []
+        pack = select_genre(intent)
+        flip = _PROLOGUE_FLIP_HINTS.get(pack.genre_id, _PROLOGUE_FLIP_HINTS["realistic"])
+        parts = [
+            f"故事主题：{intent.theme}",
+            f"情感基调：{intent.tone}",
+            f"题材：{pack.label}",
+            f"本题材的翻转方向：{flip}",
+        ]
+        if decision is not None:
+            pts = "；".join(decision.use_points[:4])
+            if pts:
+                parts.append(f"本章将使用的故事素材：{pts}")
+            if decision.fill_plan:
+                parts.append(f"情节安排：{decision.fill_plan}")
+        missing = str(getattr(gap, "missing", "") or "").strip()
+        if missing:
+            parts.append(f"第一章正文要从这里接着写：{missing}")
+        parts.append(f"真实素材拆分稿（参考，不是剧本）：\n{_digest_text(digest, posts or [])}")
+        parts.append(
+            "请按以下要求写「序章」，它将以逐页大字的形式呈现给玩家：\n"
+            "1. 共 6~8 页，每页只写 2~3 个短句（每页 30~70 字；句子短、字少、画面感强）。\n"
+            "2. 页与页之间情绪递进，四步走：\n"
+            "   - 第 1 页（进行时）：直接演一场正在发生的事（一场婚礼/一顿年夜饭/"
+            "一次搬家/一趟夜路），不要旁白式介绍背景设定。\n"
+            "   - 中间几页（沉浸）：用真实细节（器物、规矩、人情、对话）把场景泡出质感，情绪慢慢爬坡。\n"
+            "   - 倒数第二页（顶点）：把情绪推到最满——最喜/最暖/最期待/最平静。\n"
+            "   - 最后一页（翻转）：就在这个顶点上按翻转方向当场翻转，戛然而止。\n"
+            "3. 序章里出现的人物、地点、物件必须与第一章正文一致；最后一页停在翻转发生的瞬间，"
+            "不要写翻转之后的事，也不要收尾总结。\n"
+            "4. 短句白描，有画面；不要出现「序幕」「序章」字样，不要标题和解释。\n"
+            '5. 只输出 JSON：{"pages": ["第一页内容", "第二页内容", ...]}'
+        )
+        try:
+            data = await self.llm.chat_json(
+                _PROLOGUE_SYSTEM, "\n".join(parts),
+                temperature=0.9, max_tokens=1600, required_keys=("pages",),
+            )
+        except Exception as exc:  # noqa: BLE001 - 序章失败绝不挡开局
+            logging.getLogger(__name__).warning("compose_prologue chat_json failed: %s", exc)
+            return []
+        raw = data.get("pages") if isinstance(data, dict) else None
+        if not isinstance(raw, list):
+            return []
+        pages: list[str] = []
+        for item in raw:
+            if not isinstance(item, str):
+                continue
+            text = item.strip()
+            if 6 <= len(text) <= 140:
+                pages.append(text)
+        # 页数太少不成戏，宁缺毋滥：走无序章兜底
+        if len(pages) < 4:
+            return []
+        return pages[:10]
+
     # ---- 提示词构造：完整题材规范 + 账本喂料 + 衔接禁令 ----------------------
 
     def _build_opening_prompt(
@@ -217,6 +316,7 @@ class StoryComposeAgent(DynamicLLMAgent):
         ledger_slice: dict[str, Any] | None = None,
         pages: tuple[int, int] = (8, 10),
         page_chars: tuple[int, int] = (70, 110),
+        prologue: list[str] | None = None,
     ) -> tuple[str, str]:
         pack = select_genre(intent)
         writing_style = str(getattr(intent, "writing_style", "") or "")
@@ -304,6 +404,17 @@ class StoryComposeAgent(DynamicLLMAgent):
                 lines.append(f"缺口怎么补：{decision.fill_plan}")
             if decision.foreshadow_seed:
                 lines.append("本章可埋伏笔：" + "；".join(decision.foreshadow_seed))
+        if prologue:
+            # 序章承接指令：玩家已经读过序章，正文从翻转瞬间的下一秒接着写。
+            # 人物/地点/物件必须一致，不得复述序章，也不得矛盾——这是结构性约束，
+            # 不是风格建议（2026-11-29 用户明确要求序章与正文强关联）。
+            lines.append("\n【已呈现给玩家的序章（不可更改、不可复述，正文必须无缝承接）】")
+            for idx, pg in enumerate(prologue, 1):
+                lines.append(f"序章第{idx}页：{pg}")
+            lines.append(
+                "序章最后一页停在翻转发生的瞬间。首幕正文必须从这一瞬间的下一秒直接接着写："
+                "人物、地点、物件与序章完全一致，不得重复叙述序章内容，不得与序章矛盾。"
+            )
         lines.append("\n以下是搜索 Agent 对真实经历的拆分稿——它是参考素材，不是剧本：")
         lines.append(_digest_text(digest, posts))
         if decision is not None:
@@ -408,8 +519,21 @@ class StoryComposeAgent(DynamicLLMAgent):
         work["decision"] = decision.model_dump(mode="json")
         yield {"event": "decision", "decision": work["decision"]}
 
+        # 序章：玩家开局先读的纸嫁衣式开场（逐页大字流式）。与首幕同一张蓝图生成，
+        # 最后一页的翻转瞬间就是第一章的开场事件——结构性保证承接，后续不偏离。
+        # 失败返回空列表绝不挡开局；断线重连时 work（=run.opening_draft）里已有，直接复用。
+        prologue_pages: list[str] = [
+            p for p in (work.get("prologue") or []) if isinstance(p, str) and p.strip()
+        ]
+        if not prologue_pages:
+            prologue_pages = await self.compose_prologue(intent, digest, posts, decision, gap)
+            work["prologue"] = prologue_pages
+        if prologue_pages:
+            yield {"event": "prologue", "pages": prologue_pages}
+
         system, user = self._build_opening_prompt(
             intent, digest, posts, gap, decision, ledger_slice, pages=pages, page_chars=page_chars,
+            prologue=prologue_pages or None,
         )
         prefix = list(work.get("pages") or [])
         if prefix:

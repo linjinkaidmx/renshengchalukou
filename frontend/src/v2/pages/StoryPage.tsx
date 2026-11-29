@@ -1,6 +1,6 @@
 // 故事主流程：每回合 5~6 页沉浸阅读 -> 读完最后一页后做选择 -> 引擎实时搜帖、拼接、子树补层 -> 结局。
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { GalStage, type GalStageControls } from "../components/GalStage";
@@ -129,6 +129,7 @@ export function V2StoryPage() {
     progress,
     preview,
     openingGateRunId,
+    openingPrologue,
     clearOpeningGate,
     choose,
     chooseCustom,
@@ -144,6 +145,11 @@ export function V2StoryPage() {
   // 开场资源是否已就绪（按 runId 存，换局自动失效）：第一张背景图 + 立绘加载完即自动进游戏。
   const [openingAssetsReadyForRun, setOpeningAssetsReadyForRun] = useState<string | null>(null);
   const openingAssetsReady = openingAssetsReadyForRun === runId;
+  // 开局序章：等图期间逐页大字流式呈现（纸嫁衣式沉浸开场）。
+  // 一页流完出现「▼ 点击继续」，点击进下一页；流式中点击无效——不可加速不可跳过。
+  const [prologuePageIdx, setProloguePageIdx] = useState(0);
+  const [prologueTyped, setPrologueTyped] = useState(0);
+  const [prologueFinished, setPrologueFinished] = useState(false);
   const fadeTimerRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
@@ -530,6 +536,38 @@ export function V2StoryPage() {
     (Boolean(node) && galMode && openingGateRunId === runId && introPhase !== "entered");
   const showLegacyPreview = Boolean(preview) && !showOpeningGate && !galMode;
 
+  // ---------------- 开局序章：逐页大字流式 ----------------
+  const gateProloguePages = showOpeningGate ? openingPrologue : [];
+  const showPrologueStage = gateProloguePages.length > 0 && !prologueFinished;
+  const prologuePageText = gateProloguePages[prologuePageIdx] ?? "";
+  const prologuePageDone = prologuePageText.length > 0 && prologueTyped >= prologuePageText.length;
+  // 序章是否挡着进入：有序章且没读完 → 玩家按自己的节奏翻页；无序章（生成失败兜底）不挡
+  const prologueBlocking = gateProloguePages.length > 0 && !prologueFinished;
+  // 换局 / 序章页数变化（新开局推送或重连重放）时重置阅读进度
+  const prologueKey = `${runId}:${gateProloguePages.length}`;
+  useEffect(() => {
+    setProloguePageIdx(0);
+    setPrologueTyped(0);
+    setPrologueFinished(false);
+  }, [prologueKey]);
+  // 逐字流式：65ms/字，一页 2~4 秒流完；翻页节奏由玩家点击控制
+  useEffect(() => {
+    if (!showOpeningGate || prologueFinished || prologuePageDone || !prologuePageText) return;
+    const timer = window.setInterval(() => {
+      setPrologueTyped((n) => Math.min(prologuePageText.length, n + 1));
+    }, 65);
+    return () => window.clearInterval(timer);
+  }, [showOpeningGate, prologueFinished, prologuePageDone, prologueKey, prologuePageText]);
+  const handlePrologueNext = useCallback(() => {
+    if (prologueFinished || !prologuePageDone) return;  // 流式中点击无效：不可加速
+    if (prologuePageIdx < gateProloguePages.length - 1) {
+      setProloguePageIdx((i) => i + 1);
+      setPrologueTyped(0);
+    } else {
+      setPrologueFinished(true);
+    }
+  }, [prologueFinished, prologuePageDone, prologuePageIdx, gateProloguePages.length]);
+
   // 总超时兜底：后台出图偶发长时间不落定（>liveVisual 的 4 分钟轮询上限），
   // 正文就绪 4.5 分钟后强制放行，用题材默认图进游戏，绝不卡死。
   useEffect(() => {
@@ -576,11 +614,12 @@ export function V2StoryPage() {
 
   // 开场自动进入：正文就绪 + 第一张背景图和立绘加载完成后，直接淡入 Gal 舞台，
   // 不再摊开正文文字、也不再要求玩家手动点「开始你的故事」。
+  // 序章没读完时同样不放行——翻页节奏由玩家控制，读完最后一页即刻进入。
   // 语音预热仍保留——它在门禁页显示期间预热前几句，进入后即刻发声。
   useEffect(() => {
-    if (!showOpeningGate || !openingActReady || !openingAssetsReady || introPhase !== "idle") return;
+    if (!showOpeningGate || !openingActReady || !openingAssetsReady || prologueBlocking || introPhase !== "idle") return;
     handleStartStory();
-  }, [showOpeningGate, openingActReady, openingAssetsReady, introPhase]);
+  }, [showOpeningGate, openingActReady, openingAssetsReady, prologueBlocking, introPhase]);
   const activeGenreForBg = (reviewItem ? reviewItem.genre : undefined) || genreId;
   const fallbackGenreBg = `/bg-fallback/${GENRE_BG_IDS.has(activeGenreForBg) ? activeGenreForBg : "realistic"}.webp`;
   const activeVisual = reviewItem ? (reviewItem.visual ?? null) : (liveVisual ?? node?.visual ?? null);
@@ -763,24 +802,41 @@ export function V2StoryPage() {
       {!showOpeningGate && busy && (!galMode || !node) && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
       {showOpeningGate && (
         <section
-          className={`v2-card v2-story v2-opening-gate ${introPhase === "exiting" ? "is-exiting" : ""}`}
+          className={`v2-card v2-story v2-opening-gate ${introPhase === "exiting" ? "is-exiting" : ""} ${showPrologueStage ? "is-prologue" : ""}`}
           aria-label="第一幕正文准备"
+          onClick={showPrologueStage ? handlePrologueNext : undefined}
         >
-          <div className="v2-opening-gate-head">
-            <span className="v2-genre-badge">第一幕序章</span>
-            <span className="v2-meta">正在为你准备画面</span>
-          </div>
-          <p className="v2-opening-gate-status" role="status" aria-live="polite">
-            {openingActReady && !openingAssetsReady
-              ? "正文已就绪，正在加载场景与人物…"
-              : progress?.message || "正在准备第一幕…"}
-          </p>
-          <div className="v2-opening-gate-progress" aria-hidden="true">
-            <div
-              className={`v2-opening-gate-progress-fill ${openingProgressPct === null ? "is-indeterminate" : ""}`}
-              style={openingProgressPct !== null ? { width: `${openingProgressPct}%` } : undefined}
-            />
-          </div>
+          {showPrologueStage ? (
+            <>
+              <span className="v2-prologue-marker">序 章</span>
+              <p className="v2-prologue-text">
+                {prologuePageText.slice(0, prologueTyped)}
+                <span className="v2-prologue-caret" aria-hidden="true" />
+              </p>
+              <div className="v2-prologue-footer">
+                <span className="v2-prologue-page">第 {prologuePageIdx + 1} / {gateProloguePages.length} 页</span>
+                {prologuePageDone && <span className="v2-prologue-next">▼ 点击继续</span>}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="v2-opening-gate-head">
+                <span className="v2-genre-badge">第一幕序章</span>
+                <span className="v2-meta">正在为你准备画面</span>
+              </div>
+              <p className="v2-opening-gate-status" role="status" aria-live="polite">
+                {openingActReady && !openingAssetsReady
+                  ? "正文已就绪，正在加载场景与人物…"
+                  : progress?.message || "正在准备第一幕…"}
+              </p>
+              <div className="v2-opening-gate-progress" aria-hidden="true">
+                <div
+                  className={`v2-opening-gate-progress-fill ${openingProgressPct === null ? "is-indeterminate" : ""}`}
+                  style={openingProgressPct !== null ? { width: `${openingProgressPct}%` } : undefined}
+                />
+              </div>
+            </>
+          )}
         </section>
       )}
       {showLegacyPreview && preview && (
