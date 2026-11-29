@@ -120,11 +120,22 @@ def _build_image_gen():
             str(backend_dir / "portrait_library")
         if lib_dir and os.path.isdir(lib_dir):
             library = PortraitLibrary(lib_dir)
+        # 背景场景库（2026-11-29 起库优先）：命中 bg-fallback 分情景库直接秒回
+        # 同源 URL，AI 生图降级为兜底。manifest 缺失时库整体停用，行为同旧版。
+        scene_library = None
+        try:
+            from image_assets.scene_library import SceneLibrary, default_manifest_path
+            manifest = default_manifest_path()
+            if manifest:
+                scene_library = SceneLibrary(manifest)
+        except Exception:  # noqa: BLE001 - 场景库装配失败退回纯 AI 生图
+            scene_library = None
         # style_version=7（2026-11-29）：定制立绘 prompt 注入按 character_id 派生的
         # 面部变量池（脸型/眉眼/鼻唇/肤色/发质/纹理/朝向/题材光线），打破写实族
         # 「一张脸换衣服」；v6 是背景去 composition + 画风锚点 + 去白框 + 抠图去边。
         # 必须升版本号换缓存 key，否则旧图会一直命中缓存，改动不生效。
-        return StoryAssetGenerator(service, style_version=7, portrait_library=library)
+        return StoryAssetGenerator(service, style_version=7, portrait_library=library,
+                                   scene_library=scene_library)
     except Exception:  # noqa: BLE001 - 装配失败一律退回纯文字，不影响开局
         return None
 

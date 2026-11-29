@@ -1829,6 +1829,7 @@ class MainAgent:
         art_family: str = "",
         style_key: str = "",
         negative_prompt: str = "",
+        genre: str = "",
     ) -> dict[str, Any]:
         fn = self._image_gen.ensure_scene
         kwargs: dict[str, Any] = {}
@@ -1838,6 +1839,8 @@ class MainAgent:
             kwargs["style_key"] = style_key
         if negative_prompt and self._supports_kwarg(fn, "negative_prompt"):
             kwargs["negative_prompt"] = negative_prompt
+        if genre and self._supports_kwarg(fn, "genre"):
+            kwargs["genre"] = genre
         return await fn(anchor_id, prompt, **kwargs)
 
     async def _call_ensure_scenes(
@@ -1847,6 +1850,7 @@ class MainAgent:
         art_family: str = "",
         style_key: str = "",
         negative_prompt: str = "",
+        genre: str = "",
     ) -> list[dict[str, Any]]:
         fn = self._image_gen.ensure_scenes
         kwargs: dict[str, Any] = {}
@@ -1856,6 +1860,8 @@ class MainAgent:
             kwargs["style_key"] = style_key
         if negative_prompt and self._supports_kwarg(fn, "negative_prompt"):
             kwargs["negative_prompt"] = negative_prompt
+        if genre and self._supports_kwarg(fn, "genre"):
+            kwargs["genre"] = genre
         return await fn(scenes, **kwargs)
 
     def _should_prefetch_branch_bg(self) -> bool:
@@ -1916,6 +1922,7 @@ class MainAgent:
                     art_family=bg_family,
                     style_key=style_key,
                     negative_prompt=neg,
+                    genre=bg_genre,
                 )
                 url = str((first_bg or {}).get("url") or "")
                 if not url or url.startswith("placeholder://"):
@@ -2156,6 +2163,7 @@ class MainAgent:
                     art_family=bg_family,
                     style_key=style_key,
                     negative_prompt=neg,
+                    genre=bg_genre,
                 )
                 backgrounds = [first_bg, *rest_bgs]
                 async with self.run_lock(run.run_id):
@@ -2171,6 +2179,7 @@ class MainAgent:
                         art_family=bg_family,
                         style_key=style_key,
                         negative_prompt=neg,
+                        genre=bg_genre,
                     )
                 else:
                     async def _single_fallback_bg() -> list[dict[str, Any]]:
@@ -2182,12 +2191,14 @@ class MainAgent:
                                 art_family=bg_family,
                                 style_key=style_key,
                                 negative_prompt=neg,
+                                genre=bg_genre,
                             )]
                         return await self._call_ensure_scenes(
                             [(node_id, scene_desc)],
                             art_family=bg_family,
                             style_key=style_key,
                             negative_prompt=neg,
+                            genre=bg_genre,
                         )
                     bg_coro = _single_fallback_bg()
 
