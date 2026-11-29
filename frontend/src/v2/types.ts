@@ -453,6 +453,7 @@ export interface SpeechSegment {
   speaker_name?: string | null;
   beat_type?: "dialogue" | "action" | "expression" | "inner" | "environment" | "narration" | null;
   speaker_gender?: "female" | "male" | "neutral" | null;
+  speaker_age?: string | null;
   voice_id?: string | null;
   text: string;
 }

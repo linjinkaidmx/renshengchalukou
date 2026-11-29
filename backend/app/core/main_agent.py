@@ -62,9 +62,11 @@ from .speech_segments import (
     attribute_speech_segments_with_llm,
     backfill_ledger_person_genders,
     build_speech_segments,
+    ensure_story_voice_bindings,
     infer_person_gender,
     sync_segment_speakers_to_ledger,
 )
+from .tts_service import TTSService
 from .protagonist_name import ensure_ledger_persons_named, pick_protagonist_name
 from .source_trace import source_card, unverified_source
 from .pipeline.topic_agent import TopicInferAgent
@@ -1610,6 +1612,21 @@ class MainAgent:
             narrative=target_narr,
         ):
             mutated = True
+        try:
+            tts = TTSService()
+            voices = await tts.fetch_voices_safe()
+            if ensure_story_voice_bindings(
+                run,
+                target.speech_segments,
+                path_id=path,
+                node_id=target.node_id,
+                narrative=target_narr,
+                tts_service=tts,
+                voices=voices,
+            ):
+                mutated = True
+        except Exception as exc:  # noqa: BLE001 - 音色绑定异常不阻断正文展示
+            logger.warning("旧存档音色 1对1 绑定失败 node=%s: %s", target.node_id, exc)
         if target.pages and target.visual_plan is None:
             try:
                 plan = self.visual_plan_agent.build_plan(
@@ -3360,6 +3377,16 @@ class MainAgent:
             node_id=node.node_id,
             narrative=node.narrative or "",
         )
+        try:
+            ensure_story_voice_bindings(
+                run,
+                node.speech_segments,
+                path_id=path,
+                node_id=node.node_id,
+                narrative=node.narrative or "",
+            )
+        except Exception as exc:  # noqa: BLE001 - 音色绑定异常不阻断首包落库
+            logger.warning("节点音色 1对1 初始化失败 node=%s: %s", node.node_id, exc)
 
         # 方案 C 分镜：复用刚生成的说话人结构 + 正文里的轻场景标记做确定性切片。
         # 不逐章调大模型、不改一个字；失败也只影响配图，正文照常可读。
@@ -3461,18 +3488,20 @@ class MainAgent:
 
     async def _enrich_node_speech_segments(self, run: StoryRun, node: StoryNode) -> None:
         llm = getattr(self, "llm", None)
-        if llm is None or not getattr(llm, "is_live", False) or not node.speech_segments:
+        if not node.speech_segments:
             return
         try:
             snapshot = [seg.model_copy(deep=True) for seg in node.speech_segments]
             path = node.path_id or "root"
-            changed = await attribute_speech_segments_with_llm(
-                llm,
-                pages=node.pages,
-                segments=snapshot,
-                ledger=run.ledger,
-                path_id=path,
-            )
+            changed = False
+            if llm is not None and getattr(llm, "is_live", False):
+                changed = await attribute_speech_segments_with_llm(
+                    llm,
+                    pages=node.pages,
+                    segments=snapshot,
+                    ledger=run.ledger,
+                    path_id=path,
+                )
             synced = sync_segment_speakers_to_ledger(
                 run.ledger,
                 snapshot,
@@ -3480,17 +3509,20 @@ class MainAgent:
                 node_id=node.node_id,
                 narrative=node.narrative or "",
             )
-            if not changed and not synced:
+            tts = TTSService()
+            voices = await tts.fetch_voices_safe()
+            bound = ensure_story_voice_bindings(
+                run,
+                snapshot,
+                path_id=path,
+                node_id=node.node_id,
+                narrative=node.narrative or "",
+                tts_service=tts,
+                voices=voices,
+            )
+            if not changed and not synced and not bound:
                 return
             async with self.run_lock(run.run_id):
-                prev_voices = {
-                    s.segment_id: s.voice_id
-                    for s in node.speech_segments
-                    if s.voice_id
-                }
-                for s in snapshot:
-                    if s.segment_id in prev_voices and not s.voice_id:
-                        s.voice_id = prev_voices[s.segment_id]
                 node.speech_segments = snapshot
                 if node.pages:
                     node.visual_plan = self.visual_plan_agent.build_plan(

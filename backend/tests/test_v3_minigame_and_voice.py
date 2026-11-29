@@ -17,6 +17,7 @@ from app.core.models import (
     Ledger,
     MiniGameConfig,
     PersonRecord,
+    SpeechSegment,
     StoryNode,
     StoryRun,
     StoryTree,
@@ -256,7 +257,23 @@ def test_character_voice_update_endpoint_reuses_existing_ledger_person(tmp_path,
             ]
         ),
     )
-    root = StoryNode(node_id="voice-root", run_id=run.run_id, path_id="root")
+    root = StoryNode(
+        node_id="voice-root",
+        run_id=run.run_id,
+        path_id="root",
+        speech_segments=[
+            SpeechSegment(
+                segment_id="voice-seg-1",
+                page_index=0,
+                order=0,
+                speaker_type="character",
+                character_id="character-voice-1",
+                speaker_name="小林",
+                beat_type="dialogue",
+                text="我会一直在这里。",
+            )
+        ],
+    )
     run.tree = StoryTree(run_id=run.run_id, root_id=root.node_id, current_node_id=root.node_id)
     run.tree.add(root)
     asyncio.run(store.save_async(run))
@@ -274,6 +291,8 @@ def test_character_voice_update_endpoint_reuses_existing_ledger_person(tmp_path,
     restored = store.get(run.run_id)
     assert restored is not None
     assert restored.ledger.persons[0].voice_id == "browser:voice-xiaolin"
+    assert restored.voice_assignments.get("character-voice-1") == "browser:voice-xiaolin"
+    assert restored.tree.nodes["voice-root"].speech_segments[0].voice_id == "browser:voice-xiaolin"
 
 
 def test_minigame_http_start_resume_complete_and_choose_bypass_protection(tmp_path, monkeypatch):

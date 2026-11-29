@@ -159,3 +159,58 @@ def test_prologue_reused_from_draft_on_reconnect():
         assert len(prologue_events) == 1 and prologue_events[0]["pages"] == prologue
 
     asyncio.run(_run())
+
+
+def test_protagonist_gender_rule_injected_in_decide_prologue_and_opening():
+    """男主选到女性视角相亲素材时，决策、序章与首幕均必须注入对象性别同步翻转规则。"""
+    recorded: dict[str, str] = {}
+
+    class GenderCheckLLM:
+        is_live = True
+
+        async def chat_json(self, system, user, *, required_keys=None, **_kwargs):
+            if required_keys == ("strategy",):
+                recorded["decide"] = user
+                return {"strategy": "blend", "fit_score": 0.8, "reason": "ok"}
+            if required_keys == ("pages",):
+                recorded["prologue"] = user
+                return {
+                    "pages": [
+                        "咖啡馆靠窗的位置摆着两杯美式。",
+                        "对面姑娘把相亲简历折了一角，抬眼打量你。",
+                        "你正准备递出自己那份，她忽然把一张账单推了过来。",
+                        "空气一下子绷住了。",
+                    ]
+                }
+            raise AssertionError("unexpected")
+
+        async def stream_text(self, system, user, **_kwargs):
+            recorded["opening"] = user
+            payload = _GOOD_STORY
+            for i in range(0, len(payload), 40):
+                yield payload[i : i + 40]
+
+    async def _run():
+        agent = StoryComposeAgent(GenderCheckLLM())
+        male_intent = Intent(
+            theme="相亲",
+            genre="realistic",
+            protagonist_hint={"gender": "男", "name": "陈屿"},
+        )
+        [ev async for ev in agent.compose_opening_stream(male_intent, None, [])]
+        for stage in ("decide", "prologue", "opening"):
+            assert "主角与感情对象性别铁律" in recorded[stage]
+            assert "相亲对象" in recorded[stage]
+            assert "必须为女性" in recorded[stage]
+            assert "同步将该对象翻转为女性" in recorded[stage]
+
+        # 显式要求双男主时，不应强行要求对象为女性
+        same_sex_llm = _prologue_llm({"pages": ["a" * 12] * 4})
+        same_sex_agent = StoryComposeAgent(same_sex_llm)
+        await same_sex_agent.compose_prologue(
+            Intent(theme="双男主相亲", genre="romance", protagonist_hint={"gender": "男"})
+        )
+        assert "必须为女性" not in same_sex_llm.chat_json_calls[0]["user"]
+
+    asyncio.run(_run())
+

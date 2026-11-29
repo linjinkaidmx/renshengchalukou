@@ -913,6 +913,7 @@ class SpeechSegment(BaseModel):
     speaker_name: str | None = None
     beat_type: Literal["dialogue", "action", "expression", "inner", "environment", "narration"] | None = None
     speaker_gender: Literal["female", "male", "neutral"] | None = None
+    speaker_age: str | None = None
     voice_id: str | None = None
     text: str
 
@@ -1108,6 +1109,9 @@ class StoryRun(BaseModel):
     # 且保证同故事不同角色不撞同一张立绘。缺省 {} 兼容历史存档。
     portrait_assignments: dict[str, str] = Field(default_factory=dict)
     scene_assignments: dict[str, str] = Field(default_factory=dict)
+    # 音色占用表：character_id -> 具体 voice_id。同一局故事内每位人物独占一种声线，
+    # 且严格与人物权威性别一致；缺省 {} 兼容历史存档。
+    voice_assignments: dict[str, str] = Field(default_factory=dict)
     scene_registry: dict[str, dict[str, Any]] = Field(default_factory=dict)  # anchor_id -> 场景摘要
     blueprint_tables: dict[str, Any] | None = None
     opening_search: OpeningSearchPackage | None = None

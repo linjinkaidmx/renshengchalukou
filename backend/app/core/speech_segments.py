@@ -7,9 +7,9 @@ import logging
 import math
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
-from .models import Ledger, PersonRecord, SpeechSegment
+from .models import Ledger, PersonRecord, SpeechSegment, StoryRun
 
 logger = logging.getLogger(__name__)
 from .protagonist_name import (
@@ -104,6 +104,17 @@ _QUOTED_TEXT = re.compile(
 )
 _BRACKET_STAGE_CUE_END_RE = re.compile(r"【([^】]{1,28})】\s*$")
 _BRACKET_STAGE_CUE_HEAD_RE = re.compile(r"^【([^】]{1,28})】\s*(.+)$", re.DOTALL)
+_BRACKET_ANY_RE = re.compile(r"【[^】]*】")
+_SPOKEN_LEADING_PUNCT_RE = re.compile(r"^[\s，,、:：;；。]+")
+_SPOKEN_CHARS_RE = re.compile(r"[\w\u4e00-\u9fff]")
+
+
+def _has_spoken_dialogue(text: str | None) -> bool:
+    """判断剥离所有【动作/神态】舞台提示后是否仍包含真实台词文本。"""
+    without_cues = _BRACKET_ANY_RE.sub(" ", str(text or ""))
+    collapsed = re.sub(r"\s+", " ", without_cues).strip()
+    stripped = _SPOKEN_LEADING_PUNCT_RE.sub("", collapsed).strip()
+    return bool(stripped and _SPOKEN_CHARS_RE.search(stripped))
 
 # 移除孤立单字「回/笑/叹/叫」对普通动词（如“往回收”）的误命中；仅「回」紧跟冒号或明确动词组合才算说话动词
 _SPEECH_VERB = (
@@ -2727,7 +2738,17 @@ def build_speech_segments(
                             seg_gender = "female"
                         elif is_m_map and not is_f_map:
                             seg_gender = "male"
-            if piece.beat_type in ("action", "expression"):
+            beat_type = piece.beat_type
+            if beat_type == "dialogue" and not _has_spoken_dialogue(cleaned_text):
+                if "【" in cleaned_text and "】" in cleaned_text:
+                    beat_type = "action"
+                    cleaned_text = _format_standalone_stage_text(cleaned_text, final_sname)
+                else:
+                    beat_type = "narration"
+                    final_cid = None
+                    final_sname = None
+                    seg_gender = None
+            elif beat_type in ("action", "expression"):
                 cleaned_text = _format_standalone_stage_text(cleaned_text, final_sname)
             result.append(
                 SpeechSegment(
@@ -2737,7 +2758,7 @@ def build_speech_segments(
                     speaker_type="character" if final_cid else "narrator",
                     character_id=final_cid,
                     speaker_name=final_sname,
-                    beat_type=piece.beat_type,
+                    beat_type=beat_type,
                     speaker_gender=seg_gender,
                     text=cleaned_text,
                 )
@@ -2781,6 +2802,7 @@ _SEGMENT_ATTR_SYSTEM = (
     "   - 凡是 narration / environment，speaker 一律为 \"\"，gender 为 \"neutral\"。\n"
     "   - 相邻对白 A/B 防互换校验：面对问答或连续交替对白，必须结合称呼（直呼主角姓名或「你」的人绝不是主角）、问答逻辑与紧随其后的「某某的声音响起 / 你抬头，她……」逐句核对，绝不可因两句之间夹着上一说话人的动作描写而把后续整段对话的 A/B 归属整体颠倒！\n"
     "   - 舞台提示校验：若 dialogue 卡片开头【...】误把**听话人**的动作拼到了**说话人**的台词前（动作主语与说话人不是同一人），必须返回 \"cue\":\"\" 以剥离该误拼动作（绝不篡改对白正文）；若【动作/神态】残缺或不合逻辑，返回修正后的 \"cue\"。\n"
+    "   - 对话内容与说话人 1 对 1 强核对：每句台词里的称呼语（如「师父」「您」「小友」）、自称（如「老夫」「奴家」「我」）与上下文动作必须和标注的 speaker 身份完全一致，严禁把相邻两人的对话张冠李戴；纯 `【...】` 动作描写无任何台词时严禁标成 dialogue，必须标 action 或 expression。\n"
     "只输出严格合法 JSON：{\"cards\":[{\"idx\":0,\"beat_type\":\"dialogue\",\"speaker\":\"路知遥\",\"gender\":\"female\"},...]}。"
 )
 
@@ -3159,6 +3181,25 @@ async def attribute_speech_segments_with_llm(
             new_text = _format_standalone_stage_text(raw_cue, sname)
         elif new_beat in ("action", "expression"):
             new_text = _format_standalone_stage_text(new_text, sname)
+        if new_beat == "dialogue" and not _has_spoken_dialogue(new_text):
+            if "【" in new_text and "】" in new_text:
+                new_beat = "action"
+                new_text = _format_standalone_stage_text(new_text, sname)
+            else:
+                if (
+                    seg.beat_type != "narration"
+                    or seg.speaker_type != "narrator"
+                    or seg.character_id is not None
+                    or seg.speaker_name is not None
+                    or seg.speaker_gender is not None
+                ):
+                    seg.beat_type = "narration"
+                    seg.speaker_type = "narrator"
+                    seg.character_id = None
+                    seg.speaker_name = None
+                    seg.speaker_gender = None
+                    changed = True
+                continue
         if (
             seg.beat_type != new_beat
             or seg.speaker_type != "character"
@@ -3288,4 +3329,396 @@ def sync_segment_speakers_to_ledger(
             if g in ("female", "male"):
                 seg.speaker_gender = g
                 changed = True
+    return changed
+
+
+def _build_voice_persona_dict(
+    person: PersonRecord,
+    *,
+    authoritative_gender: Literal["female", "male", "neutral"] | None,
+    protagonist_name: str = "",
+) -> dict[str, Any]:
+    """为角色构造供 TTSService 选声线使用的精简人设字典。"""
+    gender_zh = (
+        "女"
+        if authoritative_gender == "female"
+        else ("男" if authoritative_gender == "male" else (person.gender or ""))
+    )
+    name = (
+        protagonist_name
+        if PersonRecord.normalized_role(person.role) == "protagonist" and protagonist_name
+        else (person.name or "")
+    )
+    out: dict[str, Any] = {}
+    if name:
+        out["name"] = name
+    if person.role:
+        out["role"] = person.role
+    if gender_zh:
+        out["gender"] = gender_zh
+    age = (person.age or person.appearance.age_range or "").strip()
+    if age:
+        out["age"] = age
+    identity = (person.identity or person.identity_hint or "").strip()
+    if identity:
+        out["identity"] = identity
+    if (person.background or "").strip():
+        out["background"] = person.background.strip()
+    if person.traits:
+        out["traits"] = [t.strip() for t in person.traits if str(t).strip()]
+    features = [
+        x.strip()
+        for x in (*(person.appearance.distinctive_features or ()), *(person.observed_behaviors or ()))
+        if str(x).strip()
+    ]
+    if features:
+        out["features"] = features
+    return out
+
+
+def _resolve_authoritative_person_gender(
+    person: PersonRecord,
+    *,
+    anchor_gender: str = "",
+    protagonist_hint: str = "",
+    narrative: str = "",
+) -> Literal["female", "male", "neutral"] | None:
+    """按权威优先级提取角色性别（账本主性别 > 外貌性别 > 主角锚定/提示 > 姓名与语境推导）。"""
+    for raw in (person.gender, person.appearance.gender):
+        norm = _normalize_speaker_gender(raw)
+        if norm in ("female", "male"):
+            return norm
+    if PersonRecord.normalized_role(person.role) == "protagonist":
+        for raw in (anchor_gender, protagonist_hint):
+            norm = _normalize_speaker_gender(raw)
+            if norm in ("female", "male"):
+                return norm
+    inferred = infer_person_gender(person, narrative=narrative)
+    if inferred in ("female", "male"):
+        return inferred
+    return None
+
+
+def ensure_story_voice_bindings(
+    run: StoryRun,
+    segments: list[SpeechSegment],
+    *,
+    path_id: str = "root",
+    node_id: str = "",
+    narrative: str = "",
+    tts_service: Any | None = None,
+    voices: list[dict[str, Any]] | None = None,
+) -> bool:
+    """统一执行「角色 1 ↔ 音色 1 ↔ 切片卡片 1」精确绑定与权威性别、年龄段校准。"""
+    from .tts_service import TTSService, resolve_voice_age_group
+
+    changed = False
+
+    # 1. 卡片类型与空台词守卫 + 非台词清空 voice_id
+    for seg in segments:
+        if seg.beat_type == "dialogue" and not _has_spoken_dialogue(seg.text):
+            if "【" in seg.text and "】" in seg.text:
+                seg.beat_type = "action"
+                seg.text = _format_standalone_stage_text(seg.text, seg.speaker_name)
+            else:
+                seg.beat_type = "narration"
+                seg.speaker_type = "narrator"
+                seg.character_id = None
+                seg.speaker_name = None
+                seg.speaker_gender = None
+                seg.voice_id = None
+            changed = True
+            continue
+        if seg.beat_type in ("narration", "environment", "inner"):
+            if seg.voice_id is not None:
+                seg.voice_id = None
+                changed = True
+
+    if segments and sync_segment_speakers_to_ledger(
+        run.ledger,
+        segments,
+        path_id=path_id,
+        node_id=node_id,
+        narrative=narrative,
+    ):
+        changed = True
+
+    visible = _visible_people(run.ledger, path_id)
+    protag = next((p for p in visible if PersonRecord.normalized_role(p.role) == "protagonist"), None)
+    if protag is None:
+        protag = next((p for p in run.ledger.persons if PersonRecord.normalized_role(p.role) == "protagonist"), None)
+
+    anchor_gender = (run.ledger.anchor.gender or "") if run.ledger and run.ledger.anchor else ""
+    raw_hint = run.intent.protagonist_hint if run.intent is not None else {}
+    protag_hint = (
+        str(raw_hint.get("gender") or raw_hint.get("description") or "")
+        if isinstance(raw_hint, dict)
+        else str(raw_hint or "")
+    )
+    if protag is not None and _normalize_speaker_gender(protag.gender) not in ("female", "male"):
+        pg = _resolve_authoritative_person_gender(
+            protag,
+            anchor_gender=anchor_gender,
+            protagonist_hint=protag_hint,
+            narrative=narrative,
+        )
+        if pg in ("female", "male"):
+            protag.gender = "女" if pg == "female" else "男"
+            if not (protag.appearance.gender or "").strip():
+                protag.appearance.gender = "女性" if pg == "female" else "男性"
+            changed = True
+
+    if backfill_ledger_person_genders(run.ledger, narrative, path_id=path_id):
+        changed = True
+
+    by_id = {p.person_id: p for p in run.ledger.persons}
+    by_name: dict[str, PersonRecord] = {}
+    for p in [*visible, *run.ledger.persons]:
+        for nm in _candidate_names(p):
+            if nm and nm != "你" and nm not in by_name:
+                by_name[nm] = p
+
+    # 2. 将所有人物卡片归一到账本规范 person_id（陌生人维持 __unknown__ 且不落库）
+    for seg in segments:
+        if seg.beat_type not in ("dialogue", "action", "expression"):
+            continue
+        sname = (seg.speaker_name or "").strip()
+        cid = (seg.character_id or "").strip()
+        if cid == UNKNOWN_SPEAKER_ID or sname in (UNKNOWN_SPEAKER_NAME, "？？？"):
+            if (
+                seg.character_id != UNKNOWN_SPEAKER_ID
+                or seg.speaker_name != UNKNOWN_SPEAKER_NAME
+                or seg.speaker_type != "character"
+            ):
+                seg.character_id = UNKNOWN_SPEAKER_ID
+                seg.speaker_name = UNKNOWN_SPEAKER_NAME
+                seg.speaker_type = "character"
+                changed = True
+            continue
+
+        is_protag_seg = (
+            sname == "你"
+            or cid == "__protagonist__"
+            or (
+                protag is not None
+                and (cid == protag.person_id or (protag.name and sname == protag.name))
+            )
+        )
+        if is_protag_seg and protag is not None:
+            if (
+                seg.character_id != protag.person_id
+                or seg.speaker_name != "你"
+                or seg.speaker_type != "character"
+            ):
+                seg.character_id = protag.person_id
+                seg.speaker_name = "你"
+                seg.speaker_type = "character"
+                changed = True
+            continue
+
+        person = by_id.get(cid)
+        if person is None and sname and not is_placeholder_character_name(sname):
+            person = by_name.get(sname)
+            if person is not None:
+                seg.character_id = person.person_id
+                changed = True
+
+        if person is None:
+            if cid.startswith(("pronoun:", "speaker:")) or not cid or is_placeholder_character_name(sname):
+                if (
+                    seg.character_id != UNKNOWN_SPEAKER_ID
+                    or seg.speaker_name != UNKNOWN_SPEAKER_NAME
+                    or seg.speaker_type != "character"
+                ):
+                    seg.character_id = UNKNOWN_SPEAKER_ID
+                    seg.speaker_name = UNKNOWN_SPEAKER_NAME
+                    seg.speaker_type = "character"
+                    changed = True
+            continue
+
+        expected_name = _display_name_for_person(person)
+        if not sname and expected_name:
+            seg.speaker_name = expected_name
+            changed = True
+        if seg.speaker_type != "character":
+            seg.speaker_type = "character"
+            changed = True
+
+    # 3. 计算每位账本人物权威性别与权威年龄段并强制同步到卡片
+    authoritative_gender: dict[str, Literal["female", "male", "neutral"] | None] = {}
+    authoritative_age_raw: dict[str, str] = {}
+    authoritative_age_group: dict[str, str] = {}
+    protag_name = (run.ledger.anchor.protagonist_name or "") if run.ledger and run.ledger.anchor else ""
+    anchor_age = (run.ledger.anchor.age or "").strip() if run.ledger and run.ledger.anchor else ""
+    protag_age_hint = (
+        str(raw_hint.get("age") or "").strip()
+        if isinstance(raw_hint, dict)
+        else ""
+    )
+    age_label_map = {"old": "老年", "middle_aged": "中年", "young": "青年"}
+
+    for person in run.ledger.persons:
+        g = _resolve_authoritative_person_gender(
+            person,
+            anchor_gender=anchor_gender,
+            protagonist_hint=protag_hint,
+            narrative=narrative,
+        )
+        authoritative_gender[person.person_id] = g
+        if g in ("female", "male") and _normalize_speaker_gender(person.gender) not in ("female", "male"):
+            person.gender = "女" if g == "female" else "男"
+            if not (person.appearance.gender or "").strip():
+                person.appearance.gender = "女性" if g == "female" else "男性"
+            changed = True
+
+        raw_age = (person.age or person.appearance.age_range or "").strip()
+        if not raw_age and PersonRecord.normalized_role(person.role) == "protagonist":
+            raw_age = anchor_age or protag_age_hint
+        persona_probe = _build_voice_persona_dict(
+            person,
+            authoritative_gender=g,
+            protagonist_name=protag_name,
+        )
+        age_grp = resolve_voice_age_group(raw_age or None, persona=persona_probe, default="young")
+        display_age = raw_age or age_label_map.get(age_grp, "青年")
+        authoritative_age_raw[person.person_id] = raw_age or display_age
+        authoritative_age_group[person.person_id] = age_grp
+
+    for seg in segments:
+        if seg.beat_type not in ("dialogue", "action", "expression"):
+            continue
+        cid = (seg.character_id or "").strip()
+        if cid in authoritative_gender:
+            ag = authoritative_gender[cid]
+            if ag in ("female", "male") and seg.speaker_gender != ag:
+                seg.speaker_gender = ag
+                changed = True
+            target_age = authoritative_age_raw.get(cid) or "青年"
+            if seg.speaker_age != target_age:
+                seg.speaker_age = target_age
+                changed = True
+        elif cid == UNKNOWN_SPEAKER_ID and not (seg.speaker_age or "").strip():
+            stranger_grp = resolve_voice_age_group(None, default="young")
+            seg.speaker_age = age_label_map.get(stranger_grp, "青年")
+            changed = True
+
+    # 4. 为每位账本人物分配唯一且同性别+匹配年龄段的 concrete voice_id
+    svc = tts_service if tts_service is not None else TTSService()
+    if not svc.is_enabled:
+        return changed
+    catalog = list(voices) if voices is not None else svc.get_cached_voices()
+    if svc.active_provider == "breeze" and not catalog:
+        return changed
+
+    ordered_people: list[PersonRecord] = []
+    seen_pids: set[str] = set()
+    if protag is not None and protag.person_id not in seen_pids:
+        ordered_people.append(protag)
+        seen_pids.add(protag.person_id)
+    for p in visible:
+        if p.person_id not in seen_pids:
+            ordered_people.append(p)
+            seen_pids.add(p.person_id)
+    for p in run.ledger.persons:
+        if p.person_id not in seen_pids:
+            ordered_people.append(p)
+            seen_pids.add(p.person_id)
+
+    used_voices: set[str] = set()
+    for person in ordered_people:
+        pid = person.person_id
+        target_gender = authoritative_gender.get(pid)
+        target_age = authoritative_age_raw.get(pid)
+        target_age_group = authoritative_age_group.get(pid, "young")
+        existing = (run.voice_assignments.get(pid) or person.voice_id or "").strip()
+
+        chosen: str | None = None
+        if existing.startswith("browser:"):
+            chosen = existing
+        elif existing and svc.is_voice_compatible(existing, voices=catalog) and existing not in used_voices:
+            vg = svc.get_voice_gender(existing, voices=catalog)
+            gender_conflict = (
+                target_gender in ("female", "male")
+                and vg in ("female", "male")
+                and vg != target_gender
+            )
+            vag = svc.get_voice_age_group(existing, voices=catalog)
+            # 60 岁以上才允许使用老者音；未满 60 岁或老者错配青年音色时强制重新匹配
+            age_conflict = False
+            if target_age_group != "old" and vag == "old":
+                age_conflict = True
+            elif target_age_group == "old" and vag == "young":
+                same_gender_non_young = [
+                    v
+                    for v in catalog
+                    if v.get("gender") == target_gender
+                    and str(v.get("age") or "") in ("old", "middle_aged")
+                ]
+                if same_gender_non_young:
+                    age_conflict = True
+            if not gender_conflict and not age_conflict:
+                chosen = existing
+
+        if chosen is None:
+            persona_dict = _build_voice_persona_dict(
+                person,
+                authoritative_gender=target_gender,
+                protagonist_name=protag_name,
+            )
+            chosen = svc.resolve_voice_id(
+                None,
+                gender=target_gender,
+                age=target_age,
+                character_id=pid,
+                voices=catalog,
+                persona=persona_dict or None,
+                exclude_voice_ids=used_voices,
+            )
+
+        if run.voice_assignments.get(pid) != chosen:
+            run.voice_assignments[pid] = chosen
+            changed = True
+        if person.voice_id != chosen:
+            person.voice_id = chosen
+            changed = True
+        used_voices.add(chosen)
+
+    # 5. 将唯一 voice_id 精确写入卡片；陌生人独立配音并尽量避开已占声线
+    for seg in segments:
+        if seg.beat_type not in ("dialogue", "action", "expression"):
+            continue
+        cid = (seg.character_id or "").strip()
+        if cid in run.voice_assignments:
+            target_vid = run.voice_assignments[cid]
+            if seg.voice_id != target_vid:
+                seg.voice_id = target_vid
+                changed = True
+        elif cid == UNKNOWN_SPEAKER_ID:
+            existing_unk = (seg.voice_id or "").strip()
+            valid_unk = (
+                existing_unk
+                and svc.is_voice_compatible(existing_unk, voices=catalog)
+                and existing_unk not in used_voices
+            )
+            if valid_unk and seg.speaker_gender in ("female", "male"):
+                unk_vg = svc.get_voice_gender(existing_unk, voices=catalog)
+                if unk_vg in ("female", "male") and unk_vg != seg.speaker_gender:
+                    valid_unk = False
+            if valid_unk:
+                unk_vag = svc.get_voice_age_group(existing_unk, voices=catalog)
+                if unk_vag == "old" and resolve_voice_age_group(seg.speaker_age) != "old":
+                    valid_unk = False
+            if not valid_unk:
+                chosen_unk = svc.resolve_voice_id(
+                    None,
+                    gender=seg.speaker_gender,
+                    age=seg.speaker_age,
+                    character_id=f"__unknown__:{seg.segment_id}",
+                    voices=catalog,
+                    exclude_voice_ids=used_voices,
+                )
+                if seg.voice_id != chosen_unk:
+                    seg.voice_id = chosen_unk
+                    changed = True
+
     return changed

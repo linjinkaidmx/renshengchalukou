@@ -29,6 +29,7 @@ from app.core.genre_prompts import GenrePack, build_system_prompt, select_genre,
 from app.core.models import Choice, Intent, SourceDigest, TensionType
 from app.core.text_guards import looks_like_planning_outline, sanitize_story_prose
 from app.core.pipeline._base import DynamicLLMAgent
+from app.core.pipeline.story_compose_agent import build_protagonist_gender_rule
 from app.core.pipeline.schemas import (
     BranchPoint,
     CandidateChoiceSpec,
@@ -673,8 +674,11 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 structure_role, genre_id=pack.genre_id, tone=intent.tone
             )
             discipline_block = _genre_discipline_guard(pack, intent.tone)
+            gender_rule = build_protagonist_gender_rule(intent, gender_override=prototype.gender)
+            gender_block = f"{gender_rule}\n" if gender_rule else ""
             user_prompt = (
                 f"固定主角原型（全程严禁 OOC）：{prototype.name}，{prototype.gender}，{prototype.age}，{prototype.identity}\n"
+                f"{gender_block}"
                 f"性格特征：{'、'.join(prototype.personality_traits)}｜决策风格：{prototype.decision_style}\n"
                 f"OOC 红线：{prototype.ooc_redlines}\n"
                 f"{pacing}\n"
@@ -806,8 +810,11 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                 if fs_open else ""
             )
             facts_line = "；".join(context_before.established_facts[-12:]) or "暂无"
+            gender_rule = build_protagonist_gender_rule(intent, gender_override=prototype.gender)
+            gender_block = f"{gender_rule}\n" if gender_rule else ""
             user_prompt = (
                 f"固定主角：{prototype.name}，{prototype.gender}，{prototype.age}，{prototype.identity}\n"
+                f"{gender_block}"
                 f"主题：{intent.theme}｜题材：{pack.label}\n"
                 f"一路走过的全部真实选择：\n{trail}\n"
                 f"已确证事实（结局只能重新解读，不能推翻）：{facts_line}\n"

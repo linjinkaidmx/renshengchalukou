@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from typing import Any, AsyncIterator
+import re
 import time
 import logging
 
@@ -154,6 +155,54 @@ _PROLOGUE_FLIP_HINTS: dict[str, str] = {
 }
 
 
+_SAME_SEX_INTENT_RE = re.compile(
+    r"(?:同性|耽美|双男主|双女主|百合|BL|GL|gay|lesbian|男男|女女)",
+    re.IGNORECASE,
+)
+
+
+def build_protagonist_gender_rule(intent: Intent, *, gender_override: str = "") -> str:
+    """根据锁定主角性别构造相亲/恋爱对象性别一致性约束；若用户显式要求同性题材则不强翻。"""
+    hint = intent.protagonist_hint or {}
+    raw_gender = (gender_override or str(hint.get("gender") or "")).strip().lower()
+    if raw_gender in ("男", "男性", "男主", "male", "m"):
+        locked = "男"
+    elif raw_gender in ("女", "女性", "女主", "female", "f"):
+        locked = "女"
+    else:
+        return ""
+
+    hint_text = " ".join(str(v) for v in hint.values() if v)
+    intent_text = " ".join(
+        [
+            str(intent.theme or ""),
+            str(intent.tone or ""),
+            str(intent.takeaway or ""),
+            str(intent.genre or ""),
+            " ".join(str(k) for k in (intent.keywords or [])),
+            hint_text,
+        ]
+    )
+    if _SAME_SEX_INTENT_RE.search(intent_text):
+        return f"主角「你」已锁定为{locked}性（尊重用户题材偏好，保持人物关系自然一致）。"
+
+    if locked == "男":
+        return (
+            "【主角与感情对象性别铁律】主角「你」已锁定为男性。除非用户明确要求同性题材，"
+            "否则相亲对象、恋人、伴侣、未婚妻/配偶等感情对象必须为女性；"
+            "若参考素材原帖为女性答主视角（原帖相亲/恋爱对象为男性），"
+            "改写时必须同步将该对象翻转为女性并调整对应称谓、代词（她）与细节，"
+            "严禁照抄原帖男性对象导致男主与男性相亲/恋爱。"
+        )
+    return (
+        "【主角与感情对象性别铁律】主角「你」已锁定为女性。除非用户明确要求同性题材，"
+        "否则相亲对象、恋人、伴侣、未婚夫/配偶等感情对象必须为男性；"
+        "若参考素材原帖为男性答主视角（原帖相亲/恋爱对象为女性），"
+        "改写时必须同步将该对象翻转为男性并调整对应称谓、代词（他）与细节，"
+        "严禁照抄原帖女性对象导致女主与女性相亲/恋爱。"
+    )
+
+
 class StoryComposeAgent(DynamicLLMAgent):
     """拼接 Agent：写前决策 -> 写整章正文 + 2~3 个选项 -> 回传伏笔种子。"""
 
@@ -183,9 +232,11 @@ class StoryComposeAgent(DynamicLLMAgent):
         ls = ledger_slice or {}
         facts = "；".join((ls.get("facts") or [])[:4])
         open_fs = "；".join((ls.get("foreshadows") or {}).get("open") or [])[:200]
+        gender_rule = build_protagonist_gender_rule(intent)
         prompt = (
             f"主题：{intent.theme}\n基调：{intent.tone}\n世界观：{intent.world}\n"
-            f"当前缺口：{getattr(gap, 'missing', '') or '（开局，尚未形成缺口）'}\n"
+            + (f"{gender_rule}\n" if gender_rule else "")
+            + f"当前缺口：{getattr(gap, 'missing', '') or '（开局，尚未形成缺口）'}\n"
             f"已坐实事实：{facts or '（开局，无）'}\n"
             f"尚未回收的伏笔：{open_fs or '（无）'}\n\n"
             f"真实经历拆分稿：\n{_digest_text(digest, posts)}\n\n"
@@ -257,6 +308,17 @@ class StoryComposeAgent(DynamicLLMAgent):
             f"题材：{pack.label}",
             f"本题材的翻转方向：{flip}",
         ]
+        if intent.protagonist_hint:
+            bits = [
+                f"{k}={v}"
+                for k, v in intent.protagonist_hint.items()
+                if v and k in ("name", "gender", "age", "identity", "description")
+            ]
+            if bits:
+                parts.append("主角设定：" + "，".join(bits))
+        gender_rule = build_protagonist_gender_rule(intent)
+        if gender_rule:
+            parts.append(gender_rule)
         if decision is not None:
             pts = "；".join(decision.use_points[:4])
             if pts:
@@ -383,6 +445,9 @@ class StoryComposeAgent(DynamicLLMAgent):
             ]
             if bits:
                 lines.append("主角设定：" + "，".join(bits))
+        gender_rule = build_protagonist_gender_rule(intent)
+        if gender_rule:
+            lines.append(gender_rule)
         if gap is not None and str(getattr(gap, "missing", "") or "").strip():
             lines.append(f"当前缺口（开场要往这里推）：{gap.missing}")
         ls = ledger_slice or {}

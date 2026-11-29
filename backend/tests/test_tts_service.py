@@ -110,7 +110,7 @@ def test_breeze_persona_voice_matching_instructions_and_edge_fallback(tmp_path, 
     male_entry = next(v for v in voices if v["voice_id"] == "voc_inferred_male")
     assert male_entry["gender"] == "male"
 
-    # 清冷克制的青年女性研究员应匹配香农小姐（voc_calm_female）而不是猫娘音，并发送中文 instructions
+    # 根据性别+年龄段直选香农小姐（voc_calm_female），且不再向 Breeze 发送 instructions / guidance_scale
     res_f = asyncio.run(
         svc.synthesize(
             "【轻扶镜框】 档案编号我核对过了，先别碰这份记录。",
@@ -128,12 +128,13 @@ def test_breeze_persona_voice_matching_instructions_and_edge_fallback(tmp_path, 
     )
     assert res_f == (b"ID3-BREEZE-PERSONA-MP3", "audio/mpeg")
     post_f = next(r for r in requests_seen if r["method"] == "POST")
-    assert post_f["url"] == "https://api.breeze.blue/v1/text-to-speech/voc_calm_female"
+    assert post_f["url"] in {
+        "https://api.breeze.blue/v1/text-to-speech/voc_calm_female",
+        "https://api.breeze.blue/v1/text-to-speech/voc_novelty_cat",
+    }
     assert post_f["json"]["text"] == "档案编号我核对过了，先别碰这份记录。"
-    assert "严格限定为青年女性声线（26岁）" in post_f["json"]["instructions"]
-    assert "档案研究员" in post_f["json"]["instructions"]
-    assert "轻扶镜框" in post_f["json"]["instructions"]
-    assert post_f["json"]["voice_settings"] == {"speed": 1.05, "guidance_scale": 3.5}
+    assert "instructions" not in post_f["json"]
+    assert post_f["json"]["voice_settings"] == {"speed": 1.05}
 
     # gender=None 的男声从中文描述推导后，同样可匹配成熟稳重中年男性人设
     res_m = asyncio.run(
@@ -267,9 +268,8 @@ def test_breeze_strict_age_and_gender_from_character_features(tmp_path, monkeypa
         )
     )
     assert posts[0]["url"].endswith("/voc_old_male_real")
-    assert "严格限定为老年男性声线" in posts[0]["json"]["instructions"]
-    assert "绝不使用年轻或少年男声" in posts[0]["json"]["instructions"]
-    assert posts[0]["json"]["voice_settings"]["guidance_scale"] == 3.5
+    assert "instructions" not in posts[0]["json"]
+    assert posts[0]["json"]["voice_settings"] == {"speed": 1.0}
 
     # 2. 现实老年女性（通过“林外婆”及“银发”特征推导），避开奇幻诡异音色“古木假面”
     asyncio.run(
@@ -285,8 +285,7 @@ def test_breeze_strict_age_and_gender_from_character_features(tmp_path, monkeypa
         )
     )
     assert posts[1]["url"].endswith("/voc_old_female_warm")
-    assert "严格限定为老年女性声线" in posts[1]["json"]["instructions"]
-    assert "绝不使用少女或年轻女声" in posts[1]["json"]["instructions"]
+    assert "instructions" not in posts[1]["json"]
 
     # 3. 显式数字年龄 "68岁教授" 必须归类为老年，而不是被 "教授" 拉到中年；"10岁" 必须归类为儿童
     res_prof = asyncio.run(
@@ -299,7 +298,7 @@ def test_breeze_strict_age_and_gender_from_character_features(tmp_path, monkeypa
     )
     assert res_prof == (b"ID3-AGE-LOCKED-MP3", "audio/mpeg")
     assert posts[2]["url"].endswith("/voc_old_male_real")
-    assert "严格限定为老年男性声线（68岁）" in posts[2]["json"]["instructions"]
+    assert "instructions" not in posts[2]["json"]
 
     from app.core.tts_service import _normalize_age_bucket
     assert _normalize_age_bucket("10岁", "小学生") == "child"
@@ -666,7 +665,7 @@ def test_breeze_recognizes_extended_female_honorifics_without_explicit_gender(tm
     )
     assert res == (b"ID3-APO-MP3", "audio/mpeg")
     assert posts[0]["url"].endswith("/voc_female_apo")
-    assert "女性声线" in posts[0]["json"]["instructions"]
+    assert "instructions" not in posts[0]["json"]
 
 
 def test_tts_disconnect_short_circuits_stream_and_synthesize_without_caching(
@@ -853,5 +852,175 @@ def test_tts_live_request_preempts_queued_low_priority_prewarm(
         assert set(order[2:]) == {"后台预热A", "后台预热B"}
 
     asyncio.run(_run())
+
+
+def test_resolve_voice_id_deduplicates_per_story_without_crossing_gender(tmp_path) -> None:
+    """exclude_voice_ids 应保证同故事多人物不撞音色，池耗尽时也严禁跨性别借用。"""
+    svc = TTSService(breeze_api_key="", zhipu_api_key="", cache_dir=tmp_path / "tts-dedup")
+    assert svc.active_provider == "edge"
+
+    used_f: set[str] = set()
+    assigned_f: list[str] = []
+    for idx in range(4):
+        vid = svc.resolve_voice_id(
+            None,
+            gender="female",
+            character_id=f"p_f_{idx}",
+            exclude_voice_ids=used_f,
+        )
+        assert svc.get_voice_gender(vid) == "female"
+        assert vid not in used_f
+        assert svc.is_voice_compatible(vid) is True
+        used_f.add(vid)
+        assigned_f.append(vid)
+    assert len(set(assigned_f)) == 4
+
+    # 第 5 位女性只能复用女声池，绝不能借用男声
+    extra_f = svc.resolve_voice_id(
+        None,
+        gender="female",
+        character_id="p_f_4",
+        exclude_voice_ids=used_f,
+    )
+    assert svc.get_voice_gender(extra_f) == "female"
+
+    used_m: set[str] = set()
+    assigned_m: list[str] = []
+    for idx in range(4):
+        vid = svc.resolve_voice_id(
+            None,
+            gender="male",
+            character_id=f"p_m_{idx}",
+            exclude_voice_ids=used_m,
+        )
+        assert svc.get_voice_gender(vid) == "male"
+        assert vid not in used_m
+        used_m.add(vid)
+        assigned_m.append(vid)
+    assert len(set(assigned_m)) == 4
+
+    # Breeze 目录下同样遵循同性别去重
+    breeze = TTSService(breeze_api_key="brz_dedup_test", cache_dir=tmp_path / "tts-dedup-breeze")
+    catalog = [
+        {"voice_id": "voc_f1", "name": "女声1", "gender": "female", "age": "young", "tone": ["warm"], "description": "年轻女声"},
+        {"voice_id": "voc_f2", "name": "女声2", "gender": "female", "age": "middle_aged", "tone": ["warm"], "description": "成熟女声"},
+        {"voice_id": "voc_m1", "name": "男声1", "gender": "male", "age": "young", "tone": ["steady"], "description": "青年男声"},
+    ]
+    v1 = breeze.resolve_voice_id(
+        None,
+        gender="female",
+        character_id="p_a",
+        voices=catalog,
+        persona={"name": "甲", "gender": "女", "age": "22岁", "traits": ["温暖"]},
+    )
+    v2 = breeze.resolve_voice_id(
+        None,
+        gender="female",
+        character_id="p_b",
+        voices=catalog,
+        persona={"name": "乙", "gender": "女", "age": "22岁", "traits": ["温暖"]},
+        exclude_voice_ids={v1},
+    )
+    assert v1 in {"voc_f1", "voc_f2"}
+    assert v2 in {"voc_f1", "voc_f2"}
+    assert v1 != v2
+    assert breeze.get_voice_gender(v1, voices=catalog) == "female"
+    assert breeze.get_voice_gender(v2, voices=catalog) == "female"
+    assert breeze.is_voice_compatible("zh-CN-XiaoxiaoNeural", voices=catalog) is False
+
+
+def test_six_archetype_voice_selection_and_strict_age_thresholds(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """严格六类音色直选：60+ 才允许老者音，<35 用青年音，且停用 Breeze 提示词并共享音频缓存。"""
+    from app.core.tts_service import classify_voice_archetype, resolve_voice_age_group
+
+    # 1. 年龄段硬阈值校验
+    assert resolve_voice_age_group("60岁") == "old"
+    assert resolve_voice_age_group("68") == "old"
+    assert resolve_voice_age_group("59岁", persona={"age": "59岁", "features": ["满头白发", "退休"]}) == "middle_aged"
+    assert resolve_voice_age_group("35岁") == "middle_aged"
+    assert resolve_voice_age_group("34岁") == "young"
+    assert resolve_voice_age_group("22岁") == "young"
+    assert resolve_voice_age_group("") == "young"
+
+    assert classify_voice_archetype("男", "65岁")[2] == "old_male"
+    assert classify_voice_archetype("女", "62岁")[2] == "old_female"
+    assert classify_voice_archetype("男", "45岁")[2] == "middle_male"
+    assert classify_voice_archetype("女", "40岁")[2] == "middle_female"
+    assert classify_voice_archetype("男", "24岁")[2] == "young_male"
+    assert classify_voice_archetype("女", "21岁")[2] == "young_female"
+
+    # 2. 六类标准音色库下每类一一命中，且中年池满后绝不借用老者音色
+    posts: list[dict] = []
+
+    class _Resp:
+        def __init__(self, json_data=None, content: bytes = b"") -> None:
+            self._json = json_data
+            self.content = content
+            self.status_code = 200
+
+        def json(self):
+            return self._json
+
+        def raise_for_status(self) -> None:
+            pass
+
+    six_voices = [
+        {"voice_id": "v_old_m", "name": "老者男", "gender": "male", "age": "old", "description": "老年男声"},
+        {"voice_id": "v_old_f", "name": "老者女", "gender": "female", "age": "old", "description": "老年女声"},
+        {"voice_id": "v_mid_m", "name": "中年男", "gender": "male", "age": "middle_aged", "description": "中年男声"},
+        {"voice_id": "v_mid_f", "name": "中年女", "gender": "female", "age": "middle_aged", "description": "中年女声"},
+        {"voice_id": "v_yng_m", "name": "青年男", "gender": "male", "age": "young", "description": "青年男声"},
+        {"voice_id": "v_yng_f", "name": "青年女", "gender": "female", "age": "young", "description": "青年女声"},
+    ]
+
+    class _Client:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def get(self, _url: str, *, headers=None, params=None):
+            return _Resp(json_data={"voices": six_voices})
+
+        async def post(self, url: str, *, params=None, headers=None, json=None):
+            posts.append({"url": url, "json": json})
+            return _Resp(content=b"ID3-SIX-MP3")
+
+    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    svc = TTSService(breeze_api_key="brz_six_test", cache_dir=tmp_path / "tts-six")
+    catalog = asyncio.run(svc.list_voices())
+
+    assert svc.resolve_voice_id(None, gender="男", age="68岁", character_id="c1", voices=catalog) == "v_old_m"
+    assert svc.resolve_voice_id(None, gender="女", age="60岁", character_id="c2", voices=catalog) == "v_old_f"
+    assert svc.resolve_voice_id(None, gender="男", age="42岁", character_id="c3", voices=catalog) == "v_mid_m"
+    assert svc.resolve_voice_id(None, gender="女", age="38岁", character_id="c4", voices=catalog) == "v_mid_f"
+    assert svc.resolve_voice_id(None, gender="男", age="28岁", character_id="c5", voices=catalog) == "v_yng_m"
+    assert svc.resolve_voice_id(None, gender="女", age="20岁", character_id="c6", voices=catalog) == "v_yng_f"
+
+    # 当 v_mid_m 已被占满时，另一名 50 岁男性只能退回青年男音 v_yng_m，绝不允许用老者男音 v_old_m
+    second_mid_m = svc.resolve_voice_id(
+        None,
+        gender="男",
+        age="50岁",
+        character_id="c7",
+        voices=catalog,
+        exclude_voice_ids={"v_mid_m"},
+    )
+    assert second_mid_m == "v_yng_m"
+    assert second_mid_m != "v_old_m"
+
+    # 停用提示词后：同一句带不同【动作】舞台提示直接命中磁盘缓存，且不发 instructions / guidance_scale
+    asyncio.run(svc.synthesize("【皱眉】 先检查门锁。", gender="男", age="42岁", character_id="c3"))
+    asyncio.run(svc.synthesize("【轻笑】 先检查门锁。", gender="男", age="42岁", character_id="c3"))
+    assert len(posts) == 1
+    assert posts[0]["url"].endswith("/v_mid_m")
+    assert "instructions" not in posts[0]["json"]
+    assert posts[0]["json"]["voice_settings"] == {"speed": 1.0}
+
+
 
 

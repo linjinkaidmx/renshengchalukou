@@ -873,7 +873,13 @@ async def update_character_voice(
     if person is None or not run.ledger.person_scope_matches(person, active_path):
         raise HTTPException(status_code=404, detail="CHARACTER_NOT_FOUND_ON_ACTIVE_PATH")
 
-    updated = registry.update(character_id, {"voice_id": voice_id.strip()}, path_id=active_path)
+    clean_voice_id = voice_id.strip()
+    updated = registry.update(character_id, {"voice_id": clean_voice_id}, path_id=active_path)
+    run.voice_assignments[character_id] = clean_voice_id
+    for node in run.tree.nodes.values():
+        for seg in node.speech_segments:
+            if seg.character_id == character_id and seg.beat_type in (None, "dialogue", "action", "expression"):
+                seg.voice_id = clean_voice_id
     await _save_run(run)
     profile = next(
         (item for item in run.ledger.character_profiles(active_path) if item.get("characterId") == character_id),
@@ -921,12 +927,15 @@ async def synthesize_tts_audio(payload: dict[str, Any], request: Request) -> Res
         speed = 1.0
 
     persona = payload.get("persona") if isinstance(payload.get("persona"), dict) else None
-    instructions = str(payload.get("instructions") or "").strip() or None
-    stage_cue = str(payload.get("stage_cue") or "").strip() or None
     prefer_stream = bool(payload.get("prefer_stream"))
     low_priority = str(payload.get("priority") or "").strip().lower() == "low"
     req_voice_id = str(payload.get("voice_id") or "") or None
     req_gender = str(payload.get("gender") or "") or None
+    req_age = (
+        str(payload.get("age") or "").strip()
+        or (str(persona.get("age") or persona.get("age_range") or "").strip() if persona else "")
+        or None
+    )
     req_char_id = str(payload.get("character_id") or "") or None
 
     if prefer_stream:
@@ -935,11 +944,10 @@ async def synthesize_tts_audio(payload: dict[str, Any], request: Request) -> Res
                 raw_text,
                 voice_id=req_voice_id,
                 gender=req_gender,
+                age=req_age,
                 character_id=req_char_id,
                 speed=speed,
                 persona=persona,
-                instructions=instructions,
-                stage_cue=stage_cue,
             )
         except TTSNotConfiguredError as exc:
             raise HTTPException(status_code=503, detail="TTS_NOT_CONFIGURED") from exc
@@ -961,11 +969,10 @@ async def synthesize_tts_audio(payload: dict[str, Any], request: Request) -> Res
             raw_text,
             voice_id=req_voice_id,
             gender=req_gender,
+            age=req_age,
             character_id=req_char_id,
             speed=speed,
             persona=persona,
-            instructions=instructions,
-            stage_cue=stage_cue,
             is_disconnected=request.is_disconnected,
             low_priority=low_priority,
         )

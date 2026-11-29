@@ -991,7 +991,7 @@ describe("GalStage", () => {
     fireEvent.click(body);
     expect(voiceProvider.speak).not.toHaveBeenCalled();
 
-    // 女主 dialogue：页面按空格分隔展示，TTS 只传纯台词并自动配女性音色 + 人设/动作提示词
+    // 女主 dialogue：页面按空格分隔展示，TTS 只传纯台词并直接按人物性别与年龄直选音色，不附加动作提示词
     fireEvent.click(body);
     fireEvent.click(body);
     fireEvent.click(body);
@@ -1001,7 +1001,8 @@ describe("GalStage", () => {
       expect.objectContaining({ segment_id: "seg-dlg-f", text: "你怎么出来了" }),
       "auto:female",
       expect.objectContaining({
-        stageCue: "把鞋带绕了第二圈",
+        gender: "female",
+        age: "25岁",
         persona: expect.objectContaining({
           name: "林知夏",
           gender: "女",
@@ -1010,6 +1011,7 @@ describe("GalStage", () => {
         }),
       }),
     );
+    expect(voiceProvider.speak.mock.calls[0]?.[2]?.stageCue).toBeUndefined();
 
     // inner 不朗读
     fireEvent.click(body);
@@ -1110,10 +1112,12 @@ describe("GalStage", () => {
       expect.objectContaining({ segment_id: "seg-dlg-next", text: "先把伞收起来吧" }),
       "auto:female",
       expect.objectContaining({
-        stageCue: "轻笑",
+        gender: "female",
+        age: "24岁",
         persona: expect.objectContaining({ name: "林知夏", gender: "女", age: "24岁", identity: "馆员" }),
       }),
     );
+    expect(prefetch.mock.calls[0]?.[2]?.stageCue).toBeUndefined();
   });
 
   it("账本人物 gender 为空且身份中性时，优先读取卡片 speaker_gender=female 并透传给语音接口", () => {
@@ -1300,5 +1304,135 @@ describe("GalStage", () => {
     fireEvent.click(document.querySelector(".gal-dialog")!);
     fireEvent.click(document.querySelector(".gal-dialog")!);
     expect(document.querySelector(".gal-dialog-name")?.textContent).toBe("???");
+  });
+
+  it("权威人物性别与唯一 voice_id 优先于错标句级性别，且陌生人 __unknown__ 不混用已有人物音色", async () => {
+    const speak = vi.fn().mockResolvedValue(undefined);
+    const provider = {
+      listVoices: vi.fn().mockResolvedValue([]),
+      speak,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      stop: vi.fn(),
+    };
+    renderStage({
+      voiceProvider: provider,
+      ledger: {
+        anchor: {
+          protagonist_name: "程野",
+          gender: "女",
+          age: "20",
+          background: "",
+          identity: "外门弟子",
+          world: "surreal",
+          person: "second",
+          factual_source_only: false,
+          user_avoid: [],
+        },
+        persons: [
+          {
+            person_id: "p_pro",
+            name: "程野",
+            aliases: [],
+            role: "protagonist",
+            gender: "女",
+            age: "20",
+            background: "",
+            identity: "外门弟子",
+            identity_hint: "",
+            traits: [],
+            locked: true,
+            path_scope: "shared",
+            path_scopes: ["shared"],
+            relationships: {},
+          },
+          {
+            person_id: "p_lin",
+            name: "林晚",
+            aliases: [],
+            role: "配角",
+            gender: "女",
+            age: "22",
+            background: "",
+            identity: "师姐",
+            identity_hint: "",
+            voice_id: "zh-CN-XiaoyiNeural",
+            traits: [],
+            locked: false,
+            path_scope: "root",
+            path_scopes: ["root"],
+            relationships: {},
+          },
+        ],
+        timeline: [],
+        events: [],
+        causality: [],
+      },
+      segments: [
+        {
+          segment_id: "s-pro-mismatch",
+          page_index: 0,
+          order: 1,
+          speaker_type: "character",
+          character_id: "p_pro",
+          speaker_name: "你",
+          beat_type: "dialogue",
+          speaker_gender: "male",
+          text: "把灯笼挑高一点。",
+        },
+        {
+          segment_id: "s-lin-exact",
+          page_index: 0,
+          order: 2,
+          speaker_type: "character",
+          character_id: "p_lin",
+          speaker_name: "林晚",
+          beat_type: "dialogue",
+          speaker_gender: "male",
+          text: "跟紧我的步子。",
+        },
+        {
+          segment_id: "s-unk",
+          page_index: 0,
+          order: 3,
+          speaker_type: "character",
+          character_id: "__unknown__",
+          speaker_name: "???",
+          beat_type: "dialogue",
+          speaker_gender: "male",
+          voice_id: "zh-CN-YunxiNeural",
+          text: "站住，别动！",
+        },
+      ],
+    });
+
+    await waitFor(() =>
+      expect(speak).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ segment_id: "s-pro-mismatch", text: "把灯笼挑高一点" }),
+        "auto:female",
+        expect.objectContaining({ gender: "female" }),
+      ),
+    );
+
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    await waitFor(() =>
+      expect(speak).toHaveBeenLastCalledWith(
+        expect.objectContaining({ segment_id: "s-lin-exact", text: "跟紧我的步子" }),
+        "zh-CN-XiaoyiNeural",
+        expect.objectContaining({ gender: "female" }),
+      ),
+    );
+
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    fireEvent.click(document.querySelector(".gal-dialog")!);
+    await waitFor(() =>
+      expect(speak).toHaveBeenLastCalledWith(
+        expect.objectContaining({ segment_id: "s-unk", text: "站住，别动！" }),
+        "zh-CN-YunxiNeural",
+        expect.objectContaining({ gender: "male" }),
+      ),
+    );
   });
 });
