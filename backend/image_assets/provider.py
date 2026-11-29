@@ -254,6 +254,16 @@ class ZhipuProvider(ImageProvider):
             for i in range(1, n + 1):
                 if i != keep:
                     raw[labels == i, 3] = 0
+        # 4) 边缘白边清理（2026-11-29）：智谱白底人像抠图后，头发/肩膀外圈会残留
+        # 一圈半透明浅色像素，叠到背景上就是明显白框。做法：alpha 先腐蚀 1 像素
+        # 吃掉浅色边，再对主体外缘 2px 做羽化衰减，避免硬切边。
+        alpha = raw[..., 3]
+        eroded = ndimage.grey_erosion(alpha, size=(3, 3))
+        inner = ndimage.binary_erosion(alpha > 128, iterations=2)
+        # 主体内部保留原 alpha，外缘用腐蚀值压低，彻底去掉浅色半透明边
+        alpha = np.where(inner, alpha, np.minimum(alpha, eroded))
+        alpha[alpha < 24] = 0  # 极淡残影直接抹掉
+        raw[..., 3] = alpha
         from PIL import Image as _Image
 
         return _Image.fromarray(raw)

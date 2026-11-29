@@ -150,8 +150,9 @@ def test_ensure_node_visual_reschedules_and_persists_without_version_collision(t
         calls = {"scenes": 0}
 
         class FakeImageGen:
-            async def ensure_scenes(self, scenes):
+            async def ensure_scenes(self, scenes, art_family=""):
                 calls["scenes"] += 1
+                calls["art_family"] = art_family
                 await asyncio.sleep(0.01)
                 return [{"url": f"/assets/scenes/{aid}.png", "status": "ready"} for aid, _ in scenes]
 
@@ -189,6 +190,8 @@ def test_ensure_node_visual_reschedules_and_persists_without_version_collision(t
             await pending_task
 
         assert calls["scenes"] == 1
+        # 背景出图要带画风族（romance → photo-cinematic），与立绘同源
+        assert calls["art_family"] == "photo-cinematic"
         assert node.visual is not None
         assert node.visual.status == "ready"
         assert node.visual.background == {"url": "/assets/scenes/sc1.png", "status": "ready"}

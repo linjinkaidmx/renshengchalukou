@@ -74,6 +74,27 @@ STYLE_ANCHORS = {
     ),
 }
 
+# 背景画风锚点：与 STYLE_ANCHORS 同族同源，但只留场景/画风表述，
+# 去掉五官、衣纹、皮肤等人物词——背景 prompt 里出现人物词会诱导模型画人。
+BACKGROUND_STYLE_ANCHORS = {
+    "photo-cinematic": (
+        "写实厚涂数字绘画，电影感自然光，柔和侧光，真实材质细节，"
+        "低饱和克制配色，细腻笔触，与现实照片级场景自然融合，画面干净通透"
+    ),
+    "ink-wash": (
+        "新中式水墨淡彩插画，工笔线条勾勒，宣纸质感，青绿山水配色（青灰、黛绿、米白、淡金点缀），"
+        "柔和留白，淡墨晕染，古风雅致，与水墨仙山背景画风统一"
+    ),
+    "anime-cel": (
+        "日漫赛璐璐厚涂，干净线稿，平涂阴影，清透明亮配色，动漫场景质感"
+    ),
+}
+
+# 智谱 CogView 的 /images/generations 只收 model/prompt/size，不支持 negative_prompt
+# 字段（官方接口文档确认），负向约束只能写进 prompt 文本。用正向陈述避免"不要画X"
+# 反而把 X 的语义带强：强调"只有场景/建筑/自然元素"。
+BG_NEGATIVE_PROMPT = "画面中只有场景与环境，干净整洁，无人物、无文字、无水印、无畸形元素"
+
 # 表情差分：同一角色不同状态（图生图，用基准立绘做参考图保持脸一致）
 EXPRESSIONS = {
     "idle": "表情平静自然",
@@ -165,8 +186,17 @@ class StoryAssetGenerator:
             else:
                 base_path = f"public/assets/{base_name}"
             key = f"char:{profile.character_id}:{expr}:v{self.style_version}"
+            # 2026-11-29：原 speaking prompt 没有透明底/构图约束，智谱画成白底人像，
+            # 本地抠图在头发/肩膀边缘留一圈白边（线上实锤的白框）。补齐与 idle 同样的
+            # 构图规范，并把"保持长相不变"放在前面（负向语义避免语义漂移）。
+            expr_anchor = STYLE_ANCHORS.get(profile.art_family, "")
             req = GenRequest(
-                prompt=f"同一个角色，{profile.appearance}，表情改为{EXPRESSIONS[expr]}，保持长相、发型、服装完全不变",
+                prompt="，".join(p for p in (
+                    expr_anchor,
+                    PORTRAIT_STYLE,
+                    f"同一个角色，保持长相、发型、服装完全不变，{profile.appearance}，"
+                    f"表情改为{EXPRESSIONS[expr]}",
+                ) if p),
                 aspect="3:4", transparent=True, key=key,
                 image=base_path,   # 参考图，图生图保持一致性
                 seed=profile.seed,
@@ -180,10 +210,25 @@ class StoryAssetGenerator:
             state=expr,
         )
 
-    async def ensure_scene(self, anchor_id: str, scene_desc: str) -> dict:
+    def _scene_prompt(self, scene_desc: str, art_family: str = "") -> str:
+        """拼背景 prompt：画风锚点前置 + 场景描述 + 负向词内嵌。
+
+        composition（主体偏右、左侧留白给立绘）绝不进这里——那是排版指令，
+        生图模型会读成"画面里画一个人物"，直接产出巨大人脸当背景（线上实锤）。
+        留白交给前端 gal.css 的 .gal-portrait.left 定位。
+        """
+        parts = [
+            BACKGROUND_STYLE_ANCHORS.get(art_family, ""),
+            f"场景背景，{scene_desc}，无人物",
+            BG_NEGATIVE_PROMPT,
+        ]
+        return "，".join(p for p in parts if p)
+
+    async def ensure_scene(self, anchor_id: str, scene_desc: str,
+                           art_family: str = "") -> dict:
         key = self._scene_key(anchor_id)
         req = GenRequest(
-            prompt=f"场景背景，{scene_desc}，无人物",
+            prompt=self._scene_prompt(scene_desc, art_family),
             aspect="16:9",
             transparent=False,         # 背景不透明
             key=key,
@@ -191,7 +236,8 @@ class StoryAssetGenerator:
         result, _ = await self.service.ensure(key, req)
         return {"url": result.image_url, "fit": "cover", "focus": "center"}
 
-    async def ensure_scenes(self, scenes: list[tuple[str, str]]) -> list[dict]:
+    async def ensure_scenes(self, scenes: list[tuple[str, str]],
+                            art_family: str = "") -> list[dict]:
         """批量并行出背景图。
 
         为什么不循环串行调 ensure_scene：一个节点 8 个场景串行要 8×(10~30s)，
@@ -203,7 +249,7 @@ class StoryAssetGenerator:
         for anchor_id, scene_desc in scenes:
             key = self._scene_key(anchor_id)
             pairs.append((key, GenRequest(
-                prompt=f"场景背景，{scene_desc}，无人物",
+                prompt=self._scene_prompt(scene_desc, art_family),
                 aspect="16:9",
                 transparent=False,
                 key=key,

@@ -162,8 +162,9 @@ class VisualPlanAgent(DynamicLLMAgent):
                 if bible is not None and bible.art_style:
                     prompt_parts.append(bible.art_style)
                 prompt_parts.extend(p for p in (place, time_of_day, weather) if p)
-                if bible is not None and bible.composition:
-                    prompt_parts.append(bible.composition)
+                # 2026-11-29：composition 是给前端排版用的「主体偏右、左侧留白给立绘」，
+                # 属排版指令，绝不能拼进画面描述——生图模型读成「画面里要画一个人物」，
+                # 直接产出巨大人脸当背景（线上实锤）。留白由 gal.css 的 .gal-portrait.left 承担。
                 prompt_parts.append("画面无人物")
                 scenes[anchor] = SceneSpec(
                     scene_id=anchor,

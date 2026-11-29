@@ -1805,14 +1805,18 @@ class MainAgent:
 
             # 背景：优先按分镜里的场景锚点出图；没有分镜时退回临时提取一句描述。
             # 并行批量出（服务层 3 并发限流），全批 1~2 分钟；串行 8 张要十几分钟。
+            # 画风族与立绘侧同源：背景 prompt 前置同一族锚点，保证人物与背景像同一画师所画。
+            bg_genre = getattr(node, "genre", "") or getattr(run.intent, "genre", "") or ""
+            bg_family = family_for(bg_genre, getattr(run.intent, "writing_style", "") or "")
             scenes = plan.scenes if plan and plan.scenes else []
             if scenes:
                 backgrounds = await self._image_gen.ensure_scenes(
-                    [(s.anchor_id, s.prompt) for s in scenes]
+                    [(s.anchor_id, s.prompt) for s in scenes], art_family=bg_family
                 )
             else:
                 scene_desc = await self._extract_scene(node.narrative, run)
-                backgrounds = [await self._image_gen.ensure_scene(node_id, scene_desc)]
+                backgrounds = [await self._image_gen.ensure_scene(node_id, scene_desc,
+                                                                  art_family=bg_family)]
 
             node.visual.background = backgrounds[0] if backgrounds else {}
             node.visual.extra_backgrounds = backgrounds[1:]
