@@ -5,13 +5,14 @@
  * - 全局单例：挂在 App 根部，页面切换、翻幕不打断音乐；
  * - 随基调切换：新幕拿到不同 track_id 才换歌，旧曲淡出新曲淡入（fade_seconds，默认 1.5s）；
  * - 配音压音乐（ducking）：人物开口说话时音乐压到约一半，说完恢复；
- * - 玩家控制：静音偏好记 localStorage，下次打开记住；
+ * - 玩家控制：静音偏好与音量大小记 localStorage，下次打开记住；
  * - 浏览器自动播放限制：首次用户手势（点击/按键）后 activate()；
  * - 红线：所有浏览器异常一律静默吞掉，绝不影响页面功能。
  */
 import type { BgmTrackView } from "../types";
 
 const MUTE_PREF_KEY = "lks-bgm-muted";
+const VOLUME_PREF_KEY = "lks-bgm-volume";
 const DUCK_FACTOR = 0.45;        // 配音期间音乐压到约一半
 const FADE_TICK_MS = 60;         // 淡入淡出步进间隔
 const DEFAULT_FADE_S = 1.5;
@@ -32,6 +33,26 @@ function writeMutedPref(muted: boolean): void {
   }
 }
 
+/** 用户音量偏好（0~100），默认 100 = 按曲子建议音量原样播 */
+function readVolumePref(): number {
+  try {
+    const raw = window.localStorage.getItem(VOLUME_PREF_KEY);
+    const v = raw === null ? NaN : Number(raw);
+    if (Number.isFinite(v)) return Math.min(Math.max(Math.round(v), 0), 100);
+  } catch {
+    // 同上
+  }
+  return 100;
+}
+
+function writeVolumePref(volume: number): void {
+  try {
+    window.localStorage.setItem(VOLUME_PREF_KEY, String(volume));
+  } catch {
+    // 同上
+  }
+}
+
 class BgmPlayer {
   /** 当前幕的配乐卡（null = 本幕静默，但保留上一首继续放直到被新曲替换） */
   private currentTrackId = "";
@@ -45,8 +66,18 @@ class BgmPlayer {
   private activated = false;
 
   private muted = readMutedPref();
+  private userVolume = readVolumePref();
   private ducked = false;
-  private muteListeners = new Set<() => void>();
+  private listeners = new Set<() => void>();
+  private trackListeners = new Set<() => void>();
+
+  private notifyChange(): void {
+    this.listeners.forEach((fn) => fn());
+  }
+
+  private notifyTrackChange(): void {
+    this.trackListeners.forEach((fn) => fn());
+  }
 
   private makeEl(): HTMLAudioElement | null {
     try {
@@ -79,6 +110,7 @@ class BgmPlayer {
     this.currentTrackId = track.track_id;
     this.currentTrack = track;
     this.currentBaseVolume = Math.min(Math.max((track.volume ?? 60) / 100, 0), 1);
+    this.notifyTrackChange();
 
     nextEl.src = track.url;
     nextEl.volume = 0;
@@ -127,6 +159,7 @@ class BgmPlayer {
     }
     this.currentTrackId = "";
     this.currentTrack = null;
+    this.notifyTrackChange();
     const prevEl = this.activeEl;
     this.activeEl = null;
     this.standbyEl = prevEl;
@@ -148,6 +181,7 @@ class BgmPlayer {
     this.overrideActive = false;
     this.activated = false;
     this.ducked = false;
+    this.notifyTrackChange();
   }
 
   /** 配音开始/结束时压低与恢复 */
@@ -161,25 +195,57 @@ class BgmPlayer {
     return this.muted;
   }
 
+  /** 用户音量偏好 0~100（与曲子建议音量相乘后生效） */
+  getVolume(): number {
+    return this.userVolume;
+  }
+
+  setVolume(volume: number): void {
+    const v = Math.min(Math.max(Math.round(volume), 0), 100);
+    if (v === this.userVolume) return;
+    this.userVolume = v;
+    writeVolumePref(v);
+    this.applyVolume(this.activeEl, 1);
+    this.notifyChange();
+  }
+
+  /** 当前正在播放的曲子信息（供界面显示歌名）；无曲在播返回 null */
+  currentTrackInfo(): { title: string; artist: string } | null {
+    if (!this.currentTrack) return null;
+    return { title: this.currentTrack.title, artist: this.currentTrack.artist ?? "" };
+  }
+
   toggleMute(): boolean {
     this.muted = !this.muted;
     writeMutedPref(this.muted);
     this.applyVolume(this.activeEl, 1);
-    this.muteListeners.forEach((fn) => fn());
+    this.notifyChange();
     return this.muted;
   }
 
   onMuteChange(fn: () => void): () => void {
-    this.muteListeners.add(fn);
-    return () => this.muteListeners.delete(fn);
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
   }
 
-  /** 目标音量 = 曲子建议音量 × 静音 × 配音压低，按淡入进度缩放 */
+  /** 音量变化订阅（与静音共用变更通道） */
+  onVolumeChange(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  /** 当前曲子切换（含换歌/清空）订阅 */
+  onTrackChange(fn: () => void): () => void {
+    this.trackListeners.add(fn);
+    return () => this.trackListeners.delete(fn);
+  }
+
+  /** 目标音量 = 曲子建议音量 × 用户音量 × 静音 × 配音压低，按淡入进度缩放 */
   private applyVolume(el: HTMLAudioElement | null, fadeIn: number): void {
     if (!el) return;
     const target = this.muted
       ? 0
-      : this.currentBaseVolume * (this.ducked ? DUCK_FACTOR : 1) * fadeIn;
+      : this.currentBaseVolume * (this.userVolume / 100) * (this.ducked ? DUCK_FACTOR : 1) * fadeIn;
     el.volume = Math.min(Math.max(target, 0), 1);
   }
 
@@ -200,7 +266,8 @@ class BgmPlayer {
       this.applyVolume(inEl, t);
       if (outEl) {
         try {
-          outEl.volume = Math.max((this.muted ? 0 : this.currentBaseVolume) * (1 - t), 0);
+          const base = this.muted ? 0 : this.currentBaseVolume * (this.userVolume / 100);
+          outEl.volume = Math.max(base * (1 - t), 0);
           if (t >= 1) {
             outEl.pause();
             outEl.src = "";
