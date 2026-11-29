@@ -162,7 +162,10 @@ class StoryAssetGenerator:
     def _portrait_key(self, character_id: str) -> str:
         return f"char:{character_id}:v{self.style_version}"
 
-    def _scene_key(self, anchor_id: str) -> str:
+    def _scene_key(self, anchor_id: str, style_key: str = "", art_family: str = "") -> str:
+        scope = ":".join(p for p in ((style_key or "").strip(), (art_family or "").strip()) if p)
+        if scope:
+            return f"scene:{scope}:{anchor_id}:v{self.style_version}"
         return f"scene:{anchor_id}:v{self.style_version}"
 
     def _from_library(self, entry) -> str | None:
@@ -270,18 +273,31 @@ class StoryAssetGenerator:
         生图模型会读成"画面里画一个人物"，直接产出巨大人脸当背景（线上实锤）。
         留白交给前端 gal.css 的 .gal-portrait.left 定位。
         """
+        clean_desc = (scene_desc or "").strip().strip("，, ")
+        if "无人物" in clean_desc or "空无一人" in clean_desc:
+            mid = f"场景背景，{clean_desc}" if clean_desc else "场景背景"
+        else:
+            mid = f"场景背景，{clean_desc}，无人物" if clean_desc else "场景背景，无人物"
         parts = [
             BACKGROUND_STYLE_ANCHORS.get(art_family, ""),
-            f"场景背景，{scene_desc}，无人物",
+            mid,
             BG_NEGATIVE_PROMPT,
         ]
         return "，".join(p for p in parts if p)
 
-    async def ensure_scene(self, anchor_id: str, scene_desc: str,
-                           art_family: str = "") -> dict:
-        key = self._scene_key(anchor_id)
+    async def ensure_scene(
+        self,
+        anchor_id: str,
+        scene_desc: str,
+        art_family: str = "",
+        *,
+        style_key: str = "",
+        negative_prompt: str = "",
+    ) -> dict:
+        key = self._scene_key(anchor_id, style_key=style_key, art_family=art_family)
         req = GenRequest(
             prompt=self._scene_prompt(scene_desc, art_family),
+            negative_prompt=negative_prompt,
             aspect="16:9",
             transparent=False,         # 背景不透明
             key=key,
@@ -289,8 +305,14 @@ class StoryAssetGenerator:
         result, _ = await self.service.ensure(key, req)
         return {"url": result.image_url, "fit": "cover", "focus": "center"}
 
-    async def ensure_scenes(self, scenes: list[tuple[str, str]],
-                            art_family: str = "") -> list[dict]:
+    async def ensure_scenes(
+        self,
+        scenes: list[tuple[str, str]],
+        art_family: str = "",
+        *,
+        style_key: str = "",
+        negative_prompt: str = "",
+    ) -> list[dict]:
         """批量并行出背景图。
 
         为什么不循环串行调 ensure_scene：一个节点 8 个场景串行要 8×(10~30s)，
@@ -300,9 +322,10 @@ class StoryAssetGenerator:
         """
         pairs: list[tuple[str, GenRequest]] = []
         for anchor_id, scene_desc in scenes:
-            key = self._scene_key(anchor_id)
+            key = self._scene_key(anchor_id, style_key=style_key, art_family=art_family)
             pairs.append((key, GenRequest(
                 prompt=self._scene_prompt(scene_desc, art_family),
+                negative_prompt=negative_prompt,
                 aspect="16:9",
                 transparent=False,
                 key=key,

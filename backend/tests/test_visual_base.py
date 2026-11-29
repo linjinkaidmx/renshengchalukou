@@ -106,3 +106,29 @@ def test_opening_prompt_uses_budget_pagination_and_scene_marker():
     system2, _ = agent._build_opening_prompt(intent, None, [])
     assert "8~10 页" in system2
     assert select_genre(intent).label
+
+
+def test_visual_bible_scene_fields_and_fingerprint():
+    """纯空景字段落库兼容 + style_fingerprint 对不同画风生成不同缓存指纹。"""
+    b1 = VisualBible(
+        art_style="柔和日系水彩",
+        scene_style="日系水彩建筑与空景插画",
+        palette="暖米白与鼠尾草绿",
+        lighting="午后柔和侧逆光",
+        scene_composition="16:9 满幅无白边",
+    )
+    b2 = VisualBible(
+        art_style="暗黑悬疑写实",
+        scene_style="冷色调胶片写实空景",
+        palette="深靛蓝与冷灰",
+        lighting="霓虹冷光与微弱路灯",
+        scene_composition="16:9 满幅无白边",
+    )
+    assert b1.style_fingerprint()
+    assert b1.style_fingerprint() != b2.style_fingerprint()
+    # 老版本仅靠 art_style 的数据也能序列化往返且算得出指纹
+    legacy = VisualBible.model_validate({"art_style": "写实"})
+    assert legacy.scene_style == ""
+    assert legacy.scene_composition == ""
+    assert legacy.style_fingerprint()
+    assert VisualBible().style_fingerprint() == ""

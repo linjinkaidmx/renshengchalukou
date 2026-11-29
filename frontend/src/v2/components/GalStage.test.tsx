@@ -824,6 +824,50 @@ describe("GalStage", () => {
     expect(onSceneChange).toHaveBeenLastCalledWith("/scene-b.png");
   });
 
+  it("多场景共享占位 URL 时不产生重复 DOM 节点且第三场景下标不漂移", () => {
+    vi.useFakeTimers();
+    const OriginalImage = window.Image;
+    class LoadedMockImage {
+      onload: (() => void) | null = null;
+      set src(_val: string) {
+        window.setTimeout(() => this.onload?.(), 10);
+      }
+    }
+    vi.stubGlobal("Image", LoadedMockImage);
+    try {
+      const onSceneChange = vi.fn();
+      const threePageSegments: SpeechSegment[] = [
+        { segment_id: "p0", page_index: 0, order: 1, speaker_type: "narrator", character_id: null, text: "第一页。" },
+        { segment_id: "p1", page_index: 1, order: 2, speaker_type: "narrator", character_id: null, text: "第二页。" },
+        { segment_id: "p2", page_index: 2, order: 3, speaker_type: "narrator", character_id: null, text: "第三页。" },
+      ];
+      const threeScenes: VisualScene[] = [
+        { scene_id: "sc-0", anchor_id: "a0", page_range: [0, 0] },
+        { scene_id: "sc-1", anchor_id: "a1", page_range: [1, 1] },
+        { scene_id: "sc-2", anchor_id: "a2", page_range: [2, 2] },
+      ];
+
+      renderStage({
+        segments: threePageSegments,
+        scenes: threeScenes,
+        bgUrls: ["/scene-a.png", "/scene-a.png", "/scene-c.png"],
+        onSceneChange,
+      });
+
+      advanceTime(350);
+      expect(document.querySelectorAll(".gal-bg-stack .gal-bg")).toHaveLength(2);
+      const dialog = document.querySelector(".gal-dialog")!;
+      fireEvent.click(dialog);
+      fireEvent.click(dialog);
+      expect(onSceneChange).toHaveBeenLastCalledWith("/scene-a.png");
+      fireEvent.click(dialog);
+      fireEvent.click(dialog);
+      expect(onSceneChange).toHaveBeenLastCalledWith("/scene-c.png");
+    } finally {
+      vi.stubGlobal("Image", OriginalImage);
+    }
+  });
+
   it("仅语言描写默认触发TTS，自动剥离【动作】括号内容并按角色性别自动分配音色", () => {
     vi.useFakeTimers();
     const voiceProvider = {

@@ -29,10 +29,190 @@ from ._base import DynamicLLMAgent
 # 场景标记：写作 prompt 里规定的机器标记，读取后从正文剥离，玩家不可见。
 _SCENE_MARK = re.compile(r"^\s*---SCENE:([^\-\n]{1,40})---\s*$", re.MULTILINE)
 
+# 人物/立绘/边框/排版留白污染词：避免 VisualBible 中的角色特写、服饰、白边或构图留白描写混进背景文生图。
+_SCENE_CONTAMINANT_RE = re.compile(
+    r"(人物|人像|路人|双人|单人|前景人物|立绘|主角|角色|人物主体|五官|面部|脸部|皮肤|毛孔|"
+    r"瞳孔|眼神|发丝|发绳|头发|肩线|手指|手部|手臂|衣料|衣物|校服|衬衫|裙摆|外套|半身|"
+    r"视线|正对镜头|纸白边|白边|留白边|边框|画框|对话框|特写|留白|偏右|偏左|主体偏|构图留白)"
+)
+
+_QUOTED_TEXT_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|\"[^\"]*\"")
+_BRACKET_CUE_RE = re.compile(r"【[^】]{1,28}】")
+_PLACE_NOUNS = (
+    "教室|办公室|会议室|天台|走廊|楼道|出租屋|宿舍|客厅|卧室|厨房|阳台|老屋|破庙|"
+    "医院|病房|咖啡馆|便利店|书店|地铁站|地铁|车站|街道|巷口|雨巷|公园|海边|操场|"
+    "演武场|茶馆|酒馆|餐馆|食堂|实验室|图书馆|电梯|车厢|工位|大厅|广场|山道|林间|"
+    "江边|河畔|码头|机场|庭院|书房|仓库|地下室|小巷|店里|窗边|阳台上|屋里"
+)
+_PLACE_PHRASE_RE = re.compile(
+    rf"([一-龥A-Za-z0-9]{{0,6}}(?:{_PLACE_NOUNS}))"
+)
+_LEAD_ACTION_TRIM_RE = re.compile(
+    r"^(?:在|从|到|去|回|进|出|往|向|朝|穿过|离开|走进|走出|回到|来到|站在|坐在|躺在|靠在|望向|推开|关上|这间|那间|这座|那座|这处|那个|这个)+"
+)
+_PERSON_OR_SPEECH_RE = re.compile(
+    r"(你|我|他|她|它|咱|谁|说道|问道|笑道|喊道|叹道|答道|低声|轻声|心里|暗想|想着|觉得|开口|回答)"
+)
+_ENV_HINT_RE = re.compile(
+    r"(清晨|早晨|上午|中午|晌午|午后|下午|傍晚|黄昏|日落|夜里|夜晚|深夜|凌晨|半夜|"
+    r"大雨|暴雨|小雨|细雨|雨夜|雨天|落雪|大雪|雪夜|大雾|雾气|阴天|晴天|烈日|微风|狂风)"
+)
+_PAREN_CONTAMINANT_RE = re.compile(
+    r"[（(][^）)]*(?:人物|人像|路人|双人|单人|立绘|主角|角色|五官|面部|脸部|皮肤|毛孔|"
+    r"瞳孔|眼神|发丝|发绳|头发|肩线|手指|手部|手臂|衣料|衣物|校服|衬衫|裙摆|外套|半身|"
+    r"视线|白边|边框|画框|对话框|特写|留白|偏右|偏左|主体偏)[^）)]*[）)]"
+)
+_LIGHT_HINT_RE = re.compile(
+    r"(清晨日光|午后阳光|斜阳余晖|柔和晨光|温暖阳光|微弱灯光|暖黄灯光|冷白荧光|"
+    r"阳光|日光|晨光|夕阳|余晖|暮色|月光|路灯|台灯|吊灯|日光灯|荧光灯|霓虹灯|霓虹|烛光|壁灯|窗光|灯影|树影)"
+)
+
 # 保守的动作识别：只在整段以此类词开头时标 action，判定不了就留 narration。
 _ACTION_START = re.compile(
     r"^(你|我|他|她)?\s*(伸手|推开|转身|走|跑|抬|低|握|攥|敲|按|拧|翻|掏|递|接|扔|摔|骂|笑|哭|盯|望|看|听|摸|拽|拉|扯|退|靠|坐|站|蹲|爬|冲|挡|护|抓起|按住|咬|咽|抬手|点头|摇头|皱|叹)"
 )
+
+
+def sanitize_scene_clause(text: str, *, max_len: int = 0) -> str:
+    """剔除人物五官/服饰/站位/白边等污染描写，只保留纯环境与画面风格。"""
+    raw = _PAREN_CONTAMINANT_RE.sub("", str(text or "")).strip()
+    if not raw:
+        return ""
+    if len(raw) <= 20 and not _SCENE_CONTAMINANT_RE.search(raw):
+        return raw[:max_len].rstrip("，,；; ") if max_len and len(raw) > max_len else raw
+
+    kept: list[str] = []
+    for major in re.split(r"[；;。\n]+", raw):
+        part = major.strip()
+        if not part:
+            continue
+        if len(part) > 24 and re.search(r"[，,]", part):
+            sub_parts = [s.strip() for s in re.split(r"[，,]+", part) if s.strip()]
+            for sub in sub_parts:
+                if not _SCENE_CONTAMINANT_RE.search(sub):
+                    kept.append(sub)
+        elif not _SCENE_CONTAMINANT_RE.search(part):
+            kept.append(part)
+
+    cleaned = "，".join(kept).strip("，,；;。 ")
+    if max_len > 0 and len(cleaned) > max_len:
+        cut = cleaned[:max_len]
+        for sep in ("，", ",", "、", " "):
+            idx = cut.rfind(sep)
+            if idx >= max_len // 2:
+                cut = cut[:idx]
+                break
+        cleaned = cut.strip("，,；;。 ")
+    return cleaned
+
+
+def _strip_dialogue_and_cues(clean: str) -> str:
+    """去掉台词引号与动作括号，避免台词或角色引导语污染地点/道具抽取。"""
+    text = _QUOTED_TEXT_RE.sub(" ", clean or "")
+    text = _BRACKET_CUE_RE.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def _extract_place_from_text(clean: str) -> str:
+    """从非对白叙述文本中保守抽取场景地点短语；抽不到则返回空字符串。"""
+    narr = _strip_dialogue_and_cues(clean)
+    if not narr:
+        return ""
+    for m in _PLACE_PHRASE_RE.finditer(narr):
+        cand = _LEAD_ACTION_TRIM_RE.sub("", m.group(1)).strip()
+        if cand and not _PERSON_OR_SPEECH_RE.search(cand):
+            return cand[:18]
+    return ""
+
+
+def _extract_visual_clues(pages_text: list[str]) -> tuple[list[str], str, str]:
+    """从同场景多页非对白叙述中提取静物线索、光线线索、时间/天气线索。"""
+    props: list[str] = []
+    light = ""
+    env_hint = ""
+    for raw_page in pages_text:
+        narr = _strip_dialogue_and_cues(raw_page)
+        if not narr:
+            continue
+        if not env_hint:
+            m_env = _ENV_HINT_RE.search(narr)
+            if m_env:
+                env_hint = m_env.group(1)
+        if not light:
+            m_light = _LIGHT_HINT_RE.search(narr)
+            if m_light:
+                cand_light = m_light.group(1).strip()
+                if not _PERSON_OR_SPEECH_RE.search(cand_light):
+                    light = cand_light
+        for clause in re.split(r"[，,。；;！？!?\n]+", narr):
+            c = clause.strip()
+            if not (4 <= len(c) <= 18):
+                continue
+            if _PERSON_OR_SPEECH_RE.search(c) or _SCENE_CONTAMINANT_RE.search(c):
+                continue
+            if c not in props and re.search(
+                r"(桌|椅|窗|门|灯|书|纸|墙|树|雨|雪|雾|云|夜|楼|车|杯|伞|黑板|走廊|地板|柜|床|招牌|霓虹|轨道|台阶)",
+                c,
+            ):
+                props.append(c)
+                if len(props) >= 2:
+                    break
+        if len(props) >= 2 and light and env_hint:
+            break
+    return props, light, env_hint
+
+
+def compose_scene_prompt(scene: SceneSpec, bible: VisualBible | None) -> str:
+    """将场景元素与 VisualBible 净空景规范拼成结构精炼、无人物污染的文生图 Prompt。"""
+    parts: list[str] = ["16:9宽画幅满屏环境插画，无边框无白边"]
+
+    if bible is not None:
+        raw_style = bible.scene_style or bible.art_style
+        style = sanitize_scene_clause(raw_style, max_len=70)
+        if not style and bible.art_style and not _SCENE_CONTAMINANT_RE.search(bible.art_style):
+            style = bible.art_style.strip()[:70]
+        if style:
+            parts.append(style)
+
+    core_bits = [p.strip() for p in (scene.place, scene.time_of_day, scene.weather) if p and p.strip()]
+    if core_bits:
+        parts.append("，".join(core_bits))
+
+    detail_bits: list[str] = []
+    for prop in (scene.props or [])[:3]:
+        clean_prop = sanitize_scene_clause(prop, max_len=36)
+        if clean_prop:
+            detail_bits.append(clean_prop)
+    if scene.light and scene.light.strip():
+        clean_light = sanitize_scene_clause(scene.light, max_len=28)
+        if clean_light and not any(clean_light in d for d in detail_bits):
+            detail_bits.append(clean_light)
+    if scene.mood and scene.mood.strip():
+        clean_mood = sanitize_scene_clause(scene.mood, max_len=20)
+        if clean_mood:
+            detail_bits.append(f"{clean_mood}氛围")
+    if detail_bits:
+        parts.append("，".join(detail_bits))
+
+    if bible is not None:
+        palette = sanitize_scene_clause(bible.palette, max_len=45)
+        lighting = sanitize_scene_clause(bible.lighting, max_len=45)
+        if palette:
+            parts.append(f"色调：{palette}")
+        if lighting:
+            parts.append(f"光线：{lighting}")
+    # 2026-11-29(#116)：绝不向背景 Prompt 注入任何留白/偏右/构图排版指令，
+    # 否则文生图模型易误读成“要在留白一侧画人物”，直接产出巨大人脸；留白交由前端 CSS 承担。
+    parts.append("远中景环境空镜，画面无人物，空无一人，无人影，无文字水印")
+    prompt = "，".join(p.strip("，, ") for p in parts if p and p.strip("，, "))
+    if len(prompt) > 280:
+        # 优先保住头尾硬约束与场景核心，适当收短细节与风格修饰
+        tail = "远中景环境空镜，画面无人物，空无一人，无人影，无文字水印"
+        body = prompt.removesuffix(f"，{tail}").strip("，, ")
+        budget = 280 - len(tail) - 1
+        prompt = f"{body[:budget].rstrip('，,：: ')}，{tail}"
+    return prompt
 
 
 def strip_scene_marks(page: str) -> tuple[str, str | None]:
@@ -144,6 +324,7 @@ class VisualPlanAgent(DynamicLLMAgent):
         registry = scene_registry or {}
         present: list[str] = []
         scenes: dict[str, SceneSpec] = {}
+        scene_pages_text: dict[str, list[str]] = {}
         beats: list[Beat] = []
         last_anchor: str | None = None
         all_text_kept = True
@@ -153,19 +334,17 @@ class VisualPlanAgent(DynamicLLMAgent):
             if not clean:
                 continue
             anchor = _anchor_id(mark, clean, registry, last_anchor)
+            scene_pages_text.setdefault(anchor, []).append(clean)
             if anchor != last_anchor and anchor not in scenes:
-                place_bits = mark.split("·") if mark else [clean[:12]]
-                place = place_bits[0].strip() if place_bits else ""
-                time_of_day = place_bits[1].strip() if len(place_bits) > 1 else ""
-                weather = place_bits[2].strip() if len(place_bits) > 2 else ""
-                prompt_parts = []
-                if bible is not None and bible.art_style:
-                    prompt_parts.append(bible.art_style)
-                prompt_parts.extend(p for p in (place, time_of_day, weather) if p)
-                # 2026-11-29：composition 是给前端排版用的「主体偏右、左侧留白给立绘」，
-                # 属排版指令，绝不能拼进画面描述——生图模型读成「画面里要画一个人物」，
-                # 直接产出巨大人脸当背景（线上实锤）。留白由 gal.css 的 .gal-portrait.left 承担。
-                prompt_parts.append("画面无人物")
+                if mark:
+                    place_bits = [b.strip() for b in re.split(r"[·・/|]", mark) if b.strip()]
+                    place = place_bits[0] if place_bits else ""
+                    time_of_day = place_bits[1] if len(place_bits) > 1 else ""
+                    weather = place_bits[2] if len(place_bits) > 2 else ""
+                else:
+                    place = _extract_place_from_text(clean)
+                    time_of_day = ""
+                    weather = ""
                 scenes[anchor] = SceneSpec(
                     scene_id=anchor,
                     anchor_id=anchor,
@@ -174,7 +353,7 @@ class VisualPlanAgent(DynamicLLMAgent):
                     weather=weather,
                     mood="",
                     page_range=[page_index, page_index],
-                    prompt="，".join(prompt_parts),
+                    prompt="",
                 )
             elif anchor in scenes:
                 rng = scenes[anchor].page_range
@@ -230,6 +409,32 @@ class VisualPlanAgent(DynamicLLMAgent):
         for i, beat in enumerate(beats):
             if beat.mode == "dialogue" and beat.speaker_id:
                 beat.slot = "right" if present.index(beat.speaker_id) % 2 == 0 else "left"
+
+        # 补全每个场景的环境静物/光线/时段线索并生成结构化纯空景 Prompt
+        for anchor, scene in scenes.items():
+            texts = scene_pages_text.get(anchor, [])
+            if not scene.place:
+                for t in texts:
+                    extracted = _extract_place_from_text(t)
+                    if extracted:
+                        scene.place = extracted
+                        break
+            props, light, env_hint = _extract_visual_clues(texts)
+            if props and not scene.props:
+                scene.props = props
+            if light and not scene.light:
+                scene.light = light
+            if env_hint and not scene.time_of_day and not scene.weather:
+                if any(k in env_hint for k in ("雨", "雪", "雾", "阴", "晴", "风", "烈日")):
+                    scene.weather = env_hint
+                else:
+                    scene.time_of_day = env_hint
+            if not scene.place and not scene.props:
+                reg_entry = registry.get(anchor)
+                reg_place = reg_entry.get("place", "") if isinstance(reg_entry, dict) else ""
+                if reg_place and not _PERSON_OR_SPEECH_RE.search(reg_place):
+                    scene.place = str(reg_place).strip()[:18]
+            scene.prompt = compose_scene_prompt(scene, bible)
 
         return VisualPlan(
             scenes=list(scenes.values()),

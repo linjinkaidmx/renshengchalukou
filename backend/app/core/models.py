@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -225,13 +226,30 @@ class VisualBible(BaseModel):
     style_version 变化即代表风格被换掉，缓存键带它，旧图自动失效。
     """
 
-    art_style: str = ""                    # 画风，如"电影感写实、低饱和、轻胶片颗粒"
+    art_style: str = ""                    # 整局基础画风，如"电影感写实、低饱和、轻胶片颗粒"
+    scene_style: str = ""                  # 纯空景/环境绘画风格与材质，严禁人物/五官/皮肤/服饰描写
     palette: str = ""                      # 主/辅/强调色
     lighting: str = ""                     # 统一光线
     composition: str = ""                  # 构图留白规则（给立绘留位）
+    scene_composition: str = ""            # 纯空景 16:9 满幅构图规则，严禁白边/边框/人物站位描写
     negative_prompt: str = ""              # 全局负面词：文字/水印/多余人物/畸形手
     style_version: int = 1
     locked: bool = True
+
+    def style_fingerprint(self) -> str:
+        """返回整局视觉风格指纹，用于跨对局隔离背景图缓存。"""
+        parts = [
+            (self.scene_style or self.art_style).strip(),
+            self.palette.strip(),
+            self.lighting.strip(),
+            (self.scene_composition or self.composition).strip(),
+            str(self.style_version),
+        ]
+        # 若核心画风字段全空，不生成伪指纹，保持无指纹兼容行为
+        if not any(parts[:-1]):
+            return ""
+        raw = "|".join(parts)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
 
 
 class CharacterVisual(BaseModel):

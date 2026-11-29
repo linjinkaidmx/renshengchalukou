@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../api";
 import type { StoryNode, StoryRun } from "../types";
-import { V2StoryPage } from "./StoryPage";
+import { V2StoryPage, resolveSceneBgUrls } from "./StoryPage";
 import { V2EndingPage } from "./EndingPage";
 import { V2OpeningPage } from "./OpeningPage";
 
@@ -405,5 +405,34 @@ describe("P0 archived story recovery", () => {
     } finally {
       globalThis.Image = OriginalImage;
     }
+  });
+
+  it("resolveSceneBgUrls keeps slot index alignment when middle scenes are pending or failed", () => {
+    expect(
+      resolveSceneBgUrls(
+        {
+          background: { url: "/assets/scene-0.png" },
+          extra_backgrounds: [
+            { url: "placeholder://scene-1" },
+            { url: "/assets/scene-2.png" },
+          ],
+          portraits: [],
+          status: "partial",
+        },
+        "realistic",
+      ),
+    ).toEqual(["/assets/scene-0.png", "/assets/scene-0.png", "/assets/scene-2.png"]);
+
+    expect(
+      resolveSceneBgUrls(
+        {
+          background: { url: "placeholder://scene-0" },
+          extra_backgrounds: [{ url: "placeholder://scene-1" }],
+          portraits: [],
+          status: "failed",
+        },
+        "suspense",
+      ),
+    ).toEqual(["/bg-fallback/suspense.webp"]);
   });
 });

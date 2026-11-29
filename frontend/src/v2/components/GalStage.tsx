@@ -825,6 +825,8 @@ export function GalStage({
   const speakerName = nameFor(seg);
   const isNarrator = !speakerName;
 
+  const uniqueBgUrls = useMemo(() => Array.from(new Set(bgUrls)), [bgUrls]);
+
   if (!queue.length) return null;
 
   return (
@@ -833,7 +835,7 @@ export function GalStage({
         {!currentBgLoaded ? (
           <div className="gal-bg is-current gal-bg-fallback" />
         ) : (
-          bgUrls.filter((url) => loadedBg.has(url)).map((url) => (
+          uniqueBgUrls.filter((url) => loadedBg.has(url)).map((url) => (
             <div
               key={url}
               className={`gal-bg ${url === currentBg.url ? "is-current" : ""}`}

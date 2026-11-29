@@ -167,3 +167,43 @@ def test_no_mark_first_page_creates_single_hash_anchor():
     )
     assert len(plan.scenes) == 1
     assert plan.scenes[0].anchor_id.startswith("场景_")
+
+
+def test_scene_prompt_strips_character_and_border_contamination():
+    """老 VisualBible 混有五官/皮肤/双人站位/纸白边时，场景 Prompt 必须净空景无污染并带上光色。"""
+    contaminated_bible = VisualBible(
+        art_style="柔和日系水彩；人物面部保留干净线稿与细腻肤色渐变，衣物与背景用湿画法晕染",
+        palette="暖奶油白与鼠尾草绿（仅用于瞳孔与发丝暗部）",
+        lighting="午后4点侧逆光，冷灰阴影柔和",
+        composition="人物主体置于画面右侧；每页保留顶部15%与底部10%的纸白边；前景人物虚化；禁止人物居中正对镜头",
+    )
+    page = "---SCENE:老宅院子·午后·晴---\n阳光斜照在青石板台阶和木门上。"
+    plan = VisualPlanAgent().build_plan(
+        node_id="n8", pages=[page], speech_segments=_narrator("阳光斜照在青石板台阶和木门上。"),
+        bible=contaminated_bible, scene_registry={}, ledger=_ledger(), path_id="shared",
+    )
+    prompt = plan.scenes[0].prompt
+    for banned in ("面部", "肤色", "衣物", "瞳孔", "发丝", "纸白边", "前景人物", "正对镜头"):
+        assert banned not in prompt
+    assert "老宅院子" in prompt
+    assert "画面无人物" in prompt
+    assert "色调：" in prompt
+    assert "光线：" in prompt
+
+
+def test_unmarked_dialogue_opening_never_becomes_scene_place():
+    """无 SCENE 标记且首句是台词时，绝不能把「笔记还你。」截成 place 放进出图 Prompt。"""
+    pages = ["「笔记还你。」\n\n沈楠把本子轻轻推到课桌中间，教室后门外透进一点光。"]
+    plan = VisualPlanAgent().build_plan(
+        node_id="n9",
+        pages=pages,
+        speech_segments=_narrator(pages[0]),
+        bible=VisualBible(art_style="电影感写实"),
+        scene_registry={},
+        ledger=_ledger(),
+        path_id="shared",
+    )
+    scene = plan.scenes[0]
+    assert "笔记还你" not in scene.place
+    assert "笔记还你" not in scene.prompt
+    assert "教室" in scene.place

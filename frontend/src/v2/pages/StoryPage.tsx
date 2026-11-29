@@ -27,6 +27,29 @@ const GENRE_BG_IDS = new Set([
   "realistic", "romance", "healing", "angst", "uplift", "suspense", "horror", "fantasy",
 ]);
 
+function isValidBgUrl(url?: string | null): url is string {
+  return Boolean(url && !url.startsWith("placeholder://"));
+}
+
+/** 按场景槽位对齐背景 URL：中间某个场景失败或仍在 pending 时，用最近有效图占位而不删槽位，避免后续场景下标错位。 */
+export function resolveSceneBgUrls(visual: StoryNode["visual"] | null | undefined, genre: string): string[] {
+  const rawSlots = [visual?.background, ...(visual?.extra_backgrounds ?? [])];
+  const validUrls = rawSlots.map((bg) => (isValidBgUrl(bg?.url) ? bg!.url : null));
+  const firstValid = validUrls.find((u): u is string => Boolean(u));
+  if (firstValid) {
+    let lastValid = firstValid;
+    return validUrls.map((u) => {
+      if (u) {
+        lastValid = u;
+        return u;
+      }
+      return lastValid;
+    });
+  }
+  const bgGenre = GENRE_BG_IDS.has(genre) ? genre : "realistic";
+  return [`/bg-fallback/${bgGenre}.webp`];
+}
+
 function ParagraphText({ text }: { text: string }) {
   return <div className="v2-narrative">{formatReadingParagraphs(text).map((p, i) => <p key={i}>{p}</p>)}</div>;
 }
@@ -160,31 +183,56 @@ export function V2StoryPage() {
     };
   }, [runId]);
   const { labelOf } = useV2Genres();
-  // 图片是后台异步生成的：节点落定时 visual=pending，这里轮询到 ready 就补显示，
+  // 图片是后台异步生成的：节点落定时 visual=pending/partial，这里阶梯轮询到 ready 就补显示，
   // 期间正文照常可读；拿不到也无所谓，纯文字始终可用。
   const [liveVisual, setLiveVisual] = useState<StoryNode["visual"]>(null);
+  const preloadedBgRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    setLiveVisual(node?.visual ?? null);
-    // pending（还没出）和 partial（部分图好了、部分还在生成）都要继续轮询补全；
+    const initialVisual = node?.visual ?? null;
+    setLiveVisual(initialVisual);
+    const preloadUrls = (vis: StoryNode["visual"] | null | undefined) => {
+      if (typeof window === "undefined" || typeof window.Image !== "function") return;
+      for (const bg of [vis?.background, ...(vis?.extra_backgrounds ?? [])]) {
+        const url = bg?.url;
+        if (isValidBgUrl(url) && !preloadedBgRef.current.has(url)) {
+          preloadedBgRef.current.add(url);
+          const img = new window.Image();
+          img.src = url;
+        }
+      }
+    };
+    preloadUrls(initialVisual);
+    // pending（还没出）和 partial（首图+立绘已好、其余场景还在生成）都要继续轮询补全；
     // 只有 ready / failed 才是终态。
-    const needPoll = node?.visual?.status === "pending" || node?.visual?.status === "partial";
+    const needPoll = initialVisual?.status === "pending" || initialVisual?.status === "partial";
     if (!node || !needPoll || !runId) return;
     let cancelled = false;
     let ticks = 0;
-    const timer = window.setInterval(async () => {
-      ticks += 1;
-      // 出图实测（3 并发批量背景+立绘）约 2~3 分钟才落库，60 秒窗口不够：
-      // 前端轮询提前停止，图 ready 后页面永远不刷新，表现为"开新局一直没图"。
-      // 延长到 4 分钟（每 5 秒一查，轻量 GET，单节点开销可忽略）。
-      if (cancelled || ticks > 48) { window.clearInterval(timer); return; }
-      try {
-        const { node: fresh } = await v2Api.getNode(runId, node.node_id);
+    let timerId: number | null = null;
+    const scheduleNext = () => {
+      if (cancelled || ticks >= 57) return;
+      // 前 30s 每 2s 轮询快速捕获首图+立绘 partial 落库；之后降至每 5s，总窗口约 4 分钟。
+      const delay = ticks < 15 ? 2000 : 5000;
+      timerId = window.setTimeout(async () => {
+        ticks += 1;
         if (cancelled) return;
-        setLiveVisual(fresh.visual ?? null);
-        if (fresh.visual && (fresh.visual.status === "ready" || fresh.visual.status === "failed")) window.clearInterval(timer);
-      } catch { /* 轮询失败静默退回纯文字 */ }
-    }, 5000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+        try {
+          const { node: fresh } = await v2Api.getNode(runId, node.node_id);
+          if (cancelled) return;
+          setLiveVisual(fresh.visual ?? null);
+          preloadUrls(fresh.visual);
+          if (fresh.visual && (fresh.visual.status === "ready" || fresh.visual.status === "failed")) {
+            return;
+          }
+        } catch { /* 轮询失败静默退回纯文字 */ }
+        scheduleNext();
+      }, delay);
+    };
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
   }, [node?.node_id, node?.visual, runId]);
   const [reviewNodeId, setReviewNodeId] = useReviewNode();
   const reviewItem = reviewNodeId
@@ -389,13 +437,8 @@ export function V2StoryPage() {
   const reviewBgUrls = reviewItem?.visual;
   const galBgUrls = useMemo(() => {
     const visual = reviewItem ? (reviewBgUrls ?? null) : (liveVisual ?? node?.visual ?? null);
-    const urls = [visual?.background, ...(visual?.extra_backgrounds ?? [])]
-      .filter((bg): bg is { url: string } => Boolean(bg?.url && !bg.url.startsWith("placeholder://")))
-      .map((bg) => bg.url);
-    if (urls.length) return urls;
     const rawGenre = (reviewItem ? reviewItem.genre : undefined) || genreId;
-    const bgGenre = GENRE_BG_IDS.has(rawGenre) ? rawGenre : "realistic";
-    return [`/bg-fallback/${bgGenre}.webp`];
+    return resolveSceneBgUrls(visual, rawGenre);
   }, [reviewItem, reviewBgUrls, liveVisual, node?.visual, genreId]);
   const galPortraits = useMemo(() => {
     const visual = reviewItem ? (reviewBgUrls ?? null) : (liveVisual ?? node?.visual ?? null);
@@ -406,13 +449,13 @@ export function V2StoryPage() {
 
   // 开场「第一张背景图 + 立绘」加载判定。用户要「真图加载完再进」，所以：
   // - visual 仍是 pending（图还在后台生成）时不放行，避免拿题材兜底图冒充加载完成；
-  // - 落定到 ready/partial/failed，或压根没启用生图（visual=null）后，才用 new Image()
+  // - 落定到 ready、主图有效的 partial、或 failed，或压根没启用生图（visual=null）后，才用 new Image()
   //   真正下载首图 + 立绘，全部完成即进游戏。
   // 任一失败/弱网超时都放行，绝不把玩家卡在加载页。
   const openingVisual = liveVisual ?? node?.visual ?? null;
   const openingVisualSettled = !openingVisual ||
     openingVisual.status === "ready" ||
-    openingVisual.status === "partial" ||
+    (openingVisual.status === "partial" && isValidBgUrl(openingVisual.background?.url)) ||
     openingVisual.status === "failed";
   const openingAssetsKey = `${galBgUrls[0] ?? ""}|${galPortraits.map((p) => p.url).join(",")}`;
   const openingAssetsSettledKey = `${openingVisualSettled}|${openingVisual?.status ?? "none"}`;
