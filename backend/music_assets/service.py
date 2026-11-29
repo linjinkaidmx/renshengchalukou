@@ -130,9 +130,12 @@ class MusicService:
             return None
 
         # 打分：基调命中(7) 绝对压倒其他维度之和(≤6)，再按时机命中(3) > 节奏接近(0~2)；
-        # 同分靠默认曲标记，再靠编号稳定序
+        # 同分靠编号稳定序。默认曲不参与打分——它们是兜底通道的专用曲，
+        # 不允许靠默认标记+1 压过标签完全一致的真曲（实测发现的抢位问题）。
         best: tuple[int, TrackCard] | None = None
         for card in tracks:
+            if card.is_default:
+                continue
             if not self.store.file_exists(card):
                 continue  # 清单里有但文件不在（如部署漏拉）：当不存在
             score = 0
@@ -142,8 +145,6 @@ class MusicService:
                 score += 3
             d = abs(RHYTHM_ORDER.get(card.rhythm, 1) - RHYTHM_ORDER.get(need.rhythm, 1))
             score += (2, 1, 0)[min(d, 2)]
-            if card.is_default:
-                score += 1
             if best is None or score > best[0] or (score == best[0] and card.track_id < best[1].track_id):
                 best = (score, card)
 
