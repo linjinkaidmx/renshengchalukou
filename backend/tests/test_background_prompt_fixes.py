@@ -20,6 +20,7 @@ from image_assets.entry import (
     STYLE_ANCHORS,
     CharacterProfile,
     StoryAssetGenerator,
+    face_variation,
 )
 from image_assets.provider import MockProvider
 
@@ -96,8 +97,66 @@ def test_speaking_prompt_has_portrait_style():
     assert "正在说话" in speaking_prompt
 
 
-def test_style_version_bumped_to_six():
-    """缓存 key 必须换版本，否则线上旧的巨大人脸背景会一直命中缓存。"""
+def test_face_variation_is_deterministic():
+    """同一角色跨章必须得到同一组五官，否则定妆脸会漂移。"""
+    a = face_variation("char-42", "suspense", "photo-cinematic")
+    b = face_variation("char-42", "suspense", "photo-cinematic")
+    assert a == b
+
+
+def test_face_variation_differs_across_characters():
+    """不同角色必须拿到不同的五官组合，打破「一张脸换衣服」。"""
+    results = {face_variation(f"char-{i}", "realistic", "photo-cinematic")
+               for i in range(30)}
+    # 30 个角色至少要有 10 种不同组合（6^6 空间，允许少量碰撞）
+    assert len(results) >= 10
+
+
+def test_face_variation_has_genre_lighting_and_angle():
+    """写实族必须带题材调色 + 朝向分叉，不能全是正面正面光。"""
+    suspense = face_variation("char-s", "suspense", "photo-cinematic")
+    healing = face_variation("char-h", "healing", "photo-cinematic")
+    assert "冷蓝灰" in suspense
+    assert "暖黄" in healing
+    variants = [face_variation(f"c{i}", "realistic", "photo-cinematic")
+                for i in range(20)]
+    # 不用逗号切分：题材光线本身含逗号（如「自然光，柔和侧光」）
+    assert any("正面朝向镜头" in v for v in variants)
+    assert any("四分之三侧脸朝向镜头" in v for v in variants)
+
+
+def test_face_variation_ink_wash_is_simpler():
+    """水墨族保留写意感，不叠加写实类肤色/年龄纹理。"""
+    ink = face_variation("char-i", "fantasy", "ink-wash")
+    assert "冷白皮" not in ink
+    assert "法令纹" not in ink
+    assert "，".join(ink.split("，")[:3]) == ink  # 恰好三个维度
+
+
+def test_custom_portrait_prompt_includes_variation():
+    """定制图（库图没匹配上）必须注入面部变量，否则还会收敛到平均脸。"""
+    captured = []
+
+    class FakeService:
+        async def ensure(self, key, req):
+            captured.append(req.prompt)
+            return SimpleNamespace(image_url="/assets/x.png"), "generated"
+
+    gen = StoryAssetGenerator(service=FakeService())
+    profile = CharacterProfile(character_id="custom-x", name="乙", gender="男",
+                               appearance="寸头，夹克", art_family="photo-cinematic",
+                               genre="suspense")
+    asyncio.run(gen.ensure_portrait(profile, "idle"))
+
+    assert len(captured) == 1
+    prompt = captured[0]
+    expected = face_variation("custom-x", "suspense", "photo-cinematic")
+    assert expected in prompt
+    assert "冷蓝灰" in prompt
+
+
+def test_style_version_bumped_to_seven():
+    """缓存 key 必须换版本，否则线上旧的平均脸定制图会一直命中缓存。"""
     monkeypatch_env = {
         "ENABLE_IMAGE_GEN": "true",
         "ARK_API_KEY": "",
@@ -110,7 +169,7 @@ def test_style_version_bumped_to_six():
             os.environ[k] = v
         gen = _build_image_gen()
         assert gen is not None
-        assert getattr(gen, "style_version", None) == 6
+        assert getattr(gen, "style_version", None) == 7
     finally:
         for k, v in old.items():
             if v is None:

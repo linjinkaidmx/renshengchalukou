@@ -120,11 +120,11 @@ def _build_image_gen():
             str(backend_dir / "portrait_library")
         if lib_dir and os.path.isdir(lib_dir):
             library = PortraitLibrary(lib_dir)
-        # style_version=6（2026-11-29）：背景 prompt 移除 composition（排版指令被模型
-        # 读成画人，产出巨大人脸当背景）+ 背景注入画风族锚点 + 负向词内嵌 + speaking
-        # 图补透明底构图 + rembg 抠图去白边。v5 是立绘画风锚点/去重。
+        # style_version=7（2026-11-29）：定制立绘 prompt 注入按 character_id 派生的
+        # 面部变量池（脸型/眉眼/鼻唇/肤色/发质/纹理/朝向/题材光线），打破写实族
+        # 「一张脸换衣服」；v6 是背景去 composition + 画风锚点 + 去白框 + 抠图去边。
         # 必须升版本号换缓存 key，否则旧图会一直命中缓存，改动不生效。
-        return StoryAssetGenerator(service, style_version=6, portrait_library=library)
+        return StoryAssetGenerator(service, style_version=7, portrait_library=library)
     except Exception:  # noqa: BLE001 - 装配失败一律退回纯文字，不影响开局
         return None
 

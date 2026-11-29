@@ -4,6 +4,7 @@
 ensure_portrait / ensure_scene + 分层资产契约
 """
 from dataclasses import dataclass, field
+import hashlib
 from .provider import GenRequest
 from .service import AssetService
 
@@ -52,18 +53,63 @@ class LayeredAsset:
 PORTRAIT_STYLE = (
     "人物立绘特写，胸部以上半身像，人物正中居中且巨大，"
     "头部到肩膀占满画面高度，人物主体宽度至少占画面 80%，"
-    "正面朝向镜头，统一正面光。"
     "背景必须是纯透明底（alpha 通道）：绝对禁止山水、云雾、建筑、天空、地面、"
     "投影、飞溅墨点、粒子光效等任何场景元素，画面中只允许出现角色本体。"
 )
+
+# 面部差异变量池（2026-11-29）：原 prompt 写死「正面朝向镜头，统一正面光」，
+# 加上同一句画风锚点拼在 100 张补图前面，模型收到的订单除衣服外一字不差，
+# 收敛到同一张「平均脸」（写实族 91~148 实锤）。改法：按 character_id 确定性
+# 派生一组五官/光线/角度描述，同角色跨章稳定、不同角色必然不同。
+# 注意：朝向仍以正面/微侧为限（立绘要叠在固定的左侧位置），只放开到 3/4 侧脸。
+_FACE_POOLS = {
+    "脸型": ("鹅蛋脸", "方圆脸", "瘦长脸", "圆脸", "瓜子脸", "菱形脸"),
+    "眉眼": ("浓眉大眼", "细眉细眼", "剑眉锐眼", "弯眉圆眼", "平眉长眼", "淡眉垂眼"),
+    "鼻唇": ("高鼻梁薄唇", "塌鼻梁厚唇", "直鼻梁嘴角上扬", "宽鼻翼唇形分明", "小巧鼻饱满唇"),
+    "肤色": ("冷白皮", "暖黄皮", "小麦色", "偏苍白", "健康红润"),
+    "发质": ("黑直发", "微卷发", "蓬松发", "服帖短发", "粗硬发丝"),
+    "年龄纹理": ("光滑紧致", "眼角细纹", "法令纹明显", "轻微松弛", "皮肤细腻"),
+}
+# 题材内调色：让悬疑/治愈/恐怖即使同为写实族也能一眼分辨，不破坏画风族统一。
+_GENRE_LIGHTING = {
+    "suspense": "冷蓝灰色调，硬光，面部半明半暗",
+    "horror": "灰绿色调，顶光，眼下阴影明显",
+    "angst": "低饱和冷调，阴天散射光",
+    "romance": "暖粉米色调，柔和逆光",
+    "healing": "暖黄色调，窗边柔光",
+    "uplift": "明亮中性色调，正面自然光",
+    "realistic": "自然光，柔和侧光",
+    "fantasy": "青灰色调，淡墨柔光",
+}
+
+
+def face_variation(character_id: str, genre: str = "", art_family: str = "") -> str:
+    """按 character_id 确定性派生五官描述 + 题材调色，打破「一张脸换衣服」。
+
+    同一 id 每次得到同一组值（跨章换脸会破坏定妆），不同 id 哈希不同必然分叉。
+    水墨族保留写意感，只派生脸型/眉眼，不叠加写实类的肤色/年龄纹理。
+    """
+    h = hashlib.sha256((character_id or "anonymous").encode("utf-8")).digest()
+    pools = _FACE_POOLS if art_family != "ink-wash" else {
+        "脸型": _FACE_POOLS["脸型"], "眉眼": _FACE_POOLS["眉眼"],
+        "鼻唇": ("鼻梁挺直", "鼻头圆润", "唇形清淡"),
+    }
+    parts = []
+    for i, (key, values) in enumerate(pools.items()):
+        parts.append(values[h[i] % len(values)])
+    if art_family != "ink-wash":
+        # 朝向/光线也按角色分叉，避免清一色正面正面光
+        parts.append(("正面朝向镜头" if h[6] % 2 == 0 else "四分之三侧脸朝向镜头"))
+        parts.append(_GENRE_LIGHTING.get(genre, _GENRE_LIGHTING["realistic"]))
+    return "，".join(parts)
 
 # 画风锚点：与背景库共用的三族风格。定制生图时前置注入，保证人物与背景
 # 出自「同一画师」。现有 50 张库图均为 anime-cel，补图 100 张覆盖另两族。
 STYLE_ANCHORS = {
     "photo-cinematic": (
-        "写实厚涂数字绘画，电影感自然光，柔和侧光，真实皮肤与布料质感，"
+        "写实厚涂数字绘画，电影感自然光，真实皮肤与布料质感，"
         "低饱和克制配色，细腻笔触，与现实照片级场景自然融合，成人向写实比例，"
-        "五官自然不夸张，画面干净通透"
+        "五官特征鲜明、轮廓分明、个体辨识度高，画面干净通透"
     ),
     "ink-wash": (
         "新中式水墨淡彩插画，工笔线条勾勒，宣纸质感，青绿山水配色（青灰、黛绿、米白、淡金点缀），"
@@ -166,7 +212,10 @@ class StoryAssetGenerator:
             # 3) 库里没有合适的（或画风族不匹配）：走文生图定制，注入画风锚点
             key = self._portrait_key(profile.character_id)
             anchor = STYLE_ANCHORS.get(profile.art_family, "")
-            prompt_parts = [anchor, PORTRAIT_STYLE, profile.appearance]
+            variation = face_variation(
+                profile.character_id, profile.genre, profile.art_family
+            )
+            prompt_parts = [anchor, PORTRAIT_STYLE, variation, profile.appearance]
             req = GenRequest(
                 prompt="，".join(p for p in prompt_parts if p),
                 aspect="3:4", transparent=True, key=key,
@@ -190,10 +239,14 @@ class StoryAssetGenerator:
             # 本地抠图在头发/肩膀边缘留一圈白边（线上实锤的白框）。补齐与 idle 同样的
             # 构图规范，并把"保持长相不变"放在前面（负向语义避免语义漂移）。
             expr_anchor = STYLE_ANCHORS.get(profile.art_family, "")
+            variation = face_variation(
+                profile.character_id, profile.genre, profile.art_family
+            )
             req = GenRequest(
                 prompt="，".join(p for p in (
                     expr_anchor,
                     PORTRAIT_STYLE,
+                    variation,
                     f"同一个角色，保持长相、发型、服装完全不变，{profile.appearance}，"
                     f"表情改为{EXPRESSIONS[expr]}",
                 ) if p),
