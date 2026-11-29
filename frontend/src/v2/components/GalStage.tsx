@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Ledger, SpeechSegment, VisualScene } from "../types";
+import type { DialogThemeId } from "./dialogThemes";
 import { hideBrokenImg } from "./imgFallback";
 import type { VoiceProvider, VoiceSpeakOptions } from "../voice/voice.types";
 import { bgmDuck } from "../music/bgmPlayer";
@@ -45,6 +46,7 @@ interface GalStageProps {
   choicesOverlay?: ReactNode;
   loadingMessage?: string | null;
   controls?: GalStageControls;
+  dialogTheme?: DialogThemeId;
   onSceneChange?: (url: string | null) => void;
   onProgress?: (index: number, total: number) => void;
   onDone?: () => void;
@@ -423,6 +425,7 @@ export function GalStage({
   choicesOverlay,
   loadingMessage,
   controls,
+  dialogTheme = "midnight",
   onSceneChange,
   onProgress,
   onDone,
@@ -844,7 +847,7 @@ export function GalStage({
   if (!queue.length) return null;
 
   return (
-    <section className="gal" aria-label="剧情舞台" onClick={advance}>
+    <section className="gal" data-dialog-theme={dialogTheme} aria-label="剧情舞台" onClick={advance}>
       <div className="gal-bg-stack" aria-hidden="true">
         {!currentBgLoaded ? (
           <div className="gal-bg is-current gal-bg-fallback" />
@@ -922,6 +925,7 @@ export function GalStage({
 
       <div
         className={`gal-dialog ${collapsed ? "is-collapsed" : ""} ${introDone ? "is-visible" : ""}`}
+        data-dialog-theme={dialogTheme}
         data-beat-type={seg?.beat_type ?? undefined}
         inert={collapsed}
       >

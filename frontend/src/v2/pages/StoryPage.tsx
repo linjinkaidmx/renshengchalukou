@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { GalStage, type GalStageControls } from "../components/GalStage";
+import { resolveDialogThemeForRun } from "../components/dialogThemes";
 import { hideBrokenImg } from "../components/imgFallback";
 import { StoryControls } from "../components/StoryControls";
 import { useReviewNode } from "../useReviewNode";
@@ -195,6 +196,7 @@ export function V2StoryPage() {
     };
   }, [runId]);
   const { labelOf } = useV2Genres();
+  const dialogTheme = useMemo(() => resolveDialogThemeForRun(runId), [runId]);
   // 图片是后台异步生成的：节点落定时 visual=pending/partial，这里阶梯轮询到 ready 就补显示，
   // 期间正文照常可读；拿不到也无所谓，纯文字始终可用。
   const [liveVisual, setLiveVisual] = useState<StoryNode["visual"]>(null);
@@ -1016,6 +1018,7 @@ export function V2StoryPage() {
               choicesOverlay={galChoicesOverlay}
               loadingMessage={busy || preview ? (progress?.message || "正在推演下一幕剧情…") : null}
               controls={controls}
+              dialogTheme={dialogTheme}
               onSceneChange={(url) => setAmbientBgState({ key: activeKey, url })}
               onProgress={(index, total) => setGalPosState({ key: activeKey, index, total })}
               onDone={() => setGalDoneKey(activeKey)}

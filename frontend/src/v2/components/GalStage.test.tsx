@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ledger, SpeechSegment, VisualScene } from "../types";
+import { DIALOG_THEMES, resolveDialogThemeForRun } from "./dialogThemes";
 import { GalStage } from "./GalStage";
 
 afterEach(() => {
@@ -1434,5 +1435,31 @@ describe("GalStage", () => {
         expect.objectContaining({ gender: "male" }),
       ),
     );
+  });
+
+  it("每局新开故事随机抽取 4 种对话卡片风格之一，同局锁定不飘移且渲染对应主题属性", () => {
+    window.localStorage.clear();
+    const seen = new Set<string>();
+    const t1 = resolveDialogThemeForRun("run-theme-1", () => 0.1);
+    const t1Repeat = resolveDialogThemeForRun("run-theme-1", () => 0.9);
+    expect(t1Repeat).toBe(t1);
+    seen.add(t1);
+
+    const t2 = resolveDialogThemeForRun("run-theme-2", () => 0.1);
+    expect(t2).not.toBe(t1);
+    seen.add(t2);
+
+    const t3 = resolveDialogThemeForRun("run-theme-3", () => 0.5);
+    const t4 = resolveDialogThemeForRun("run-theme-4", () => 0.9);
+    seen.add(t3);
+    seen.add(t4);
+    for (const id of seen) {
+      expect(DIALOG_THEMES).toContain(id);
+    }
+
+    renderStage({ dialogTheme: "jade-paper" });
+    expect(document.querySelector(".gal")?.getAttribute("data-dialog-theme")).toBe("jade-paper");
+    expect(document.querySelector(".gal-dialog")?.getAttribute("data-dialog-theme")).toBe("jade-paper");
+    window.localStorage.clear();
   });
 });
