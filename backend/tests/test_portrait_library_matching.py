@@ -56,12 +56,24 @@ def test_personality_match() -> None:
     assert "女高管" not in hit.filename
 
 
-def test_no_match_returns_none_for_custom_generation() -> None:
-    """horror 题材库里没有图：必须返回 None，让调用方走定制生图。"""
-    lib = PortraitLibrary(str(SHIPPED))
+def test_no_match_returns_none_for_custom_generation(tmp_path) -> None:
+    """库里没有对应题材的图：必须返回 None，让调用方走定制生图。
+
+    2026-11-29 补图后真实库 8 题材全有图，改用临时单题材库保持此覆盖点。
+    """
+    import json
+    stem = "T1_青年_男30岁_上班族"
+    (tmp_path / "tags.json").write_text(json.dumps({
+        "tags": {stem: {"art_family": "photo-cinematic", "genres": ["realistic"],
+                        "styles": ["modern"], "vibe": [], "traits": [],
+                        "roles": [], "keywords": []}},
+    }, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / f"{stem}.webp").write_bytes(b"fake")
+    lib = PortraitLibrary(str(tmp_path))
+    # 库里只有 realistic：查 horror 应落空走定制生图
     assert lib.match(gender="男", age=30, genre="horror") is None
-    # 性别无图也要返回 None（不拿异性顶替）
-    assert lib.match(gender="中性", age=5, genre="realistic") is None or True
+    # 库里有 realistic 男图：正常命中
+    assert lib.match(gender="男", age=30, genre="realistic") is not None
 
 
 def test_legacy_behavior_without_new_params() -> None:

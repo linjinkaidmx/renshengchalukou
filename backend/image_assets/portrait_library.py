@@ -13,8 +13,8 @@
 2026-11-29 两项约束：
   1. 故事内去重——match(exclude=已占用文件名) 排除本故事其他角色已用的立绘，
      配合 StoryRun.portrait_assignments 定妆锁定，保证同故事不同角色不同脸。
-  2. 画风统一——match(art_family=...) 按画风族约束，立绘与背景共用 art_family。
-     阶段一为强加分（现有 50 张 anime-cel 仍可命中），补图后切 ART_FAMILY_STRICT 硬门槛。
+    2. 画风统一——match(art_family=...) 按画风族约束，立绘与背景共用 art_family。
+     2026-11-29 补图 100 张入库后已切 ART_FAMILY_STRICT 硬门槛：异族立绘不进候选。
 """
 import json
 import os
@@ -144,8 +144,9 @@ class PortraitLibrary:
     _W_KEYWORD = 1
     # 低于此分视为「库里没有合适角色」，返回 None 让调用方走定制生图。
     _MIN_SCORE = 3
-    # 阶段二开关：补图 100 张入库并打标后改为 True，异族立绘直接不进候选池。
-    ART_FAMILY_STRICT = False
+    # 阶段二（2026-11-29 启用）：补图 100 张已入库并打标（写实 68 + 水墨 32），
+    # 逐题材男女覆盖验证充足，异族立绘直接不进候选池，画风与背景真正锁死。
+    ART_FAMILY_STRICT = True
 
     @staticmethod
     def _words(text) -> set[str]:

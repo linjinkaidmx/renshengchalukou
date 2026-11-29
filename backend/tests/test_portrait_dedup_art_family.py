@@ -113,25 +113,53 @@ def test_shipped_tags_all_have_art_family() -> None:
                for t in tagged.values())
 
 
-def test_art_family_soft_bonus_prefers_same_family() -> None:
-    """阶段一：同画风族立绘应压过异族（构造只有 anime-cel 库存，仍可命中）。"""
-    lib = PortraitLibrary(str(SHIPPED))
-    hit = lib.match(gender="男", age=24, genre="realistic", art_family=ANIME_CEL)
-    assert hit is not None
-    assert hit.tags.get("art_family") == ANIME_CEL
+def test_art_family_strict_is_default_on() -> None:
+    """阶段二（2026-11-29 起）：硬门槛默认开启，画风与背景锁死。"""
+    assert PortraitLibrary.ART_FAMILY_STRICT is True
 
 
-def test_art_family_strict_filters_other_family() -> None:
-    """阶段二：严格模式下，写实族题材在只有 anime-cel 的库存里匹配不到，返回 None。"""
-    lib = PortraitLibrary(str(SHIPPED))
+def test_art_family_strict_filters_other_family(tmp_path) -> None:
+    """严格模式：异族立绘一律不进候选池。
+
+    用临时单族库精确控制库存，不依赖真实库内容（真实库已扩到 150 张、三族混装）。
+    """
+    import json
+    stem = "T1_青年_男24岁_上班族"
+    (tmp_path / "tags.json").write_text(json.dumps({
+        "tags": {stem: {"art_family": ANIME_CEL, "genres": ["realistic"],
+                        "styles": ["modern"], "vibe": ["沉稳"], "traits": [],
+                        "roles": [], "keywords": []}},
+    }, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / f"{stem}.webp").write_bytes(b"fake")
+
+    lib = PortraitLibrary(str(tmp_path))
     lib.ART_FAMILY_STRICT = True
     try:
+        # 请求写实族：库里只有 anime-cel，异族被硬门槛排除 -> 落空走定制生图
         assert lib.match(gender="男", age=24, genre="realistic",
                          art_family=PHOTO_CINEMATIC) is None
+        # 请求同族：正常命中
         assert lib.match(gender="男", age=24, genre="realistic",
                          art_family=ANIME_CEL) is not None
     finally:
         lib.ART_FAMILY_STRICT = False
+
+
+def test_shipped_every_genre_matches_same_family() -> None:
+    """真实库端到端：每个背景题材在硬门槛下都能匹配到同族立绘，不落空。"""
+    lib = PortraitLibrary(str(SHIPPED))
+    cases = {
+        "realistic": PHOTO_CINEMATIC, "romance": PHOTO_CINEMATIC,
+        "healing": PHOTO_CINEMATIC, "angst": PHOTO_CINEMATIC,
+        "uplift": PHOTO_CINEMATIC, "suspense": PHOTO_CINEMATIC,
+        "horror": PHOTO_CINEMATIC, "fantasy": INK_WASH,
+    }
+    for genre, fam in cases.items():
+        for gender in ("男", "女"):
+            hit = lib.match(gender=gender, age=30, genre=genre, art_family=fam)
+            assert hit is not None, f"{genre}/{gender} 硬门槛下无同族立绘"
+            assert hit.tags.get("art_family") == fam, \
+                f"{genre}/{gender} 命中异族：{hit.tags.get('art_family')}"
 
 
 def test_get_by_filename() -> None:
