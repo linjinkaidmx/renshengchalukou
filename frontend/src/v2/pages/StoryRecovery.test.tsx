@@ -435,4 +435,29 @@ describe("P0 archived story recovery", () => {
       ),
     ).toEqual(["/bg-fallback/suspense.webp"]);
   });
+
+  it("prologue mute toggle switches sound only and never advances the page", async () => {
+    current = run("opening");
+    // 生成流保持挂起（序章期间本来就在等图），只推 prologue 事件
+    vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+      (_id, onEvent) => {
+        onEvent?.({
+          event: "prologue",
+          data: { pages: ["第一页的序章文字。", "第二页停在翻转的瞬间。"] },
+        });
+        return new Promise(() => {});
+      },
+    );
+
+    const { container } = openPage();
+    await waitFor(() =>
+      expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。"),
+      { timeout: 3000 },
+    );
+    await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
+    // 点音效开关：只切音效，绝不触发翻页——仍停在第 1 页
+    fireEvent.click(container.querySelector(".v2-prologue-mute")!);
+    expect(container.querySelector(".v2-prologue-page")?.textContent).toContain("1 / 2");
+    expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。");
+  });
 });

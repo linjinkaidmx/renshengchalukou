@@ -12,6 +12,13 @@ import { StoryRecovery } from "../components/StoryRecovery";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
 import { updateBgmFromNode } from "../music/bgmPlayer";
+import {
+  isTypingMuted,
+  playProloguePageTurn,
+  playTypingTick,
+  primeTypingAudio,
+  setTypingMuted,
+} from "../music/typingSound";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import {
@@ -173,6 +180,11 @@ export function V2StoryPage() {
   const [prologuePageIdx, setProloguePageIdx] = useState(0);
   const [prologueTyped, setPrologueTyped] = useState(0);
   const [prologueFinished, setPrologueFinished] = useState(false);
+  // 打字音效开关（记 localStorage，右上角可随时关）；音效合成见 music/typingSound.ts
+  const [prologueMuted, setPrologueMuted] = useState(() => isTypingMuted());
+  useEffect(() => {
+    setTypingMuted(prologueMuted);
+  }, [prologueMuted]);
   const fadeTimerRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
@@ -593,16 +605,33 @@ export function V2StoryPage() {
     setPrologueTyped(0);
     setPrologueFinished(false);
   }, [prologueKey]);
-  // 逐字流式：65ms/字，一页 2~4 秒流完；翻页节奏由玩家点击控制
+  // 逐字流式：65ms/字，一页 2~4 秒流完；翻页节奏由玩家点击控制。每字一声打字滴答。
+  const prologueTypedRef = useRef(0);
+  useEffect(() => {
+    prologueTypedRef.current = prologueTyped;
+  }, [prologueTyped]);
   useEffect(() => {
     if (!showOpeningGate || prologueFinished || prologuePageDone || !prologuePageText) return;
     const timer = window.setInterval(() => {
-      setPrologueTyped((n) => Math.min(prologuePageText.length, n + 1));
+      if (prologueTypedRef.current >= prologuePageText.length) return;
+      prologueTypedRef.current += 1;
+      playTypingTick();
+      setPrologueTyped(prologueTypedRef.current);
     }, 65);
     return () => window.clearInterval(timer);
   }, [showOpeningGate, prologueFinished, prologuePageDone, prologueKey, prologuePageText]);
+  // 浏览器自动播放限制：AudioContext 要等一次用户手势才能出声。
+  // 序章开演即尝试唤醒；再挂一次性全局点击兜底（第一次点击翻页后必然解锁）。
+  useEffect(() => {
+    if (!showOpeningGate) return;
+    primeTypingAudio();
+    const unlock = () => primeTypingAudio();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, [showOpeningGate]);
   const handlePrologueNext = useCallback(() => {
     if (prologueFinished || !prologuePageDone) return;  // 流式中点击无效：不可加速
+    playProloguePageTurn();
     if (prologuePageIdx < gateProloguePages.length - 1) {
       setProloguePageIdx((i) => i + 1);
       setPrologueTyped(0);
@@ -851,15 +880,25 @@ export function V2StoryPage() {
         >
           {showPrologueStage ? (
             <>
-              <span className="v2-prologue-marker">序 章</span>
-              <p className="v2-prologue-text">
-                {prologuePageText.slice(0, prologueTyped)}
-                <span className="v2-prologue-caret" aria-hidden="true" />
-              </p>
-              <div className="v2-prologue-footer">
-                <span className="v2-prologue-page">第 {prologuePageIdx + 1} / {gateProloguePages.length} 页</span>
-                {prologuePageDone && <span className="v2-prologue-next">▼ 点击继续</span>}
+              <div className="v2-prologue-column">
+                <span className="v2-prologue-marker">序 章</span>
+                <p className="v2-prologue-text">
+                  {prologuePageText.slice(0, prologueTyped)}
+                  <span className="v2-prologue-caret" aria-hidden="true" />
+                </p>
+                <div className="v2-prologue-footer">
+                  <span className="v2-prologue-page">第 {prologuePageIdx + 1} / {gateProloguePages.length} 页</span>
+                  {prologuePageDone && <span className="v2-prologue-next">▼ 点击继续</span>}
+                </div>
               </div>
+              <button
+                type="button"
+                className="v2-prologue-mute"
+                aria-label={prologueMuted ? "开启打字音效" : "关闭打字音效"}
+                onClick={(e) => { e.stopPropagation(); setPrologueMuted((m) => !m); }}
+              >
+                ♪ 音效：{prologueMuted ? "关" : "开"}
+              </button>
             </>
           ) : (
             <>
