@@ -141,6 +141,9 @@ export function V2StoryPage() {
     phase: "idle",
   });
   const introPhase = introState.runId === runId ? introState.phase : "idle";
+  // 开场资源是否已就绪（按 runId 存，换局自动失效）：第一张背景图 + 立绘加载完即自动进游戏。
+  const [openingAssetsReadyForRun, setOpeningAssetsReadyForRun] = useState<string | null>(null);
+  const openingAssetsReady = openingAssetsReadyForRun === runId;
   const fadeTimerRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
@@ -394,6 +397,41 @@ export function V2StoryPage() {
       .filter((p) => p.url && !p.url.startsWith("placeholder://") && (p.status ?? "ready") !== "failed")
       .map((p) => ({ character_id: p.character_id, url: p.url }));
   }, [reviewItem, reviewBgUrls, liveVisual, node?.visual]);
+
+  // 开场「第一张背景图 + 立绘」加载判定。用户要「真图加载完再进」，所以：
+  // - visual 仍是 pending（图还在后台生成）时不放行，避免拿题材兜底图冒充加载完成；
+  // - 落定到 ready/partial/failed，或压根没启用生图（visual=null）后，才用 new Image()
+  //   真正下载首图 + 立绘，全部完成即进游戏。
+  // 任一失败/弱网超时都放行，绝不把玩家卡在加载页。
+  const openingVisual = liveVisual ?? node?.visual ?? null;
+  const openingVisualSettled = !openingVisual ||
+    openingVisual.status === "ready" ||
+    openingVisual.status === "partial" ||
+    openingVisual.status === "failed";
+  const openingAssetsKey = `${galBgUrls[0] ?? ""}|${galPortraits.map((p) => p.url).join(",")}`;
+  const openingAssetsSettledKey = `${openingVisualSettled}|${openingVisual?.status ?? "none"}`;
+  useEffect(() => {
+    if (openingAssetsReady || !openingVisualSettled || !galBgUrls[0]) return;
+    let alive = true;
+    const urls = [galBgUrls[0], ...galPortraits.map((p) => p.url)].filter(Boolean);
+    let left = urls.length;
+    const settle = () => { if (alive && --left <= 0) setOpeningAssetsReadyForRun(runId); };
+    const images = urls.map((url) => {
+      const img = new Image();
+      img.onload = settle;
+      img.onerror = settle;  // 下载失败也算完成，用兜底图不卡死
+      img.src = url;
+      return img;
+    });
+    // 兜底：8 秒还没回调（弱网/缓存异常）就放行。
+    const timer = window.setTimeout(() => { if (alive) setOpeningAssetsReadyForRun(runId); }, 8000);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      images.forEach((img) => { img.onload = null; img.onerror = null; });
+    };
+  }, [openingAssetsKey, openingAssetsSettledKey, openingAssetsReady, runId]);
+
   const reservedFailureChoiceIds = new Set(
     (node?.choices ?? [])
       .map((item) => item.minigame?.failure_choice_id)
@@ -492,7 +530,15 @@ export function V2StoryPage() {
     (Boolean(node) && galMode && openingGateRunId === runId && introPhase !== "entered");
   const showLegacyPreview = Boolean(preview) && !showOpeningGate && !galMode;
 
-  // 玩家停留在「第一幕已就绪 / 开始你的故事」门禁页时，提前串行预热开场前 4 句对白语音，步入舞台即刻发声
+  // 总超时兜底：后台出图偶发长时间不落定（>liveVisual 的 4 分钟轮询上限），
+  // 正文就绪 4.5 分钟后强制放行，用题材默认图进游戏，绝不卡死。
+  useEffect(() => {
+    if (openingAssetsReady || !openingActReady) return;
+    const timer = window.setTimeout(() => setOpeningAssetsReadyForRun(runId), 4.5 * 60 * 1000);
+    return () => window.clearTimeout(timer);
+  }, [openingAssetsReady, openingActReady, runId]);
+
+  // 玩家停留在开场准备页时，提前串行预热开场前 4 句对白语音，步入舞台即刻发声
   useEffect(() => {
     if (
       !showOpeningGate ||
@@ -527,6 +573,14 @@ export function V2StoryPage() {
       clearOpeningGate();
     }, 420);
   };
+
+  // 开场自动进入：正文就绪 + 第一张背景图和立绘加载完成后，直接淡入 Gal 舞台，
+  // 不再摊开正文文字、也不再要求玩家手动点「开始你的故事」。
+  // 语音预热仍保留——它在门禁页显示期间预热前几句，进入后即刻发声。
+  useEffect(() => {
+    if (!showOpeningGate || !openingActReady || !openingAssetsReady || introPhase !== "idle") return;
+    handleStartStory();
+  }, [showOpeningGate, openingActReady, openingAssetsReady, introPhase]);
   const activeGenreForBg = (reviewItem ? reviewItem.genre : undefined) || genreId;
   const fallbackGenreBg = `/bg-fallback/${GENRE_BG_IDS.has(activeGenreForBg) ? activeGenreForBg : "realistic"}.webp`;
   const activeVisual = reviewItem ? (reviewItem.visual ?? null) : (liveVisual ?? node?.visual ?? null);
@@ -713,51 +767,19 @@ export function V2StoryPage() {
           aria-label="第一幕正文准备"
         >
           <div className="v2-opening-gate-head">
-            <span className="v2-genre-badge">{openingActReady ? "✨ 第一幕已就绪" : "第一幕序章"}</span>
-            <span className="v2-meta">
-              {openingActReady ? "场景、人物与对白已备妥" : "正在为你寻找并梳理第一幕正文"}
-            </span>
+            <span className="v2-genre-badge">第一幕序章</span>
+            <span className="v2-meta">正在为你准备画面</span>
           </div>
           <p className="v2-opening-gate-status" role="status" aria-live="polite">
-            {openingActReady
-              ? "第一幕正文已生成完成，随时可以步入故事舞台。"
-              : progress?.message || "正在准备第一幕正文…"}
+            {openingActReady && !openingAssetsReady
+              ? "正文已就绪，正在加载场景与人物…"
+              : progress?.message || "正在准备第一幕…"}
           </p>
-          {!openingActReady && (
-            <div className="v2-opening-gate-progress" aria-hidden="true">
-              <div
-                className={`v2-opening-gate-progress-fill ${openingProgressPct === null ? "is-indeterminate" : ""}`}
-                style={openingProgressPct !== null ? { width: `${openingProgressPct}%` } : undefined}
-              />
-            </div>
-          )}
-          {preview?.pages.length ? (
-            <>
-              <ParagraphText text={preview.pages[draftIndex] ?? ""} />
-              <div className="v2-pager">
-                <button type="button" className="v2-pager-btn" disabled={draftIndex === 0}
-                  onClick={() => setDraftPage({ key: preview.key, index: draftIndex - 1 })}>上一页</button>
-                <span aria-live="polite">第 {draftIndex + 1} / 已生成 {preview.pages.length} 页</span>
-                <button type="button" className="v2-pager-btn primary"
-                  disabled={draftIndex >= preview.pages.length - 1}
-                  onClick={() => setDraftPage({ key: preview.key, index: draftIndex + 1 })}>下一页</button>
-              </div>
-            </>
-          ) : null}
-          <div className="v2-opening-gate-actions">
-            <button
-              type="button"
-              className="v2-primary v2-start-story-btn"
-              disabled={!openingActReady || introPhase === "exiting"}
-              onClick={handleStartStory}
-            >
-              开始你的故事
-            </button>
-            <p className="v2-opening-gate-hint">
-              {openingActReady
-                ? "点击后将渐出提示页并渐入 Galgame 画面"
-                : "等待第一幕正文准备完成后即可点击开启"}
-            </p>
+          <div className="v2-opening-gate-progress" aria-hidden="true">
+            <div
+              className={`v2-opening-gate-progress-fill ${openingProgressPct === null ? "is-indeterminate" : ""}`}
+              style={openingProgressPct !== null ? { width: `${openingProgressPct}%` } : undefined}
+            />
           </div>
         </section>
       )}
