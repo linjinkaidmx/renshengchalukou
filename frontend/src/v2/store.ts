@@ -94,7 +94,9 @@ export function useV2Store() {
         return {
           stage: "writing",
           progress: Math.max(72, previousProgress),
-          message: key.startsWith("opening:") ? "第一幕正文正在生成…" : "正文正在生成…",
+          message: old?.stage === "writing"
+            ? old.message
+            : key.startsWith("opening:") ? "第一幕正文正在生成…" : "正在生成剧情正文…",
         };
       });
       setPreview((old) => {

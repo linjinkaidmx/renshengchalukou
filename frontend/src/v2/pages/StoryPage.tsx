@@ -752,11 +752,15 @@ export function V2StoryPage() {
     onVoiceChange: setVoiceOn,
     onCollapsedChange: setCollapsed,
   };
-  const progressText = galMode
-    ? galPos.total > 0
-      ? `第 ${Math.min(galPos.index + 1, galPos.total)}/${galPos.total} 句`
-      : "逐句阅读"
-    : `第 ${safePageIndex + 1}/${Math.max(1, pages.length)} 页`;
+  const progressText = showOpeningGate
+    ? openingActReady
+      ? "第一幕 · 已就绪"
+      : "第一幕 · 准备中"
+    : galMode
+      ? galPos.total > 0
+        ? `第 ${Math.min(galPos.index + 1, galPos.total)}/${galPos.total} 句`
+        : "逐句阅读"
+      : `第 ${safePageIndex + 1}/${Math.max(1, pages.length)} 页`;
 
   const galChoicesOverlay =
     galMode && galDone && !reviewItem && !busy && !preview && node && !node.is_ending && node.choices.length > 0 ? (
@@ -847,7 +851,7 @@ export function V2StoryPage() {
   // Never render an empty reader or allow another choice while recovery is required.
   if (error || (!node && !preview) || (!preview && !pages.length)) {
     return (
-      <main className="v2-page is-xuan-theme">
+      <main className="v2-page is-xuan-theme is-loading-stage">
         <StoryRecovery busy={!error && (busy || !run || openingSelectionRequired || run.status === "completed")}
           error={error || (!busy && run && !openingSelectionRequired && run.status !== "completed" ? "当前剧情尚未生成完成。" : null)}
           message={progress?.message}
@@ -865,7 +869,7 @@ export function V2StoryPage() {
       : null;
 
   return (
-    <main className={`v2-page v2-page-with-rail ${showOpeningGate ? "is-xuan-theme" : ""} ${ambientBgUrl ? "has-ambient" : ""}`}>
+    <main className={`v2-page v2-page-with-rail ${showOpeningGate ? "is-xuan-theme is-loading-stage" : ""} ${ambientBgUrl ? "has-ambient" : ""}`}>
       {showOpeningGate && <XuanAmbientMotes />}
       {ambientBgUrl && (
         <div
@@ -877,7 +881,7 @@ export function V2StoryPage() {
       <StoryControls
         genreLabel={genreLabel}
         progressText={progressText}
-        galMode={galMode}
+        galMode={galMode && !showOpeningGate}
         auto={auto}
         speedIdx={speedIdx}
         voiceOn={galMode ? voiceOn : normalVoiceOn}
@@ -1313,7 +1317,7 @@ export function V2StoryPage() {
         </section>
       )}
 
-      {ledger && (
+      {ledger && !showOpeningGate && (
         <details className="v2-footnote v2-reading-details">
           <summary>故事记录</summary>
           <p>主角：{ledger.anchor.protagonist_name}（{ledger.anchor.gender}，{ledger.anchor.age}）·
