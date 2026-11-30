@@ -257,17 +257,17 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   z-index: 1;
   font-family: var(--font-serif);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.16em;
   text-indent: 0.16em;
-  color: #3d5149;
+  color: #152e29;
   line-height: 1;
   white-space: nowrap;
   transition: color 0.32s ease;
 }
 
 .v2-plaque-wrap.is-accent .v2-plaque-text {
-  color: #7c5823;
+  color: #52350e;
   font-weight: 600;
 }
 
@@ -279,7 +279,7 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0.1em;
-  color: #19443e;
+  color: #0f2824;
   text-shadow: 0 1px 0 rgba(255, 250, 240, 0.7);
   animation: v2-gate-float-rise 0.85s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) 0.2s both;
 }
@@ -306,7 +306,7 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   font-family: var(--font-serif);
   font-size: 13px;
   letter-spacing: 0.08em;
-  color: #526055;
+  color: #222f29;
   animation: v2-gate-float-rise 0.8s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) 0.34s both;
 }
 
@@ -397,17 +397,17 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   font-family: var(--font-serif);
   font-size: 12px;
   letter-spacing: 0.1em;
-  color: #6b776e;
+  color: #2d3a34;
   transition: color 0.3s ease, font-weight 0.3s ease;
 }
 
 .v2-gate-step.is-done .v2-gate-step-label {
-  color: #21534d;
+  color: #13352f;
   font-weight: 500;
 }
 
 .v2-gate-step.is-active .v2-gate-step-label {
-  color: #19443e;
+  color: #0d2521;
   font-weight: 600;
 }
 
@@ -430,9 +430,10 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   gap: 9px;
   font-family: var(--font-serif);
   font-size: 14.5px;
+  font-weight: 500;
   line-height: 1.6;
   letter-spacing: 0.04em;
-  color: #34352c;
+  color: #141916;
   animation: v2-gate-status-swap 0.38s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
@@ -527,7 +528,7 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   border: 1px solid rgba(33, 83, 77, 0.14);
   font-size: 16px;
   line-height: 1.85;
-  color: #34352c;
+  color: #161b18;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
@@ -599,13 +600,14 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
 .v2-page.is-xuan-theme .v2-primary.v2-start-story-btn:disabled,
 .v2-page.is-xuan-theme .v2-primary.v2-start-story-btn.is-waiting {
   opacity: 1;
-  border: 1px solid rgba(33, 83, 77, 0.24);
+  border: 1px solid rgba(33, 83, 77, 0.34);
   background: linear-gradient(
     180deg,
-    rgba(33, 86, 82, 0.13) 0%,
-    rgba(29, 78, 74, 0.18) 100%
+    rgba(33, 86, 82, 0.16) 0%,
+    rgba(29, 78, 74, 0.22) 100%
   );
-  color: #466159;
+  color: #13312c;
+  font-weight: 600;
   box-shadow:
     0 4px 12px rgba(25, 68, 62, 0.06),
     inset 0 1px 0 rgba(255, 253, 249, 0.65);
@@ -617,7 +619,7 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
 }
 
 .v2-page.is-xuan-theme .v2-primary.v2-start-story-btn.is-waiting .v2-gate-cta__chevron {
-  opacity: 0.42;
+  opacity: 0.68;
 }
 
 /* 就绪态：墨玉鎏金牌匾绽放，与封面开始体验按钮完全同频 */
@@ -735,7 +737,7 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   font-family: var(--font-serif);
   font-size: 12px;
   letter-spacing: 0.06em;
-  color: #5c6b62;
+  color: #26332d;
 }
 
 /* ==========================================================================
@@ -758,7 +760,7 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   font-size: clamp(21px, 2.2vw, 25px);
   font-weight: 600;
   letter-spacing: 0.08em;
-  color: #19443e;
+  color: #0f2824;
 }
 
 .v2-page.is-xuan-theme .v2-recovery .v2-h2::before {
@@ -774,7 +776,7 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   font-family: var(--font-serif);
   font-size: 14px;
   line-height: 1.7;
-  color: #46534b;
+  color: #1a231f;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -788,7 +790,7 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   border-radius: 10px;
   background: rgba(185, 68, 68, 0.07);
   border: 1px dashed rgba(185, 68, 68, 0.26);
-  color: #84332d;
+  color: #681d18;
   font-size: 12.5px;
   line-height: 1.6;
 }

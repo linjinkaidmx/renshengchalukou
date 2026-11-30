@@ -64,10 +64,18 @@ from .speech_segments import (
     build_speech_segments,
     ensure_story_voice_bindings,
     infer_person_gender,
+    reconcile_ledger_names_with_narrative,
     sync_segment_speakers_to_ledger,
 )
 from .tts_service import TTSService
-from .protagonist_name import ensure_ledger_persons_named, pick_protagonist_name
+from .protagonist_name import (
+    _FEMALE_CHAR_NAMES,
+    _MALE_CHAR_NAMES,
+    _NAMES,
+    ensure_ledger_persons_named,
+    is_placeholder_character_name,
+    pick_protagonist_name,
+)
 from .source_trace import source_card, unverified_source
 from .pipeline.topic_agent import TopicInferAgent
 from .pipeline.visual_bible_agent import VisualBibleAgent
@@ -565,6 +573,7 @@ class MainAgent:
             body_text, pack=pack,
             pages_range=run.budget.pages_per_node, page_chars=run.budget.page_chars,
             theme=run.intent.theme, step_index=0,
+            allow_heuristic_padding=not getattr(self.llm, "is_live", False),
         )
         narrative = "\n\n".join(pages)
         if not narrative.strip():
@@ -958,6 +967,7 @@ class MainAgent:
             page_chars=run.budget.page_chars,
             theme=run.intent.theme,
             step_index=0,
+            allow_heuristic_padding=not getattr(self.llm, "is_live", False),
         )
         narrative = "\n\n".join(pages)
 
@@ -1154,6 +1164,7 @@ class MainAgent:
                 step_index=next_depth,
                 is_ending=True,
                 protagonist_name=prototype.name,
+                allow_heuristic_padding=not getattr(self.llm, "is_live", False),
             )
             narrative = "\n\n".join(pages)
             ending_source_post_id = parent_node.narrative_source_post_id
@@ -1260,6 +1271,7 @@ class MainAgent:
             page_chars=run.budget.page_chars,
             theme=run.intent.theme,
             step_index=next_depth,
+            allow_heuristic_padding=not getattr(self.llm, "is_live", False),
         )
         narrative = "\n\n".join(pages)
 
@@ -3092,6 +3104,7 @@ class MainAgent:
         step_index: int,
         is_ending: bool = False,
         protagonist_name: str = "你",
+        allow_heuristic_padding: bool = False,
     ) -> list[str]:
         from .compose_agent import _GENRE_HEURISTIC_SCENES
 
@@ -3100,7 +3113,7 @@ class MainAgent:
         pages = _split_pages(cleaned, pages_range, page_chars)
         pages = [p for p in pages if p.strip()]
 
-        if len(pages) < lo:
+        if allow_heuristic_padding and len(pages) < lo:
             cfg = _GENRE_HEURISTIC_SCENES.get(pack.genre_id, _GENRE_HEURISTIC_SCENES["realistic"])
             # 一页一镜后 lo 从 5 提到 8，补位素材也要够 10 条，
             # 否则规则兜底最补到 5 页，凑不满下限（旧测试就是这样暴露出来的）。
@@ -3265,11 +3278,25 @@ class MainAgent:
                 if delta.protagonist_behavior not in protagonist_rec.observed_behaviors:
                     protagonist_rec.observed_behaviors.append(delta.protagonist_behavior)
 
+            _generic_pronouns = {"你", "我", "他", "她", "它", "我们", "你们", "他们", "她们", "对方", "自己", "主角"}
+            _pool_placeholder_names = frozenset((*_NAMES, *_FEMALE_CHAR_NAMES, *_MALE_CHAR_NAMES))
+            cur_narrative_text = node.narrative or ""
+            prior_story_text = " ".join(
+                [
+                    *(str(getattr(t, "description", "") or "") for t in run.ledger.timeline),
+                    *(str(getattr(e, "fact", "") or "") for e in run.ledger.events),
+                ]
+            )
+
             for char_info in delta.new_characters:
                 cname = str(char_info.get("name") or "").strip()
-                if not cname or cname == protag_name:
+                if not cname or cname == protag_name or cname in {"你", "我", "我们", "你们", "主角", "自己"}:
                     continue
-                aliases = [str(a).strip() for a in (char_info.get("aliases") or []) if str(a).strip()]
+                aliases = [
+                    str(a).strip()
+                    for a in (char_info.get("aliases") or [])
+                    if str(a).strip() and str(a).strip() not in _generic_pronouns
+                ]
                 traits = [str(t).strip() for t in (char_info.get("traits") or []) if str(t).strip()]
                 behavior = re.sub(r"\s+", " ", str(char_info.get("behavior") or "").strip()).strip("。，,;；、：:「」\"' ")
                 rel = str(char_info.get("relationship") or "").strip()
@@ -3279,8 +3306,16 @@ class MainAgent:
                     (
                         p
                         for p in run.ledger.persons
-                        if (p.name == cname or cname in p.aliases or any(a in p.aliases or a == p.name for a in aliases))
-                        and run.ledger.scope_matches(p.path_scope, path)
+                        if run.ledger.scope_matches(p.path_scope, path)
+                        and (
+                            p.name == cname
+                            or cname in [al for al in p.aliases if al not in _generic_pronouns]
+                            or any(
+                                al not in _generic_pronouns
+                                and (al == p.name or al in [ex_al for ex_al in p.aliases if ex_al not in _generic_pronouns])
+                                for al in aliases
+                            )
+                        )
                     ),
                     None,
                 )
@@ -3290,7 +3325,35 @@ class MainAgent:
                     if raw_char_gender.lower() in {"女", "女性", "female", "f", "woman", "girl"}
                     else ("男" if raw_char_gender.lower() in {"男", "男性", "male", "m", "man", "boy"} else "")
                 )
+                cname_in_narrative = bool(
+                    cname and cur_narrative_text and cname in cur_narrative_text and not is_placeholder_character_name(cname)
+                )
+                if existing is None and cname_in_narrative:
+                    placeholder_candidates = [
+                        p
+                        for p in run.ledger.persons
+                        if PersonRecord.normalized_role(p.role) != "protagonist"
+                        and run.ledger.scope_matches(p.path_scope, path)
+                        and p.name
+                        and p.name not in cur_narrative_text
+                        and p.name not in prior_story_text
+                        and (
+                            p.name in _pool_placeholder_names
+                            or is_placeholder_character_name(p.name)
+                            or any(is_placeholder_character_name(al) for al in p.aliases)
+                        )
+                        and (not norm_char_gender or not p.gender or p.gender == norm_char_gender)
+                    ]
+                    if len(placeholder_candidates) == 1:
+                        existing = placeholder_candidates[0]
                 if existing is not None:
+                    if cname_in_narrative and existing.name != cname and existing.name not in cur_narrative_text:
+                        old_existing_name = existing.name
+                        existing.name = cname
+                        if (existing.identity or "").strip() in ("", old_existing_name):
+                            existing.identity = identity_val or cname
+                            existing.identity_hint = identity_val or cname
+                        existing.aliases = [al for al in existing.aliases if al != cname]
                     if norm_char_gender and not (existing.gender or "").strip():
                         existing.gender = norm_char_gender
                         if not (existing.appearance.gender or "").strip():
@@ -3303,7 +3366,7 @@ class MainAgent:
                         existing.identity = identity_val
                         existing.identity_hint = identity_val
                     for al in aliases:
-                        if al and al != existing.name and al not in existing.aliases:
+                        if al and al not in _generic_pronouns and al != existing.name and al not in existing.aliases:
                             existing.aliases.append(al)
                     for tr in traits:
                         if tr not in existing.traits:
@@ -3354,6 +3417,7 @@ class MainAgent:
             card.character_id = person.person_id
 
         ensure_ledger_persons_named(run.ledger, seed_prefix=run.run_id, narrative=node.narrative or "")
+        reconcile_ledger_names_with_narrative(run.ledger, node.narrative or "", path_id=path)
         backfill_ledger_person_genders(run.ledger, node.narrative or "", path_id=path)
         for card in node.character_cards:
             if card.character_id:

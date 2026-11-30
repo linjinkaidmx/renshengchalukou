@@ -1939,6 +1939,290 @@ def test_ensure_story_voice_bindings_enforces_one_to_one_to_one_and_repairs_conf
     assert age_seg[0].voice_id == "v_yng_f"
     assert age_seg[0].speaker_age == "22岁"
 
+    # 6. 旧存档中绑定到机械/偶像女声（如 voc_rn489h83rcvs）的青年女性自动迁移为自然女声，男声保持不变
+    natural_catalog = [
+        {"voice_id": "voc_rn489h83rcvs", "name": "大肥鱼（偶像版）", "gender": "female", "age": "young", "description": "亲近女声"},
+        {"voice_id": "voc_p36dbdewwvae", "name": "邻家暖心", "gender": "female", "age": "young", "description": "亲切自然的生活气息女声"},
+        {"voice_id": "voc_cc9mhfrqw4z2", "name": "专业翻译官（中文）", "gender": "male", "age": "young", "description": "成熟稳重男声"},
+    ]
+    legacy_run = StoryRun(
+        run_id="run-legacy-robotic-f",
+        voice_assignments={
+            "p_yf": "voc_rn489h83rcvs",
+            "p_ym": "voc_cc9mhfrqw4z2",
+        },
+        ledger=Ledger(
+            persons=[
+                PersonRecord(person_id="p_yf", name="林栀", role="配角", gender="女", age="24岁", voice_id="voc_rn489h83rcvs"),
+                PersonRecord(person_id="p_ym", name="程野", role="主角", gender="男", age="26岁", voice_id="voc_cc9mhfrqw4z2"),
+            ],
+        ),
+    )
+    legacy_segs = [
+        SpeechSegment(
+            segment_id="n3:p0:s0",
+            page_index=0,
+            order=0,
+            speaker_type="character",
+            character_id="p_yf",
+            speaker_name="林栀",
+            beat_type="dialogue",
+            speaker_gender="female",
+            voice_id="voc_rn489h83rcvs",
+            text="我们先走这边的侧门。",
+        ),
+        SpeechSegment(
+            segment_id="n3:p0:s1",
+            page_index=0,
+            order=1,
+            speaker_type="character",
+            character_id="p_ym",
+            speaker_name="程野",
+            beat_type="dialogue",
+            speaker_gender="male",
+            voice_id="voc_cc9mhfrqw4z2",
+            text="好，我断后。",
+        ),
+    ]
+    migrated = ensure_story_voice_bindings(legacy_run, legacy_segs, path_id="root", tts_service=breeze, voices=natural_catalog)
+    assert migrated is True
+    assert legacy_run.voice_assignments["p_yf"] == "voc_p36dbdewwvae"
+    assert legacy_segs[0].voice_id == "voc_p36dbdewwvae"
+    assert legacy_run.voice_assignments["p_ym"] == "voc_cc9mhfrqw4z2"
+    assert legacy_segs[1].voice_id == "voc_cc9mhfrqw4z2"
+
+    # 7. 旧存档中绑定到方言（zh-CN-liaoning-XiaobeiNeural）或外语/奇幻腔老者女（voc_58h2py5d6hn6）自动迁移到无口音标准声线
+    edge_legacy_run = StoryRun(
+        run_id="run-legacy-dialect-f",
+        voice_assignments={"p_of_edge": "zh-CN-liaoning-XiaobeiNeural"},
+        ledger=Ledger(
+            persons=[PersonRecord(person_id="p_of_edge", name="陈外婆", role="配角", gender="女", age="68岁", voice_id="zh-CN-liaoning-XiaobeiNeural")],
+        ),
+    )
+    edge_legacy_seg = [
+        SpeechSegment(
+            segment_id="n4:p0:s0",
+            page_index=0,
+            order=0,
+            speaker_type="character",
+            character_id="p_of_edge",
+            speaker_name="陈外婆",
+            beat_type="dialogue",
+            speaker_gender="female",
+            voice_id="zh-CN-liaoning-XiaobeiNeural",
+            text="天冷了，进屋暖和暖和。",
+        )
+    ]
+    edge_only = TTSService(breeze_api_key="", zhipu_api_key="", cache_dir=tmp_path / "tts-edge-mig")
+    assert ensure_story_voice_bindings(edge_legacy_run, edge_legacy_seg, path_id="root", tts_service=edge_only) is True
+    assert edge_legacy_run.voice_assignments["p_of_edge"] in {
+        "zh-TW-HsiaoYuNeural",
+        "zh-CN-XiaoxiaoNeural",
+        "zh-TW-HsiaoChenNeural",
+    }
+    assert edge_legacy_seg[0].voice_id == edge_legacy_run.voice_assignments["p_of_edge"]
+
+    old_f_catalog = [
+        {"voice_id": "voc_58h2py5d6hn6", "name": "暮光守望者", "gender": "female", "age": "old", "description": "老年女性"},
+        {"voice_id": "voc_v3gem9vgcu27", "name": "岁月留声机", "gender": "female", "age": "middle_aged", "description": "普通话岁月女声"},
+    ]
+    breeze_legacy_run = StoryRun(
+        run_id="run-legacy-old-f",
+        voice_assignments={"p_of_breeze": "voc_58h2py5d6hn6"},
+        ledger=Ledger(
+            persons=[PersonRecord(person_id="p_of_breeze", name="周奶奶", role="配角", gender="女", age="70岁", voice_id="voc_58h2py5d6hn6")],
+        ),
+    )
+    breeze_legacy_seg = [
+        SpeechSegment(
+            segment_id="n5:p0:s0",
+            page_index=0,
+            order=0,
+            speaker_type="character",
+            character_id="p_of_breeze",
+            speaker_name="周奶奶",
+            beat_type="dialogue",
+            speaker_gender="female",
+            voice_id="voc_58h2py5d6hn6",
+            text="慢慢走，别着急。",
+        )
+    ]
+    assert (
+        ensure_story_voice_bindings(
+            breeze_legacy_run,
+            breeze_legacy_seg,
+            path_id="root",
+            tts_service=breeze,
+            voices=old_f_catalog,
+        )
+        is True
+    )
+    assert breeze_legacy_run.voice_assignments["p_of_breeze"] == "voc_v3gem9vgcu27"
+    assert breeze_legacy_seg[0].voice_id == "voc_v3gem9vgcu27"
+    # 再次校对必须稳定保留（不因 middle_aged 年龄组标签反复切换）
+    assert (
+        ensure_story_voice_bindings(
+            breeze_legacy_run,
+            breeze_legacy_seg,
+            path_id="root",
+            tts_service=breeze,
+            voices=old_f_catalog,
+        )
+        is False
+    )
+
+
+def test_second_person_cleanup_and_ledger_real_name_reconciliation(tmp_path) -> None:
+    """引号外漏出「我/我的」须净化且归属「你」；账本误标苏晚而正文叫江叙时须自动纠偏并保持 1对1。"""
+    from app.core.main_agent import MainAgent
+    from app.core.models import Choice, IdentityAnchor, SpeechSegment, StoryNode, StoryRun
+    from app.core.pipeline.ledger_updater import LedgerUpdaterAgent
+    from app.core.pipeline.schemas import LedgerDelta, ProtagonistPrototype
+    from app.core.speech_segments import (
+        UNKNOWN_SPEAKER_NAME,
+        _resolve_llm_speaker,
+        build_speech_segments,
+        reconcile_ledger_names_with_narrative,
+    )
+
+    # 1. 引号外「我」在旁白与对话舞台提示中净化为「你」，台词正文自称「我」保留，且「我说」归属主角「你」而非杜撰人物
+    ledger = Ledger(
+        anchor=IdentityAnchor(protagonist_name="程野", gender="男", world="realistic"),
+        persons=[
+            PersonRecord(person_id="p-protagonist", name="程野", role="protagonist", gender="男", locked=True),
+            PersonRecord(person_id="p-jx", name="江叙", role="配角", gender="男"),
+        ],
+    )
+    page_leak = (
+        "我摸了摸口袋里我的手机。\n\n"
+        "我【攥紧我的钥匙】「我的钥匙放你那儿了。」\n\n"
+        "江叙看着你：「我一会儿送过去。」"
+    )
+    segs = build_speech_segments(
+        node_id="n-pov",
+        pages=[page_leak],
+        narrative=page_leak,
+        ledger=ledger,
+        path_id="root",
+    )
+    assert all(s.speaker_name in {None, "你", "江叙"} for s in segs)
+    narration_texts = [s.text for s in segs if s.beat_type == "narration"]
+    assert any("你摸了摸口袋里你的手机" in t for t in narration_texts)
+    assert all("我" not in (s.text or "") for s in segs if s.beat_type in {"narration", "action"})
+    protag_dlgs = [s for s in segs if s.beat_type == "dialogue" and s.speaker_name == "你"]
+    assert protag_dlgs and protag_dlgs[0].text == "【攥紧你的钥匙】 我的钥匙放你那儿了"
+
+    # _resolve_llm_speaker 遇到「我」归属主角「你」，遇到未命中账本的泛称返回 ??? 而不是杜撰假名
+    assert _resolve_llm_speaker("我", people=ledger.persons, protag_id="p-protagonist", page_pronoun_map={}) == (
+        "p-protagonist",
+        "你",
+    )
+    unk_cid, unk_name = _resolve_llm_speaker(
+        "前同事",
+        people=ledger.persons,
+        protag_id="p-protagonist",
+        page_pronoun_map={},
+    )
+    assert unk_name == UNKNOWN_SPEAKER_NAME
+
+    # 2. LedgerUpdaterAgent 拦截把「我」当配角，并把 name="苏晚", aliases=["江叙","她"] 纠偏为正文真实姓名「江叙」
+    class _MisnamedLedgerLLM:
+        is_live = True
+
+        async def chat_json(self, _system, _user, **_kwargs):
+            return {
+                "time_marker": "傍晚",
+                "timeline_summary": "你与江叙在楼道门口对话",
+                "facts": ["江叙约你明天见面"],
+                "cause_effect": "因为你问起钥匙，所以江叙决定送来",
+                "protagonist_behavior": "克制试探",
+                "new_characters": [
+                    {"name": "我", "gender": "男", "aliases": ["你"], "behavior": "翻找口袋"},
+                    {
+                        "name": "苏晚",
+                        "aliases": ["江叙", "他"],
+                        "gender": "男",
+                        "identity": "同事",
+                        "traits": ["冷静"],
+                        "behavior": "约定明天还钥匙",
+                    },
+                ],
+            }
+
+    updater = LedgerUpdaterAgent(_MisnamedLedgerLLM())
+    delta = asyncio.run(
+        updater.extract_delta(
+            chosen_label="询问钥匙",
+            narrative="你站在楼道口叫住他：「江叙。」他回头看你一眼。",
+            prototype=ProtagonistPrototype(name="程野", gender="男"),
+            existing_persons=[PersonRecord(person_id="p-protagonist", name="程野", role="protagonist", gender="男", locked=True)],
+            step_index=1,
+        )
+    )
+    assert [c["name"] for c in delta.new_characters] == ["江叙"]
+    assert "他" not in (delta.new_characters[0].get("aliases") or [])
+
+    # 3. 账本已有错位占位名「苏晚」且带着别名/未被正文提及，reconcile_ledger_names_with_narrative 与主 Agent 写入均晋升为「江叙」
+    drift_ledger = Ledger(
+        anchor=IdentityAnchor(protagonist_name="程野", gender="男", world="realistic"),
+        persons=[
+            PersonRecord(person_id="p-protagonist", name="程野", role="protagonist", gender="男", locked=True),
+            PersonRecord(person_id="p-drift", name="苏晚", aliases=["江叙", "她"], role="配角", gender="女", identity="苏晚"),
+        ],
+    )
+    drift_segs = [
+        SpeechSegment(
+            segment_id="n6:p0:s0",
+            page_index=0,
+            order=0,
+            speaker_type="character",
+            character_id="p-drift",
+            speaker_name="苏晚",
+            beat_type="dialogue",
+            speaker_gender="female",
+            text="钥匙我带在身上。",
+        )
+    ]
+    reconciled = reconcile_ledger_names_with_narrative(
+        drift_ledger,
+        "你抬眼喊了一声：「江叙。」她把钥匙放上桌面。",
+        path_id="root",
+        segments=drift_segs,
+    )
+    assert reconciled is True
+    assert drift_ledger.persons[1].name == "江叙"
+    assert drift_segs[0].speaker_name == "江叙"
+
+    # 4. MainAgent 合并增量时：之前已有一名未在正文中出现的占位配角「苏晚」（带别名「她」），本幕正文真实出现「江叙」，应直接晋升而非并存两条
+    store = StoryRunStore(db_path=tmp_path / "name-reconcile.db")
+    agent = MainAgent(enable_prefetch=False, on_run_mutated=store.save)
+    run = agent.create_run(Intent(theme="都市", genre="realistic"), entry_mode="direct")
+    run.ledger.persons = [
+        PersonRecord(person_id="p-protagonist", name="程野", role="protagonist", gender="男", locked=True),
+        PersonRecord(person_id="p-old", name="苏晚", aliases=["她"], role="配角", gender="女", identity="苏晚"),
+    ]
+    n_obj = StoryNode(
+        node_id="n-jx",
+        run_id=run.run_id,
+        path_id="root",
+        pages=["你叫住前方的人：\n\n「江叙，等一下。」\n\n她停住脚步回头看着你。"],
+        narrative="你叫住前方的人：\n\n「江叙，等一下。」\n\n她停住脚步回头看着你。",
+        choices=[Choice(choice_id="c1", label="继续")],
+        ledger_delta=LedgerDelta(
+            time_marker="下午",
+            timeline_summary="你在走廊叫住江叙",
+            facts=["江叙停步回头"],
+            cause_effect="因为叫住她，所以她停下来",
+            protagonist_behavior="主动追问",
+            new_characters=[{"name": "江叙", "gender": "女", "aliases": ["她"], "identity": "同事"}],
+        ).model_dump(mode="json"),
+    )
+    agent._commit_ledger_delta(run, n_obj)
+    npc_names = [p.name for p in run.ledger.persons if PersonRecord.normalized_role(p.role) != "protagonist"]
+    assert npc_names == ["江叙"]
+    assert all(s.speaker_name != "苏晚" for s in n_obj.speech_segments)
+
+
 
 
 

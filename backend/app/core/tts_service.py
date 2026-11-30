@@ -41,6 +41,59 @@ _STAGE_CUE_RE = re.compile(r"【([^】]*)】")
 _LEADING_PUNCT_RE = re.compile(r"^[\s，,、:：;；。]+")
 _HAS_SPEECH_CHARS_RE = re.compile(r"[\w\u4e00-\u9fff]")
 
+_ZH_DIGIT_TRANS = str.maketrans("0123456789", "零一二三四五六七八九")
+_DOORPLATE_MEASURE_UNIT_LOOKAHEAD = (
+    r"(?!(?:元|块|毛|角|分|万|千|百|亿|米|厘米|毫米|公里|千米|里|尺|寸|斤|两|公斤|克|千克|吨|"
+    r"岁|年|月|日|天|周|小时|分钟|秒|个|名|位|人|只|条|件|次|遍|回|页|字|句|段|章|本|张|份|套|"
+    r"辆|架|艘|棵|朵|颗|粒|滴|杯|碗|瓶|盒|箱|袋|包|倍|成|折|度|%|％))"
+)
+_DOORPLATE_EXPLICIT_PREFIX_RE = re.compile(
+    r"((?:门牌号|门牌|房号|房间号|室号|病房号|宿舍号|寝室号|包间号|门号|床号|柜号|工位号|座位号|车厢号|"
+    r"房间|病房|宿舍|寝室|包间|套房|客房|会议室|办公室|诊室|实验室|教室|公寓)"
+    r"(?:\s*(?:是|为|叫|写着|印着|贴着|刻着))?[\s:：#\-“\"「『【（(]*)"
+    r"(\d{2,5})(?![\d.])" + _DOORPLATE_MEASURE_UNIT_LOOKAHEAD
+)
+_DOORPLATE_BUILDING_PREFIX_RE = re.compile(
+    r"((?:单元|栋|幢|座|楼|层)[\s:：#\-“\"「『【（(]*)"
+    r"(\d{3,5})(?![\d.])" + _DOORPLATE_MEASURE_UNIT_LOOKAHEAD
+)
+_DOORPLATE_SUFFIX_RE = re.compile(
+    r"(?<![\d.])(0\d|\d{3,5})(?=(?:室|号房|号室|房间|号门牌|号门|门牌|病房|宿舍|寝室|包间|客房|公寓|"
+    r"门口|门前|门外|门内|门里|门后|的门|那扇门|这扇门|房门|房(?!子)))"
+)
+_DOORPLATE_HAO_SUFFIX_RE = re.compile(r"(?<![\d.年月])(\d{3,5})(?=号(?!码))")
+_DOORPLATE_STANDALONE_X0X_RE = re.compile(
+    r"(?<![\d.])([1-9]0[1-9])(?![\d.])" + _DOORPLATE_MEASURE_UNIT_LOOKAHEAD
+)
+_DOORPLATE_NON_ROOM_CTX_RE = re.compile(
+    r"(?:第|约|大概|大约|超过|不到|将近|一共|总共|共|满|差|赚了|花了|欠了|赔了|付了|借了|存了|给了|收了|"
+    r"重|长|宽|高|深|距|离|海拔|公元|前|负|±|\+|￥|¥|\$|年|月)$"
+)
+
+
+def _digits_to_zh(digits: str) -> str:
+    return digits.translate(_ZH_DIGIT_TRANS)
+
+
+def normalize_spoken_doorplate_numbers(text: str | None) -> str:
+    """将朗读文本中的门牌号/房间号（如 702）归一化为逐位中文读法（七零二），避免 TTS 读成七百零二。"""
+    src = str(text or "")
+    if not src or not any(ch.isdigit() for ch in src):
+        return src
+
+    out = _DOORPLATE_EXPLICIT_PREFIX_RE.sub(lambda m: f"{m.group(1)}{_digits_to_zh(m.group(2))}", src)
+    out = _DOORPLATE_BUILDING_PREFIX_RE.sub(lambda m: f"{m.group(1)}{_digits_to_zh(m.group(2))}", out)
+    out = _DOORPLATE_SUFFIX_RE.sub(lambda m: _digits_to_zh(m.group(1)), out)
+    out = _DOORPLATE_HAO_SUFFIX_RE.sub(lambda m: _digits_to_zh(m.group(1)), out)
+
+    def _replace_x0x(match: re.Match[str]) -> str:
+        prefix_compact = re.sub(r"\s+", "", out[: match.start()])[-6:]
+        if prefix_compact and _DOORPLATE_NON_ROOM_CTX_RE.search(prefix_compact):
+            return match.group(0)
+        return _digits_to_zh(match.group(1))
+
+    return _DOORPLATE_STANDALONE_X0X_RE.sub(_replace_x0x, out)
+
 _FEMALE_GENDER_RE = re.compile(
     r"(?:女|female|woman|girl|她|少女|女声|女士|女高音|女中音|奶奶|外婆|姥姥|阿婆|老妇|老太太|婆婆|大妈|大娘|阿姨|姐姐|妹妹|表姐|表妹|母亲|妈妈|学姐|学妹|师姐|师妹|女孩|姑娘|小姐|嫂子|姑姑|闺女|闺蜜|女友|老婆|妻子|媳妇|太太)",
     re.IGNORECASE,
@@ -67,9 +120,48 @@ _PERSONA_TONE_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("急切", "焦躁", "紧张", "激动", "果断", "干练", "果敢", "冲动"), ("passionate", "energetic", "urgent", "articulate")),
 )
 
-_BREEZE_LOOP_SEMAPHORES: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+_BREEZE_LOOP_SEMAPHORES: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Semaphore]] = WeakKeyDictionary()
 _REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 _KEEPALIVE_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
+_BREEZE_KEY_COOLDOWNS: dict[str, float] = {}
+_BREEZE_KEY_CURSOR: int = 0
+_BREEZE_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({408, 409, 425, 429})
+
+
+def _split_api_keys(value: str | Collection[str] | None) -> tuple[str, ...]:
+    """切分并保序去重多个逗号/分号/换行分隔的 API Key。"""
+    if value is None:
+        return ()
+    raw_items = [value] if isinstance(value, str) else [str(v or "") for v in value]
+    keys: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        for part in re.split(r"[;,\r\n]+", item):
+            token = part.strip()
+            if token and token not in seen:
+                seen.add(token)
+                keys.append(token)
+    return tuple(keys)
+
+
+def _breeze_retry_cooldown(exc: Exception) -> float:
+    """判断 Breeze 请求异常是否应当切换下一个 Key 重试，并返回对应冷却秒数（0 表示不重试）。"""
+    if isinstance(exc, httpx.HTTPStatusError):
+        resp = getattr(exc, "response", None)
+        status = getattr(resp, "status_code", None)
+        if status in (401, 402, 403):
+            return 300.0
+        if status is None or status in _BREEZE_RETRYABLE_STATUS_CODES or status >= 500:
+            return 60.0
+        return 0.0
+    if isinstance(exc, (httpx.TimeoutException, httpx.RequestError)):
+        return 60.0
+    return 0.0
+
+
+def _mark_breeze_key_cooldown(api_key: str, cooldown_seconds: float) -> None:
+    if api_key and cooldown_seconds > 0:
+        _BREEZE_KEY_COOLDOWNS[api_key] = time.monotonic() + cooldown_seconds
 
 
 @dataclass
@@ -85,7 +177,7 @@ class _BreezePriorityState:
         return self.live_idle
 
 
-_BREEZE_PRIORITY_STATES: WeakKeyDictionary[asyncio.AbstractEventLoop, _BreezePriorityState] = WeakKeyDictionary()
+_BREEZE_PRIORITY_STATES: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, _BreezePriorityState]] = WeakKeyDictionary()
 
 _STREAM_TICKET_TTL_SECONDS = 600.0
 _MAX_STREAM_TICKETS = 256
@@ -128,26 +220,34 @@ def _prune_stream_tickets() -> None:
         _STREAM_TICKETS.pop(oldest_id, None)
 
 
-def _get_breeze_semaphore() -> asyncio.Semaphore:
+def _get_breeze_semaphore(key_slot: str = "__default__") -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
-    sem = _BREEZE_LOOP_SEMAPHORES.get(loop)
+    slot = key_slot or "__default__"
+    sems = _BREEZE_LOOP_SEMAPHORES.get(loop)
+    if sems is None:
+        sems = {}
+        _BREEZE_LOOP_SEMAPHORES[loop] = sems
+    sem = sems.get(slot)
     if sem is None:
         sem = asyncio.Semaphore(1)
-        _BREEZE_LOOP_SEMAPHORES[loop] = sem
+        sems[slot] = sem
     return sem
 
 
-def _get_breeze_priority_state() -> _BreezePriorityState:
+def _get_breeze_priority_state(key_slot: str = "__default__") -> _BreezePriorityState:
     loop = asyncio.get_running_loop()
-    sem = _get_breeze_semaphore()
-    state = _BREEZE_PRIORITY_STATES.get(loop)
-    if state is None or state.sem is not sem:
-        state = _BREEZE_PRIORITY_STATES.get(loop)
-        if state is None:
-            state = _BreezePriorityState(sem=sem)
-            _BREEZE_PRIORITY_STATES[loop] = state
-        else:
-            state.sem = sem
+    slot = key_slot or "__default__"
+    sem = _get_breeze_semaphore(slot)
+    states = _BREEZE_PRIORITY_STATES.get(loop)
+    if states is None:
+        states = {}
+        _BREEZE_PRIORITY_STATES[loop] = states
+    state = states.get(slot)
+    if state is None:
+        state = _BreezePriorityState(sem=sem)
+        states[slot] = state
+    elif state.sem is not sem:
+        state.sem = sem
     return state
 
 
@@ -156,9 +256,10 @@ async def _acquire_breeze_slot(
     *,
     low_priority: bool = False,
     is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+    key_slot: str = "__default__",
 ) -> AsyncIterator[bool]:
     """协调实时播放（高优）与后台预热（低优）的 Breeze 并发槽位，确保实时请求优先插队。"""
-    state = _get_breeze_priority_state()
+    state = _get_breeze_priority_state(key_slot)
     idle_event = state.get_idle_event()
 
     if not low_priority:
@@ -247,12 +348,13 @@ async def warmup_tts_service() -> None:
 EDGE_VOICES: tuple[dict[str, str], ...] = (
     {"voice_id": "zh-CN-XiaoxiaoNeural", "name": "晓晓（温暖自然女声）", "lang": "zh-CN", "gender": "female", "provider": "edge"},
     {"voice_id": "zh-CN-XiaoyiNeural", "name": "晓伊（灵动少女声）", "lang": "zh-CN", "gender": "female", "provider": "edge"},
+    {"voice_id": "zh-TW-HsiaoYuNeural", "name": "晓雨（台配温润成熟女声）", "lang": "zh-TW", "gender": "female", "provider": "edge"},
+    {"voice_id": "zh-TW-HsiaoChenNeural", "name": "晓臻（台配亲切自然女声）", "lang": "zh-TW", "gender": "female", "provider": "edge"},
     {"voice_id": "zh-CN-YunxiNeural", "name": "云希（阳光青年男声）", "lang": "zh-CN", "gender": "male", "provider": "edge"},
     {"voice_id": "zh-CN-YunjianNeural", "name": "云健（沉稳磁性男声）", "lang": "zh-CN", "gender": "male", "provider": "edge"},
     {"voice_id": "zh-CN-YunyangNeural", "name": "云扬（干练播音男声）", "lang": "zh-CN", "gender": "male", "provider": "edge"},
     {"voice_id": "zh-CN-YunxiaNeural", "name": "云夏（清朗少年音）", "lang": "zh-CN", "gender": "male", "provider": "edge"},
-    {"voice_id": "zh-CN-liaoning-XiaobeiNeural", "name": "晓北（东北亲切女声）", "lang": "zh-CN", "gender": "female", "provider": "edge"},
-    {"voice_id": "zh-CN-shaanxi-XiaoniNeural", "name": "晓妮（陕西明朗女声）", "lang": "zh-CN", "gender": "female", "provider": "edge"},
+    {"voice_id": "zh-TW-YunJheNeural", "name": "云哲（台配沉稳男声）", "lang": "zh-TW", "gender": "male", "provider": "edge"},
 )
 _EDGE_VOICE_IDS: frozenset[str] = frozenset(v["voice_id"] for v in EDGE_VOICES)
 
@@ -273,13 +375,14 @@ _STATIC_VOICE_GENDERS: dict[str, GenderHint] = {
 }
 _STATIC_VOICE_AGE_GROUPS: dict[str, VoiceAgeGroup] = {
     "zh-CN-XiaoyiNeural": "young",
+    "zh-TW-HsiaoChenNeural": "young",
     "zh-CN-YunxiNeural": "young",
     "zh-CN-YunxiaNeural": "young",
     "zh-CN-XiaoxiaoNeural": "middle_aged",
-    "zh-CN-liaoning-XiaobeiNeural": "middle_aged",
-    "zh-CN-shaanxi-XiaoniNeural": "middle_aged",
+    "zh-TW-HsiaoYuNeural": "middle_aged",
     "zh-CN-YunjianNeural": "middle_aged",
     "zh-CN-YunyangNeural": "middle_aged",
+    "zh-TW-YunJheNeural": "middle_aged",
     "tongtong": "young",
     "jam": "middle_aged",
     "xiaochen": "young",
@@ -289,12 +392,12 @@ _STATIC_VOICE_AGE_GROUPS: dict[str, VoiceAgeGroup] = {
     "douji": "young",
 }
 _EDGE_ARCHETYPE_POOLS: dict[VoiceArchetype, list[str]] = {
-    "old_male": ["zh-CN-YunjianNeural", "zh-CN-YunyangNeural"],
-    "old_female": ["zh-CN-liaoning-XiaobeiNeural", "zh-CN-XiaoxiaoNeural"],
-    "middle_male": ["zh-CN-YunjianNeural", "zh-CN-YunyangNeural", "zh-CN-YunxiNeural"],
-    "middle_female": ["zh-CN-XiaoxiaoNeural", "zh-CN-liaoning-XiaobeiNeural", "zh-CN-shaanxi-XiaoniNeural"],
-    "young_male": ["zh-CN-YunxiNeural", "zh-CN-YunxiaNeural"],
-    "young_female": ["zh-CN-XiaoyiNeural", "zh-CN-XiaoxiaoNeural", "zh-CN-shaanxi-XiaoniNeural"],
+    "old_male": ["zh-CN-YunjianNeural", "zh-CN-YunyangNeural", "zh-TW-YunJheNeural"],
+    "old_female": ["zh-TW-HsiaoYuNeural", "zh-CN-XiaoxiaoNeural", "zh-TW-HsiaoChenNeural"],
+    "middle_male": ["zh-CN-YunjianNeural", "zh-TW-YunJheNeural", "zh-CN-YunyangNeural", "zh-CN-YunxiNeural"],
+    "middle_female": ["zh-CN-XiaoxiaoNeural", "zh-TW-HsiaoYuNeural", "zh-TW-HsiaoChenNeural"],
+    "young_male": ["zh-CN-YunxiNeural", "zh-CN-YunxiaNeural", "zh-TW-YunJheNeural"],
+    "young_female": ["zh-CN-XiaoxiaoNeural", "zh-TW-HsiaoChenNeural", "zh-TW-HsiaoYuNeural", "zh-CN-XiaoyiNeural"],
 }
 _ZHIPU_ARCHETYPE_POOLS: dict[VoiceArchetype, list[str]] = {
     "old_male": ["chuichui", "luodo"],
@@ -304,6 +407,71 @@ _ZHIPU_ARCHETYPE_POOLS: dict[VoiceArchetype, list[str]] = {
     "young_male": ["xiaochen", "kazi"],
     "young_female": ["tongtong", "jam"],
 }
+_BREEZE_PREFERRED_ARCHETYPE_VOICES: dict[VoiceArchetype, tuple[str, ...]] = {
+    "old_female": (
+        "voc_v3gem9vgcu27",  # 岁月留声机：标准普通话、细碎轻柔带岁月感与克制颤音
+        "voc_bep9kqd3enwb",  # 旷野守望者：标准普通话、厚实沉稳磁性女中低音
+        "voc_rp4d97swre6u",  # 暖心医护向导：标准普通话、清亮亲和稳重
+        "voc_7b3r8k2tdmjs",  # 晨曦领唱人：标准普通话、圆润亲和耐心
+    ),
+    "middle_female": (
+        "voc_rp4d97swre6u",  # 暖心医护向导：标准普通话、亲和清晰
+        "voc_88a7brnfb4tb",  # 敏之组长：标准普通话、知性干练
+        "voc_4sbruew3tg84",  # 律政辩护者：标准普通话、清亮理智
+        "voc_arfcjgb3qc92",  # 清风引路人：标准普通话、职场知性
+        "voc_7b3r8k2tdmjs",  # 晨曦领唱人：标准普通话、圆润亲和
+        "voc_v3gem9vgcu27",  # 岁月留声机：标准普通话、温润沉静
+    ),
+    "young_female": (
+        "voc_p36dbdewwvae",  # 邻家暖心：亲切自然、语气松弛富有生活气息
+        "voc_enjt9va5bdr5",  # 率真生活家：自然生活化、充满真实人间烟火气
+        "voc_wkzpcy2xxwch",  # 寒蝉余音：现代都市广播剧、细腻自然中低音
+        "voc_6m5afwkrttwr",  # 海边寄信人：清亮自然语调起伏、青春感
+        "voc_rkwasr46ty2k",  # 雨夜知己：柔和舒缓、停顿自然
+        "voc_qeqmd4f7e5mh",  # 幽谷医者：温婉柔和、自然有层次
+        "voc_kwje43kewnst",  # 傲气学姐：明亮清晰、自信自然
+        "voc_4fcdc882gyps",  # 冷面铁捕：中低音扎实利落、自然有质感
+    ),
+}
+_DISFAVORED_MALE_VOICE_IDS: frozenset[str] = frozenset(
+    {
+        "voc_gqbgz3s6g9z7",  # 荒漠信使 - 西北口音
+        "voc_zgudh3ddrwvj",  # 乡土医者 - 乡土口音
+        "voc_nk4jvcz7ryw3",  # 严师古墨 - 戏曲念白腔
+        "voc_xj739jp9htm8",  # 墨林说书人 - 戏曲念白腔
+    }
+)
+_ACCENTED_VOICE_RE = re.compile(
+    r"(?:东北|陕西|西北|四川|川渝|粤语|广东|河南|山东|湖南|湖北|闽南|吴语|京腔|京味|北京话|天津|上海话|乡土|方言|地方口音|口音|戏曲念白|外语腔)",
+    re.IGNORECASE,
+)
+_BREEZE_DISFAVORED_VOICE_IDS: frozenset[str] = frozenset(
+    {
+        "zh-CN-liaoning-XiaobeiNeural",  # 东北口音
+        "zh-CN-shaanxi-XiaoniNeural",   # 陕西口音
+        "voc_d7fhsuhdaptx",  # 大肥鱼（破晓版）- 动画童声
+        "voc_rn489h83rcvs",  # 大肥鱼（偶像版）- 虚拟偶像电子感
+        "voc_8yud7hz7c9q2",  # 大肥鱼（迷糊版）- 少女奶气
+        "voc_u3nxkd5578wc",  # 大肥鱼（机灵版）- 少女甜软
+        "voc_rh6e8hdbraz6",  # 哈基米娘 - 猫娘
+        "voc_b86bfwct4cjn",  # 香农小姐 - 清冷合成感
+        "voc_rc894j8q2auu",  # 知绘小姐 - 早期合成感
+        "voc_jgkfvjryu84b",  # 清雅引路人 - 智能客服/虚拟助手
+        "voc_5cemd59kz4cz",  # 冰下弦音 - 空灵回响电子感
+        "voc_gwm7kudgccrq",  # 静心向导 - 冥想助眠气声
+        "voc_88m33quvddn7",  # 静雨引导者 - 冥想助眠
+        "voc_g7u6amptef56",  # 柔光疗愈师 - 冥想气声
+        "voc_s39b3dxx49cu",  # 入梦引路人 - 助眠电台
+        "voc_489858zqxwvx",  # 晨曦引者 - 冥想助眠
+        "voc_uejhdugavcdu",  # 灵动雨珠 - 动画玻璃童声
+        "voc_kcb2gbgwh6xw",  # 干练安全官 - AI 客服配音
+        "voc_522jzr944zs4",  # 古木假面 - 诡异非人
+        "voc_58h2py5d6hn6",  # 暮光守望者 - 史诗/译制腔老者女
+        "voc_nxgv55wsyysv",  # 荒原吟游者 - 奇幻史诗腔老者女
+        "voc_3yswmr2mgy45",  # 市井辣老板娘 - 民俗泼辣方言感
+        *_DISFAVORED_MALE_VOICE_IDS,
+    }
+)
 
 _VOICE_CATALOG_CACHE: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
 _CATALOG_TTL_SECONDS = 600.0
@@ -326,13 +494,13 @@ def extract_stage_cues(raw_text: str | None) -> list[str]:
 
 
 def extract_spoken_dialogue_text(raw_text: str | None) -> str:
-    """剥离所有【动作/神态】标注与前导连接符号，仅保留真正需要朗读的台词内容。"""
+    """剥离所有【动作/神态】标注与前导连接符号，并对门牌号做逐位中文读法归一化，仅保留真正需要朗读的台词内容。"""
     text = _STAGE_CUE_RE.sub(" ", str(raw_text or ""))
     text = re.sub(r"\s+", " ", text).strip()
     text = _LEADING_PUNCT_RE.sub("", text).strip()
     if not text or not _HAS_SPEECH_CHARS_RE.search(text):
         return ""
-    return text
+    return normalize_spoken_doorplate_numbers(text)
 
 
 def _extract_numeric_age(raw_age: str | None, fallback_text: str = "") -> int | None:
@@ -729,6 +897,7 @@ class TTSService:
         edge_default_female_voice: str | None = None,
         edge_default_male_voice: str | None = None,
         breeze_api_key: str | None = None,
+        breeze_api_keys: str | Collection[str] | None = None,
         breeze_base_url: str | None = None,
         breeze_model: str | None = None,
         breeze_default_female_voice: str | None = None,
@@ -757,9 +926,16 @@ class TTSService:
             if edge_default_male_voice is not None
             else os.getenv("EDGE_TTS_DEFAULT_MALE_VOICE", "")
         ).strip()
-        self.breeze_api_key = (
-            breeze_api_key if breeze_api_key is not None else os.getenv("BREEZE_API_KEY", "")
-        ).strip()
+        if breeze_api_key is None and breeze_api_keys is None:
+            self.breeze_api_keys = _split_api_keys(
+                [os.getenv("BREEZE_API_KEY", ""), os.getenv("BREEZE_API_KEYS", "")]
+            )
+        elif breeze_api_keys is None:
+            self.breeze_api_keys = _split_api_keys(breeze_api_key)
+        else:
+            merged_breeze_keys = list(_split_api_keys(breeze_api_key)) + list(_split_api_keys(breeze_api_keys))
+            self.breeze_api_keys = _split_api_keys(merged_breeze_keys)
+        self.breeze_api_key = self.breeze_api_keys[0] if self.breeze_api_keys else ""
         self.breeze_base_url = (
             breeze_base_url if breeze_base_url is not None else os.getenv("BREEZE_BASE_URL", "https://api.breeze.blue/v1")
         ).strip().rstrip("/") or "https://api.breeze.blue/v1"
@@ -807,6 +983,24 @@ class TTSService:
             return "breeze"
         return "edge"
 
+    def _ordered_breeze_keys(self) -> list[str]:
+        """按健康状态与轮询游标排列 Breeze API Key：健康 Key 轮询均衡，冷却中 Key 置后兜底。"""
+        global _BREEZE_KEY_CURSOR
+        keys = list(self.breeze_api_keys)
+        if not keys:
+            return []
+        now = time.monotonic()
+        healthy = [k for k in keys if _BREEZE_KEY_COOLDOWNS.get(k, 0.0) <= now]
+        cooling = sorted(
+            (k for k in keys if _BREEZE_KEY_COOLDOWNS.get(k, 0.0) > now),
+            key=lambda k: _BREEZE_KEY_COOLDOWNS.get(k, 0.0),
+        )
+        if healthy:
+            start = _BREEZE_KEY_CURSOR % len(healthy)
+            _BREEZE_KEY_CURSOR += 1
+            healthy = healthy[start:] + healthy[:start]
+        return healthy + cooling
+
     @property
     def is_enabled(self) -> bool:
         return self.active_provider != "none"
@@ -820,7 +1014,7 @@ class TTSService:
             return [dict(item) for item in EDGE_VOICES]
         if provider == "zhipu":
             return [dict(item) for item in ZHIPU_VOICES]
-        cache_key = (self.breeze_base_url, self.breeze_api_key)
+        cache_key = (self.breeze_base_url, self.breeze_api_keys)
         cached = _VOICE_CATALOG_CACHE.get(cache_key)
         if cached and cached[1]:
             return [dict(item) for item in cached[1]]
@@ -901,7 +1095,7 @@ class TTSService:
         if provider == "none":
             return False
         if provider == "edge":
-            return vid in _EDGE_VOICE_IDS or vid.endswith("Neural")
+            return (vid in _EDGE_VOICE_IDS or vid.endswith("Neural")) and not self.is_disfavored_voice(vid)
         if provider == "zhipu":
             return vid in _ZHIPU_VOICE_IDS
         if vid in _EDGE_VOICE_IDS or vid.endswith("Neural") or vid in _ZHIPU_VOICE_IDS:
@@ -913,6 +1107,10 @@ class TTSService:
                 return vid in known_ids
         return True
 
+    def is_disfavored_voice(self, voice_id: str | None) -> bool:
+        """判断音色是否属于偏机械/电子/虚拟偶像/助眠客服等需被自然人声替代的条目。"""
+        return (voice_id or "").strip() in _BREEZE_DISFAVORED_VOICE_IDS
+
     async def list_voices(self) -> list[dict[str, Any]]:
         provider = self.active_provider
         if provider == "none":
@@ -922,7 +1120,7 @@ class TTSService:
         if provider == "zhipu":
             return [dict(item) for item in ZHIPU_VOICES]
 
-        cache_key = (self.breeze_base_url, self.breeze_api_key)
+        cache_key = (self.breeze_base_url, self.breeze_api_keys)
         cached = _VOICE_CATALOG_CACHE.get(cache_key)
         if cached and (time.monotonic() - cached[0]) < _CATALOG_TTL_SECONDS:
             return [dict(item) for item in cached[1]]
@@ -933,26 +1131,46 @@ class TTSService:
         return [dict(item) for item in voices]
 
     async def _fetch_breeze_voices(self) -> list[dict[str, Any]]:
-        headers = {"xi-api-key": self.breeze_api_key}
         url = f"{self.breeze_base_url}/voices"
-        async with _borrow_httpx_client(self.timeout) as client:
-            resp = await client.get(
-                url,
-                headers=headers,
-                params={"language_code": "zh", "accent_mode": "unmarked", "page_size": 100},
-            )
-            if resp.status_code != 200:
-                resp.raise_for_status()
-            raw_items = self._extract_breeze_voice_items(resp.json())
-            if not raw_items:
-                resp = await client.get(
-                    url,
-                    headers=headers,
-                    params={"language_code": "zh", "page_size": 100},
-                )
-                if resp.status_code != 200:
-                    resp.raise_for_status()
-                raw_items = self._extract_breeze_voice_items(resp.json())
+        keys = self._ordered_breeze_keys()
+        if not keys:
+            return []
+        raw_items: Any = []
+        last_exc: Exception | None = None
+        for idx, api_key in enumerate(keys):
+            headers = {"xi-api-key": api_key}
+            try:
+                async with _borrow_httpx_client(self.timeout) as client:
+                    resp = await client.get(
+                        url,
+                        headers=headers,
+                        params={"language_code": "zh", "accent_mode": "unmarked", "page_size": 100},
+                    )
+                    if resp.status_code != 200:
+                        resp.raise_for_status()
+                    raw_items = self._extract_breeze_voice_items(resp.json())
+                    if not raw_items:
+                        resp = await client.get(
+                            url,
+                            headers=headers,
+                            params={"language_code": "zh", "page_size": 100},
+                        )
+                        if resp.status_code != 200:
+                            resp.raise_for_status()
+                        raw_items = self._extract_breeze_voice_items(resp.json())
+                _BREEZE_KEY_COOLDOWNS.pop(api_key, None)
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                cooldown = _breeze_retry_cooldown(exc)
+                if cooldown > 0 and idx + 1 < len(keys):
+                    _mark_breeze_key_cooldown(api_key, cooldown)
+                    logger.warning("Breeze 拉取音色目录 Key #%d 异常 (%s)，切换下一 Key 重试", idx + 1, exc)
+                    continue
+                raise
+        if last_exc is not None:
+            raise last_exc
 
         out: list[dict[str, Any]] = []
         for item in raw_items:
@@ -1025,11 +1243,17 @@ class TTSService:
             return unused or pool
 
         if provider == "edge":
-            if req and (req in _EDGE_VOICE_IDS or req.endswith("Neural")):
+            req_is_disfavored = self.is_disfavored_voice(req)
+            if req_is_disfavored and target_gender == "neutral":
+                target_gender = "male" if req in _DISFAVORED_MALE_VOICE_IDS else "female"
+                age_prefix = "old" if target_age_group == "old" else ("middle" if target_age_group == "middle_aged" else "young")
+                archetype = f"{age_prefix}_{target_gender}"  # type: ignore[assignment]
+            if req and not req_is_disfavored and (req in _EDGE_VOICE_IDS or req.endswith("Neural")):
                 return req
             if target_gender == "female":
                 if (
                     self.edge_default_female_voice
+                    and not self.is_disfavored_voice(self.edge_default_female_voice)
                     and not character_id
                     and not (age or (persona or {}).get("age") or (persona or {}).get("age_range"))
                     and self.edge_default_female_voice not in excluded
@@ -1037,9 +1261,9 @@ class TTSService:
                     return self.edge_default_female_voice
                 all_female = [
                     "zh-CN-XiaoxiaoNeural",
+                    "zh-TW-HsiaoChenNeural",
+                    "zh-TW-HsiaoYuNeural",
                     "zh-CN-XiaoyiNeural",
-                    "zh-CN-liaoning-XiaobeiNeural",
-                    "zh-CN-shaanxi-XiaoniNeural",
                 ]
                 arch_pool = _EDGE_ARCHETYPE_POOLS.get(archetype, all_female) if archetype else all_female
                 unused_arch = [v for v in arch_pool if v not in excluded] if excluded else arch_pool
@@ -1047,6 +1271,7 @@ class TTSService:
             elif target_gender == "male":
                 if (
                     self.edge_default_male_voice
+                    and not self.is_disfavored_voice(self.edge_default_male_voice)
                     and not character_id
                     and not (age or (persona or {}).get("age") or (persona or {}).get("age_range"))
                     and self.edge_default_male_voice not in excluded
@@ -1055,6 +1280,7 @@ class TTSService:
                 all_male = [
                     "zh-CN-YunxiNeural",
                     "zh-CN-YunjianNeural",
+                    "zh-TW-YunJheNeural",
                     "zh-CN-YunyangNeural",
                     "zh-CN-YunxiaNeural",
                 ]
@@ -1065,14 +1291,20 @@ class TTSService:
                 pool = _prefer_unused([
                     "zh-CN-XiaoxiaoNeural",
                     "zh-CN-YunxiNeural",
-                    "zh-CN-XiaoyiNeural",
+                    "zh-TW-HsiaoChenNeural",
                     "zh-CN-YunjianNeural",
                 ])
             return _deterministic_pick(pool, character_id, archetype or target_gender)
 
         if provider == "breeze":
+            req_is_disfavored = self.is_disfavored_voice(req)
+            if req_is_disfavored and target_gender == "neutral":
+                target_gender = "male" if req in _DISFAVORED_MALE_VOICE_IDS else "female"
+                age_prefix = "old" if target_age_group == "old" else ("middle" if target_age_group == "middle_aged" else "young")
+                archetype = f"{age_prefix}_{target_gender}"  # type: ignore[assignment]
             if (
                 req
+                and not req_is_disfavored
                 and not req.startswith(("browser:", "auto"))
                 and req not in _EDGE_VOICE_IDS
                 and not req.endswith("Neural")
@@ -1083,6 +1315,7 @@ class TTSService:
             if (
                 target_gender == "female"
                 and self.breeze_default_female_voice
+                and not self.is_disfavored_voice(self.breeze_default_female_voice)
                 and not character_id
                 and not persona
                 and not has_age_hint
@@ -1102,12 +1335,26 @@ class TTSService:
             catalog = voices or []
             gender_pool = [v for v in catalog if v.get("gender") == target_gender and v.get("voice_id")]
             if not gender_pool:
-                if target_gender == "female" and self.breeze_default_female_voice and self.breeze_default_female_voice not in excluded:
+                if (
+                    target_gender == "female"
+                    and self.breeze_default_female_voice
+                    and not self.is_disfavored_voice(self.breeze_default_female_voice)
+                    and self.breeze_default_female_voice not in excluded
+                ):
                     return self.breeze_default_female_voice
                 if target_gender == "male" and self.breeze_default_male_voice and self.breeze_default_male_voice not in excluded:
                     return self.breeze_default_male_voice
                 gender_pool = [v for v in catalog if v.get("voice_id")]
             if gender_pool:
+                preferred_order = _BREEZE_PREFERRED_ARCHETYPE_VOICES.get(archetype) if archetype else None
+                if preferred_order:
+                    gender_ids = {str(v.get("voice_id") or "").strip() for v in gender_pool}
+                    available_preferred = [vid for vid in preferred_order if vid in gender_ids]
+                    if available_preferred:
+                        preferred_unused = [vid for vid in available_preferred if vid not in excluded]
+                        if preferred_unused:
+                            return _deterministic_pick(preferred_unused, character_id, archetype or target_gender)
+
                 def _voice_age_group(item: dict[str, Any]) -> VoiceAgeGroup:
                     desc = str(item.get("description") or "")
                     b = _normalize_age_bucket(str(item.get("age") or ""), desc)
@@ -1120,8 +1367,24 @@ class TTSService:
                 def _is_novelty(item: dict[str, Any]) -> bool:
                     return bool(_NOVELTY_VOICE_RE.search(f"{item.get('name') or ''} {item.get('description') or ''}"))
 
-                normal_pool = [v for v in gender_pool if not _is_novelty(v)]
-                base_pool = normal_pool or gender_pool
+                def _is_accented(item: dict[str, Any]) -> bool:
+                    return bool(_ACCENTED_VOICE_RE.search(f"{item.get('name') or ''} {item.get('description') or ''}"))
+
+                non_disfavored_pool = [
+                    v
+                    for v in gender_pool
+                    if not self.is_disfavored_voice(str(v.get("voice_id") or "")) and not _is_accented(v)
+                ]
+                candidate_gender_pool = non_disfavored_pool or gender_pool
+                if target_age_group != "old":
+                    non_child_pool = [
+                        v for v in candidate_gender_pool if str(v.get("age") or "").strip().lower() != "child"
+                    ]
+                    if non_child_pool:
+                        candidate_gender_pool = non_child_pool
+
+                normal_pool = [v for v in candidate_gender_pool if not _is_novelty(v)]
+                base_pool = normal_pool or candidate_gender_pool
 
                 if target_age_group == "old":
                     bucket_order: tuple[VoiceAgeGroup, ...] = ("old", "middle_aged", "young")
@@ -1224,7 +1487,12 @@ class TTSService:
             clamped_speed = 1.0
 
         req = (voice_id or "").strip()
-        needs_resolution = not req or req.startswith("browser:") or req.startswith("auto")
+        needs_resolution = (
+            not req
+            or req.startswith("browser:")
+            or req.startswith("auto")
+            or self.is_disfavored_voice(req)
+        )
 
         if provider == "breeze":
             try:
@@ -1333,28 +1601,46 @@ class TTSService:
         low_priority: bool = False,
     ) -> bytes:
         url = f"{self.breeze_base_url}/text-to-speech/{voice_id}"
-        headers = {
-            "xi-api-key": self.breeze_api_key,
-            "Content-Type": "application/json",
-        }
         payload = self._build_breeze_payload(spoken, speed=speed)
+        keys = self._ordered_breeze_keys()
+        if not keys:
+            raise TTSNotConfiguredError("Breeze API key not configured")
 
-        async with _acquire_breeze_slot(
-            low_priority=low_priority,
-            is_disconnected=is_disconnected,
-        ) as granted:
-            if not granted:
-                return b""
-            async with _borrow_httpx_client(self.timeout) as client:
-                resp = await client.post(
-                    url,
-                    params={"output_format": "mp3"},
-                    headers=headers,
-                    json=payload,
-                )
-                if resp.status_code != 200:
-                    resp.raise_for_status()
-                return resp.content
+        last_exc: Exception | None = None
+        for idx, api_key in enumerate(keys):
+            headers = {
+                "xi-api-key": api_key,
+                "Content-Type": "application/json",
+            }
+            try:
+                async with _acquire_breeze_slot(
+                    low_priority=low_priority,
+                    is_disconnected=is_disconnected,
+                    key_slot=api_key,
+                ) as granted:
+                    if not granted:
+                        return b""
+                    async with _borrow_httpx_client(self.timeout) as client:
+                        resp = await client.post(
+                            url,
+                            params={"output_format": "mp3"},
+                            headers=headers,
+                            json=payload,
+                        )
+                        if resp.status_code != 200:
+                            resp.raise_for_status()
+                        _BREEZE_KEY_COOLDOWNS.pop(api_key, None)
+                        return resp.content
+            except Exception as exc:
+                last_exc = exc
+                cooldown = _breeze_retry_cooldown(exc)
+                if cooldown > 0 and idx + 1 < len(keys):
+                    _mark_breeze_key_cooldown(api_key, cooldown)
+                    logger.warning("Breeze 合成 Key #%d 异常 (%s)，切换下一 Key 重试", idx + 1, exc)
+                    continue
+                raise
+        assert last_exc is not None
+        raise last_exc
 
     def _build_breeze_payload(
         self,
@@ -1417,7 +1703,12 @@ class TTSService:
             clamped_speed = 1.0
 
         req = (voice_id or "").strip()
-        needs_resolution = not req or req.startswith("browser:") or req.startswith("auto")
+        needs_resolution = (
+            not req
+            or req.startswith("browser:")
+            or req.startswith("auto")
+            or self.is_disfavored_voice(req)
+        )
         breeze_instructions = ""
         target_voice = ""
         if provider == "breeze":
@@ -1499,46 +1790,67 @@ class TTSService:
 
         if ticket.provider == "breeze":
             url = f"{self.breeze_base_url}/text-to-speech/{ticket.voice_id}/stream"
-            headers = {
-                "xi-api-key": self.breeze_api_key,
-                "Content-Type": "application/json",
-            }
             payload = self._build_breeze_payload(
                 ticket.spoken,
                 speed=ticket.speed,
                 instructions=ticket.instructions,
             )
-            buf = bytearray()
+            keys = self._ordered_breeze_keys()
             yielded_any = False
             try:
-                async with _acquire_breeze_slot(
-                    low_priority=False,
-                    is_disconnected=is_disconnected,
-                ) as granted:
-                    if not granted:
+                if not keys:
+                    raise TTSNotConfiguredError("Breeze API key not configured")
+                last_exc: Exception | None = None
+                for idx, api_key in enumerate(keys):
+                    headers = {
+                        "xi-api-key": api_key,
+                        "Content-Type": "application/json",
+                    }
+                    buf = bytearray()
+                    try:
+                        async with _acquire_breeze_slot(
+                            low_priority=False,
+                            is_disconnected=is_disconnected,
+                            key_slot=api_key,
+                        ) as granted:
+                            if not granted:
+                                return
+                            async with _borrow_httpx_client(self.timeout) as client:
+                                async with client.stream(
+                                    "POST",
+                                    url,
+                                    params={"output_format": "mp3"},
+                                    headers=headers,
+                                    json=payload,
+                                ) as resp:
+                                    if resp.status_code != 200:
+                                        resp.raise_for_status()
+                                    async for chunk in resp.aiter_bytes(chunk_size=4096):
+                                        if is_disconnected is not None and await is_disconnected():
+                                            return
+                                        if chunk:
+                                            yielded_any = True
+                                            buf.extend(chunk)
+                                            yield chunk
+                        _BREEZE_KEY_COOLDOWNS.pop(api_key, None)
+                        if buf:
+                            ticket.cache_path.parent.mkdir(parents=True, exist_ok=True)
+                            tmp_path = ticket.cache_path.with_name(f"{ticket.cache_path.name}.tmp.{os.getpid()}")
+                            tmp_path.write_bytes(bytes(buf))
+                            os.replace(tmp_path, ticket.cache_path)
                         return
-                    async with _borrow_httpx_client(self.timeout) as client:
-                        async with client.stream(
-                            "POST",
-                            url,
-                            params={"output_format": "mp3"},
-                            headers=headers,
-                            json=payload,
-                        ) as resp:
-                            if resp.status_code != 200:
-                                resp.raise_for_status()
-                            async for chunk in resp.aiter_bytes(chunk_size=4096):
-                                if is_disconnected is not None and await is_disconnected():
-                                    return
-                                if chunk:
-                                    yielded_any = True
-                                    buf.extend(chunk)
-                                    yield chunk
-                if buf:
-                    ticket.cache_path.parent.mkdir(parents=True, exist_ok=True)
-                    tmp_path = ticket.cache_path.with_name(f"{ticket.cache_path.name}.tmp.{os.getpid()}")
-                    tmp_path.write_bytes(bytes(buf))
-                    os.replace(tmp_path, ticket.cache_path)
+                    except Exception as exc:
+                        last_exc = exc
+                        if is_disconnected is not None and await is_disconnected():
+                            return
+                        cooldown = _breeze_retry_cooldown(exc)
+                        if not yielded_any and cooldown > 0 and idx + 1 < len(keys):
+                            _mark_breeze_key_cooldown(api_key, cooldown)
+                            logger.warning("Breeze 流式 Key #%d 异常 (%s)，切换下一 Key 重试", idx + 1, exc)
+                            continue
+                        raise
+                if last_exc is not None:
+                    raise last_exc
                 return
             except Exception as exc:
                 if is_disconnected is not None and await is_disconnected():

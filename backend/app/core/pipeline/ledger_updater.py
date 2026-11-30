@@ -18,7 +18,11 @@ from app.core.models import PersonRecord
 from app.core.pipeline._base import DynamicLLMAgent
 from app.core.pipeline.schemas import LedgerDelta, ProtagonistPrototype, RawPostItem
 from app.core.pipeline.story_validator_agent import extract_delta_tags
-from app.core.protagonist_name import is_placeholder_character_name, pick_character_name
+from app.core.protagonist_name import (
+    is_likely_personal_name,
+    is_placeholder_character_name,
+    pick_character_name,
+)
 
 logger = logging.getLogger("app.core.pipeline.ledger_updater")
 
@@ -55,6 +59,8 @@ _NAMED_SURNAME_RE = re.compile(
 _FEMALE_CHAR_CUE_RE = re.compile(r"(?:她|女|姐|妹|妈|母|妻|嫂|姑|姨|娘|阿婆|老妇|闺蜜|女友|太太|婆婆)")
 _MALE_CHAR_CUE_RE = re.compile(r"(?:他|男|哥|弟|兄|叔|伯|爸|父|夫|爷|大叔|大爷|男友|老公|老头|老翁|小伙)")
 _TRAIT_KEYWORDS = ("冷静", "苛刻", "温和", "犹豫", "警惕", "热心", "强势", "务实", "焦躁", "坦诚", "神秘")
+_GENERIC_PRONOUN_ALIASES = frozenset({"你", "我", "他", "她", "它", "我们", "你们", "他们", "她们", "对方", "自己", "主角"})
+_PROTAG_SELF_NAMES = frozenset({"你", "我", "我们", "你们", "主角", "自己"})
 
 
 def _infer_char_gender_token(hint: str) -> str:
@@ -149,9 +155,11 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                     "请开启深度思考，仔细核对全文中真正出场并产生对白或直接互动的人物数量、姓名、称谓、性别、年龄、身份、性格特征与本步关键举动（严禁遗漏也严禁编造）：\n"
                     "【重要筛选规则】\n"
                     "1. 严禁把纯粹背景/环境描写里一笔带过、未与主角交互的路人写进 new_characters（例如“小卖部老板娘在里屋看电视”“隔壁邻居家空调外机滴水”“楼下有人喊孩子回家吃饭”属于环境描写，绝不入表）！\n"
-                    "2. 凡是在正文里有说话、发消息、互动或核心剧情作用的配角（包括有真名的朋友如「程野」，以及「你妈/妈妈/你爸/前同事」等亲属/关联人）必须全部列出，一个都不能漏。\n"
-                    "3. 如果某配角已在「已有登场人物档案」中出现，需要补全其性别/年龄/性格特征或本步新举动时也可输出同名条目更新；name 优先使用正文真实姓名（如「程野」），仅当原文完全没起名只写了称谓（如「你妈/老板/前同事」）时，为其起一个贴合年龄与性别的2~3字自然中文姓名，并把原文所有称呼（如 [\"你妈\", \"妈\", \"妈妈\"]）写进 aliases。\n"
-                    "4. gender 必须根据称谓、她/他代词、亲属关系严格填写 \"女\" 或 \"男\"（确无任何线索才留空 \"\"）；traits 必须结合正文表现提炼 2~4 个性格特征词；behavior 必须写成10~28字精炼完整的动作/交互概括（严禁截取带半截标点或引号的正文碎片）。\n"
+                    "2. 严禁把「你」「我」「我们」「你们」「主角」作为配角写进 new_characters。\n"
+                    "3. 凡是在正文里有说话、发消息、互动或核心剧情作用的配角（包括有真名的朋友如「江叙」，以及「你妈/妈妈/你爸/前同事」等亲属/关联人）必须全部列出，一个都不能漏。\n"
+                    "4. 凡是正文里已经明确出现真实姓名的人物（例如正文称呼「江叙」），name **必须严格使用正文里的真实姓名**，严禁另起其他名字（如「苏晚」）；如果某配角已在「已有登场人物档案」中出现，需要补全其性别/年龄/性格特征或本步新举动时也可输出同名条目更新；仅当原文完全没起名只写了称谓（如「你妈/老板/前同事」）时，才为其起一个贴合年龄与性别的2~3字自然中文姓名。\n"
+                    "5. aliases 只允许填写正文真实出现的称谓或昵称（如 [\"你妈\", \"妈\", \"妈妈\"]），严禁把「他」「她」「你」「我」「对方」等通用代词放进 aliases。\n"
+                    "6. gender 必须根据称谓、她/他代词、亲属关系严格填写 \"女\" 或 \"男\"（确无任何线索才留空 \"\"）；traits 必须结合正文表现提炼 2~4 个性格特征词；behavior 必须写成10~28字精炼完整的动作/交互概括（严禁截取带半截标点或引号的正文碎片）。\n"
                     '严格输出 JSON：{"time_marker":"故事内时间点","timeline_summary":"15~38字时间线摘要",'
                     '"facts":["客观事实1","客观事实2"],"cause_effect":"因A故B的一句话因果",'
                     '"protagonist_behavior":"主角本步表现出的行动风格",'
@@ -183,20 +191,47 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                         if str(x).strip()
                     ][:3]
                     used_names = {prototype.name, *(p.name for p in existing_persons if p.name)}
+                    existing_name_set = {p.name.strip() for p in existing_persons if (p.name or "").strip()}
+                    narrative_text = narrative or ""
                     raw_chars: list[dict[str, Any]] = []
                     llm_has_char_list = isinstance(data.get("new_characters"), list)
                     for item in (data.get("new_characters") or []):
                         if not isinstance(item, dict):
                             continue
                         raw_name = str(item.get("name") or "").strip()
-                        if not raw_name or raw_name == "你":
+                        if (
+                            not raw_name
+                            or raw_name in _PROTAG_SELF_NAMES
+                            or (prototype.name and raw_name == prototype.name.strip())
+                        ):
                             continue
                         item_copy = dict(item)
                         aliases = list(
                             dict.fromkeys(
-                                str(a).strip() for a in (item_copy.get("aliases") or []) if str(a).strip()
+                                str(a).strip()
+                                for a in (item_copy.get("aliases") or [])
+                                if str(a).strip() and str(a).strip() not in _GENERIC_PRONOUN_ALIASES
                             )
                         )
+                        if (
+                            narrative_text
+                            and raw_name not in narrative_text
+                            and raw_name not in existing_name_set
+                        ):
+                            matched_real = next(
+                                (
+                                    al
+                                    for al in aliases
+                                    if is_likely_personal_name(al)
+                                    and (not prototype.name or al != prototype.name.strip())
+                                    and al in narrative_text
+                                ),
+                                None,
+                            )
+                            if matched_real:
+                                raw_name = matched_real
+                                aliases = [al for al in aliases if al != matched_real]
+                                item_copy["name"] = matched_real
                         norm_gender = _normalize_gender_label(item_copy.get("gender"))
                         if not norm_gender:
                             norm_gender = _infer_char_gender_token(
@@ -232,8 +267,7 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                             item_copy["name"] = real_name
                         else:
                             used_names.add(raw_name)
-                        if aliases:
-                            item_copy["aliases"] = aliases
+                        item_copy["aliases"] = aliases
                         item_copy["gender"] = norm_gender
                         item_copy["age"] = str(item_copy.get("age") or "").strip()[:16]
                         item_copy["traits"] = list(

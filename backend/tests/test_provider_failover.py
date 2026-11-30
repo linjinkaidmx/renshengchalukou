@@ -18,17 +18,18 @@ def test_provider_pool_order_and_multiple_keys() -> None:
         ark_api_key="ark-key-1",
         ark_api_keys="ark-key-2;ark-key-1",
         ark_model="ark-deployment",
-        deepseek_api_key="deepseek-key",
+        deepseek_api_key="deepseek-key-1",
+        deepseek_api_keys="deepseek-key-2;deepseek-key-1",
     )
 
     assert settings.zhihu_api_keys == ("zhida-key-1", "zhida-key-2")
     assert [(item.provider, item.api_key) for item in settings.llm_endpoints] == [
-        ("zhida", "zhida-key-1"),
-        ("zhida", "zhida-key-2"),
         ("ark", "ark-key-1"),
         ("ark", "ark-key-2"),
-        ("deepseek", "deepseek-key"),
+        ("deepseek", "deepseek-key-1"),
+        ("deepseek", "deepseek-key-2"),
     ]
+    assert all(item.provider != "zhida" and "zhida" not in item.model for item in settings.llm_endpoints)
 
 
 def test_provider_order_can_be_changed_and_legacy_ark_env_is_supported(
@@ -38,7 +39,8 @@ def test_provider_order_can_be_changed_and_legacy_ark_env_is_supported(
     monkeypatch.setenv("AI_API_KEY", "legacy-ark-key")
     monkeypatch.setenv("AI_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3")
     monkeypatch.setenv("AI_MODEL", "legacy-ark-model")
-    monkeypatch.setenv("LLM_PROVIDER_ORDER", "ark,zhida")
+    monkeypatch.setenv("LLM_PROVIDER_ORDER", "ark,deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-key")
     monkeypatch.setenv("ZHIHU_ACCESS_SECRET", "zhida-key")
     monkeypatch.delenv("ARK_API_KEY", raising=False)
     monkeypatch.delenv("ARK_MODEL", raising=False)
@@ -47,34 +49,22 @@ def test_provider_order_can_be_changed_and_legacy_ark_env_is_supported(
     assert settings.llm_endpoints[0].provider == "ark"
     assert settings.llm_endpoints[0].api_key == "legacy-ark-key"
     assert settings.llm_endpoints[0].model == "legacy-ark-model"
-    assert settings.llm_endpoints[1].provider == "zhida"
+    assert settings.llm_endpoints[1].provider == "deepseek"
 
 
-def test_zhida_payload_uses_only_documented_fields() -> None:
-    gateway = LLMGateway(
-        EngineSettings(
-            strict_llm=True,
-            zhihu_access_secret="zhida-key",
-            llm_provider_order="zhida,ark,deepseek",
-            ark_api_key="ark-key",
-            ark_model="ark-deployment",
-        )
+def test_zhida_never_enters_llm_pool_even_with_zhihu_secret() -> None:
+    settings = EngineSettings(
+        strict_llm=True,
+        zhihu_access_secret="zhihu-search-only-key",
+        llm_provider_order="zhida,deepseek",
+        deepseek_api_key="deepseek-key",
     )
-    payload = gateway._build_payload(
-        system="system",
-        user="user",
-        temperature=0.2,
-        max_tokens=900,
-        json_mode=True,
-        stream=True,
-        disable_thinking=True,
-        provider="zhida",
-        model="zhida-fast-1p5",
-    )
-
-    assert set(payload) == {"model", "messages", "stream"}
-    assert payload["model"] == "zhida-fast-1p5"
-    assert payload["stream"] is True
+    assert [(item.provider, item.model) for item in settings.llm_endpoints] == [
+        ("deepseek", "deepseek-chat")
+    ]
+    assert settings.zhihu_api_keys == ("zhihu-search-only-key",)
+    assert not hasattr(settings, "zhida_model")
+    assert not hasattr(settings, "zhida_base_url")
 
 
 class _FakeResponse:
@@ -100,51 +90,51 @@ class _FakePostClient:
 
     async def post(self, url: str, *, headers: dict, json: dict):
         self.calls.append({"url": url, "headers": headers, "json": json})
-        if "developer.zhihu.com" in url:
-            return _FakeResponse(200, {"Code": 30002, "Message": "quota exhausted"})
+        if "volces.com" in url:
+            return _FakeResponse(200, {"error": {"code": "quota_exceeded", "message": "quota exhausted"}})
         return _FakeResponse(
             200,
-            {"choices": [{"message": {"content": "ARK_OK 30002"}, "finish_reason": "stop"}]},
+            {"choices": [{"message": {"content": "DEEPSEEK_OK"}, "finish_reason": "stop"}]},
         )
 
 
-_ZHIDA_HTML_400 = (
+_HTML_400 = (
     "<!DOCTYPE html>\\n<html>\\n<head><meta charset=\"utf-8\" />"
-    "<title>知乎</title></head><body>请求异常</body></html>"
+    "<title>网关异常</title></head><body>请求异常</body></html>"
 )
 
 
 @pytest.mark.asyncio
-async def test_non_streaming_zhida_html_400_falls_back_to_ark(
+async def test_non_streaming_html_400_falls_back_to_deepseek(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """zhida 反爬返回 400 + HTML 错页时必须降级，不能把 HTML 抛给前端。"""
+    """网关反爬返回 400 + HTML 错页时必须降级，不能把 HTML 抛给前端。"""
     calls: list[dict] = []
 
     class Html400Client(_FakePostClient):
         async def post(self, url: str, *, headers: dict, json: dict):
             self.calls.append({"url": url, "headers": headers, "json": json})
-            if "developer.zhihu.com" in url:
-                return _FakeResponse(400, {}, text=_ZHIDA_HTML_400)
+            if "volces.com" in url:
+                return _FakeResponse(400, {}, text=_HTML_400)
             return _FakeResponse(
                 200,
-                {"choices": [{"message": {"content": "ARK_OK"}, "finish_reason": "stop"}]},
+                {"choices": [{"message": {"content": "DEEPSEEK_OK"}, "finish_reason": "stop"}]},
             )
 
     monkeypatch.setattr("app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: Html400Client(calls, **kwargs))
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
-            zhihu_access_secret="zhida-key",
-            llm_provider_order="zhida,ark,deepseek",
+            llm_provider_order="ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
+            deepseek_api_key="deepseek-key",
         )
     )
     result = await gateway._post_completion(
         system="system", user="user", temperature=0.2, max_tokens=100
     )
-    assert result["choices"][0]["message"]["content"] == "ARK_OK"
+    assert result["choices"][0]["message"]["content"] == "DEEPSEEK_OK"
     assert len(calls) == 2
 
 
@@ -152,14 +142,14 @@ async def test_non_streaming_zhida_html_400_falls_back_to_ark(
 async def test_streaming_html_400_cascades_to_deepseek(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """zhida 与 ark 都返回 HTML 错页时，流式链路必须一路降级到最终兜底 DeepSeek。"""
+    """前置供应商返回 HTML 错页时，流式链路必须降级到备用 DeepSeek Key。"""
     calls: list[str] = []
 
     class HtmlCascadeClient(_FakeStreamClient):
         def stream(self, method: str, url: str, *, headers: dict, json: dict):
             self.calls.append(url)
-            if "developer.zhihu.com" in url or "volces.com" in url:
-                return _FakeStreamResponse(400, body=_ZHIDA_HTML_400.encode())
+            if "volces.com" in url:
+                return _FakeStreamResponse(400, body=_HTML_400.encode())
             return _FakeStreamResponse(
                 200,
                 [
@@ -175,8 +165,7 @@ async def test_streaming_html_400_cascades_to_deepseek(
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
-            zhihu_access_secret="zhida-key",
-            llm_provider_order="zhida,ark,deepseek",
+            llm_provider_order="ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
             deepseek_api_key="deepseek-key",
@@ -185,7 +174,6 @@ async def test_streaming_html_400_cascades_to_deepseek(
     chunks = [chunk async for chunk in gateway.stream_text("system", "user", require_complete=True)]
     assert chunks == ["DEEPSEEK_FALLBACK_OK"]
     assert calls == [
-        "https://developer.zhihu.com/v1/chat/completions",
         "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
         "https://api.deepseek.com/v1/chat/completions",
     ]
@@ -199,7 +187,7 @@ async def test_html_error_text_never_leaks_to_user(monkeypatch: pytest.MonkeyPat
     class AllHtml400Client(_FakePostClient):
         async def post(self, url: str, *, headers: dict, json: dict):
             self.calls.append({"url": url, "headers": headers, "json": json})
-            return _FakeResponse(400, {}, text=_ZHIDA_HTML_400)
+            return _FakeResponse(400, {}, text=_HTML_400)
 
     monkeypatch.setattr(
         "app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: AllHtml400Client(calls, **kwargs)
@@ -207,7 +195,6 @@ async def test_html_error_text_never_leaks_to_user(monkeypatch: pytest.MonkeyPat
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
-            zhihu_access_secret="zhida-key",
             deepseek_api_key="deepseek-key",
         )
     )
@@ -218,7 +205,7 @@ async def test_html_error_text_never_leaks_to_user(monkeypatch: pytest.MonkeyPat
 
 
 @pytest.mark.asyncio
-async def test_non_streaming_zhida_quota_falls_back_to_ark(
+async def test_non_streaming_quota_falls_back_to_deepseek(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[dict] = []
@@ -226,10 +213,10 @@ async def test_non_streaming_zhida_quota_falls_back_to_ark(
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
-            zhihu_access_secret="zhida-key",
-            llm_provider_order="zhida,ark,deepseek",
+            llm_provider_order="ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
+            deepseek_api_key="deepseek-key",
         )
     )
 
@@ -241,14 +228,12 @@ async def test_non_streaming_zhida_quota_falls_back_to_ark(
         json_mode=True,
     )
 
-    assert result["choices"][0]["message"]["content"] == "ARK_OK 30002"
+    assert result["choices"][0]["message"]["content"] == "DEEPSEEK_OK"
     assert len(calls) == 2
-    assert calls[0]["url"] == "https://developer.zhihu.com/v1/chat/completions"
-    assert calls[0]["headers"]["Authorization"] == "Bearer zhida-key"
-    assert re.fullmatch(r"\d{10}", calls[0]["headers"]["X-Request-Timestamp"])
-    assert set(calls[0]["json"]) == {"model", "messages"}
-    assert calls[1]["url"] == "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
-    assert calls[1]["headers"]["Authorization"] == "Bearer ark-key"
+    assert calls[0]["url"] == "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
+    assert calls[0]["headers"]["Authorization"] == "Bearer ark-key"
+    assert calls[1]["url"] == "https://api.deepseek.com/v1/chat/completions"
+    assert calls[1]["headers"]["Authorization"] == "Bearer deepseek-key"
 
 
 @pytest.mark.asyncio
@@ -266,14 +251,14 @@ async def test_non_retryable_bad_request_does_not_switch_provider(
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
-            zhihu_access_secret="zhida-key",
-            llm_provider_order="zhida,ark,deepseek",
+            llm_provider_order="ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
+            deepseek_api_key="deepseek-key",
         )
     )
 
-    with pytest.raises(LLMCallError, match="zhida"):
+    with pytest.raises(LLMCallError, match="ark"):
         await gateway._post_completion(
             system="system", user="user", temperature=0.2, max_tokens=100
         )
@@ -316,12 +301,12 @@ class _FakeStreamClient:
 
     def stream(self, method: str, url: str, *, headers: dict, json: dict):
         self.calls.append(url)
-        if "developer.zhihu.com" in url:
+        if "volces.com" in url:
             return _FakeStreamResponse(429)
         return _FakeStreamResponse(
             200,
             [
-                'data: {"choices":[{"delta":{"content":"ARK_STREAM_OK"},"finish_reason":null}]}',
+                'data: {"choices":[{"delta":{"content":"DEEPSEEK_STREAM_OK"},"finish_reason":null}]}',
                 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
                 "data: [DONE]",
             ],
@@ -329,7 +314,7 @@ class _FakeStreamClient:
 
 
 @pytest.mark.asyncio
-async def test_streaming_zhida_quota_falls_back_before_first_token(
+async def test_streaming_quota_falls_back_to_deepseek_before_first_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
@@ -337,18 +322,18 @@ async def test_streaming_zhida_quota_falls_back_before_first_token(
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
-            zhihu_access_secret="zhida-key",
-            llm_provider_order="zhida,ark,deepseek",
+            llm_provider_order="ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
+            deepseek_api_key="deepseek-key",
         )
     )
 
     chunks = [chunk async for chunk in gateway.stream_text("system", "user", require_complete=True)]
-    assert chunks == ["ARK_STREAM_OK"]
+    assert chunks == ["DEEPSEEK_STREAM_OK"]
     assert calls == [
-        "https://developer.zhihu.com/v1/chat/completions",
         "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+        "https://api.deepseek.com/v1/chat/completions",
     ]
 
 
@@ -459,16 +444,16 @@ async def test_stream_does_not_switch_after_partial_output(
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
-            zhihu_access_secret="zhida-key",
-            llm_provider_order="zhida,ark,deepseek",
+            llm_provider_order="ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
+            deepseek_api_key="deepseek-key",
         )
     )
 
     with pytest.raises(LLMCallError, match="不能切换"):
         _ = [chunk async for chunk in gateway.stream_text("system", "user", require_complete=True)]
-    assert calls == ["https://developer.zhihu.com/v1/chat/completions"]
+    assert calls == ["https://ark.cn-beijing.volces.com/api/v3/chat/completions"]
 
 
 @pytest.mark.asyncio
@@ -482,7 +467,7 @@ async def test_content_filter_refusal_switches_provider_without_leaking(
     class RefusalThenOkClient(_FakeStreamClient):
         def stream(self, method: str, url: str, *, headers: dict, json: dict):
             self.calls.append(url)
-            if "developer.zhihu.com" in url:
+            if "volces.com" in url:
                 return _FakeStreamResponse(
                     200,
                     [
@@ -507,10 +492,10 @@ async def test_content_filter_refusal_switches_provider_without_leaking(
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
-            zhihu_access_secret="zhida-key",
-            llm_provider_order="zhida,ark,deepseek",
+            llm_provider_order="ark,deepseek",
             ark_api_key="ark-key",
             ark_model="ark-deployment",
+            deepseek_api_key="deepseek-key",
         )
     )
 
@@ -544,10 +529,8 @@ async def test_content_filter_mid_story_still_fails_closed(monkeypatch: pytest.M
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
-            zhihu_access_secret="zhida-key",
-            llm_provider_order="zhida,ark,deepseek",
-            ark_api_key="ark-key",
-            ark_model="ark-deployment",
+            llm_provider_order="deepseek",
+            deepseek_api_key="deepseek-key",
         )
     )
 
@@ -582,14 +565,18 @@ async def test_initial_local_corpus_still_fills_when_topic_detection_dies(
     sources = [getattr(it, "retrieval_source", "") for it in (list(top) + list(backup))]
     assert "local_corpus" in sources, f"本地兜底必须补位，实际 sources={sources}"
 
-def test_default_provider_order_never_uses_ark_credentials() -> None:
+
+def test_default_provider_order_uses_only_deepseek_and_ignores_zhida() -> None:
     settings = EngineSettings(
         zhihu_access_secret="zhida-key",
         ark_api_key="ark-key",
         ark_model="ark-deployment",
         deepseek_api_key="deepseek-key",
     )
-    assert [item.provider for item in settings.llm_endpoints] == ["zhida", "deepseek"]
+    assert [item.provider for item in settings.llm_endpoints] == ["deepseek"]
     assert [item.provider for item in EngineSettings(
         ark_api_key="ark-key", ark_model="ark-deployment", llm_provider_order=""
     ).llm_endpoints] == []
+    assert EngineSettings(
+        zhihu_access_secret="zhida-key", llm_provider_order="zhida"
+    ).llm_endpoints == ()

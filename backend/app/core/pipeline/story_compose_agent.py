@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from typing import Any, AsyncIterator
+import inspect
 import re
 import time
 import logging
@@ -28,20 +29,38 @@ from ..genre_prompts import (
 )
 from ..llm_gateway import LLMGateway
 from ..models import Intent, SourceDigest
-from ..text_guards import clean_markdown_title, looks_like_planning_outline, sanitize_story_prose
+from ..text_guards import (
+    clean_markdown_title,
+    looks_like_planning_outline,
+    normalize_narration_second_person,
+    sanitize_story_prose,
+)
 from ._base import DynamicLLMAgent
 from .schemas import ComposeDecision
 
 _CHOICE_SPLIT = "<<<CHOICES>>>"
 _FS_SPLIT = "<<<FORESHADOW>>>"
 _TITLE_SPLIT = "<<<TITLE>>>"
-
-_FALLBACK_CHOICES = [
-    ("先 cope 眼前的处境", "把眼前的处境先稳住"),
-    ("做一个没有被期待的选择", "走一条别人没料到的路"),
-    ("把真相摊开", "让藏着的那一面见光"),
-    ("转身离开", "不再回头地走开"),
+_CHOICE_SPLIT_RE = re.compile(r"<<<\s*CHOICES\s*>>>")
+_FS_SPLIT_RE = re.compile(r"<<<\s*FORESHADOW\s*>>>")
+_TITLE_SPLIT_RE = re.compile(r"<<<\s*TITLE\s*>>>")
+_OFFLINE_SAFE_CHOICES = [
+    ("当面追问清楚", "把藏着的话摊开问明白"),
+    ("先按兵不动观察", "留出余地看清对方反应"),
+    ("换个切入点试探", "绕开正面冲突另找线索"),
 ]
+
+
+def _prefer_deepseek_kwargs(fn: Any) -> dict[str, Any]:
+    """仅当网关方法签名支持 prefer_providers 或 **kwargs 时传入优先 DeepSeek 参数。"""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return {}
+    supports_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    if supports_varkw or "prefer_providers" in sig.parameters:
+        return {"prefer_providers": ("deepseek",)}
+    return {}
 
 _DECIDE_SYSTEM = (
     "你是互动叙事的『素材适配导演』，不是写手、不是检索员。"
@@ -255,6 +274,7 @@ class StoryComposeAgent(DynamicLLMAgent):
             data = await self.llm.chat_json(
                 _DECIDE_SYSTEM, prompt, temperature=0.3, max_tokens=700,
                 required_keys=("strategy",),
+                **_prefer_deepseek_kwargs(self.llm.chat_json),
             )
         except Exception as exc:  # noqa: BLE001 - LLM 失败按默认策略
             fallback.reason = f"决策 LLM 失败，按默认策略：{str(exc)[:80]}"
@@ -340,13 +360,16 @@ class StoryComposeAgent(DynamicLLMAgent):
             "   - 最后一页（翻转）：就在这个顶点上按翻转方向当场翻转，戛然而止。\n"
             "3. 序章里出现的人物、地点、物件必须与第一章正文一致；最后一页停在翻转发生的瞬间，"
             "不要写翻转之后的事，也不要收尾总结。\n"
-            "4. 短句白描，有画面；不要出现「序幕」「序章」字样，不要标题和解释。\n"
-            '5. 只输出 JSON：{"pages": ["第一页内容", "第二页内容", ...]}'
+            "4. 全程必须使用第二人称「你/你的」称呼主角，严禁在引号外使用第一人称「我/我的」或用第三人称「他/她」指代主角；"
+            "出场的重要配角姓名须与后文完全一致，严禁照抄原帖人名或中途改名。\n"
+            "5. 短句白描，有画面；不要出现「序幕」「序章」字样，不要标题和解释。\n"
+            '6. 只输出 JSON：{"pages": ["第一页内容", "第二页内容", ...]}'
         )
         try:
             data = await self.llm.chat_json(
                 _PROLOGUE_SYSTEM, "\n".join(parts),
                 temperature=0.9, max_tokens=1600, required_keys=("pages",),
+                **_prefer_deepseek_kwargs(self.llm.chat_json),
             )
         except Exception as exc:  # noqa: BLE001 - 序章失败绝不挡开局
             logging.getLogger(__name__).warning("compose_prologue chat_json failed: %s", exc)
@@ -358,7 +381,7 @@ class StoryComposeAgent(DynamicLLMAgent):
         for item in raw:
             if not isinstance(item, str):
                 continue
-            text = item.strip()
+            text = normalize_narration_second_person(item.strip())
             if 6 <= len(text) <= 140:
                 pages.append(text)
         # 页数太少不成戏，宁缺毋滥：走无序章兜底
@@ -392,7 +415,10 @@ class StoryComposeAgent(DynamicLLMAgent):
             f"{pack.persona}\n题材：{pack.label}\n【文风】{pack.voice}\n"
             + (f"{style_block}\n" if style_block else "")
             + f"【题材写作铁律】{rules}\n"
-            + "【通用铁律】全程第二人称「你」；身份贴合主角档案，不抄原帖答主身份；"
+            + "【通用铁律】全程第二人称「你」；引号外叙述、心理、动作描写必须 100% 使用「你」「你的」「你们」，"
+            "严禁在引号外出现第一人称「我」「我的」或用第三人称「他/她」指代主角；"
+            "身份贴合主角档案，不抄原帖答主身份；"
+            "正文里与「你」对话或互动的人物姓名必须与序章、人物账本完全一致，严禁中途改名或把参考素材里的原帖人名混入正文；"
             "写具体场景、动作、对白，不写空洞概括；"
             "严禁复述已写过的场景天气道具动作，回忆最多一句带过立刻回当下；"
             "到岔路口就悬停，不替主角做下一步决定；伏笔要有呼应，别埋无法收回的悬案。\n"
@@ -503,15 +529,55 @@ class StoryComposeAgent(DynamicLLMAgent):
         )
         return system, "\n".join(lines)
 
+    @staticmethod
+    def _split_choice_line(line: str) -> tuple[str, str] | None:
+        cleaned = line.strip().lstrip("-*0123456789.、 ").strip()
+        if not cleaned or cleaned.startswith(("#", "<<<", "---")):
+            return None
+        for sep in ("｜", "|", "——", "—", "：", ":", " - "):
+            if sep in cleaned:
+                left, _, right = cleaned.partition(sep)
+                label = left.strip()
+                hint = right.strip()
+                if not label:
+                    return None
+                if "cope" in label.lower():
+                    return None
+                if label.lower() in ("bold", "steady", "twist", "激进", "稳妥", "转向"):
+                    cut = min(len(hint), 12)
+                    for punct in ("，", "。", "；", "、", " "):
+                        if punct in hint[:cut]:
+                            cut = hint.index(punct)
+                            break
+                    label = hint[:cut].strip()[:12] or "往前走一步"
+                return label[:24], hint[:80] or f"顺着「{label[:10]}」走下去"
+        # 无分隔符但本身是干净的 4~24 字具体行动句，保留而不是粗暴丢弃
+        if (
+            4 <= len(cleaned) <= 24
+            and "cope" not in cleaned.lower()
+            and not any(tok in cleaned for tok in ("标签", "选项格式", "一句话提示"))
+        ):
+            return cleaned[:24], f"顺着「{cleaned[:12]}」走下去"
+        return None
+
     def parse_composed(
         self, text: str
-    ) -> tuple[str, list[dict[str, str]], str, dict[str, Any]]:
-        """把输出切成正文 + 2~3 个分化选项 + 收束旁白 + 伏笔增量。"""
+    ) -> tuple[str, list[dict[str, str]], dict[str, Any]]:
+        """把输出切成正文 + 解析出的 0~3 个分化选项 + 伏笔增量（不塞入无脑兜底选项）。"""
         raw = (text or "").strip()
-        body, tail = raw.split(_CHOICE_SPLIT, 1) if _CHOICE_SPLIT in raw else (raw, "")
+        choice_split = _CHOICE_SPLIT_RE.split(raw, maxsplit=1)
+        if len(choice_split) == 2:
+            body, tail = choice_split[0], choice_split[1]
+        else:
+            body, tail = raw, ""
+
         foreshadow_delta: dict[str, Any] = {"planted": [], "resolved": []}
-        if _FS_SPLIT in tail:
-            tail, fs_tail = tail.split(_FS_SPLIT, 1)
+        # 先从尾部剥离标题段，再切出伏笔段，避免顺序错位时把标题或伏笔行当成选项
+        tail_no_title = _TITLE_SPLIT_RE.split(tail, maxsplit=1)[0]
+        fs_split = _FS_SPLIT_RE.split(tail_no_title, maxsplit=1)
+        choice_block = fs_split[0]
+        if len(fs_split) == 2:
+            fs_tail = _TITLE_SPLIT_RE.split(fs_split[1], maxsplit=1)[0]
             for line in fs_tail.splitlines():
                 line = line.strip().lstrip("-*0123456789.、 ").strip()
                 if "｜" not in line and "|" not in line:
@@ -528,40 +594,71 @@ class StoryComposeAgent(DynamicLLMAgent):
                     foreshadow_delta[key].append(hook)
 
         choices: list[dict[str, str]] = []
-        for line in tail.splitlines():
-            line = line.strip().lstrip("-*0123456789.、 ").strip()
-            if not line:
+        for line in choice_block.splitlines():
+            parsed = self._split_choice_line(line)
+            if not parsed:
                 continue
-            label, sep, hint = line.partition("｜")
-            if not sep:
-                label, sep, hint = line.partition("|")
-            label = label.strip()
-            if not label or not hint.strip():
-                continue
-            # 模型偶尔把张力轴词写成 label（bold/steady/twist），用 hint 的动作句兜底
-            if label.lower() in ("bold", "steady", "twist", "激进", "稳妥", "转向"):
-                hint_text = hint.strip()
-                cut = min(len(hint_text), 12)
-                for punct in ("，", "。", "；", "、", " "):
-                    if punct in hint_text[:cut]:
-                        cut = hint_text.index(punct)
-                        break
-                label = hint_text[:cut].strip()[:12] or "往前走一步"
-            choices.append({
-                "label": label[:24],
-                "hint": hint.strip()[:80] or f"沿着「{label[:10]}」走下去",
-            })
-            if len(choices) >= 3:
-                break
-        # 少于 2 个才用分化兜底补齐；已有 2~3 个不再硬凑，由拼接 Agent 自己定
-        for label, hint in _FALLBACK_CHOICES:
-            if len(choices) >= 2:
-                break
+            label, hint = parsed
             if any(c["label"] == label for c in choices):
                 continue
             choices.append({"label": label, "hint": hint})
+            if len(choices) >= 3:
+                break
         body = sanitize_story_prose(body)
         return body, choices[:3], foreshadow_delta
+
+    async def _repair_choices_via_llm(
+        self,
+        body_text: str,
+        intent: Intent,
+        decision: ComposeDecision | None,
+    ) -> list[dict[str, str]]:
+        """当首幕正文已成稿但模型漏写/写坏选项标记时，基于刚写的正文现场补全 2~3 个分化抉择。"""
+        if self.llm is None or not getattr(self.llm, "is_live", False) or not hasattr(self.llm, "chat_json"):
+            return []
+        pack = select_genre(intent)
+        excerpt = (body_text or "").strip()[-900:]
+        plan_hint = f"\n情节安排参考：{decision.fill_plan}" if decision and decision.fill_plan else ""
+        prompt = (
+            f"故事主题：{intent.theme}｜题材：{pack.label}｜基调：{intent.tone}{plan_hint}\n\n"
+            f"刚才写完的首幕正文末尾：\n{excerpt}\n\n"
+            "请紧接上面最后一幕的处境与在场人物，为主角「你」设计 2 到 3 个方向分明的具体行动选项：\n"
+            "1. 每个 label 为 6~16 字的中文具体动作（动词开头，紧贴当下物件/对话/关系），严禁出现「cope」或任何英文词汇、严禁空洞占位语。\n"
+            "2. 每个 hint 为 8~24 字的一句话后果暗示。\n"
+            '严格输出 JSON：{"choices":[{"label":"...","hint":"..."},{"label":"...","hint":"..."}]}'
+        )
+        try:
+            data = await self.llm.chat_json(
+                "你是《人生岔路口》的互动分支设计总监，只输出贴合当前正文的严格合法 JSON。",
+                prompt,
+                temperature=0.45,
+                max_tokens=500,
+                required_keys=("choices",),
+                **_prefer_deepseek_kwargs(self.llm.chat_json),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).warning("compose_opening_stream _repair_choices_via_llm failed: %s", exc)
+            return []
+        raw_items = data.get("choices") if isinstance(data, dict) else None
+        if not isinstance(raw_items, list):
+            return []
+        repaired: list[dict[str, str]] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label") or "").strip().lstrip("-*0123456789.、 ").strip()
+            hint = str(item.get("hint") or "").strip()
+            if not label or "cope" in label.lower() or len(label) < 3:
+                continue
+            if any(c["label"] == label[:24] for c in repaired):
+                continue
+            repaired.append({
+                "label": label[:24],
+                "hint": hint[:80] or f"顺着「{label[:12]}」走下去",
+            })
+            if len(repaired) >= 3:
+                break
+        return repaired
 
     async def compose_opening_stream(
         self,
@@ -619,49 +716,70 @@ class StoryComposeAgent(DynamicLLMAgent):
         choices: list[dict[str, str]] = []
         fs_delta: dict[str, Any] = {"planted": [], "resolved": []}
         title = ""
+        retry_reason = ""
 
         for attempt in range(2):
             cur_system = system
             cur_user = user
             if attempt > 0:
-                cur_system = system + "\n\n【重要纠偏】严禁输出创作方案、章节定位、大纲、人物要点、Markdown 标题（#）或写作思考过程。"
-                cur_user = user + (
-                    "\n\n【重要纠偏】你上一轮错误输出了创作方案/大纲而非小说正文。请立即全部作废，"
-                    "禁止任何「###」「创作方案」「章节定位」等规划内容，直接从第二人称故事正文第一句开写，"
-                    "最后附上 <<<CHOICES>>>、<<<FORESHADOW>>> 和 <<<TITLE>>>。"
-                )
+                if retry_reason == "short":
+                    cur_system = system + (
+                        f"\n\n【重要纠偏】必须写出完整的 {pages[0]}~{pages[1]} 页小说正文，并用 ---PAGE--- 分页，"
+                        "结尾必须附带 <<<CHOICES>>>（2~3 行「标签｜提示」）、<<<FORESHADOW>>> 和 <<<TITLE>>>。"
+                    )
+                    cur_user = user + (
+                        f"\n\n【重要纠偏】上一轮输出过短且未按要求分页和输出分支选项。"
+                        f"请重新完整写出第二人称首幕故事（{pages[0]}~{pages[1]} 页，每页 {page_chars[0]}~{page_chars[1]} 字，"
+                        "使用 ---PAGE--- 分页），并在末尾严格附上 <<<CHOICES>>>、<<<FORESHADOW>>> 和 <<<TITLE>>>。"
+                    )
+                else:
+                    cur_system = system + "\n\n【重要纠偏】严禁输出创作方案、章节定位、大纲、人物要点、Markdown 标题（#）或写作思考过程。"
+                    cur_user = user + (
+                        "\n\n【重要纠偏】你上一轮错误输出了创作方案/大纲而非小说正文。请立即全部作废，"
+                        "禁止任何「###」「创作方案」「章节定位」等规划内容，直接从第二人称故事正文第一句开写，"
+                        "最后附上 <<<CHOICES>>>、<<<FORESHADOW>>> 和 <<<TITLE>>>。"
+                    )
             full: list[str] = []
             pending_chunks: list[str] = []
             released = bool(prefix)
             aborted_outline = False
-            async for chunk in self.llm.stream_text(
-                cur_system, cur_user, max_tokens=max_tokens, temperature=temperature,
-                disable_thinking=True, require_complete=True,
-            ):
+            stream_kwargs = {
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "disable_thinking": True,
+                "require_complete": True,
+                **_prefer_deepseek_kwargs(self.llm.stream_text),
+            }
+            async for chunk in self.llm.stream_text(cur_system, cur_user, **stream_kwargs):
                 if not chunk:
                     continue
                 if not full:
                     logging.getLogger(__name__).info("opening_llm_ttft_ms=%.1f", (time.perf_counter()-started)*1000)
                 full.append(chunk)
                 buf = "".join(full)
-                body = buf.split(_CHOICE_SPLIT, 1)[0]
+                body = _CHOICE_SPLIT_RE.split(buf, maxsplit=1)[0]
+                has_choice_marker = len(_CHOICE_SPLIT_RE.split(buf, maxsplit=1)) > 1
                 if not released:
                     if looks_like_planning_outline(body):
                         aborted_outline = True
+                        retry_reason = "outline"
                         break
                     pending_chunks.append(chunk)
-                    if len(body) >= 180 or "---PAGE---" in body or _CHOICE_SPLIT in buf:
+                    if len(body) >= 180 or "---PAGE---" in body or has_choice_marker:
                         released = True
                         head_body = sanitize_story_prose(body)
-                        if head_body and _CHOICE_SPLIT not in buf:
+                        if head_body and not has_choice_marker:
                             yield {"event": "delta", "text": head_body}
                         pending_chunks.clear()
                     else:
                         continue
                 else:
                     if body:
-                        yield {"event": "delta", "text": chunk if _CHOICE_SPLIT not in buf else ""}
-                pages_now = [*prefix, *completed_stream_pages(body, pack, max(1, 6 - len(prefix)))]
+                        yield {"event": "delta", "text": chunk if not has_choice_marker else ""}
+                pages_now = [
+                    *prefix,
+                    *[normalize_narration_second_person(p) for p in completed_stream_pages(body, pack, max(1, 6 - len(prefix)))],
+                ]
                 if len(pages_now) > published:
                     published = len(pages_now)
                     work["pages"] = pages_now
@@ -674,18 +792,24 @@ class StoryComposeAgent(DynamicLLMAgent):
             raw = "".join(full)
             if not released and pending_chunks:
                 head_raw = "".join(pending_chunks)
-                head_body = sanitize_story_prose(head_raw.split(_CHOICE_SPLIT, 1)[0])
+                head_body = sanitize_story_prose(_CHOICE_SPLIT_RE.split(head_raw, maxsplit=1)[0])
                 if head_body and not looks_like_planning_outline(head_body):
                     yield {"event": "delta", "text": head_body}
-                    pages_now = [*prefix, *completed_stream_pages(head_raw.split(_CHOICE_SPLIT, 1)[0], pack, max(1, 6 - len(prefix)))]
+                    pages_now = [
+                        *prefix,
+                        *[normalize_narration_second_person(p) for p in completed_stream_pages(_CHOICE_SPLIT_RE.split(head_raw, maxsplit=1)[0], pack, max(1, 6 - len(prefix)))],
+                    ]
                     if len(pages_now) > published:
                         published = len(pages_now)
                         work["pages"] = pages_now
                         yield {"event": "pages", "pages": pages_now}
 
             title = ""
-            if _CHOICE_SPLIT in raw and _TITLE_SPLIT in raw.split(_CHOICE_SPLIT, 1)[1]:
-                raw, title_tail = raw.rsplit(_TITLE_SPLIT, 1)
+            raw_choice_split = _CHOICE_SPLIT_RE.split(raw, maxsplit=1)
+            if len(raw_choice_split) == 2 and _TITLE_SPLIT_RE.search(raw_choice_split[1]):
+                title_parts = _TITLE_SPLIT_RE.split(raw, maxsplit=1)
+                raw = title_parts[0]
+                title_tail = title_parts[1]
                 title = title_tail.strip().splitlines()[0] if title_tail.strip() else ""
             title = clean_markdown_title(title)
             if looks_like_planning_outline(title) or "创作方案" in title or "写作方案" in title:
@@ -694,16 +818,48 @@ class StoryComposeAgent(DynamicLLMAgent):
             body_text, choices, fs_delta = self.parse_composed(raw)
             if not body_text:
                 if attempt == 0 and not prefix:
+                    retry_reason = "short"
                     continue
                 raise RuntimeError("拼接 Agent 未生成正文")
             if looks_like_planning_outline(body_text):
                 if attempt == 0 and not prefix:
+                    retry_reason = "outline"
                     logging.getLogger(__name__).warning("compose_opening_stream output looked like planning outline; retrying cleanly")
                     continue
                 raise RuntimeError("模型输出了创作构思大纲而非故事正文，请重试")
+            if (
+                attempt == 0
+                and not prefix
+                and getattr(self.llm, "strict_required", False)
+                and "---PAGE---" not in raw
+                and len(body_text) < 320
+                and len(choices) < 2
+            ):
+                retry_reason = "short"
+                logging.getLogger(__name__).warning(
+                    "compose_opening_stream output too short/unpaged without choices (chars=%d); retrying cleanly",
+                    len(body_text),
+                )
+                continue
             break
         else:
             raise RuntimeError("模型输出了创作构思大纲而非故事正文，请重试")
+
+        if len(choices) < 2:
+            repaired = await self._repair_choices_via_llm(body_text, intent, decision)
+            for item in repaired:
+                if len(choices) >= 3:
+                    break
+                if not any(c["label"] == item["label"] for c in choices):
+                    choices.append(item)
+        if len(choices) < 2:
+            if getattr(self.llm, "strict_required", False):
+                raise RuntimeError("首幕未生成有效分支选项，请重试")
+            for label, hint in _OFFLINE_SAFE_CHOICES:
+                if len(choices) >= 2:
+                    break
+                if not any(c["label"] == label for c in choices):
+                    choices.append({"label": label, "hint": hint})
         if prefix:
             # The original pages must remain byte-for-byte stable on retry.
             body_text = "\n---PAGE---\n".join([*prefix, body_text])

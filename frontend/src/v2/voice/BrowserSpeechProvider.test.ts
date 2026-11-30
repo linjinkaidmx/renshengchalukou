@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BrowserSpeechProvider } from "./BrowserSpeechProvider";
+import { extractSpokenDialogueText, normalizeSpokenDoorplateNumbers } from "./spokenText";
 import type { SpeechSegment } from "../types";
 
 class FakeUtterance {
@@ -125,6 +126,34 @@ describe("BrowserSpeechProvider", () => {
     const pending = provider.speak(segment);
     spoken[0]?.onerror?.({ error: "interrupted" });
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    vi.unstubAllGlobals();
+  });
+
+  it("normalizes doorplate numbers to digit-by-digit Chinese without altering quantities or dates", async () => {
+    vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
+    const spoken: FakeUtterance[] = [];
+    const synthesis = {
+      getVoices: () => [{ voiceURI: "v1", name: "中文", lang: "zh-CN", default: true } as SpeechSynthesisVoice],
+      speak: (value: FakeUtterance) => {
+        spoken.push(value);
+        queueMicrotask(() => value.onend?.());
+      },
+      cancel: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as SpeechSynthesis;
+    const provider = new BrowserSpeechProvider(synthesis);
+
+    expect(extractSpokenDialogueText("【敲门】 门牌号702，里面有人吗？")).toBe("门牌号七零二，里面有人吗？");
+    expect(extractSpokenDialogueText("我们就住702室，5月20号刚搬来。")).toBe("我们就住七零二室，5月20号刚搬来。");
+    expect(normalizeSpokenDoorplateNumbers("花了702块钱，第702页写着3栋702。")).toBe(
+      "花了702块钱，第702页写着3栋七零二。",
+    );
+
+    await provider.speak({ ...segment, text: "门牌号是“702”，702的门开着。" });
+    expect(spoken[0]?.text).toBe("门牌号是“七零二”，七零二的门开着。");
     vi.unstubAllGlobals();
   });
 });

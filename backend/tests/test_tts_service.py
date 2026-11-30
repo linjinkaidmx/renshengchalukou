@@ -12,6 +12,7 @@ from app.core.tts_service import (
     TTSNotConfiguredError,
     TTSService,
     extract_spoken_dialogue_text,
+    normalize_spoken_doorplate_numbers,
 )
 
 
@@ -1020,6 +1021,295 @@ def test_six_archetype_voice_selection_and_strict_age_thresholds(tmp_path, monke
     assert posts[0]["url"].endswith("/v_mid_m")
     assert "instructions" not in posts[0]["json"]
     assert posts[0]["json"]["voice_settings"] == {"speed": 1.0}
+
+
+def test_young_female_avoids_robotic_breeze_voices_and_edge_prefers_xiaoxiao(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    posts: list[dict[str, object]] = []
+
+    class _Resp:
+        def __init__(self, *, json_data=None, content: bytes = b"") -> None:
+            self._json = json_data
+            self.content = content
+            self.status_code = 200
+
+        def json(self):
+            return self._json
+
+        def raise_for_status(self) -> None:
+            pass
+
+    realistic_catalog = [
+        {"voice_id": "voc_rn489h83rcvs", "name": "大肥鱼（偶像版）", "gender": "female", "age": "young", "description": "明亮轻盈的亲近女声"},
+        {"voice_id": "voc_5cemd59kz4cz", "name": "冰下弦音", "gender": "female", "age": "young", "description": "空灵歌咏"},
+        {"voice_id": "voc_jgkfvjryu84b", "name": "清雅引路人", "gender": "female", "age": "young", "description": "智能客服语音交互"},
+        {"voice_id": "voc_b86bfwct4cjn", "name": "香农小姐", "gender": "female", "age": "young", "description": "清冷疏离年轻女声"},
+        {"voice_id": "voc_p36dbdewwvae", "name": "邻家暖心", "gender": "female", "age": "young", "description": "亲切自然的生活气息女声"},
+        {"voice_id": "voc_enjt9va5bdr5", "name": "率真生活家", "gender": "female", "age": "young", "description": "自然生活化真实人声"},
+        {"voice_id": "voc_wkzpcy2xxwch", "name": "寒蝉余音", "gender": "female", "age": "young", "description": "现代都市广播剧女声"},
+        {"voice_id": "voc_pyum6u5hhakh", "name": "暖心健身教练", "gender": "male", "age": "young", "description": "温暖青年男声"},
+    ]
+
+    class _Client:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def get(self, _url: str, *, headers=None, params=None):
+            return _Resp(json_data={"voices": realistic_catalog})
+
+        async def post(self, url: str, *, params=None, headers=None, json=None):
+            posts.append({"url": url, "json": json})
+            return _Resp(content=b"ID3-NATURAL-FEMALE")
+
+    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    svc = TTSService(breeze_api_key="brz_natural_f", cache_dir=tmp_path / "tts-natural-f")
+    catalog = asyncio.run(svc.list_voices())
+
+    disfavored = {"voc_rn489h83rcvs", "voc_5cemd59kz4cz", "voc_jgkfvjryu84b", "voc_b86bfwct4cjn"}
+    preferred = {"voc_p36dbdewwvae", "voc_enjt9va5bdr5", "voc_wkzpcy2xxwch"}
+
+    # 1. 多名青年女性角色连续分配均只选自然人声池，绝不选中机械/虚拟偶像/客服音色
+    chosen_ids: set[str] = set()
+    for idx in range(3):
+        vid = svc.resolve_voice_id(
+            None,
+            gender="女",
+            age="24岁",
+            character_id=f"yf-{idx}",
+            voices=catalog,
+            exclude_voice_ids=chosen_ids,
+        )
+        assert vid in preferred
+        assert vid not in disfavored
+        chosen_ids.add(vid)
+    assert chosen_ids == preferred
+
+    # 2. 旧存档或前端缓存若传入机械女声 ID（如 voc_rn489h83rcvs），resolve_voice_id 与 synthesize 会自动替换为自然女声
+    replaced = svc.resolve_voice_id("voc_rn489h83rcvs", gender="女", age="25岁", character_id="yf-legacy", voices=catalog)
+    assert replaced in preferred
+    asyncio.run(svc.synthesize("先坐下喘口气吧。", voice_id="voc_rn489h83rcvs", gender="女", age="25岁", character_id="yf-legacy"))
+    assert len(posts) == 1
+    assert any(posts[0]["url"].endswith(f"/{vid}") for vid in preferred)
+
+    # 3. 男声配音不受女声过滤逻辑影响
+    assert svc.resolve_voice_id(None, gender="男", age="25岁", character_id="ym-1", voices=catalog) == "voc_pyum6u5hhakh"
+
+    # 4. edge-tts 降级模式下青年女优先选用更自然的 zh-CN-XiaoxiaoNeural，而非 zh-CN-XiaoyiNeural
+    edge_svc = TTSService(breeze_api_key="", zhipu_api_key="", cache_dir=tmp_path / "tts-edge-yf")
+    assert edge_svc.resolve_voice_id(None, gender="女", age="22岁") == "zh-CN-XiaoxiaoNeural"
+
+
+def test_normalize_spoken_doorplate_numbers_and_tts_payload(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 正例：各类门牌号、房号、楼栋、独立 X0X 门牌均读成逐位中文
+    assert normalize_spoken_doorplate_numbers("门牌号702") == "门牌号七零二"
+    assert normalize_spoken_doorplate_numbers("门牌号是“702”") == "门牌号是“七零二”"
+    assert normalize_spoken_doorplate_numbers("702室") == "七零二室"
+    assert normalize_spoken_doorplate_numbers("702号") == "七零二号"
+    assert normalize_spoken_doorplate_numbers("3栋702") == "3栋七零二"
+    assert normalize_spoken_doorplate_numbers("2单元1402") == "2单元一四零二"
+    assert normalize_spoken_doorplate_numbers("我就住702。") == "我就住七零二。"
+    assert normalize_spoken_doorplate_numbers("702的门开着") == "七零二的门开着"
+    assert normalize_spoken_doorplate_numbers("3-702") == "3-七零二"
+    assert extract_spoken_dialogue_text("【指了指门】 门牌号702，别敲错了。") == "门牌号七零二，别敲错了。"
+
+    # 反例：金额、人数、页码、日期、小数、整百数均保持原样
+    assert normalize_spoken_doorplate_numbers("花了702块钱") == "花了702块钱"
+    assert normalize_spoken_doorplate_numbers("一共702人") == "一共702人"
+    assert normalize_spoken_doorplate_numbers("一共702") == "一共702"
+    assert normalize_spoken_doorplate_numbers("第702页") == "第702页"
+    assert normalize_spoken_doorplate_numbers("5月20号") == "5月20号"
+    assert normalize_spoken_doorplate_numbers("702.5米") == "702.5米"
+    assert normalize_spoken_doorplate_numbers("只有500") == "只有500"
+
+    # 端到端合成校验：发送给 TTS 的文本已是“七零二”
+    edge_calls: list[dict[str, str]] = []
+
+    class _FakeCommunicate:
+        def __init__(self, *, text: str, voice: str, rate: str) -> None:
+            edge_calls.append({"text": text, "voice": voice, "rate": rate})
+
+        async def stream(self):
+            yield {"type": "audio", "data": b"ID3-DOORPLATE"}
+
+    monkeypatch.setitem(sys.modules, "edge_tts", types.SimpleNamespace(Communicate=_FakeCommunicate))
+    svc = TTSService(breeze_api_key="", zhipu_api_key="", cache_dir=tmp_path / "tts-doorplate")
+    asyncio.run(svc.synthesize("【抬头看了一眼】 门牌号702，进去吧。", voice_id="auto:male"))
+    assert edge_calls[0]["text"] == "门牌号七零二，进去吧。"
+
+
+def test_standard_mandarin_and_taiwan_only_and_accent_free_old_female(tmp_path) -> None:
+    edge_svc = TTSService(breeze_api_key="", zhipu_api_key="", cache_dir=tmp_path / "tts-edge-std")
+    edge_ids = {item["voice_id"] for item in EDGE_VOICES}
+    assert "zh-CN-liaoning-XiaobeiNeural" not in edge_ids
+    assert "zh-CN-shaanxi-XiaoniNeural" not in edge_ids
+    assert {"zh-TW-HsiaoYuNeural", "zh-TW-HsiaoChenNeural", "zh-TW-YunJheNeural"} <= edge_ids
+
+    # edge-tts 下老者女音选用台配温润女声，不再选东北方言；且旧方言 ID 会自动替换
+    assert edge_svc.resolve_voice_id(None, gender="女", age="68岁") == "zh-TW-HsiaoYuNeural"
+    assert edge_svc.is_voice_compatible("zh-CN-liaoning-XiaobeiNeural") is False
+    assert edge_svc.is_voice_compatible("zh-CN-shaanxi-XiaoniNeural") is False
+    replaced_edge = edge_svc.resolve_voice_id("zh-CN-liaoning-XiaobeiNeural", gender="女", age="68岁", character_id="grandma")
+    assert replaced_edge in {"zh-TW-HsiaoYuNeural", "zh-CN-XiaoxiaoNeural", "zh-TW-HsiaoChenNeural"}
+
+    # Breeze 下老者女优先选标准普通话岁月/沉稳声线，避开有口音/史诗/非人声线；男方言声线同样避开且不跨性别
+    breeze_svc = TTSService(breeze_api_key="brz_std_only", cache_dir=tmp_path / "tts-breeze-std")
+    catalog = [
+        {"voice_id": "voc_58h2py5d6hn6", "name": "暮光守望者", "gender": "female", "age": "old", "description": "老年女性导师"},
+        {"voice_id": "voc_nxgv55wsyysv", "name": "荒原吟游者", "gender": "female", "age": "old", "description": "奇幻预言老年女声"},
+        {"voice_id": "voc_522jzr944zs4", "name": "古木假面", "gender": "female", "age": "old", "description": "非人低语"},
+        {"voice_id": "voc_v3gem9vgcu27", "name": "岁月留声机", "gender": "female", "age": "middle_aged", "description": "岁月清醒感普通话女声"},
+        {"voice_id": "voc_bep9kqd3enwb", "name": "旷野守望者", "gender": "female", "age": "middle_aged", "description": "厚实沉稳普通话女声"},
+        {"voice_id": "voc_gqbgz3s6g9z7", "name": "荒漠信使", "gender": "male", "age": "middle_aged", "description": "西北气息男中音"},
+        {"voice_id": "voc_4zu675fmv6g5", "name": "温谈", "gender": "male", "age": "middle_aged", "description": "自然普通话成熟男声"},
+    ]
+
+    picked_old_f = breeze_svc.resolve_voice_id(None, gender="女", age="65岁", character_id="old-f-1", voices=catalog)
+    assert picked_old_f in {"voc_v3gem9vgcu27", "voc_bep9kqd3enwb"}
+    assert breeze_svc.resolve_voice_id("voc_58h2py5d6hn6", gender=None, age="65岁", character_id="old-f-legacy", voices=catalog) in {
+        "voc_v3gem9vgcu27",
+        "voc_bep9kqd3enwb",
+    }
+    assert breeze_svc.resolve_voice_id("voc_gqbgz3s6g9z7", gender=None, age="45岁", character_id="mid-m-accent", voices=catalog) == "voc_4zu675fmv6g5"
+
+
+def test_breeze_multi_key_pool_rotation_and_failover(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """BREEZE_API_KEY + BREEZE_API_KEYS 应自动合并去重、轮询并在 429/401 时无缝切换备用 Key。"""
+    import app.core.tts_service as tts_mod
+
+    tts_mod._BREEZE_KEY_COOLDOWNS.clear()
+    tts_mod._BREEZE_KEY_CURSOR = 0
+
+    monkeypatch.setenv("BREEZE_API_KEY", "key_primary_1")
+    monkeypatch.setenv("BREEZE_API_KEYS", "key_backup_2, key_primary_1")
+    svc = TTSService(cache_dir=tmp_path / "tts-multikey")
+    assert svc.breeze_api_keys == ("key_primary_1", "key_backup_2")
+    assert svc.breeze_api_key == "key_primary_1"
+
+    # 显式传入 breeze_api_key="" 仍可关闭 Breeze，不被环境变量污染
+    disabled_breeze = TTSService(breeze_api_key="", cache_dir=tmp_path / "tts-disabled-breeze")
+    assert disabled_breeze.breeze_api_keys == ()
+    assert disabled_breeze.active_provider == "edge"
+
+    seen_calls: list[tuple[str, str]] = []
+
+    class _FailoverResp:
+        def __init__(self, status_code: int, *, json_data=None, content: bytes = b"") -> None:
+            self.status_code = status_code
+            self._json = json_data
+            self.content = content
+
+        def json(self):
+            return self._json
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                req = httpx.Request("POST", "https://api.breeze.blue/v1/test")
+                resp = httpx.Response(self.status_code, request=req)
+                raise httpx.HTTPStatusError(f"http {self.status_code}", request=req, response=resp)
+
+    class _FailoverStreamResp:
+        def __init__(self, status_code: int, chunks: list[bytes]) -> None:
+            self.status_code = status_code
+            self._chunks = chunks
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                req = httpx.Request("POST", "https://api.breeze.blue/v1/stream")
+                resp = httpx.Response(self.status_code, request=req)
+                raise httpx.HTTPStatusError(f"http {self.status_code}", request=req, response=resp)
+
+        async def aiter_bytes(self, chunk_size: int = 4096):
+            for c in self._chunks:
+                yield c
+
+    class _FailoverClient:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def get(self, url: str, *, headers=None, params=None):
+            key = str((headers or {}).get("xi-api-key") or "")
+            seen_calls.append(("GET", key))
+            if key == "key_primary_1":
+                return _FailoverResp(429)
+            return _FailoverResp(
+                200,
+                json_data={
+                    "voices": [
+                        {
+                            "voice_id": "voc_p36dbdewwvae",
+                            "name": "邻家暖心",
+                            "gender": "female",
+                            "age": "young",
+                            "tone": ["warm"],
+                            "description": "自然生活化女声",
+                        }
+                    ]
+                },
+            )
+
+        async def post(self, url: str, *, params=None, headers=None, json=None):
+            key = str((headers or {}).get("xi-api-key") or "")
+            seen_calls.append(("POST", key))
+            if key == "key_primary_1":
+                return _FailoverResp(401)
+            return _FailoverResp(200, content=b"ID3-BACKUP-OK")
+
+        def stream(self, method: str, url: str, *, params=None, headers=None, json=None):
+            key = str((headers or {}).get("xi-api-key") or "")
+            seen_calls.append(("STREAM", key))
+            if key == "key_primary_1":
+                return _FailoverStreamResp(429, [])
+            return _FailoverStreamResp(200, [b"ID3-STREAM-BACKUP"])
+
+    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _FailoverClient)
+    monkeypatch.setattr("app.core.tts_service._REAL_HTTPX_ASYNC_CLIENT", object)
+
+    # 1. 拉取目录遇到 429 自动切换 backup key
+    voices = asyncio.run(svc.list_voices())
+    assert voices and voices[0]["voice_id"] == "voc_p36dbdewwvae"
+    assert ("GET", "key_primary_1") in seen_calls and ("GET", "key_backup_2") in seen_calls
+
+    # 2. 普通合成遇到 401 自动切换 backup key（不误掉到 edge）
+    tts_mod._BREEZE_KEY_COOLDOWNS.clear()
+    tts_mod._BREEZE_KEY_CURSOR = 0
+    audio, media_type = asyncio.run(svc.synthesize("测试第一句。", voice_id="voc_p36dbdewwvae"))
+    assert audio == b"ID3-BACKUP-OK"
+    assert media_type == "audio/mpeg"
+
+    # 3. 流式合成遇到 429 在首字节前切换 backup key
+    tts_mod._BREEZE_KEY_COOLDOWNS.clear()
+    tts_mod._BREEZE_KEY_CURSOR = 0
+    prep = asyncio.run(svc.prepare_stream("测试第二句流式。", voice_id="voc_p36dbdewwvae"))
+    assert prep is not None and prep.ticket_id is not None
+
+    async def _collect_stream():
+        return b"".join([c async for c in svc.stream_by_ticket(prep.ticket_id)])
+
+    stream_bytes = asyncio.run(_collect_stream())
+    assert stream_bytes == b"ID3-STREAM-BACKUP"
+
+
+
 
 
 

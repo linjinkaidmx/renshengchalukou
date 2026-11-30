@@ -244,48 +244,6 @@
   opacity: 1;
 }
 
-/* BgmHost 全局悬浮音乐键（宣纸青绿玉扣风格）；故事页由角标条接管并隐藏 */
-.bgm-global-btn {
-  position: fixed;
-  top: 14px;
-  right: 16px;
-  z-index: 1200;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 1px solid rgba(33, 83, 77, 0.24);
-  background: rgba(252, 247, 238, 0.92);
-  color: #19443e;
-  box-shadow: 0 4px 14px rgba(25, 68, 62, 0.1), inset 0 1px 0 rgba(255, 253, 249, 0.9);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  transition:
-    transform 200ms var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)),
-    border-color 200ms ease,
-    background 200ms ease,
-    opacity 200ms ease;
-}
-.bgm-global-btn.is-muted {
-  color: #6b7b73;
-  opacity: 0.74;
-}
-.bgm-global-btn:hover {
-  transform: translateY(-1.5px);
-  border-color: rgba(33, 83, 77, 0.46);
-  background: #fffdf9;
-  opacity: 1;
-}
-.bgm-global-btn:active {
-  transform: scale(0.94);
-}
-body:has(.v2-story-controls) .bgm-global-btn {
-  display: none;
-}
 /* 普通阅读模式给固定角标条留出顶部空间；Gal 舞台本来就是全屏，不需要 */
 body:has(.v2-story-controls) .v2-page:not(:has(.gal)) {
   padding-top: 58px;

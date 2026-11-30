@@ -262,7 +262,7 @@ class LLMGateway:
     def ensure_live(self) -> None:
         if not self.is_live:
             raise LLMCallError(
-                "当前已启用强制 LLM 模式，但未检测到有效的 ZHIHU_ACCESS_SECRET / ARK_API_KEY / DEEPSEEK_API_KEY。",
+                "当前已启用强制 LLM 模式，但未检测到有效的 DEEPSEEK_API_KEY / ARK_API_KEY。",
                 status_code=503,
             )
 
@@ -281,20 +281,6 @@ class LLMGateway:
         model: str | None = None,
         thinking_mode: str | None = None,
     ) -> dict[str, Any]:
-        # Zhida's official contract guarantees only model/messages/stream.
-        # Do not send OpenAI extensions such as temperature, max_tokens or response_format.
-        if provider == "zhida":
-            payload: dict[str, Any] = {
-                "model": model or self.settings.active_llm_model,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-            }
-            if stream:
-                payload["stream"] = True
-            return payload
-
         if enable_thinking:
             mode = thinking_mode if provider is not None else "thinking_enabled_obj"
             eff_max_tokens = max(max_tokens, self.settings.llm_min_tokens_when_thinking, 4096)
@@ -385,9 +371,7 @@ class LLMGateway:
         )
         failures: list[str] = []
         for candidate in candidates:
-            if candidate.protocol == "zhida":
-                thinking_modes: list[str | None] = [None]
-            elif enable_thinking:
+            if enable_thinking:
                 if "volces.com" in candidate.base_url.lower() or "deepseek.com" in candidate.base_url.lower():
                     thinking_modes = ["thinking_enabled_obj", "enable_thinking_true", None]
                 else:
@@ -396,7 +380,7 @@ class LLMGateway:
                 thinking_modes = ["thinking_obj", "enable_thinking", None]
             else:
                 thinking_modes = ["enable_thinking", "thinking_obj", None]
-            if not enable_thinking and disable_thinking and candidate.protocol != "zhida":
+            if not enable_thinking and disable_thinking:
                 thinking_modes = ["thinking_obj"] + [m for m in thinking_modes if m != "thinking_obj"]
 
             target_model = candidate.model
@@ -415,8 +399,6 @@ class LLMGateway:
                     "Authorization": f"Bearer {candidate.api_key}",
                     "Content-Type": "application/json",
                 }
-                if candidate.protocol == "zhida":
-                    headers["X-Request-Timestamp"] = str(int(time.time()))
                 payload = self._build_payload(
                     system=system,
                     user=user,
@@ -433,8 +415,7 @@ class LLMGateway:
                     async with httpx.AsyncClient(timeout=timeout) as client:
                         resp = await client.post(url, headers=headers, json=payload)
                     if (
-                        candidate.protocol != "zhida"
-                        and self._is_unknown_thinking_param_error(resp.status_code, resp.text)
+                        self._is_unknown_thinking_param_error(resp.status_code, resp.text)
                         and mode_index + 1 < len(thinking_modes)
                     ):
                         mode_index += 1
@@ -500,6 +481,7 @@ class LLMGateway:
         temperature: float = 0.75,
         max_tokens: int = 1600,
         disable_thinking: bool = False,
+        prefer_providers: tuple[str, ...] | None = None,
     ) -> str | None:
         if not self.is_live:
             if self.settings.strict_llm:
@@ -517,6 +499,7 @@ class LLMGateway:
                 max_tokens=cur_max_tokens,
                 json_mode=False,
                 disable_thinking=disable_thinking,
+                prefer_providers=prefer_providers,
             )
             if not isinstance(data, dict):
                 cur_max_tokens = self._expanded_retry_tokens(cur_max_tokens)
@@ -648,6 +631,7 @@ class LLMGateway:
         max_tokens: int = 1600,
         disable_thinking: bool = False,
         require_complete: bool = False,
+        prefer_providers: tuple[str, ...] | None = None,
     ) -> AsyncIterator[str]:
         """流式输出；只在尚未吐出正文前切换供应商，避免跨供应商拼接半截内容。"""
         if not self.is_live:
@@ -655,11 +639,15 @@ class LLMGateway:
                 self.ensure_live()
             return
 
-        candidates = self.settings.llm_endpoints
+        candidates = list(self.settings.llm_endpoints)
         if not candidates:
             if require_complete:
                 raise LLMCallError("没有配置可用的大模型供应商 Key。", status_code=503)
             return
+
+        if prefer_providers:
+            rank = {name.lower(): idx for idx, name in enumerate(prefer_providers)}
+            candidates.sort(key=lambda ep: rank.get(ep.provider.lower(), len(rank)))
 
         timeout = httpx.Timeout(
             connect=15.0,
@@ -669,13 +657,11 @@ class LLMGateway:
         )
         failures: list[str] = []
         for candidate in candidates:
-            if candidate.protocol == "zhida":
-                thinking_modes: list[str | None] = [None]
-            elif "volces.com" in candidate.base_url.lower() or "deepseek.com" in candidate.base_url.lower():
-                thinking_modes = ["thinking_obj", "enable_thinking", None]
+            if "volces.com" in candidate.base_url.lower() or "deepseek.com" in candidate.base_url.lower():
+                thinking_modes: list[str | None] = ["thinking_obj", "enable_thinking", None]
             else:
                 thinking_modes = ["enable_thinking", "thinking_obj", None]
-            if disable_thinking and candidate.protocol != "zhida":
+            if disable_thinking:
                 thinking_modes = ["thinking_obj"] + [m for m in thinking_modes if m != "thinking_obj"]
 
             mode_index = 0
@@ -686,8 +672,6 @@ class LLMGateway:
                     "Authorization": f"Bearer {candidate.api_key}",
                     "Content-Type": "application/json",
                 }
-                if candidate.protocol == "zhida":
-                    headers["X-Request-Timestamp"] = str(int(time.time()))
                 payload = self._build_payload(
                     system=system,
                     user=user,
@@ -705,8 +689,7 @@ class LLMGateway:
                     async with httpx.AsyncClient(timeout=timeout) as client:
                         async with client.stream("POST", url, headers=headers, json=payload) as resp:
                             if (
-                                candidate.protocol != "zhida"
-                                and resp.status_code in (400, 422)
+                                resp.status_code in (400, 422)
                                 and self._is_unknown_thinking_param_error(
                                     resp.status_code,
                                     (await resp.aread()).decode("utf-8", errors="ignore"),

@@ -12,6 +12,7 @@ import { StorySettings } from "../components/StorySettings";
 import { syncGalFontScale } from "../components/galFontScale";
 import { StoryRecovery } from "../components/StoryRecovery";
 import { OpeningGate } from "../components/OpeningGate";
+import { ClassicalPlaqueBadge, GoldenBrushSwoosh } from "../components/GateDecorations";
 import { XuanAmbientMotes } from "../components/XuanAmbientMotes";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
@@ -37,6 +38,15 @@ import { useV2Store } from "../store";
 const GENRE_BG_IDS = new Set([
   "realistic", "romance", "healing", "angst", "uplift", "suspense", "horror", "fantasy",
 ]);
+
+const DARK_PROLOGUE_GENRE_RE = /恐怖|惊悚|悬疑|推理|灵异/;
+
+function isDarkPrologueGenre(genreId: string, storyType?: string | null): boolean {
+  const key = genreId.trim().toLowerCase();
+  if (key === "horror" || key === "suspense") return true;
+  if (DARK_PROLOGUE_GENRE_RE.test(genreId)) return true;
+  return Boolean(storyType && DARK_PROLOGUE_GENRE_RE.test(storyType));
+}
 
 function isValidBgUrl(url?: string | null): url is string {
   return Boolean(url && !url.startsWith("placeholder://"));
@@ -442,6 +452,7 @@ export function V2StoryPage() {
   const atLastPage = safePageIndex >= Math.max(0, pages.length - 1);
   const genreId = node?.genre || run?.intent?.genre || "realistic";
   const genreLabel = labelOf(genreId);
+  const isDarkPrologue = isDarkPrologueGenre(genreId, run?.story_type);
   const displayChoices = reviewItem ? reviewItem.choices : (node?.choices ?? []);
   const displaySpeechSegments = reviewItem ? reviewItem.speech_segments : node?.speech_segments;
   // Galgame 模式：节点带逐句说话人结构就走全屏舞台 + 点击逐句推进；
@@ -870,7 +881,7 @@ export function V2StoryPage() {
 
   return (
     <main className={`v2-page v2-page-with-rail ${showOpeningGate ? "is-xuan-theme is-loading-stage" : ""} ${ambientBgUrl ? "has-ambient" : ""}`}>
-      {showOpeningGate && <XuanAmbientMotes />}
+      {showOpeningGate && !showPrologueStage && <XuanAmbientMotes />}
       {ambientBgUrl && (
         <div
           className={`v2-ambient-backdrop ${introPhase === "entered" ? "is-entering" : ""}`}
@@ -919,13 +930,32 @@ export function V2StoryPage() {
       {showOpeningGate && (
         showPrologueStage ? (
           <section
-            className={`v2-card v2-story v2-opening-gate ${introPhase === "exiting" ? "is-exiting" : ""} is-prologue`}
+            className={`v2-card v2-story v2-opening-gate ${introPhase === "exiting" ? "is-exiting" : ""} is-prologue ${isDarkPrologue ? "is-prologue-dark" : ""} ${prologuePageDone ? "is-page-done" : ""}`}
             aria-label="第一幕序章"
             onClick={handlePrologueNext}
           >
             <>
+              {!isDarkPrologue && <XuanAmbientMotes className="v2-xuan-motes v2-prologue-motes" />}
               <div className="v2-prologue-column">
-                <span className="v2-prologue-marker">序 章</span>
+                {isDarkPrologue ? (
+                  <span className="v2-prologue-marker">序 章</span>
+                ) : (
+                  <>
+                    <div
+                      className="v2-opening-gate__filament"
+                      aria-hidden="true"
+                      style={{ transform: `scaleX(${Math.max(0.14, (prologuePageIdx + 1) / Math.max(1, gateProloguePages.length))})` }}
+                    />
+                    <span className="v2-gate-corner v2-gate-corner--tl" aria-hidden="true" />
+                    <span className="v2-gate-corner v2-gate-corner--tr" aria-hidden="true" />
+                    <span className="v2-gate-corner v2-gate-corner--bl" aria-hidden="true" />
+                    <span className="v2-gate-corner v2-gate-corner--br" aria-hidden="true" />
+                    <header className="v2-prologue-head">
+                      <ClassicalPlaqueBadge text="序 章" className="v2-prologue-marker" />
+                      <GoldenBrushSwoosh gradientId="v2PrologueSwooshGrad" />
+                    </header>
+                  </>
+                )}
                 <p className="v2-prologue-text">
                   {prologuePageText.slice(0, prologueTyped)}
                   <span className="v2-prologue-caret" aria-hidden="true" />
