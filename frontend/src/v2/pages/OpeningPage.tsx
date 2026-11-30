@@ -77,15 +77,23 @@ export function V2OpeningPage() {
   const pct = Math.min(100, Math.max(0, progress?.progress ?? 0));
 
   if (error || (!openingCandidates.length && (busy || !run))) {
-    return <main className="v2-page is-xuan-theme">
+    return <main className="v2-page is-xuan-theme is-loading-stage">
       <StoryRecovery busy={!error && (busy || !run)} error={error} message={progress?.message}
+        busyTitle="正在准备开局"
+        errorTitle="开局准备中断"
+        errorMessage="开局候选或定基文尚未准备完成，可以继续尝试。"
+        busyActionLabel="正在准备…"
+        retryLabel={retryOpeningId ? "继续生成第一幕" : "重新读取开局候选"}
         onRetry={() => retryOpeningId ? void onConfirm() : load()}
         onBack={() => nav("/v2#story-archives")} />
     </main>;
   }
   if (!openingCandidates.length && run?.status !== "running" && run?.status !== "completed" && !run?.opening_id) {
-    return <main className="v2-page is-xuan-theme">
+    return <main className="v2-page is-xuan-theme is-loading-stage">
       <StoryRecovery busy={false} error="暂无开局候选，请继续生成。"
+        errorTitle="暂时没有开局候选"
+        errorMessage="当前没有可用的开局候选，可以重新读取。"
+        retryLabel="重新读取开局候选"
         onRetry={load} onBack={() => nav("/v2#story-archives")} />
     </main>;
   }

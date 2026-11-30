@@ -162,11 +162,18 @@
     min-height: 100dvh;
     padding: clamp(28px, 4vh, 54px) var(--game-gutter) 84px;
   }
+  .v2-page.is-xuan-theme.is-loading-stage,
+  .v2-page.v2-page-with-rail.is-xuan-theme.is-loading-stage {
+    padding: clamp(66px, 7.5vh, 88px) var(--game-gutter) clamp(128px, 22vh, 224px);
+  }
   .v2-page.v2-page-with-rail:has(.gal) { padding: 0; }
   .v2-page::after {
     width: 100%;
     background-size: cover;
     mask-image: linear-gradient(transparent, black 72%);
+  }
+  .v2-page.is-xuan-theme.is-loading-stage::after {
+    display: none;
   }
   .v2-page .v2-topbar { min-height: 48px; }
   .v2-page .v2-opening-grid, .v2-page .mg-lab-grid {

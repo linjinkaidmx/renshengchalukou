@@ -1,11 +1,8 @@
 /**
  * BgmHost —— 全局 BGM 宿主（挂在 App 根部，与登录弹层/AskUser 同级）。
  *
- * 职责：
- * 1. 监听首次用户手势解锁音频（浏览器规定"没点过页面不许出声"）；
- * 2. 右上角常驻控制块：正在播放的曲名 + 静音开关 + 音量滑条
- *    （静音/音量偏好都记 localStorage，下次打开记住）。
- * 播放本身全部在 bgmPlayer 单例里，页面切换不经过这里。
+ * 全局播放器单例负责实际播放；这里提供常驻曲名、静音开关和音量控制。
+ * 故事页的静音入口由 StoryControls 接管，音量滑条仍保留。
  */
 import { useEffect, useState } from "react";
 import { bgmPlayer } from "./bgmPlayer";
@@ -16,7 +13,6 @@ export function BgmHost() {
   const [trackTitle, setTrackTitle] = useState<string | null>(() => bgmPlayer.currentTrackInfo()?.title ?? null);
 
   useEffect(() => {
-    // 首次点击/按键即激活播放（一次性）
     const activate = () => bgmPlayer.activate();
     window.addEventListener("pointerdown", activate, { once: true });
     window.addEventListener("keydown", activate, { once: true });
@@ -92,25 +88,28 @@ export function BgmHost() {
         />
         <button
           type="button"
-          className="bgm-global-btn"
+          className={`bgm-global-btn ${muted ? "is-muted" : ""}`}
           aria-label={muted ? "开启背景音乐" : "关闭背景音乐"}
           title={muted ? "开启背景音乐" : "关闭背景音乐"}
           onClick={() => bgmPlayer.toggleMute()}
-          style={{
-            width: 34,
-            height: 34,
-            borderRadius: "50%",
-            border: "1px solid rgba(120,110,95,0.35)",
-            background: "rgba(246,241,231,0.85)",
-            cursor: "pointer",
-            fontSize: 15,
-            lineHeight: "32px",
-            textAlign: "center",
-            padding: 0,
-            opacity: muted ? 0.55 : 0.9,
-          }}
+          style={{ position: "static", top: "auto", right: "auto", zIndex: "auto" }}
         >
-          {muted ? "🔇" : "🎵"}
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M6.4 11.4V4.4L13 3.1V10.1" />
+            <circle cx="4.6" cy="11.8" r="1.8" />
+            <circle cx="11.2" cy="10.5" r="1.8" />
+            {muted && <path d="M2.4 2.6L13.6 13.4" />}
+          </svg>
         </button>
       </div>
     </div>

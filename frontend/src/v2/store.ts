@@ -32,7 +32,7 @@ function saveRunId(runId: string) {
 }
 
 type PendingChoice = ChoiceRequest & { node_id: string };
-type Preview = { key: string; pages: string[] };
+type Preview = { key: string; pages: string[]; liveText?: string };
 const pendingKey = (runId: string) => `lks-v2-choice:${runId}`;
 function getPending(runId: string): PendingChoice | null {
   try { return JSON.parse(localStorage.getItem(pendingKey(runId)) || "null") as PendingChoice | null; }
@@ -50,7 +50,7 @@ const STAGE_MESSAGES: Record<string, string> = {
   searching: "正在检索知乎真实素材",
   digesting: "正在精读并拆分真实素材",
   materials_ready: "素材就位，正在规划情节",
-  writing: "正在续写后续页面",
+  writing: "正在生成故事正文",
   validating_choices: "正在确认分支与剧情逻辑",
   ledger: "正在保存关键事实与因果账本",
   ready: "剧情已生成，正在载入",
@@ -81,13 +81,44 @@ export function useV2Store() {
   const showEvent = useCallback((key: string, ev: GenerationEvent) => {
     if (ev.event === "progress") {
       const stage = String(ev.data.stage ?? "working");
+      const rawProgress = Number(ev.data.progress ?? 0);
       setProgress({
-        stage, progress: Number(ev.data.progress ?? 0),
+        stage, progress: Number.isFinite(rawProgress) ? rawProgress : 0,
         message: String(ev.data.message ?? STAGE_MESSAGES[stage] ?? "正在处理剧情"),
       } as ConfirmProgressEvent);
+    } else if (ev.event === "delta") {
+      const text = typeof ev.data.text === "string" ? ev.data.text : "";
+      if (!text) return;
+      setProgress((old) => {
+        const previousProgress = old && Number.isFinite(old.progress) ? old.progress : 0;
+        return {
+          stage: "writing",
+          progress: Math.max(72, previousProgress),
+          message: key.startsWith("opening:") ? "第一幕正文正在生成…" : "正文正在生成…",
+        };
+      });
+      setPreview((old) => {
+        const current = old?.key === key ? old : { key, pages: [], liveText: "" };
+        return { ...current, liveText: `${current.liveText ?? ""}${text}` };
+      });
     } else if (ev.event === "pages" && Array.isArray(ev.data.pages)) {
       const pages = (ev.data.pages as unknown[]).filter((page): page is string => typeof page === "string" && Boolean(page.trim()));
-      setPreview((old) => old?.key === key && old.pages.length > pages.length ? old : { key, pages });
+      const stage = typeof ev.data.stage === "string" ? ev.data.stage : "";
+      if (stage) {
+        setProgress((old) => {
+          const previousProgress = old && Number.isFinite(old.progress) ? old.progress : 0;
+          const pageProgress = Math.min(92, 72 + pages.length * 4);
+          const message = stage === "writing"
+            ? key.startsWith("opening:")
+              ? `第一幕正文正在生成 · 已完成 ${pages.length} 页`
+              : `正文正在生成 · 已完成 ${pages.length} 页`
+            : STAGE_MESSAGES[stage] ?? "正在处理剧情";
+          return { stage, progress: Math.max(previousProgress, pageProgress), message };
+        });
+      }
+      setPreview((old) => old?.key === key && old.pages.length > pages.length
+        ? old
+        : { key, pages, liveText: "" });
     } else if (ev.event === "prologue" && Array.isArray(ev.data.pages)) {
       const pages = (ev.data.pages as unknown[]).filter((page): page is string =>
         typeof page === "string" && page.trim().length > 0);

@@ -102,8 +102,13 @@ export function V2EndingPage() {
   };
 
   if (loading || error || !run || !pages.length) {
-    return <main className="v2-page is-xuan-theme">
+    return <main className="v2-page is-xuan-theme is-loading-stage">
       <StoryRecovery busy={loading} error={error || (!loading ? "结局尚未完整保存，已保留原存档。" : null)}
+        busyTitle="正在读取结局"
+        errorTitle="暂时无法读取结局"
+        errorMessage="结局暂时无法读取，原存档已保留。"
+        busyActionLabel="正在读取…"
+        retryLabel="重新读取结局"
         onRetry={() => void load()} onBack={() => nav("/v2#story-archives")} />
     </main>;
   }
