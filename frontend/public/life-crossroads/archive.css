@@ -40,7 +40,8 @@
   border-top: 1px solid #b8aa8c;
   user-select: text;
 }
-.journey-archive:focus { outline: none; }
+.journey-archive:focus,
+.journey-archive:focus-visible { outline: none; }
 .journey-archive__inner { max-width: 1260px; margin-inline: auto; }
 .journey-archive__heading {
   display: flex;

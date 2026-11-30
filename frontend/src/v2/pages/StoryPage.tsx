@@ -11,6 +11,8 @@ import { useReviewNode } from "../useReviewNode";
 import { StorySettings } from "../components/StorySettings";
 import { syncGalFontScale } from "../components/galFontScale";
 import { StoryRecovery } from "../components/StoryRecovery";
+import { OpeningGate } from "../components/OpeningGate";
+import { XuanAmbientMotes } from "../components/XuanAmbientMotes";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
 import { bgmPlayer, updateBgmFromNode } from "../music/bgmPlayer";
@@ -259,7 +261,12 @@ export function V2StoryPage() {
   const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: "", index: 0 });
   const [draftPage, setDraftPage] = useState<{ key: string; index: number }>({ key: "", index: 0 });
   const draftReadRef = useRef<{ key: string; index: number } | null>(null);
-  const draftIndex = preview?.key === draftPage.key ? Math.min(draftPage.index, Math.max(0, preview.pages.length - 1)) : 0;
+  const previewPages = preview?.pages ?? [];
+  const livePreviewText = preview?.liveText ?? "";
+  const previewDisplayPages = livePreviewText.trim() ? [...previewPages, livePreviewText] : previewPages;
+  const draftIndex = preview?.key === draftPage.key
+    ? Math.min(draftPage.index, Math.max(0, previewDisplayPages.length - 1))
+    : 0;
   useEffect(() => {
     if (preview) {
       draftReadRef.current = { key: preview.key, index: draftIndex };
@@ -599,8 +606,6 @@ export function V2StoryPage() {
   const showPrologueStage = gateProloguePages.length > 0 && !prologueFinished;
   const prologuePageText = gateProloguePages[prologuePageIdx] ?? "";
   const prologuePageDone = prologuePageText.length > 0 && prologueTyped >= prologuePageText.length;
-  // 序章是否挡着进入：有序章且没读完 → 玩家按自己的节奏翻页；无序章（生成失败兜底）不挡
-  const prologueBlocking = gateProloguePages.length > 0 && !prologueFinished;
   // 换局 / 序章页数变化（新开局推送或重连重放）时重置阅读进度
   const prologueKey = `${runId}:${gateProloguePages.length}`;
   useEffect(() => {
@@ -713,7 +718,7 @@ export function V2StoryPage() {
   }, [showOpeningGate, settingsOpen, galMode, voiceProvider]);
 
   const handleStartStory = () => {
-    if (!openingActReady || introPhase !== "idle") return;
+    if (!openingActReady || !openingAssetsReady || introPhase !== "idle") return;
     setIntroState({ runId, phase: "exiting" });
     if (fadeTimerRef.current !== null) window.clearTimeout(fadeTimerRef.current);
     fadeTimerRef.current = window.setTimeout(() => {
@@ -723,14 +728,7 @@ export function V2StoryPage() {
     }, 420);
   };
 
-  // 开场自动进入：正文就绪 + 第一张背景图和立绘加载完成后，直接淡入 Gal 舞台，
-  // 不再摊开正文文字、也不再要求玩家手动点「开始你的故事」。
-  // 序章没读完时同样不放行——翻页节奏由玩家控制，读完最后一页即刻进入。
-  // 语音预热仍保留——它在门禁页显示期间预热前几句，进入后即刻发声。
-  useEffect(() => {
-    if (!showOpeningGate || !openingActReady || !openingAssetsReady || prologueBlocking || introPhase !== "idle") return;
-    handleStartStory();
-  }, [showOpeningGate, openingActReady, openingAssetsReady, prologueBlocking, introPhase]);
+  // 序章仍由玩家逐页阅读；序章结束后，新的启程门禁等待玩家主动点击进入。
   const activeGenreForBg = (reviewItem ? reviewItem.genre : undefined) || genreId;
   const fallbackGenreBg = `/bg-fallback/${GENRE_BG_IDS.has(activeGenreForBg) ? activeGenreForBg : "realistic"}.webp`;
   const activeVisual = reviewItem ? (reviewItem.visual ?? null) : (liveVisual ?? node?.visual ?? null);
@@ -853,6 +851,8 @@ export function V2StoryPage() {
         <StoryRecovery busy={!error && (busy || !run || openingSelectionRequired || run.status === "completed")}
           error={error || (!busy && run && !openingSelectionRequired && run.status !== "completed" ? "当前剧情尚未生成完成。" : null)}
           message={progress?.message}
+          busyActionLabel="正在恢复…"
+          retryLabel="继续生成故事"
           onRetry={() => void resume(runId).catch(() => {})}
           onBack={() => nav("/v2#story-archives")} />
       </main>
@@ -866,6 +866,7 @@ export function V2StoryPage() {
 
   return (
     <main className={`v2-page v2-page-with-rail ${showOpeningGate ? "is-xuan-theme" : ""} ${ambientBgUrl ? "has-ambient" : ""}`}>
+      {showOpeningGate && <XuanAmbientMotes />}
       {ambientBgUrl && (
         <div
           className={`v2-ambient-backdrop ${introPhase === "entered" ? "is-entering" : ""}`}
@@ -912,12 +913,12 @@ export function V2StoryPage() {
       {minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
       {!showOpeningGate && busy && (!galMode || !node) && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
       {showOpeningGate && (
-        <section
-          className={`v2-card v2-story v2-opening-gate ${introPhase === "exiting" ? "is-exiting" : ""} ${showPrologueStage ? "is-prologue" : ""}`}
-          aria-label="第一幕正文准备"
-          onClick={showPrologueStage ? handlePrologueNext : undefined}
-        >
-          {showPrologueStage ? (
+        showPrologueStage ? (
+          <section
+            className={`v2-card v2-story v2-opening-gate ${introPhase === "exiting" ? "is-exiting" : ""} is-prologue`}
+            aria-label="第一幕序章"
+            onClick={handlePrologueNext}
+          >
             <>
               <div className="v2-prologue-column">
                 <span className="v2-prologue-marker">序 章</span>
@@ -939,41 +940,45 @@ export function V2StoryPage() {
                 ♪ 音效：{prologueMuted ? "关" : "开"}
               </button>
             </>
-          ) : (
-            <>
-              <div className="v2-opening-gate-head">
-                <span className="v2-genre-badge">第一幕序章</span>
-                <span className="v2-meta">正在为你准备画面</span>
-              </div>
-              <p className="v2-opening-gate-status" role="status" aria-live="polite">
-                {openingActReady && !openingAssetsReady
-                  ? "正文已就绪，正在加载场景与人物…"
-                  : progress?.message || "正在准备第一幕…"}
-              </p>
-              <div className="v2-opening-gate-progress" aria-hidden="true">
-                <div
-                  className={`v2-opening-gate-progress-fill ${openingProgressPct === null ? "is-indeterminate" : ""}`}
-                  style={openingProgressPct !== null ? { width: `${openingProgressPct}%` } : undefined}
-                />
-              </div>
-            </>
-          )}
-        </section>
+          </section>
+        ) : (
+          <OpeningGate
+            ready={openingActReady && openingAssetsReady}
+            exiting={introPhase === "exiting"}
+            stage={progress?.stage}
+            progressPct={openingProgressPct}
+            statusMessage={openingActReady && !openingAssetsReady
+              ? "正文已就绪，正在加载场景与人物…"
+              : progress?.message}
+            genreLabel={genreLabel}
+            previewPages={previewPages}
+            liveText={livePreviewText}
+            draftIndex={draftIndex}
+            onDraftIndexChange={(nextIndex) => {
+              if (preview) setDraftPage({ key: preview.key, index: nextIndex });
+            }}
+            onStart={handleStartStory}
+          />
+        )
       )}
       {showLegacyPreview && preview && (
         <section className="v2-card v2-story" aria-label="正在生成的剧情">
-          {preview.pages.length ? (
+          {previewDisplayPages.length ? (
             <>
-              <ParagraphText text={preview.pages[draftIndex] ?? ""} />
+              <ParagraphText text={previewDisplayPages[draftIndex] ?? ""} />
               <div className="v2-pager">
                 <button type="button" className="v2-pager-btn" disabled={draftIndex === 0}
                   onClick={() => setDraftPage({ key: preview.key, index: draftIndex - 1 })}>上一页</button>
-                <span aria-live="polite">第 {draftIndex + 1} / 已生成 {preview.pages.length} 页</span>
+                <span aria-live="polite">
+                  {livePreviewText.trim() && draftIndex === previewDisplayPages.length - 1
+                    ? `第 ${draftIndex + 1} 页 · 正在生成`
+                    : `第 ${draftIndex + 1} 页 / 已生成 ${previewPages.length} 页${livePreviewText.trim() ? " · 下一页生成中" : ""}`}
+                </span>
                 <button type="button" className="v2-pager-btn primary"
-                  disabled={draftIndex >= preview.pages.length - 1}
+                  disabled={draftIndex >= previewDisplayPages.length - 1}
                   onClick={() => setDraftPage({ key: preview.key, index: draftIndex + 1 })}>下一页</button>
               </div>
-              {draftIndex >= preview.pages.length - 1 && busy && (
+              {draftIndex >= previewDisplayPages.length - 1 && busy && (
                 <p className="v2-meta" role="status">后续正文或选项仍在生成，可先阅读当前页。</p>
               )}
             </>

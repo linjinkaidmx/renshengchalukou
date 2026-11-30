@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../api";
@@ -38,7 +38,7 @@ const openPage = (path = "/v2/story/saved") => render(
   </Routes></MemoryRouter></StrictMode>,
 );
 const failed = () => screen.findByRole("heading", { name: "故事生成中断" });
-const retry = () => screen.getByRole("button", { name: "重新生成当前剧情" });
+const retry = () => screen.getByRole("button", { name: "继续生成故事" });
 
 beforeEach(() => {
   localStorage.clear();
@@ -69,7 +69,7 @@ describe("P0 archived story recovery", () => {
     fireEvent.click(retry());
     await waitFor(() => expect(quick).toHaveBeenCalledTimes(2));
     // The reader replaces the retry control with an in-progress state.
-    expect(screen.queryByRole("button", { name: "重新生成当前剧情" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "继续生成故事" })).not.toBeInTheDocument();
     failAgain(new Error("still failed"));
     await failed();
     expect(quick).toHaveBeenCalledTimes(2);
@@ -258,7 +258,7 @@ describe("P0 archived story recovery", () => {
     await expectScene("/assets/scenes/cur.png");
   });
 
-  it("shows a text-free prepare gate during first act, then auto-enters GalStage once first image loads", async () => {
+  it("shows live first-act text and waits for an explicit start after the first image loads", async () => {
     // jsdom 不会真的下载图片：让 new Image() 同步触发 onload，模拟「首图加载完成」。
     const OriginalImage = globalThis.Image;
     globalThis.Image = class {
@@ -270,22 +270,42 @@ describe("P0 archived story recovery", () => {
     try {
       current = run("opening");
       let finishOpening!: (val: { run: StoryRun; node: StoryNode; choices: StoryNode["choices"] }) => void;
+      let emitOpeningEvent!: (event: { event: string; data: Record<string, unknown> }) => void;
       vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
         (_id, onEvent) =>
           new Promise((resolve) => {
-            onEvent?.({
+            emitOpeningEvent = (event) => onEvent?.(event);
+            emitOpeningEvent({
               event: "progress",
-              data: { stage: "digesting", progress: 45, message: "已选定《校园甜文》，正在精读拆分..." },
+              data: { stage: "materials_ready", progress: 66, message: "素材已就绪，正在准备写作…" },
             });
             finishOpening = resolve;
           }),
       );
 
       const { container } = openPage();
-      expect(await screen.findByText("已选定《校园甜文》，正在精读拆分...")).toBeInTheDocument();
-      // 开场页不再摊开正文、不再有「开始你的故事」按钮
-      expect(screen.queryByRole("button", { name: "开始你的故事" })).not.toBeInTheDocument();
+      expect(await screen.findByText("素材已就绪，正在准备写作…")).toBeInTheDocument();
+      const startButton = screen.getByRole("button", { name: "开始你的故事" });
+      expect(startButton).toBeDisabled();
       expect(container.querySelector(".gal")).toBeNull();
+
+      act(() => emitOpeningEvent({ event: "delta", data: { text: "第一幕实时文字片段。" } }));
+      expect(await screen.findByText("第一幕实时文字片段。")).toBeInTheDocument();
+      expect(screen.getByText("第一幕正文正在生成…")).toBeInTheDocument();
+
+      act(() => emitOpeningEvent({
+        event: "pages",
+        data: { pages: ["第一幕已完成的第一页。"], stage: "writing" },
+      }));
+      expect(await screen.findByText("第一幕已完成的第一页。")).toBeInTheDocument();
+      expect(screen.getByText("第一幕正文正在生成 · 已完成 1 页")).toBeInTheDocument();
+      expect(screen.queryByText("第一幕实时文字片段。")).not.toBeInTheDocument();
+
+      act(() => emitOpeningEvent({ event: "delta", data: { text: "第二页正在生成的文字片段。" } }));
+      fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+      expect(await screen.findByText("第二页正在生成的文字片段。")).toBeInTheDocument();
+      expect(screen.getByText("第 2 页 · 正在生成")).toBeInTheDocument();
+      expect(screen.queryByText("第一幕已完成的第一页。")).not.toBeInTheDocument();
 
       const firstActGalNode: StoryNode = {
         ...root,
@@ -306,13 +326,10 @@ describe("P0 archived story recovery", () => {
       current = run("running", firstActGalNode);
       finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
 
-      // 无需点击：正文就绪 + 首图加载完成后自动淡入 GalStage
-      await waitFor(
-        () => {
-          expect(container.querySelector(".gal")).not.toBeNull();
-        },
-        { timeout: 2500 },
-      );
+      await waitFor(() => expect(startButton).toBeEnabled(), { timeout: 2500 });
+      expect(container.querySelector(".gal")).toBeNull();
+      fireEvent.click(startButton);
+      await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
       expect(container.querySelector(".v2-story.gal-stage-enter")).not.toBeNull();
       expect(screen.getByText("林晚")).toBeInTheDocument();
     } finally {
@@ -341,7 +358,8 @@ describe("P0 archived story recovery", () => {
     current = run("running", pendingVisualNode);
     finishOpening({ run: current, node: pendingVisualNode, choices: pendingVisualNode.choices });
 
-    await screen.findByText("正在为你准备画面");
+    expect(await screen.findByText("正文已就绪，正在加载场景与人物…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "开始你的故事" })).toBeDisabled();
     // 不展示正文文字、不进 Gal
     expect(screen.queryByText(root.narrative)).not.toBeInTheDocument();
     expect(container.querySelector(".gal")).toBeNull();
@@ -398,8 +416,12 @@ describe("P0 archived story recovery", () => {
         { timeout: 3000 },
       );
       expect(container.querySelector(".gal")).toBeNull();
-      // 最后一页点击完成 → 序章读完 → 素材已就绪，自动淡入 Gal 舞台
+      // 最后一页点击完成后进入启程门禁；素材已就绪，玩家主动点击再进入舞台。
       fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
+      const startButton = await screen.findByRole("button", { name: "开始你的故事" });
+      await waitFor(() => expect(startButton).toBeEnabled(), { timeout: 2500 });
+      expect(container.querySelector(".gal")).toBeNull();
+      fireEvent.click(startButton);
       await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
       expect(screen.getByText("林晚")).toBeInTheDocument();
     } finally {
@@ -459,5 +481,18 @@ describe("P0 archived story recovery", () => {
     fireEvent.click(container.querySelector(".v2-prologue-mute")!);
     expect(container.querySelector(".v2-prologue-page")?.textContent).toContain("1 / 2");
     expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。");
+  });
+
+  it("uses accurate retry labels on opening and ending recovery pages", async () => {
+    vi.spyOn(v2Api, "getRun").mockRejectedValue(new Error("offline"));
+
+    openPage("/v2/opening/saved");
+    expect(await screen.findByRole("heading", { name: "开局准备中断" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重新读取开局候选" })).toBeInTheDocument();
+
+    cleanup();
+    openPage("/v2/ending/saved");
+    expect(await screen.findByRole("heading", { name: "暂时无法读取结局" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重新读取结局" })).toBeInTheDocument();
   });
 });

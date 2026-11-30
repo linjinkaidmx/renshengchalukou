@@ -2904,8 +2904,6 @@ class MainAgent:
             kept_source_ids.update(sid for sid in node.source_ids if sid)
 
         for person in run.ledger.persons:
-            if person.voice_id:
-                continue
             if person.person_id in prev_voice_by_id:
                 person.voice_id = prev_voice_by_id[person.person_id]
             else:
