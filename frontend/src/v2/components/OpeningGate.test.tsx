@@ -105,6 +105,37 @@ describe("OpeningGate", () => {
     expect(screen.getByRole("button", { name: "上一页" })).toBeEnabled();
   });
 
+  it("等待态传入 onOpenMiniGame 时展示玩一局小游戏与随机开玩入口，就绪态自动收起", () => {
+    const onOpenMiniGame = vi.fn();
+    const { rerender } = render(
+      <OpeningGate
+        ready={false}
+        exiting={false}
+        stage="writing"
+        statusMessage="第一幕正文正在生成…"
+        onStart={vi.fn()}
+        onOpenMiniGame={onOpenMiniGame}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /玩一局小游戏/ }));
+    expect(onOpenMiniGame).toHaveBeenCalledWith("picker");
+
+    fireEvent.click(screen.getByRole("button", { name: /随机开玩/ }));
+    expect(onOpenMiniGame).toHaveBeenCalledWith("random");
+
+    rerender(
+      <OpeningGate
+        ready
+        exiting={false}
+        stage="ready"
+        onStart={vi.fn()}
+        onOpenMiniGame={onOpenMiniGame}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /玩一局小游戏/ })).not.toBeInTheDocument();
+  });
+
   it("卸载时清理尚未结束的启程涟漪定时器", () => {
     vi.useFakeTimers();
     const { unmount } = render(

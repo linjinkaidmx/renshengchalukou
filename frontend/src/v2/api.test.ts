@@ -296,4 +296,162 @@ describe("v2 API 接入", () => {
     expect(JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body)).enable_minigames).toBe(false);
     vi.unstubAllGlobals();
   });
+
+  it("quickOpenStream 在 SSE 中途断线时自动续接并去重已重放的 delta", async () => {
+    const encoder = new TextEncoder();
+    const makeStream = (frames: string[]) =>
+      new ReadableStream({
+        start(controller) {
+          for (const frame of frames) {
+            controller.enqueue(encoder.encode(frame));
+          }
+          controller.close();
+        },
+      });
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: makeStream([
+          'event: progress\ndata: {"stage":"writing","progress":70,"message":"正在落笔"}\n\n',
+          'event: delta\ndata: {"text":"第一句。"}\n\n',
+        ]),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: makeStream([
+          'event: progress\ndata: {"stage":"writing","progress":70,"message":"正在落笔"}\n\n',
+          'event: delta\ndata: {"text":"第一句。"}\n\n',
+          'event: delta\ndata: {"text":"第二句。"}\n\n',
+          'event: done\ndata: {"run":{"run_id":"run-1","status":"running"},"node":{"node_id":"root"},"choices":[]}\n\n',
+        ]),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const deltas: string[] = [];
+    const result = await v2Api.quickOpenStream("run-1", (ev) => {
+      if (ev.event === "delta" && typeof ev.data.text === "string") {
+        deltas.push(ev.data.text);
+      }
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(deltas).toEqual(["第一句。", "第二句。"]);
+    expect(result.node.node_id).toBe("root");
+    vi.unstubAllGlobals();
+  });
+
+  it("quickOpenStream 初次 fetch 网络失败后会自动重试并继续原生成任务", async () => {
+    const encoder = new TextEncoder();
+    const doneStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(
+          'event: done\ndata: {"run":{"run_id":"run-1","status":"running"},"node":{"node_id":"root"},"choices":[]}\n\n',
+        ));
+        controller.close();
+      },
+    });
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ ok: true, status: 200, body: doneStream });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const progressMessages: string[] = [];
+    const result = await v2Api.quickOpenStream("run-1", (ev) => {
+      if (ev.event === "progress" && typeof ev.data.message === "string") {
+        progressMessages.push(ev.data.message);
+      }
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(progressMessages).toContain("连接短暂波动，正在自动续接原生成任务…");
+    expect(result.node.node_id).toBe("root");
+    vi.unstubAllGlobals();
+  });
+
+  it("quickOpenStream 重连请求自身失败后继续重试，且不重复追加已重放正文", async () => {
+    const encoder = new TextEncoder();
+    const makeStream = (frames: string[]) => new ReadableStream({
+      start(controller) {
+        for (const frame of frames) controller.enqueue(encoder.encode(frame));
+        controller.close();
+      },
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: makeStream([
+          'event: progress\ndata: {"stage":"writing","progress":70,"message":"正在落笔"}\n\n',
+          'event: delta\ndata: {"text":"第一句。"}\n\n',
+        ]),
+      })
+      .mockRejectedValueOnce(new TypeError("NetworkError"))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: makeStream([
+          'event: progress\ndata: {"stage":"writing","progress":70,"message":"正在落笔"}\n\n',
+          'event: delta\ndata: {"text":"第一句。"}\n\n',
+          'event: delta\ndata: {"text":"第二句。"}\n\n',
+          'event: done\ndata: {"run":{"run_id":"run-1","status":"running"},"node":{"node_id":"root"},"choices":[]}\n\n',
+        ]),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const deltas: string[] = [];
+    const result = await v2Api.quickOpenStream("run-1", (ev) => {
+      if (ev.event === "delta" && typeof ev.data.text === "string") deltas.push(ev.data.text);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(deltas).toEqual(["第一句。", "第二句。"]);
+    expect(result.node.node_id).toBe("root");
+    vi.unstubAllGlobals();
+  });
+
+  it("quickOpenStream 对临时网关 503 重试，但对 4xx 与主动中止不重试", async () => {
+    const encoder = new TextEncoder();
+    const doneStream = () => new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(
+          'event: done\ndata: {"run":{"run_id":"run-1","status":"running"},"node":{"node_id":"root"},"choices":[]}\n\n',
+        ));
+        controller.close();
+      },
+    });
+
+    const retryFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ detail: "暂时不可用" }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, body: doneStream() });
+    vi.stubGlobal("fetch", retryFetch);
+    const result = await v2Api.quickOpenStream("run-1");
+    expect(retryFetch).toHaveBeenCalledTimes(2);
+    expect(result.node.node_id).toBe("root");
+
+    const clientErrorFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({ detail: "INTENT_MISSING" }),
+    });
+    vi.stubGlobal("fetch", clientErrorFetch);
+    await expect(v2Api.quickOpenStream("run-1")).rejects.toThrow("INTENT_MISSING");
+    expect(clientErrorFetch).toHaveBeenCalledTimes(1);
+
+    const abortError = Object.assign(new Error("aborted"), { name: "AbortError" });
+    const abortedFetch = vi.fn().mockRejectedValue(abortError);
+    vi.stubGlobal("fetch", abortedFetch);
+    await expect(v2Api.quickOpenStream("run-1")).rejects.toMatchObject({ name: "AbortError" });
+    expect(abortedFetch).toHaveBeenCalledTimes(1);
+
+    const timeoutError = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const timeoutFetch = vi.fn().mockRejectedValue(timeoutError);
+    vi.stubGlobal("fetch", timeoutFetch);
+    await expect(v2Api.quickOpenStream("run-1")).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(timeoutFetch).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
 });

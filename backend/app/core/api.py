@@ -11,6 +11,7 @@ from datetime import timedelta, timezone
 import json
 import os
 from pathlib import Path
+import secrets
 import sys
 from typing import Any, AsyncIterator
 import uuid
@@ -30,6 +31,7 @@ from .minigame_context import (
 )
 from .minigame_registry import (
     DEFAULT_MINIGAME_REGISTRY,
+    MINIGAME_PRESETS,
     MiniGameNotFound,
     MiniGameValidationError,
     get_minigame_preset,
@@ -432,13 +434,19 @@ def _opening_job(run: StoryRun, kind: str, factory) -> tuple[asyncio.Task, list[
 async def _subscribe_opening(job) -> AsyncIterator[str]:
     task, events, _ = job
     offset = 0
+    last_ping = asyncio.get_running_loop().time()
     while True:
         while offset < len(events):
             ev = events[offset]
             offset += 1
+            last_ping = asyncio.get_running_loop().time()
             yield _sse(ev.get("event", "progress"), ev.get("data") or {})
         if task.done():
             break
+        now = asyncio.get_running_loop().time()
+        if now - last_ping >= 10:
+            last_ping = now
+            yield ": ping\n\n"
         await asyncio.wait({task}, timeout=0.2)
 
 
@@ -1062,7 +1070,7 @@ async def get_minigame_catalog() -> dict[str, Any]:
 
 @router.get("/minigames/records")
 async def get_minigame_records(actor: Actor = Depends(get_actor)) -> dict[str, Any]:
-    records = _RUNS.minigame_records(actor)
+    records = await asyncio.to_thread(_RUNS.minigame_records, actor)
     titles = {item["type"]: item["title"] for item in list_minigame_catalog()}
     for row in records:
         row["title"] = titles.get(row["game_type"], row["game_type"])
@@ -1071,12 +1079,26 @@ async def get_minigame_records(actor: Actor = Depends(get_actor)) -> dict[str, A
 
 @router.post("/minigames/preview/start")
 async def start_minigame_preview(payload: dict[str, Any], actor: Actor = Depends(get_actor)) -> dict[str, Any]:
-    """记录实验室试玩，独立于故事树。"""
-    game_type = str(payload.get("game_type") or "").strip()
-    if not game_type:
+    """记录实验室或等待期间的独立试玩，与故事树、因果账本完全隔离。"""
+    raw_type = str(payload.get("game_type") or "").strip()
+    is_random = raw_type.lower() == "random" or (not raw_type and payload.get("random") is True)
+    if not raw_type and not is_random:
         raise HTTPException(status_code=400, detail="MINIGAME_TYPE_REQUIRED")
     try:
-        preset = get_minigame_preset(game_type)
+        if is_random:
+            raw_excludes = payload.get("exclude_types")
+            excluded = (
+                {str(item).strip() for item in raw_excludes if isinstance(item, str) and item.strip()}
+                if isinstance(raw_excludes, list)
+                else set()
+            )
+            pool = [item for item in MINIGAME_PRESETS if item["type"] not in excluded]
+            picked = secrets.choice(pool or MINIGAME_PRESETS)
+            game_type = str(picked["type"])
+            preset = get_minigame_preset(game_type)
+        else:
+            game_type = raw_type
+            preset = get_minigame_preset(game_type)
         adapter = DEFAULT_MINIGAME_REGISTRY.get(game_type)
         title = str(preset["title"])
         config = dict(preset["config"])
@@ -1111,7 +1133,7 @@ async def start_minigame_preview(payload: dict[str, Any], actor: Actor = Depends
         expires_at=now + timedelta(minutes=15),
         created_at=now,
     )
-    _RUNS.start_preview_play(session_id, game_type, now.isoformat(), actor)
+    await asyncio.to_thread(_RUNS.start_preview_play, session_id, game_type, now.isoformat(), actor)
     _PREVIEW_SESSIONS[session_id] = session
     return {"session": session.public_dump()}
 
@@ -1147,14 +1169,17 @@ async def submit_minigame_preview(
     except (MiniGameNotFound, MiniGameValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    if not _RUNS.finish_preview_play(session_id, now.isoformat(), passed, score, actor):
+    finished = await asyncio.to_thread(
+        _RUNS.finish_preview_play, session_id, now.isoformat(), passed, score, actor
+    )
+    if not finished:
         raise HTTPException(status_code=403, detail="MINIGAME_PREVIEW_NOT_OWNED")
     session.result = "passed" if passed else "failed"
     session.status = "committed"
     session.resolved_choice_id = session.choice_id if passed else session.failure_choice_id
     session.completed_at = now
     _PREVIEW_SESSIONS.pop(session_id, None)
-    return {"session": session.public_dump()}
+    return {"session": session.public_dump(), "score": score}
 
 
 # ---------------------------------------------------------------------------

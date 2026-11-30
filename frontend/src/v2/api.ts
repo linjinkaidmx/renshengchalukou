@@ -193,41 +193,87 @@ export const v2Api = {
     runId: string,
     onEvent?: (ev: { event: string; data: Record<string, unknown> }) => void,
   ): Promise<{ run: StoryRun; node: StoryNode; choices: unknown[] }> => {
-    const resp = await fetch(`${BASE}/stories/${encodeURIComponent(runId)}/quick-open/stream`, {
-      method: "POST",
-      credentials: "include",
-      signal: AbortSignal.timeout(270000),
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    });
-    if (!resp.ok) {
-      const data = await resp.json().catch(() => ({}));
-      const msg = data?.detail || data?.message || `HTTP ${resp.status}`;
-      throw new StreamPipelineError(String(msg));
-    }
-    if (!resp.body) {
-      throw new Error("浏览器未提供 SSE response body");
-    }
+    const url = `${BASE}/stories/${encodeURIComponent(runId)}/quick-open/stream`;
+    const maxReconnects = 2;
+    let processedCount = 0;
     let finalResult: { run: StoryRun; node: StoryNode; choices: unknown[] } | null = null;
-    await readSseStream(
-      resp.body,
-      (eventName, parsed) => {
-        onEvent?.({ event: eventName, data: parsed as Record<string, unknown> });
-        if (eventName === "done") {
-          finalResult = {
-            run: parsed.run as StoryRun,
-            node: parsed.node as StoryNode,
-            choices: (parsed.choices as unknown[]) ?? [],
-          };
-        } else if (eventName === "error") {
-          throw new StreamPipelineError(String(parsed.message || "快速开局失败"));
+    const scheduleReconnect = async (attempt: number, message: string) => {
+      onEvent?.({
+        event: "progress",
+        data: { stage: "waiting", progress: 0, message },
+      });
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 700 * (attempt + 1)));
+    };
+
+    for (let attempt = 0; attempt <= maxReconnects; attempt += 1) {
+      try {
+        // fetch 本身也可能因断网、网关暂时不可用而失败，必须纳入同一套有限重连机制。
+        const resp = await fetch(url, {
+          method: "POST",
+          credentials: "include",
+          signal: AbortSignal.timeout(270000),
+          headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+        });
+        if (!resp.ok) {
+          const data = await resp.json().catch(() => ({}));
+          const msg = data?.detail || data?.message || `HTTP ${resp.status}`;
+          if ([502, 503, 504].includes(resp.status) && attempt < maxReconnects) {
+            await scheduleReconnect(attempt, `服务器暂时不可用（HTTP ${resp.status}），正在自动续接原生成任务…`);
+            continue;
+          }
+          throw new StreamPipelineError(String(msg));
         }
-      },
-      "progress",
-    );
-    if (!finalResult) {
-      throw new Error("快速开局 SSE 流提前结束，未收到 done 结果");
+        if (!resp.body) {
+          throw new Error("浏览器未提供 SSE response body");
+        }
+
+        let attemptIndex = 0;
+        await readSseStream(
+          resp.body,
+          (eventName, parsed) => {
+            const idx = attemptIndex;
+            attemptIndex += 1;
+            const isTerminal = eventName === "done" || eventName === "error";
+            if (!isTerminal && idx < processedCount) {
+              return;
+            }
+            if (attemptIndex > processedCount) {
+              processedCount = attemptIndex;
+            }
+            onEvent?.({ event: eventName, data: parsed as Record<string, unknown> });
+            if (eventName === "done") {
+              finalResult = {
+                run: parsed.run as StoryRun,
+                node: parsed.node as StoryNode,
+                choices: (parsed.choices as unknown[]) ?? [],
+              };
+            } else if (eventName === "error") {
+              throw new StreamPipelineError(String(parsed.message || "快速开局失败"));
+            }
+          },
+          "progress",
+        );
+
+        if (finalResult) {
+          return finalResult;
+        }
+        if (attempt < maxReconnects) {
+          await scheduleReconnect(attempt, "连接短暂断开，正在自动续接原生成进度…");
+          continue;
+        }
+      } catch (err) {
+        if (err instanceof StreamPipelineError) {
+          throw err;
+        }
+        const errName = err instanceof Error ? err.name : "";
+        if (errName === "AbortError" || errName === "TimeoutError" || attempt >= maxReconnects) {
+          throw err;
+        }
+        await scheduleReconnect(attempt, "连接短暂波动，正在自动续接原生成任务…");
+      }
     }
-    return finalResult;
+
+    throw new Error("快速开局 SSE 流提前结束，未收到 done 结果");
   },
 
   openStory: (runId: string) =>
@@ -389,14 +435,19 @@ export const v2Api = {
   listMinigameCatalog: () =>
     request<{ games: MiniGameCatalogItem[] }>(`/minigames/catalog`),
 
-  startMinigamePreview: (gameType: string) =>
-    request<{ session: MiniGameSession }>(`/minigames/preview/start`, {
+  startMinigamePreview: (gameType: string, options?: { excludeTypes?: string[] }) => {
+    const payload: Record<string, unknown> = { game_type: gameType };
+    if (options?.excludeTypes?.length) {
+      payload.exclude_types = options.excludeTypes;
+    }
+    return request<{ session: MiniGameSession }>(`/minigames/preview/start`, {
       method: "POST",
-      body: JSON.stringify({ game_type: gameType }),
-    }),
+      body: JSON.stringify(payload),
+    });
+  },
 
   submitMinigamePreview: (sessionId: string, answer: Record<string, unknown>) =>
-    request<{ session: MiniGameSession }>(
+    request<{ session: MiniGameSession; score?: number | null }>(
       `/minigames/preview/${encodeURIComponent(sessionId)}/submit`,
       {
         method: "POST",

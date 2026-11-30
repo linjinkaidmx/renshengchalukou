@@ -82,10 +82,17 @@ export function useV2Store() {
     if (ev.event === "progress") {
       const stage = String(ev.data.stage ?? "working");
       const rawProgress = Number(ev.data.progress ?? 0);
-      setProgress({
-        stage, progress: Number.isFinite(rawProgress) ? rawProgress : 0,
-        message: String(ev.data.message ?? STAGE_MESSAGES[stage] ?? "正在处理剧情"),
-      } as ConfirmProgressEvent);
+      setProgress((old) => {
+        const previousProgress = old && Number.isFinite(old.progress) ? old.progress : 0;
+        const nextProgress = Number.isFinite(rawProgress) && rawProgress > 0
+          ? rawProgress
+          : previousProgress;
+        return {
+          stage,
+          progress: nextProgress,
+          message: String(ev.data.message ?? STAGE_MESSAGES[stage] ?? "正在处理剧情"),
+        } as ConfirmProgressEvent;
+      });
     } else if (ev.event === "delta") {
       const text = typeof ev.data.text === "string" ? ev.data.text : "";
       if (!text) return;
