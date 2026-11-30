@@ -90,4 +90,15 @@ describe("StorySettings", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("切换字幕字号会立即更新 --gal-font-scale 并持久化偏好", () => {
+    window.localStorage.clear();
+    render(<StorySettings {...baseProps} />);
+    const largeBtn = screen.getByRole("button", { name: "舒朗" });
+    fireEvent.click(largeBtn);
+    expect(largeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(document.documentElement.style.getPropertyValue("--gal-font-scale")).toBe("1.14");
+    expect(window.localStorage.getItem("lks-v2-gal-font-scale")).toBe("lg");
+    window.localStorage.clear();
+  });
 });

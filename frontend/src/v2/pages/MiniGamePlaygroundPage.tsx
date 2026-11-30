@@ -65,7 +65,7 @@ export function MiniGamePlaygroundPage() {
   };
 
   return (
-    <main className="v2-page mg-lab-page">
+    <main className="v2-page is-xuan-theme v2-mg-lab-page mg-lab-page">
       <div className="v2-topbar mg-lab-topbar">
         <Link className="v2-link" to="/v2">
           ← 返回首页

@@ -22,17 +22,17 @@ export function V2TreePage() {
   }, [runId, tree, loadKey]);
 
   if (error) return (
-    <main className="v2-page">
-      <div className="v2-recovery">
+    <main className="v2-page is-xuan-theme v2-tree-page">
+      <div className="v2-card v2-recovery">
         <p className="v2-recovery-detail">{error}</p>
         <div className="v2-recovery-actions">
-          <button onClick={() => setLoadKey((k) => k + 1)}>重试</button>
+          <button className="v2-primary" onClick={() => setLoadKey((k) => k + 1)}>重试</button>
         </div>
       </div>
     </main>
   );
 
-  if (!tree) return <main className="v2-page"><p>加载分支地图…</p></main>;
+  if (!tree) return <main className="v2-page is-xuan-theme v2-tree-page"><div className="v2-card"><p className="v2-busy">正在展开分支地图…</p></div></main>;
 
   const onRewindHere = async (nodeId: string) => {
     if (busyId) return;
@@ -52,7 +52,7 @@ export function V2TreePage() {
   const depths = Object.keys(byDepth).map(Number).sort((a, b) => a - b);
 
   return (
-    <main className="v2-page">
+    <main className="v2-page is-xuan-theme v2-tree-page">
       <div className="v2-topbar">
         <button className="v2-link" onClick={() => nav(`/v2/story/${runId}`)}>← 回到故事</button>
         <span className="v2-meta">分支地图 · 共 {Object.keys(tree.nodes).length} 个节点</span>

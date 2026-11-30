@@ -85,4 +85,21 @@ describe("StoryControls", () => {
     fireEvent.click(musicBtn);
     expect(toggleSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("信息铭牌与操作坞分区清晰，收起文字态挂载 is-collapsed 柔和隐退类", () => {
+    const { container } = render(
+      <StoryControls
+        genreLabel="恐怖·惊悚"
+        progressText="第 49/52 句"
+        galMode
+        collapsed
+        settingsOpen={false}
+        onToggleSettings={() => {}}
+      />,
+    );
+    expect(container.querySelector(".v2-ctrl-plaque")?.textContent).toContain("恐怖·惊悚");
+    expect(container.querySelector(".v2-ctrl-plaque")?.textContent).toContain("第 49/52 句");
+    expect(container.querySelector(".v2-ctrl-dock")).toBeTruthy();
+    expect(container.querySelector(".v2-story-controls")?.className).toContain("is-collapsed");
+  });
 });
