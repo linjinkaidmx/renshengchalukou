@@ -5,6 +5,7 @@ import { v2Api } from "../api";
 import { forgetSavedRun } from "../store";
 import type { MiniGameRecord, StoryRun } from "../types";
 import { ArchiveTime, StoryArchiveCard } from "./StoryArchiveCard";
+import { SharePosterModal } from "./SharePosterModal";
 import { FALLBACK_GENRES } from "../genres";
 
 type AuthStatus = Awaited<ReturnType<typeof v2Api.authMe>>;
@@ -56,6 +57,7 @@ function ArchiveItem({
   run,
   confirming,
   deleting,
+  onShare,
   onAskDelete,
   onCancelDelete,
   onConfirmDelete,
@@ -63,6 +65,7 @@ function ArchiveItem({
   run: StoryRun;
   confirming: boolean;
   deleting: boolean;
+  onShare: () => void;
   onAskDelete: () => void;
   onCancelDelete: () => void;
   onConfirmDelete: () => void;
@@ -74,6 +77,15 @@ function ArchiveItem({
         <StoryCover run={run} />
         <StoryArchiveCard run={run} href={runLink(run)} />
         <div className="sw-archive-tools">
+          {run.status === "completed" && !confirming && (
+            <button
+              type="button"
+              className="sw-share-btn"
+              onClick={onShare}
+            >
+              分享海报
+            </button>
+          )}
           {run.tree?.root_id && !confirming && (
             <Link className="sw-history-link" to={runLink(run) + "?review=" + encodeURIComponent(run.tree.root_id)}>查看历史剧情</Link>
           )}
@@ -131,6 +143,7 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
   const [revision, setRevision] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [sharingRun, setSharingRun] = useState<StoryRun | null>(null);
 
   const refresh = () => {
     setAuth(null);
@@ -236,7 +249,10 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
           </svg>
           <span>人生岔路口 <span className="sw-brand-en">· 个人中心</span></span>
         </div>
-        <Link className="sw-home-link" to="/v2">← 返回首页</Link>
+        <div className="sw-topbar-links" style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+          <Link className="sw-home-link" to="/v2/community">社区广场</Link>
+          <Link className="sw-home-link" to="/v2">← 返回首页</Link>
+        </div>
       </header>
       <aside className="sw-account-column">
         <section className="sw-profile" id="account" aria-labelledby="sw-profile-name">
@@ -291,6 +307,7 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
                 key={run.run_id} run={run}
                 confirming={confirmDeleteId === run.run_id}
                 deleting={deletingId === run.run_id}
+                onShare={() => setSharingRun(run)}
                 onAskDelete={() => setConfirmDeleteId(run.run_id)}
                 onCancelDelete={() => setConfirmDeleteId(null)}
                 onConfirmDelete={() => void handleDeleteRun(run.run_id)}
@@ -300,6 +317,13 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
         ) : (
           <p className="sw-empty">{loading ? "正在打开人生档案…" : error ? "档案暂时无法显示。" : filter === "全部故事" ? "还没有故事档案。开启旅程，留下你的第一段人生。" : `还没有${filter}的故事。`}</p>
         )}
+        <SharePosterModal
+          open={Boolean(sharingRun)}
+          runId={sharingRun?.run_id || ""}
+          initialRun={sharingRun}
+          authorName={auth?.user?.nickname || nickname || "看山旅人"}
+          onClose={() => setSharingRun(null)}
+        />
         <section className="sw-game-history" aria-labelledby="sw-game-title">
           <div className="sw-archives-head"><h2 id="sw-game-title">历史游戏记录</h2></div>
           {records?.length ? (

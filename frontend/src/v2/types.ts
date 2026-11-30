@@ -585,10 +585,12 @@ export interface BranchHistoryItem {
   genre?: string;
   visual?: VisualAssetView | null;
   visual_plan?: VisualPlanView | null;
+  bgm?: BgmTrackView | null;
   speech_segments?: SpeechSegment[];
   choices: Choice[];
   next_chosen_label: string;
   next_choice_id: string;
+  next_is_custom_choice?: boolean;
   branch_retrieval?: BranchRetrievalDecision | null;
   other_explored_count?: number;
 }
@@ -627,4 +629,75 @@ export interface StoryRun {
   total_stages?: number;
   /** 开局序章（纸嫁衣式沉浸开场，逐页大字）；空数组表示本局无序章（走兜底）。 */
   prologue?: string[];
+  share_title?: string;
+  share_verdict?: string;
+}
+
+export type PosterStyleId = "xuan" | "cinema" | "brutalist" | "hearthstone";
+
+export interface CommunityPostSummary {
+  post_id: string;
+  user_note: string;
+  poster_style: PosterStyleId;
+  likes_count: number;
+  replays_count: number;
+}
+
+export interface ShareCardData {
+  run_id: string;
+  title: string;
+  genre: string;
+  genre_label: string;
+  tone: string;
+  theme: string;
+  cover_url: string;
+  completed_at: string;
+  stage_count: number;
+  choice_trail: string[];
+  verdict: string;
+  verdict_source?: "llm" | "cached" | "fallback";
+  verdict_error?: string | null;
+  candidate_quotes: string[];
+  ending_excerpt: string;
+  community_post?: CommunityPostSummary | null;
+}
+
+export interface CommunityPost {
+  post_id: string;
+  run_id: string;
+  author_user_id?: string | null;
+  author_nickname: string;
+  title: string;
+  genre: string;
+  genre_label: string;
+  tone: string;
+  theme: string;
+  cover_url: string;
+  quote: string;
+  user_note: string;
+  choice_trail: string[];
+  ending_excerpt: string;
+  stage_count: number;
+  poster_style: PosterStyleId;
+  likes_count: number;
+  replays_count: number;
+  created_at: string;
+  updated_at: string;
+  liked_by_me: boolean;
+  is_mine: boolean;
+}
+
+export interface CommunityListResponse {
+  posts: CommunityPost[];
+  total: number;
+}
+
+export interface CommunityReplayResponse {
+  post_id: string;
+  replays_count: number;
+  seed: {
+    theme: string;
+    genre: string;
+    tone: string;
+  };
 }

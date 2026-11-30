@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ComponentType } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { AskUserHost } from "../shared/ask/AskUserQuestion";
 import { useAskUser } from "../shared/ask/useAskUser";
@@ -8,6 +8,9 @@ import { V2StoryPage } from "../v2/pages/StoryPage";
 import { V2TreePage } from "../v2/pages/TreePage";
 import { V2LedgerPage } from "../v2/pages/LedgerPage";
 import { V2EndingPage } from "../v2/pages/EndingPage";
+import { ReplayJourneyPage } from "../v2/pages/ReplayJourneyPage";
+import { CommunityPage } from "../v2/pages/CommunityPage";
+import { SharedStoryPage } from "../v2/pages/SharedStoryPage";
 import { MiniGamePlayPage } from "../v2/pages/MiniGamePlayPage";
 import { MiniGamePlaygroundPage } from "../v2/pages/MiniGamePlaygroundPage";
 import { BgmHost } from "../v2/music/BgmHost";
@@ -53,7 +56,7 @@ function AskUserHostRoot() {
   return <AskUserHost request={current} onAnswer={answer} onDismiss={dismiss} />;
 }
 
-function StoryRoute({ Page }: { Page: typeof V2StoryPage }) {
+function StoryRoute({ Page }: { Page: ComponentType }) {
   const { runId } = useParams();
   return <Page key={runId} />;
 }
@@ -80,6 +83,9 @@ export function App() {
         <Route path="/v2/tree/:runId" element={<V2TreePage />} />
         <Route path="/v2/ledger/:runId" element={<V2LedgerPage />} />
         <Route path="/v2/ending/:runId" element={<StoryRoute Page={V2EndingPage} />} />
+        <Route path="/v2/replay/:runId" element={<StoryRoute Page={ReplayJourneyPage} />} />
+        <Route path="/v2/community" element={<CommunityPage />} />
+        <Route path="/v2/share/:postId" element={<SharedStoryPage />} />
         <Route path="/v2/minigames" element={<MiniGamePlaygroundPage />} />
         <Route path="/v2/minigames/:gameType" element={<MiniGamePlayPage />} />
         <Route path="*" element={<Navigate to="/v2" replace />} />

@@ -231,7 +231,7 @@ class LLMGateway:
     """异步 LLM 网关：支持 chat_json、chat_text 与 stream_text。"""
 
     def __init__(self, settings: EngineSettings | None = None) -> None:
-        self.settings = settings or get_settings()
+        self._explicit_settings = settings
         base_url_low = self.settings.active_llm_base_url.lower()
         if "volces.com" in base_url_low or "deepseek.com" in base_url_low:
             self._thinking_modes: list[str | None] = ["thinking_obj", "enable_thinking", None]
@@ -239,6 +239,14 @@ class LLMGateway:
             self._thinking_modes = ["enable_thinking", "thinking_obj", None]
         self._thinking_mode_idx: int = 0
         self._model_is_thinking: bool = False
+
+    @property
+    def settings(self) -> EngineSettings:
+        return self._explicit_settings if self._explicit_settings is not None else get_settings()
+
+    @settings.setter
+    def settings(self, value: EngineSettings | None) -> None:
+        self._explicit_settings = value
 
     @property
     def _current_thinking_mode(self) -> str | None:
@@ -535,6 +543,7 @@ class LLMGateway:
         enable_thinking: bool = False,
         prefer_providers: tuple[str, ...] | None = None,
         read_timeout: float | None = None,
+        disable_thinking: bool = False,
     ) -> dict[str, Any] | list[Any] | None:
         if not self.is_live:
             if self.settings.strict_llm:
@@ -546,6 +555,7 @@ class LLMGateway:
         cur_max_tokens = max_tokens
         cur_user = user
         cur_json_mode = not enable_thinking
+        cur_disable_thinking = disable_thinking
         for attempt in range(attempts):
             data = await self._post_completion(
                 system=system,
@@ -553,6 +563,7 @@ class LLMGateway:
                 temperature=temperature,
                 max_tokens=cur_max_tokens,
                 json_mode=cur_json_mode,
+                disable_thinking=cur_disable_thinking,
                 enable_thinking=enable_thinking,
                 prefer_providers=prefer_providers,
                 read_timeout=read_timeout,
@@ -606,6 +617,9 @@ class LLMGateway:
                 if finish_reason == "length" or not content.strip():
                     # 绕开 DeepSeek json_object 空白输出死循环或思考模型 token 耗尽
                     cur_json_mode = False
+                    # 推理耗尽预算：重试时关闭思考（调用方显式要求思考的除外）
+                    if not enable_thinking:
+                        cur_disable_thinking = True
                     cur_max_tokens = max(self._expanded_retry_tokens(cur_max_tokens), 8192)
                 else:
                     cur_max_tokens = self._expanded_retry_tokens(cur_max_tokens)

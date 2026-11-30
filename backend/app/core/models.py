@@ -1128,6 +1128,8 @@ class StoryRun(BaseModel):
     enable_minigames: bool = False
     minigame_sessions: dict[str, MiniGameSession] = Field(default_factory=dict)
     ending_text: str = ""
+    share_title: str = ""
+    share_verdict: str = ""
     sources: list[dict[str, Any]] = Field(default_factory=list)
     entered_node_ids: list[str] = Field(default_factory=list)
     version: int = 0

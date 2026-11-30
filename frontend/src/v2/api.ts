@@ -5,6 +5,9 @@ import type {
   BranchHistoryItem,
   BranchRetrievalDecision,
   CharacterProfile,
+  CommunityListResponse,
+  CommunityPost,
+  CommunityReplayResponse,
   ConfirmProgressEvent,
   GenreOption,
   GuideChatMessage,
@@ -17,6 +20,8 @@ import type {
   MiniGameSession,
   OpeningCandidate,
   PersonRecord,
+  PosterStyleId,
+  ShareCardData,
   StoryBlueprint,
   StoryNode,
   StoryRun,
@@ -385,6 +390,68 @@ export const v2Api = {
   markPlayed: (runId: string) => request<{ last_played_at: string }>(
     `/stories/${encodeURIComponent(runId)}/played`, { method: "POST", keepalive: true },
   ),
+
+  getShareCard: (runId: string, refreshVerdict = false) =>
+    request<{ share_card: ShareCardData }>(
+      `/stories/${encodeURIComponent(runId)}/share-card${refreshVerdict ? "?refresh_verdict=true" : ""}`,
+    ),
+
+  createRunFromSeed: (seed: { theme: string; genre: string; tone?: string }) =>
+    request<{ run: StoryRun }>(`/stories`, {
+      method: "POST",
+      body: JSON.stringify({
+        entry_mode: "direct",
+        theme: seed.theme,
+        genre: seed.genre,
+        tone: seed.tone || "克制真实",
+        world: seed.genre === "fantasy" ? "fantasy" : "realistic",
+        duration_estimate: "10分钟",
+      }),
+    }),
+
+  listCommunityPosts: (params?: { genre?: string; sort?: "latest" | "popular"; limit?: number; offset?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.genre && params.genre !== "all") query.set("genre", params.genre);
+    if (params?.sort) query.set("sort", params.sort);
+    if (typeof params?.limit === "number") query.set("limit", String(params.limit));
+    if (typeof params?.offset === "number") query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return request<CommunityListResponse>(`/community/posts${qs ? `?${qs}` : ""}`);
+  },
+
+  getCommunityPost: (postId: string) =>
+    request<{ post: CommunityPost }>(`/community/posts/${encodeURIComponent(postId)}`),
+
+  publishCommunityPost: (payload: {
+    run_id: string;
+    title?: string;
+    quote: string;
+    user_note?: string;
+    poster_style: PosterStyleId;
+    author_nickname?: string;
+  }) =>
+    request<{ post: CommunityPost }>(`/community/posts`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  toggleCommunityLike: (postId: string) =>
+    request<{ post_id: string; liked: boolean; likes_count: number }>(
+      `/community/posts/${encodeURIComponent(postId)}/like`,
+      { method: "POST" },
+    ),
+
+  replayCommunityPost: (postId: string) =>
+    request<CommunityReplayResponse>(
+      `/community/posts/${encodeURIComponent(postId)}/replay`,
+      { method: "POST" },
+    ),
+
+  deleteCommunityPost: (postId: string) =>
+    request<{ deleted: boolean; post_id: string }>(
+      `/community/posts/${encodeURIComponent(postId)}`,
+      { method: "DELETE" },
+    ),
 
   listMinigameCatalog: () =>
     request<{ games: MiniGameCatalogItem[] }>(`/minigames/catalog`),

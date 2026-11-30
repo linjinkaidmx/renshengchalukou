@@ -1,0 +1,116 @@
+.rj-visual-stage {
+  position: relative;
+  margin: 0 0 14px;
+}
+
+.rj-visual-bg {
+  border-radius: 12px;
+  overflow: hidden;
+  background-size: cover;
+  background-position: center;
+  width: 100%;
+  padding-top: 56.25%;
+}
+
+.rj-visual-portraits {
+  display: flex;
+  justify-content: space-around;
+  align-items: flex-end;
+  margin-top: -8px;
+}
+
+.rj-visual-portraits img {
+  max-height: 220px;
+  max-width: 42%;
+  object-fit: contain;
+}
+
+.rj-gal-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rj-choices-head {
+  gap: 12px;
+}
+
+.v2-choice.is-replay-picked {
+  border-color: #174238;
+  background: linear-gradient(135deg, rgba(23, 66, 56, 0.14), rgba(246, 239, 226, 0.92));
+  box-shadow: 0 6px 18px rgba(23, 66, 56, 0.14);
+}
+
+.v2-choice.is-replay-picked:hover {
+  background: linear-gradient(135deg, rgba(23, 66, 56, 0.2), rgba(246, 239, 226, 0.98));
+}
+
+.v2-choice.is-replay-locked {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: rgba(240, 234, 220, 0.55);
+  border-style: dashed;
+}
+
+.rj-tag-picked {
+  font-style: normal;
+  font-weight: 700;
+  color: #174238;
+}
+
+.rj-tag-locked {
+  font-style: normal;
+  color: #7c7567;
+}
+
+.gal-choice-strip.is-replay-picked {
+  border-color: rgba(228, 204, 162, 0.85);
+  box-shadow: 0 10px 26px rgba(3, 14, 12, 0.48), inset 0 0 0 1px rgba(228, 204, 162, 0.45);
+}
+
+.gal-choice-strip.is-replay-locked {
+  opacity: 0.42;
+  cursor: not-allowed;
+  filter: grayscale(0.45);
+}
+
+.gal-choice-strip.is-replay-locked:hover {
+  transform: none;
+}
+
+.rj-complete-card,
+.rj-complete-gal {
+  margin-top: 18px;
+  padding: 20px 22px;
+  border-radius: 16px;
+  border: 1px solid rgba(196, 174, 134, 0.45);
+  background: linear-gradient(150deg, rgba(252, 248, 238, 0.95), rgba(240, 231, 212, 0.92));
+  color: #18231f;
+}
+
+.rj-complete-gal {
+  background: linear-gradient(145deg, rgba(16, 40, 35, 0.94), rgba(10, 25, 22, 0.96));
+  color: #f6efe2;
+  border-color: rgba(228, 204, 162, 0.48);
+}
+
+.rj-complete-card h3,
+.rj-complete-gal h3 {
+  margin: 0 0 8px;
+  font-family: "Noto Serif SC", serif;
+  font-size: 19px;
+}
+
+.rj-complete-card p,
+.rj-complete-gal p {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  opacity: 0.9;
+}
+
+.rj-complete-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}

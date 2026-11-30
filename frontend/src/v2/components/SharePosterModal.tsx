@@ -54,7 +54,7 @@ function buildFallbackCard(
 
   return {
     run_id: runId,
-    title: run?.title || `${genreLabel} · 终章`,
+    title: run?.share_title?.trim() || run?.title || `${genreLabel} · 终章`,
     genre,
     genre_label: genreLabel,
     tone: run?.intent?.tone || "",
@@ -83,6 +83,7 @@ export function SharePosterModal({
   );
   const [card, setCard] = useState<ShareCardData>(fallbackCard);
   const [themeId, setThemeId] = useState<PosterThemeId>("xuan");
+  const [posterTitle, setPosterTitle] = useState<string>(fallbackCard.title);
   const [quote, setQuote] = useState<string>(fallbackCard.verdict);
   const [quoteIdx, setQuoteIdx] = useState(0);
   const [traveler, setTraveler] = useState<string>(() => {
@@ -100,17 +101,28 @@ export function SharePosterModal({
   const [publishedPostId, setPublishedPostId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fallbackRef = useRef(fallbackCard);
+
+  useEffect(() => {
+    fallbackRef.current = fallbackCard;
+  }, [fallbackCard]);
+
+  useEffect(() => {
+    if (!open || !authorName?.trim()) return;
+    setTraveler(authorName.trim());
+  }, [open, authorName]);
 
   useEffect(() => {
     if (!open) return;
-    setCard(fallbackCard);
-    setQuote(fallbackCard.verdict);
+    const base = fallbackRef.current;
+    setCard(base);
+    setPosterTitle(base.title);
+    setQuote(base.verdict);
     setQuoteIdx(0);
     setUserNote("");
     setPublishedPostId(null);
     setNotice("");
-    if (authorName?.trim()) setTraveler(authorName.trim());
-  }, [open, fallbackCard, authorName]);
+  }, [open, runId]);
 
   useEffect(() => {
     if (!open || !runId) return;
@@ -121,8 +133,12 @@ export function SharePosterModal({
       .then(({ share_card }) => {
         if (!active || !share_card) return;
         setCard(share_card);
+        setPosterTitle(share_card.title);
         setQuote(share_card.verdict);
         setQuoteIdx(0);
+        if (share_card.verdict_source === "fallback") {
+          setNotice("暂未连上大模型提炼判词，当前展示结局摘句（可点「重新提炼」或手动编辑）");
+        }
         if (share_card.community_post) {
           setPublishedPostId(share_card.community_post.post_id);
           setUserNote(share_card.community_post.user_note || "");
@@ -132,7 +148,9 @@ export function SharePosterModal({
         }
       })
       .catch(() => {
-        // 离线或旧接口未就绪时保留本地兜底数据，照样流畅出图
+        if (active) {
+          setNotice("暂未连上判词服务，当前展示本地摘句");
+        }
       })
       .finally(() => {
         if (active) setLoadingVerdict(false);
@@ -168,7 +186,7 @@ export function SharePosterModal({
     setRendering(true);
     void renderSharePoster(canvasRef.current, {
       runId: card.run_id,
-      title: card.title,
+      title: posterTitle.trim() || card.title,
       genre: card.genre,
       genreLabel: card.genre_label,
       tone: card.tone,
@@ -190,7 +208,7 @@ export function SharePosterModal({
     return () => {
       cancelled = true;
     };
-  }, [open, card, quote, traveler, shareUrl, themeId]);
+  }, [open, card, posterTitle, quote, traveler, shareUrl, themeId]);
 
   if (!open) return null;
 
@@ -209,15 +227,24 @@ export function SharePosterModal({
     try {
       const { share_card } = await v2Api.getShareCard(runId, true);
       setCard(share_card);
+      setPosterTitle(share_card.title);
       setQuote(share_card.verdict);
       setQuoteIdx(0);
-      setNotice("已为你重新提炼一句专属通关判词");
+      if (share_card.verdict_source === "llm") {
+        setNotice("已由 DeepSeek 重新提炼诗意故事名与通关判词");
+      } else if (share_card.verdict_source === "fallback") {
+        setNotice("本次大模型提炼失败，暂以结局原句兜底，可重试或手动编辑");
+      } else {
+        setNotice("已为你更新海报文案");
+      }
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "暂无法刷新判词，可先手动编辑文案");
     } finally {
       setLoadingVerdict(false);
     }
   };
+
+  const activeTitle = posterTitle.trim() || card.title || "人生岔路口";
 
   const handleDownload = async () => {
     if (!canvasRef.current) return;
@@ -226,7 +253,7 @@ export function SharePosterModal({
       const blob = await canvasToPngBlob(canvasRef.current);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      const safeTitle = (card.title || "人生岔路口").replace(/[\\/:*?"<>|]/g, "_").slice(0, 24);
+      const safeTitle = activeTitle.replace(/[\\/:*?"<>|]/g, "_").slice(0, 24);
       a.href = url;
       a.download = `人生岔路口-${safeTitle}.png`;
       document.body.appendChild(a);
@@ -263,9 +290,9 @@ export function SharePosterModal({
     setNotice("");
     try {
       const blob = await canvasToPngBlob(canvasRef.current);
-      const file = new File([blob], `人生岔路口-${card.title || "海报"}.png`, { type: "image/png" });
+      const file = new File([blob], `人生岔路口-${activeTitle}.png`, { type: "image/png" });
       await navigator.share({
-        title: `《${card.title}》· 人生岔路口`,
+        title: `《${activeTitle}》· 人生岔路口`,
         text: quote,
         files: [file],
       });
@@ -281,6 +308,7 @@ export function SharePosterModal({
     try {
       const { post } = await v2Api.publishCommunityPost({
         run_id: runId,
+        title: activeTitle,
         quote: quote.trim() || card.verdict,
         user_note: userNote.trim(),
         poster_style: themeId,
@@ -333,7 +361,7 @@ export function SharePosterModal({
               />
               {(loadingVerdict || rendering) && (
                 <div className="share-poster-mask" role="status">
-                  {loadingVerdict ? "正在提炼通关判词…" : "正在绘制高清海报…"}
+                  {loadingVerdict ? "正在提炼诗意故事名与通关判词…" : "正在绘制高清海报…"}
                 </div>
               )}
             </div>
@@ -360,15 +388,10 @@ export function SharePosterModal({
 
             <div className="share-poster-group">
               <div className="share-poster-label-row">
-                <label className="share-poster-label" htmlFor="share-poster-quote-input">
-                  2. 通关判词 / 海报金句
+                <label className="share-poster-label" htmlFor="share-poster-title-input">
+                  2. 故事名（诗意题名）
                 </label>
                 <div className="share-poster-mini-actions">
-                  {card.candidate_quotes.length > 1 && (
-                    <button type="button" className="share-poster-mini-btn" onClick={handleCycleQuote}>
-                      换一句
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="share-poster-mini-btn"
@@ -377,6 +400,30 @@ export function SharePosterModal({
                   >
                     {loadingVerdict ? "生成中…" : "重新提炼"}
                   </button>
+                </div>
+              </div>
+              <input
+                id="share-poster-title-input"
+                className="share-poster-input"
+                type="text"
+                maxLength={24}
+                value={posterTitle}
+                onChange={(e) => setPosterTitle(e.target.value)}
+                placeholder="为这段人生拟一个诗意名字"
+              />
+            </div>
+
+            <div className="share-poster-group">
+              <div className="share-poster-label-row">
+                <label className="share-poster-label" htmlFor="share-poster-quote-input">
+                  3. 通关判词 / 海报金句
+                </label>
+                <div className="share-poster-mini-actions">
+                  {card.candidate_quotes.length > 1 && (
+                    <button type="button" className="share-poster-mini-btn" onClick={handleCycleQuote}>
+                      换一句
+                    </button>
+                  )}
                 </div>
               </div>
               <textarea
@@ -392,7 +439,7 @@ export function SharePosterModal({
 
             <div className="share-poster-group">
               <label className="share-poster-label" htmlFor="share-poster-author-input">
-                3. 旅人署名
+                4. 旅人署名
               </label>
               <input
                 id="share-poster-author-input"
@@ -407,7 +454,7 @@ export function SharePosterModal({
 
             <div className="share-poster-group">
               <label className="share-poster-label" htmlFor="share-poster-note-input">
-                4. 一句话感想（选填，发布到社区时展示）
+                5. 一句话感想（选填，发布到社区时展示）
               </label>
               <input
                 id="share-poster-note-input"

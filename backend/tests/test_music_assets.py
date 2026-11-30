@@ -183,6 +183,76 @@ class TestSelect:
         # approved 空目录 → 文件不存在 → 兜底② None
         assert sel is None
 
+    def test_rotates_same_slot_across_runs(self, store: MusicLibraryStore):
+        # 同一槽位多首同分曲目，按局依次轮换，不连续放同一首
+        for tid in ("m001", "m008", "m101"):
+            store.add(make_card(tid, mood="平凡日常", timing="开场铺垫", rhythm="慢"))
+        service = MusicService(store)
+        need = derive_need("intro")
+        picks = [service.select(need, run_id=f"run-{i}").track_id for i in range(1, 4)]
+        assert set(picks) == {"m001", "m008", "m101"}
+        assert len(set(picks)) == 3
+
+    def test_avoids_repeats_within_run_and_wraps_to_oldest(self, store: MusicLibraryStore):
+        # 同局跨幕连续命中同一个 3 曲槽位：前 3 幕不重样，第 4 幕回绕到最久未播且不连播
+        for tid in ("m005", "m017", "m018"):
+            store.add(make_card(tid, mood="温情治愈", timing="剧情推进", rhythm="慢"))
+        service = MusicService(store)
+        need = derive_need("development", narrative_excerpt="母亲温暖拥抱了你")
+        history: list[str] = []
+        for _ in range(5):
+            sel = service.select(need, run_id="run-same", recent_track_ids=history)
+            assert sel is not None
+            if history:
+                assert sel.track_id != history[-1]
+            history.append(sel.track_id)
+        assert len(set(history[:3])) == 3
+        assert history[3] == history[0]
+
+    def test_cross_act_expands_to_adjacent_rhythm_in_same_timing(self, store: MusicLibraryStore):
+        # 主节奏只有 1 首、同主槽相邻节奏有 2 首时：首幕优先最佳匹配，后续幕平滑轮换到相邻节奏
+        store.add(make_card("m007", mood="温情治愈", timing="剧情推进", rhythm="中"))
+        store.add(make_card("m005", mood="温情治愈", timing="剧情推进", rhythm="慢"))
+        store.add(make_card("m017", mood="温情治愈", timing="剧情推进", rhythm="慢"))
+        service = MusicService(store)
+        need = derive_need("development", narrative_excerpt="母亲温暖拥抱了你")  # 需要 (温情治愈, 剧情推进, 中)
+
+        first = service.select(need, run_id="run-ext", recent_track_ids=[])
+        assert first is not None and first.track_id == "m007"
+
+        second = service.select(need, run_id="run-ext", recent_track_ids=["m007"])
+        assert second is not None and second.track_id in {"m005", "m017"}
+
+        third = service.select(need, run_id="run-ext", recent_track_ids=["m007", second.track_id])
+        assert third is not None and third.track_id in {"m005", "m017"}
+        assert third.track_id != second.track_id
+
+    def test_main_agent_apply_bgm_uses_path_history_and_is_idempotent(self, store: MusicLibraryStore):
+        from app.core.main_agent import MainAgent
+        from app.core.models import StoryNode, StoryRun, StoryTree
+
+        for tid in ("m005", "m017", "m018"):
+            store.add(make_card(tid, mood="温情治愈", timing="剧情推进", rhythm="慢"))
+        service = MusicService(store)
+        agent = MainAgent(music_service=service)
+
+        run = StoryRun(run_id="run-chain", tree=StoryTree(run_id="run-chain"))
+        n1 = StoryNode(node_id="n1", run_id="run-chain", depth=0, stage_kind="development", narrative="温暖的回忆。")
+        n2 = StoryNode(node_id="n2", run_id="run-chain", parent_id="n1", depth=1, stage_kind="development", narrative="母亲的拥抱。")
+        n3 = StoryNode(node_id="n3", run_id="run-chain", parent_id="n2", depth=2, stage_kind="development", narrative="温暖的陪伴。")
+        for node in (n1, n2, n3):
+            run.tree.add(node)
+
+        agent._apply_bgm(run, n1)
+        agent._apply_bgm(run, n2)
+        agent._apply_bgm(run, n3)
+        picked = [n1.bgm.track_id, n2.bgm.track_id, n3.bgm.track_id]
+        assert set(picked) == {"m005", "m017", "m018"}
+
+        # 已选好 BGM 的节点幂等保持不变
+        agent._apply_bgm(run, n1)
+        assert n1.bgm.track_id == picked[0]
+
 
 def service_or_none(store: MusicLibraryStore, need):
     return MusicService(store).select(need)

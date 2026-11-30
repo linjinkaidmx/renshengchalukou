@@ -142,7 +142,8 @@ class MainAgent:
         image_gen=None,
         music_service=None,
     ) -> None:
-        self.llm = llm
+        resolved_llm = llm if llm is not None else LLMGateway()
+        self.llm = resolved_llm
         self.max_sequel_rounds = max(1, max_sequel_rounds)
         self._on_run_mutated = on_run_mutated
         if enable_prefetch is None:
@@ -155,30 +156,29 @@ class MainAgent:
         else:
             self.enable_prefetch = bool(enable_prefetch)
 
-        self.opening_selector = OpeningSelectorAgent(llm)
-        self.turning_point_agent = TurningPointCatcherAgent(llm)
-        self.completeness_tool = StoryCompletenessTool(llm)
-        self.sequel_query_agent = SequelQueryAgent(llm)
-        self.protagonist_agent = ProtagonistExtractorAgent(llm)
-        self.rewrite_agent = RewriteAgent(llm)
-        self.polish_agent = PolishAgent(llm)
-        self.validator_agent = StoryValidatorAgent(llm)
-        self.continuation_agent = ContinuationWriterAgent(llm, validator=self.validator_agent)
-        self.compose_agent = StoryComposeAgent(llm)
-        self.branch_retrieval_agent = BranchRetrievalAgent(llm)
-        self.branch_gap_agent = BranchGapAgent(llm)
-        # GapAgent 是普通类（llm 不动态解析），主 Agent 未注入时显式给一个实时网关
-        self.gap_agent = GapAgent(llm if llm is not None else LLMGateway())
+        self.opening_selector = OpeningSelectorAgent(resolved_llm)
+        self.turning_point_agent = TurningPointCatcherAgent(resolved_llm)
+        self.completeness_tool = StoryCompletenessTool(resolved_llm)
+        self.sequel_query_agent = SequelQueryAgent(resolved_llm)
+        self.protagonist_agent = ProtagonistExtractorAgent(resolved_llm)
+        self.rewrite_agent = RewriteAgent(resolved_llm)
+        self.polish_agent = PolishAgent(resolved_llm)
+        self.validator_agent = StoryValidatorAgent(resolved_llm)
+        self.continuation_agent = ContinuationWriterAgent(resolved_llm, validator=self.validator_agent)
+        self.compose_agent = StoryComposeAgent(resolved_llm)
+        self.branch_retrieval_agent = BranchRetrievalAgent(resolved_llm)
+        self.branch_gap_agent = BranchGapAgent(resolved_llm)
+        # GapAgent / TopicInferAgent / VisualBibleAgent 显式共享主 Agent 的实时网关实例
+        self.gap_agent = GapAgent(resolved_llm)
         # 开局主题判定：只问一次大模型，结果锁进 StoryRun.resolved_topic。
-        # 未注入 LLM 时给实时网关，保持与 gap_agent 相同的降级行为（失败返回 None 走关键词）。
-        self.topic_agent = TopicInferAgent(llm if llm is not None else LLMGateway())
+        self.topic_agent = TopicInferAgent(resolved_llm)
         # 画风定稿：开局问一次，整局锁定；失败走预设模板，不依赖大模型可用性。
-        self.visual_bible_agent = VisualBibleAgent(llm if llm is not None else LLMGateway())
+        self.visual_bible_agent = VisualBibleAgent(resolved_llm)
         # 分镜拆镜头是纯规则，不占大模型调用；只在初始化时挂一个空壳即可。
-        self.visual_plan_agent = VisualPlanAgent(llm)
-        self.ledger_updater = LedgerUpdaterAgent(llm)
-        self.guide_chat_agent = GuideChatAgent(llm)
-        self.appearance_agent = AppearanceAgent(llm)
+        self.visual_plan_agent = VisualPlanAgent(resolved_llm)
+        self.ledger_updater = LedgerUpdaterAgent(resolved_llm)
+        self.guide_chat_agent = GuideChatAgent(resolved_llm)
+        self.appearance_agent = AppearanceAgent(resolved_llm)
 
         # (run_id, parent_node_id, choice_id) -> 后台 N=1 预生成任务
         self._prefetch_tasks: dict[tuple[str, str, str], asyncio.Task[StoryNode]] = {}
@@ -606,7 +606,7 @@ class MainAgent:
             is_ending=False,
             narrative_gap=run.narrative_gap,
         )
-        if getattr(self.llm, "strict_required", False) or self.llm is None:
+        if getattr(self.llm, "strict_required", False) or not getattr(self.llm, "is_live", False):
             prototype = self._resolve_prototype(run)
             node.ledger_delta = (await self.ledger_updater.extract_delta(
                 chosen_label="", narrative=narrative, prototype=prototype,
@@ -643,12 +643,12 @@ class MainAgent:
             run.status = "running"
             run.opening_draft = {}
             run.updated_at = utc_now()
+            self._apply_bgm(run, node)
             await self._persist_run(run)
         await self._enrich_node_speech_segments(run, node)
         # 开局节点也要出图：批次3只在选分支后的子节点调 _schedule_image，
         # 开局 root 的 visual 永远停在 pending（2026-11-25 本地实测发现）。
         self._schedule_image(run, node)
-        self._apply_bgm(run, node)
         self.schedule_lookahead(run, node)
         logger.info("opening_total run=%s ms=%.1f", run.run_id, (time.perf_counter()-opened_at)*1000)
 
@@ -1054,11 +1054,11 @@ class MainAgent:
                 run.blueprint.candidate_posts = {}
             run.status = "running"
             run.updated_at = utc_now()
+            self._apply_bgm(run, root)
             await self._persist_run(run)
         await self._enrich_node_speech_segments(run, root)
         # 同上：旧开局路径的 root 节点也要出图，否则 visual 永远 pending。
         self._schedule_image(run, root)
-        self._apply_bgm(run, root)
         self.schedule_lookahead(run, root)
 
         yield {
@@ -1421,20 +1421,31 @@ class MainAgent:
         """为节点选一首 BGM 记在幕数据里，随剧情下发前端（零额外大模型调用）。
 
         音乐需求由节点元数据确定性推导（stage_kind / 选项张力 / 正文关键词），
-        匹配不到放该基调默认曲，再没有就保持 None 静默——任何故障只记 warning。
+        同槽位多首曲目按局与跨幕避重轮换；匹配不到放该基调默认曲，再没有就保持 None 静默——
+        任何故障只记 warning。
         """
-        if self._music is None:
+        if self._music is None or node.bgm is not None:
             return
         try:
             tension = next(
                 (c.tension for c in node.choices if c.tension != "steady"),
                 "steady",
             )
+            recent_track_ids = [
+                prev.bgm.track_id
+                for nid in run.tree.path_to(node.node_id)
+                if nid != node.node_id
+                and (prev := run.tree.nodes.get(nid)) is not None
+                and prev.bgm is not None
+                and prev.bgm.track_id
+            ]
             selection = self._music.select_for_node(
                 stage_kind=node.stage_kind,
                 tension=tension,
                 is_ending=node.is_ending,
                 narrative_excerpt=(node.narrative or "")[:600],
+                run_id=run.run_id,
+                recent_track_ids=recent_track_ids,
             )
             if selection is not None:
                 from app.core.models import BgmSelection
@@ -1504,13 +1515,19 @@ class MainAgent:
         target_narr = target.narrative or "\n".join(target.pages or [])
         path = target.path_id or "root"
         llm = getattr(self, "llm", None)
+        # 读档路径上的旧存档修复只尝试一次（每进程每节点）并限时：
+        # 否则修复未收敛（如大模型暂时不可用）时，每次读取存档都会重复触发大模型调用而超时。
+        repair_done = self.__dict__.setdefault("_legacy_repair_attempted", set())
+        repair_timeout = 12.0
         if (
             llm is not None
             and getattr(llm, "is_live", False)
             and target_narr.strip()
             and hasattr(self, "ledger_updater")
+            and (target.node_id, "roster") not in repair_done
             and self._has_noisy_legacy_roster(run, target)
         ):
+            repair_done.add((target.node_id, "roster"))
             try:
                 prototype = self._resolve_prototype(run)
                 # 剔除带明显半截原文碎片的旧脏假人，保留锁定人物与主角
@@ -1528,16 +1545,19 @@ class MainAgent:
                         )
                     )
                 ]
-                run.ledger.persons = clean_existing
-                rebuilt_delta = await self.ledger_updater.extract_delta(
-                    chosen_label=target.chosen_from_label or "",
-                    narrative=target_narr,
-                    prototype=prototype,
-                    existing_persons=list(run.ledger.persons),
-                    step_index=target.depth,
-                    prior_active_tags=set(),
-                    branch_post=None,
+                rebuilt_delta = await asyncio.wait_for(
+                    self.ledger_updater.extract_delta(
+                        chosen_label=target.chosen_from_label or "",
+                        narrative=target_narr,
+                        prototype=prototype,
+                        existing_persons=list(clean_existing),
+                        step_index=target.depth,
+                        prior_active_tags=set(),
+                        branch_post=None,
+                    ),
+                    timeout=repair_timeout,
                 )
+                run.ledger.persons = clean_existing
                 target.ledger_delta = rebuilt_delta.model_dump(mode="json")
                 self._commit_ledger_delta(run, target)
                 mutated = True
@@ -1553,9 +1573,11 @@ class MainAgent:
             mutated = True
         needs_segment_refresh = bool(
             (target.pages or target.narrative)
+            and (target.node_id, "seg") not in repair_done
             and self._needs_segment_upgrade(target.speech_segments)
         )
         if needs_segment_refresh:
+            repair_done.add((target.node_id, "seg"))
             prev_voices = {
                 seg.character_id: seg.voice_id
                 for seg in target.speech_segments
@@ -1575,12 +1597,15 @@ class MainAgent:
             mutated = bool(target.speech_segments)
             if llm is not None and getattr(llm, "is_live", False) and target.speech_segments:
                 try:
-                    await attribute_speech_segments_with_llm(
-                        llm,
-                        pages=target.pages,
-                        segments=target.speech_segments,
-                        ledger=run.ledger,
-                        path_id=path,
+                    await asyncio.wait_for(
+                        attribute_speech_segments_with_llm(
+                            llm,
+                            pages=target.pages,
+                            segments=target.speech_segments,
+                            ledger=run.ledger,
+                            path_id=path,
+                        ),
+                        timeout=repair_timeout,
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("存档升级卡片人物归属失败 node=%s: %s", target.node_id, exc)
@@ -1591,14 +1616,23 @@ class MainAgent:
                 if seg.beat_type in ("dialogue", "action", "expression")
             ]
             if char_segs and all(seg.speaker_gender is None for seg in char_segs):
-                if llm is not None and getattr(llm, "is_live", False) and (target.pages or target.narrative):
+                if (
+                    llm is not None
+                    and getattr(llm, "is_live", False)
+                    and (target.pages or target.narrative)
+                    and (target.node_id, "gender") not in repair_done
+                ):
+                    repair_done.add((target.node_id, "gender"))
                     try:
-                        if await attribute_speech_segments_with_llm(
-                            llm,
-                            pages=target.pages or [target.narrative],
-                            segments=target.speech_segments,
-                            ledger=run.ledger,
-                            path_id=path,
+                        if await asyncio.wait_for(
+                            attribute_speech_segments_with_llm(
+                                llm,
+                                pages=target.pages or [target.narrative],
+                                segments=target.speech_segments,
+                                ledger=run.ledger,
+                                path_id=path,
+                            ),
+                            timeout=repair_timeout,
                         ):
                             mutated = True
                     except Exception as exc:  # noqa: BLE001
@@ -2775,6 +2809,7 @@ class MainAgent:
                         }
                     )
 
+            self._apply_bgm(run, child)
             if child.is_ending:
                 self._finalize_ending(run, child)
                 await self._persist_run(run)
@@ -2785,7 +2820,6 @@ class MainAgent:
         self._branch_drafts.pop((run.run_id, node_id, effective_choice_id), None)
         await self._enrich_node_speech_segments(run, child)
         self._schedule_image(run, child)
-        self._apply_bgm(run, child)
         logger.info("choice_latency run=%s node=%s prefetch_hit=%s ms=%.1f",
                     run.run_id, node_id, child.prefetched, (time.perf_counter()-started)*1000)
         if child.is_ending:
@@ -2985,10 +3019,12 @@ class MainAgent:
                     "genre": node.genre,
                     "visual": node.visual.model_dump(mode="json") if node.visual else None,
                     "visual_plan": node.visual_plan.model_dump(mode="json") if node.visual_plan else None,
+                    "bgm": node.bgm.model_dump(mode="json") if node.bgm else None,
                     "speech_segments": [seg.model_dump(mode="json") for seg in node.speech_segments],
                     "choices": [c.model_dump() for c in node.choices],
                     "next_chosen_label": next_node.chosen_from_label if next_node else "",
                     "next_choice_id": next_node.choice_id_from if next_node else "",
+                    "next_is_custom_choice": bool(next_node.is_custom_choice) if next_node else False,
                     "branch_retrieval": node.branch_retrieval,
                     "other_explored_count": other_explored,
                 }
@@ -3500,7 +3536,10 @@ class MainAgent:
         prev_seg: SpeechSegment | None = None
         for seg in segments:
             is_unknown = seg.character_id == "__unknown__" and seg.speaker_name == "???"
-            if seg.beat_type in ("dialogue", "action", "expression") and not is_unknown and (
+            # 主角在卡片里的合法署名就是「你」（character_id 为主角），它不是占位称谓；
+            # 否则每次读档都会误判需要升级，重建卡片并反复触发大模型归属，永远收敛不了。
+            is_protagonist_you = seg.speaker_name == "你" and bool(seg.character_id)
+            if seg.beat_type in ("dialogue", "action", "expression") and not is_unknown and not is_protagonist_you and (
                 not seg.speaker_name or not seg.character_id or is_placeholder_character_name(seg.speaker_name)
             ):
                 if not seg.text.strip().startswith(("你的", "我的", "他的", "她的", "你们", "我们", "他们", "她们")):
@@ -3682,6 +3721,7 @@ class MainAgent:
             run.tree.add(ending)
             self._mark_entered_node(run, ending.node_id)
             self._commit_ledger_delta(run, ending)
+            self._apply_bgm(run, ending)
             self._finalize_ending(run, ending)
             await self._persist_run(run)
         await self._enrich_node_speech_segments(run, ending)
@@ -3774,4 +3814,188 @@ class MainAgent:
             **node.model_dump(mode="json"),
             "choices": [c.model_dump() for c in node.choices],
             "prefetch_ready_choice_ids": ready_choice_ids,
+        }
+
+    # ---------------- 通关分享海报与专属判词 ----------------
+
+    @staticmethod
+    def _extract_ending_quotes(text: str, *, limit: int = 3) -> list[str]:
+        """从结局正文中提取 2~3 句适合放在海报上的干净余韵原句。"""
+        from .archive_metadata import clean_opening
+
+        cleaned = clean_opening(text or "")
+        if not cleaned:
+            return []
+        banned_snippets = ("牵动全局的事", "把桌上的账本和消息再翻了一遍", "钟表走针的声音")
+        candidates = [
+            seg.strip(" \t\r\n—-")
+            for seg in re.split(r"[。！？\n]+", cleaned)
+            if seg and seg.strip()
+        ]
+        picked: list[str] = []
+        seen: set[str] = set()
+        for sent in candidates:
+            if any(bad in sent for bad in banned_snippets):
+                continue
+            compact_len = len(re.sub(r"\s+", "", sent))
+            if 14 <= compact_len <= 48:
+                formatted = sent if sent.endswith(("。", "！", "？", "…")) else f"{sent}。"
+                if formatted not in seen:
+                    seen.add(formatted)
+                    picked.append(formatted)
+                    if len(picked) >= limit:
+                        break
+        if not picked and candidates:
+            for sent in candidates:
+                compact_len = len(re.sub(r"\s+", "", sent))
+                if compact_len >= 8:
+                    clipped = sent[:44].rstrip("，、；： ") + ("…" if len(sent) > 44 else "。")
+                    if clipped not in seen:
+                        seen.add(clipped)
+                        picked.append(clipped)
+                        if len(picked) >= limit:
+                            break
+        return picked
+
+    async def generate_share_card(
+        self,
+        run: StoryRun,
+        *,
+        force_refresh_verdict: bool = False,
+    ) -> dict[str, Any]:
+        """组装已完结故事的海报元数据，并在首次或刷新时用 DeepSeek 生成并缓存专属通关判词。"""
+        if run.status != "completed":
+            raise ValueError("故事尚未完结，通关后即可生成分享海报")
+
+        from .archive_metadata import archive_fields, clean_opening, genre_label
+        from .pipeline.story_compose_agent import _prefer_deepseek_kwargs
+
+        meta = archive_fields(run)
+        pack = select_genre(run.intent)
+        fallback_title = str(meta.get("title") or run.title or f"{pack.label} · 终章")
+        cached_title = str(run.share_title or "").strip()
+        title = cached_title or fallback_title
+        genre_id = pack.genre_id
+        g_label = genre_label(run)
+        tone = str((run.intent.tone if run.intent else "") or pack.tone_hint or "")
+        theme = str((run.intent.theme if run.intent else "") or "")
+
+        history = self.path_history(run)
+        choice_trail = [
+            str(item.get("chosen_from_label") or "").strip()
+            for item in history
+            if int(item.get("depth") or 0) >= 1 and str(item.get("chosen_from_label") or "").strip()
+        ][:4]
+
+        ending_node = run.tree.nodes.get(run.tree.current_node_id or "")
+        root_node = run.tree.nodes.get(run.tree.root_id or "")
+        fallback_prefix = f"/bg-fallback/{genre_id}.webp"
+        cover_url = ""
+        for node in (ending_node, root_node):
+            bg_url = str((node.visual.background.get("url") if node and node.visual and isinstance(node.visual.background, dict) else "") or "").strip()
+            if bg_url and bg_url != fallback_prefix:
+                cover_url = bg_url
+                break
+        if not cover_url:
+            cover_url = f"/life-crossroads/covers/{genre_id}.webp"
+
+        raw_ending = run.ending_text or (ending_node.narrative if ending_node else "")
+        clean_end = clean_opening(raw_ending)
+        ending_quotes = self._extract_ending_quotes(raw_ending, limit=3)
+
+        verdict = str(run.share_verdict or "").strip()
+        verdict_source = "cached" if (verdict and cached_title) else "fallback"
+        verdict_error: str | None = None
+        if (not verdict or not cached_title or force_refresh_verdict) and self.llm is not None and getattr(self.llm, "is_live", False):
+            trail_text = " → ".join(choice_trail) if choice_trail else "直抵终章"
+            act_recaps: list[str] = []
+            for item in history:
+                marker = str(item.get("time_marker") or f"第{int(item.get('depth') or 0) + 1}幕").strip()
+                act_sum = re.sub(r"\s+", " ", str(item.get("summary") or "")).strip()
+                if not act_sum:
+                    act_sum = clean_opening(str(item.get("narrative") or ""))[:60]
+                picked = str(item.get("chosen_from_label") or "").strip()
+                prefix = f"[选：{picked}] " if picked else ""
+                if act_sum:
+                    act_recaps.append(f"- {marker}：{prefix}{act_sum[:72]}")
+            story_arc = "\n".join(act_recaps[-8:]) or f"- 终局：{clean_end[:160]}"
+            prompt = (
+                f"原始存档名：《{fallback_title}》\n"
+                f"题材与基调：{g_label} · {tone or '克制真实'}\n"
+                f"核心主题：{theme or '人生选择'}\n"
+                f"整局脉络：\n{story_arc}\n"
+                f"关键抉择轨迹：{trail_text}\n"
+                f"终章余韵：{clean_end[-480:]}\n\n"
+                "请通览上面整段故事的起承转合、抉择代价与最终归宿，为分享海报同时创作一个「诗意故事名」和一句「通关判词」：\n"
+                "【关于诗意故事名 title】\n"
+                "1. 紧扣故事里的核心器物、意象、瞬间或宿命归处，像一部文艺电影片名或短篇小说题名，避免直接复用口水存档名；\n"
+                "2. 凝练有余味，4~12 个汉字，不要加书名号《》、引号或标点（仅作气质参考：「风铃与第七年」「半盏未凉」「站台尽头的风」）。\n"
+                "【关于通关判词 verdict】\n"
+                "1. 必须是对**整个故事灵魂与命运落点**的总括性一句，而不是复述某一幕的流水账或摘抄对话；\n"
+                "2. 气质要**附庸风雅、凝练隽永、一眼抓人（catching-eyes）**——善用对仗、意象反差或古典书卷/文艺电影题跋的锋利余韵（仅作气质参考：「一纸志愿压弯半生风雪，回首处万家灯火皆是归途」「暗潮起于旧案一角，步步落子终见孤灯长明」，严禁照抄参考词句）；\n"
+                "3. 长度 18~34 个汉字，不要加书名号、不要加引号、禁用「在这场人生的旅途中」类 AI 套话。\n"
+                '只输出 JSON：{"title":"...","verdict":"..."}'
+            )
+            try:
+                resp = await self.llm.chat_json(
+                    "你是《人生岔路口》的文学首席策展与判词官，擅长为一整段人生抉择拟定诗意动人的题名，并用一句话点破全篇宿命与余味。",
+                    prompt,
+                    temperature=0.82,
+                    max_tokens=420,
+                    required_keys=("verdict",),
+                    **_prefer_deepseek_kwargs(self.llm.chat_json),
+                )
+                cand_title = str((resp or {}).get("title") or "").strip().strip("《》「」『』\"'。，、 \n\r")
+                cand_title = re.sub(r"\s+", " ", cand_title)
+                cand_verdict = str((resp or {}).get("verdict") or "").strip().strip("「」『』\"' \n\r")
+                cand_verdict = re.sub(r"\s+", " ", cand_verdict)
+                valid_title = 2 <= len(cand_title) <= 18
+                valid_verdict = 8 <= len(cand_verdict) <= 64
+                if valid_title or valid_verdict:
+                    async with self.run_lock(run.run_id):
+                        if valid_title:
+                            run.share_title = cand_title
+                            title = cand_title
+                        if valid_verdict:
+                            run.share_verdict = cand_verdict
+                            verdict = cand_verdict
+                    await self._persist_run(run)
+                    verdict_source = "llm" if valid_verdict else verdict_source
+                else:
+                    verdict_source = "fallback"
+                    verdict_error = f"大模型返回判词长度异常（{len(cand_verdict)} 字）"
+            except Exception as exc:  # noqa: BLE001
+                verdict_source = "fallback"
+                verdict_error = str(exc) or type(exc).__name__
+                logger.warning("生成诗意书名与通关判词失败，回退结局摘句: %s", exc)
+        elif not verdict and (self.llm is None or not getattr(self.llm, "is_live", False)):
+            verdict_error = "未检测到可用的实时大模型配置"
+
+        if not verdict:
+            verdict = ending_quotes[0] if ending_quotes else "有些路不是想明白了才走，而是迈出第一步才看见方向。"
+
+        candidate_quotes: list[str] = []
+        for q in (verdict, *ending_quotes):
+            item = str(q or "").strip()
+            if item and item not in candidate_quotes:
+                candidate_quotes.append(item)
+            if len(candidate_quotes) >= 4:
+                break
+
+        return {
+            "run_id": run.run_id,
+            "title": title,
+            "genre": genre_id,
+            "genre_label": g_label,
+            "tone": tone,
+            "theme": theme,
+            "cover_url": cover_url,
+            "completed_at": (run.last_played_at or run.updated_at).isoformat(),
+            "stage_count": max(len(history), int(meta.get("current_stage") or 0) + 1),
+            "choice_trail": choice_trail,
+            "verdict": verdict,
+            "verdict_source": verdict_source,
+            "verdict_error": verdict_error,
+            "candidate_quotes": candidate_quotes,
+            "ending_excerpt": clean_end[:160] + ("…" if len(clean_end) > 160 else ""),
         }
