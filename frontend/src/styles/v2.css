@@ -1419,28 +1419,39 @@
 }
 
 /* 开局序章：纸嫁衣式沉浸开场——全屏纯黑、居中竖条大字、逐页流式、点击翻页（不可加速）。
-   特异性带上 .v2-page 并放在 xuan-theme 规则之后，保证任何题材主题下都是纯黑幕、无卡片无边框。 */
+   关键属性全部 !important：序章是独立于题材主题的全屏沉浸幕，历史上已被玄青主题
+   和宣纸门禁改版（opening-gate.css 0,4,0 卡片规则）连续两次覆盖成白字配米白底，
+   这里一次性锁死，后续任何主题/门禁样式改版都无法再压住它。 */
 .v2-page .v2-opening-gate.is-prologue {
-  position: fixed;
-  inset: 0;
+  position: fixed !important;
+  inset: 0 !important;
   z-index: 1100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0;
-  padding: 24px;
-  background: #050506;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 24px !important;
+  background: #050506 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  filter: none !important;
+  transform: none !important;
+  opacity: 1 !important;
+  overflow: hidden auto !important;
+  text-align: left;
   cursor: default;
   user-select: none;
   -webkit-user-select: none;
+  animation: none !important;
+  transition: none !important;
 }
 .v2-page .v2-opening-gate.is-prologue::before {
-  content: none;  /* 撤掉古典双线内框 */
+  content: none !important;  /* 撤掉古典双线内框 */
 }
 /* 居中窄竖条：560px 纸卷式排版区，两侧大片留黑 */
 .v2-prologue-column {
@@ -1496,19 +1507,22 @@
 @keyframes v2-prologue-next-pulse {
   50% { opacity: 0.35; }
 }
-/* 打字音效开关：右上角一粒小字，点击只切音效不翻页（特异性高于 xuan-theme 的子元素规则） */
+/* 打字音效开关：右上角一粒小字，点击只切音效不翻页。
+   !important 锁定定位：opening-gate.css 的「.v2-opening-gate > :not(...):not(...)」
+   (0,5,0) 子元素规则会把 absolute 压回 relative，导致按钮掉进文档流。 */
 .v2-page .v2-opening-gate.is-prologue .v2-prologue-mute {
-  position: absolute;
+  position: absolute !important;
   top: 18px;
   right: 22px;
   padding: 6px 12px;
-  background: transparent;
+  background: transparent !important;
   border: 1px solid rgba(201, 185, 138, 0.28);
   border-radius: 999px;
-  color: #c9b98a;
+  color: #c9b98a !important;
   font-size: 12px;
   letter-spacing: 0.08em;
   cursor: pointer;
+  z-index: 2;
   transition: border-color 0.2s ease, color 0.2s ease;
 }
 .v2-prologue-mute:hover {
