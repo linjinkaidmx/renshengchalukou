@@ -4,16 +4,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useV2Store } from "../store";
 import { StoryRecovery } from "../components/StoryRecovery";
+import { getSafeOpeningStatusMessage } from "../shared/openingStatus";
 import { WaitingMiniGameOverlay } from "../minigame/WaitingMiniGameOverlay";
 
 const PIPELINE_STEPS = [
-  { key: "base_post_locked", label: "锁定定基文" },
-  { key: "completeness_check", label: "完整性评估" },
-  { key: "extract_protagonist", label: "抽取主角原型" },
-  { key: "rewrite_story", label: "防 OOC 融合改写" },
-  { key: "polish_story", label: "题材语言润色" },
-  { key: "extract_branches", label: "抓取分支点" },
-  { key: "validate_first_choices", label: "逻辑校验把关" },
+  { key: "base_post_locked", label: "确定故事素材" },
+  { key: "completeness_check", label: "检查信息完整" },
+  { key: "extract_protagonist", label: "整理人物设定" },
+  { key: "rewrite_story", label: "编写故事内容" },
+  { key: "polish_story", label: "调整表达" },
+  { key: "extract_branches", label: "设计选择" },
+  { key: "validate_first_choices", label: "检查逻辑" },
 ];
 
 export function V2OpeningPage() {
@@ -101,17 +102,14 @@ export function V2OpeningPage() {
   const pct = Math.min(100, Math.max(0, progress?.progress ?? 0));
   const waitingStoryStatus = {
     ready: confirmedReady,
-    actReady: confirmedReady,
-    stage: progress?.stage ?? null,
-    progressPct: confirmedReady ? 100 : pct,
-    message: progress?.message ?? "正在构建第一幕故事…",
-    error,
+    failed: Boolean(error),
   };
 
   const renderMain = () => {
     if (error || (!openingCandidates.length && (busy || !run))) {
       return <main className="v2-page is-xuan-theme is-loading-stage">
-        <StoryRecovery busy={!error && (busy || !run)} error={error} message={progress?.message}
+        <StoryRecovery busy={!error && (busy || !run)} error={error}
+          message={error ? "准备过程暂时中断，请重试或返回故事列表。" : getSafeOpeningStatusMessage(progress?.stage, false)}
           busyTitle="正在准备开局"
           errorTitle="开局准备中断"
           errorMessage="开局候选或定基文尚未准备完成，可以继续尝试。"
@@ -200,8 +198,8 @@ export function V2OpeningPage() {
           {(confirming || progress) && (
             <div className="v2-progress-box" aria-live="polite">
               <div className="v2-progress-head">
-                <span>{progress?.message || "正在构建多智能体故事蓝图…"}</span>
-                <span>{pct}%</span>
+                <span>{getSafeOpeningStatusMessage(progress?.stage, confirmedReady)}</span>
+                <span>准备中</span>
               </div>
               <div className="v2-progress-bar">
                 <div className="v2-progress-fill" style={{ width: `${pct}%` }} />
@@ -224,7 +222,7 @@ export function V2OpeningPage() {
               {confirming ? (
                 <div className="v2-opening-progress-minigame">
                   <span className="v2-opening-progress-minigame-note">
-                    等待期间可以玩一局小游戏，后台生成持续进行且不影响剧情
+                    等待期间可以玩一局小游戏，不会影响故事准备或改变故事走向
                   </span>
                   <div className="v2-opening-progress-minigame-actions">
                     <button
@@ -268,8 +266,6 @@ export function V2OpeningPage() {
       <WaitingMiniGameOverlay
         open={waitingGameOpen}
         initialMode={waitingGame.mode}
-        genre={run?.intent?.genre ?? "realistic"}
-        storyTitle={run?.title || run?.intent?.theme || null}
         storyStatus={waitingStoryStatus}
         onClose={closeWaitingMiniGame}
         onEnterStoryNow={closeWaitingMiniGame}

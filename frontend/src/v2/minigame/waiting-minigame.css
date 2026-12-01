@@ -1,10 +1,12 @@
 /* ==========================================================================
-   等待第一幕期间的全屏沉浸式小游戏选择廊 & 实时故事状态条
-   - 选择廊沿用「人生岔路口」宣纸青绿 · 墨玉鎏金设计语言
-   - 游戏内状态条贴合 MiniGameHost 海报风格且绝不遮挡操作区与错误提示
+   等待第一幕期间的全屏小游戏选择廊 & 等待模式紧凑舞台皮肤
+   - 严格沿用「人生岔路口」宣纸青绿 · 墨玉鎏金视觉体系
+   - 声明 color-scheme: only light 并避免高饱和浅蓝/荧光黄，防止手机夜间模式反色失真
+   - 手机竖屏单行顶栏 + 单行进度条，把首屏 85% 留给游戏本身
    ========================================================================== */
 
 .wmg-overlay {
+  color-scheme: only light;
   position: fixed;
   inset: 0;
   z-index: 1300;
@@ -12,7 +14,9 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  animation: wmg-fade-in 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  background-color: #f2e8dc;
+  color: #17342f;
+  animation: wmg-fade-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .wmg-backdrop {
@@ -20,318 +24,98 @@
   inset: 0;
   z-index: 0;
   background:
-    radial-gradient(ellipse at 50% 14%, rgba(248, 240, 224, 0.24) 0%, rgba(16, 40, 36, 0.72) 62%, rgba(11, 26, 24, 0.9) 100%),
-    url("/life-crossroads/assets/bg-desktop.jpg") center / cover no-repeat;
-  backdrop-filter: blur(14px) saturate(118%);
-  -webkit-backdrop-filter: blur(14px) saturate(118%);
+    radial-gradient(ellipse at 50% 18%, rgba(255, 251, 243, 0.72) 0%, rgba(246, 238, 224, 0.56) 56%, rgba(235, 225, 208, 0.78) 100%),
+    linear-gradient(180deg, rgba(247, 240, 229, 0.88) 0%, rgba(243, 235, 221, 0.78) 54%, rgba(236, 226, 210, 0.86) 100%),
+    url("/life-crossroads/assets/bg-desktop.jpg") center bottom / cover no-repeat;
+  background-color: #f2e8dc;
   pointer-events: none;
+}
+
+@media (max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5) {
+  .wmg-backdrop {
+    background:
+      radial-gradient(ellipse at 50% 18%, rgba(255, 251, 243, 0.76) 0%, rgba(246, 238, 224, 0.6) 56%, rgba(235, 225, 208, 0.82) 100%),
+      linear-gradient(180deg, rgba(247, 240, 229, 0.9) 0%, rgba(243, 235, 221, 0.8) 54%, rgba(236, 226, 210, 0.88) 100%),
+      url("/life-crossroads/assets/bg-mobile.jpg") center bottom / cover no-repeat;
+    background-color: #f2e8dc;
+  }
 }
 
 .wmg-shell {
   position: relative;
   z-index: 1;
-  width: min(1060px, 100%);
+  width: min(980px, 100%);
   margin: 0 auto;
-  padding: clamp(16px, 3vw, 28px) clamp(14px, 3.2vw, 32px) clamp(36px, 5vw, 56px);
+  padding: clamp(12px, 2.2vw, 22px) clamp(12px, 3vw, 28px) clamp(28px, 4vw, 44px);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
-/* 顶部返回条 */
+/* 选择廊吸顶紧凑导航栏 */
 .wmg-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 0;
 }
 
 .wmg-back-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 8px 18px;
+  justify-content: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 6px 14px;
   border-radius: 9999px;
-  border: 1px solid rgba(201, 166, 118, 0.56);
-  background: rgba(250, 244, 233, 0.94);
-  color: #19443e;
+  border: 1px solid rgba(33, 83, 77, 0.28);
+  background: rgba(255, 252, 245, 0.96);
+  color: #173f3a;
   font-family: var(--font-serif);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   cursor: pointer;
-  box-shadow: 0 8px 20px rgba(9, 25, 22, 0.24);
-  transition: transform 0.22s ease, background 0.22s ease, box-shadow 0.22s ease;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(17, 42, 39, 0.1);
+  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease;
 }
 
 .wmg-back-btn:hover {
-  transform: translateY(-1.5px);
-  background: #fffaf0;
-  box-shadow: 0 12px 24px rgba(9, 25, 22, 0.3);
-}
-
-.wmg-topbar-note {
-  padding: 6px 14px;
-  border-radius: 9999px;
-  border: 1px solid rgba(244, 236, 221, 0.22);
-  background: rgba(16, 40, 36, 0.62);
-  color: rgba(245, 238, 224, 0.9);
-  font-family: var(--font-serif);
-  font-size: 12.5px;
-  letter-spacing: 0.05em;
-}
-
-/* ==========================================================================
-   实时故事状态条（同时用于选择廊与 MiniGameHost 顶部插槽）
-   ========================================================================== */
-
-.mg-host-status-slot {
-  width: 100%;
-  max-width: 1040px;
-  margin: 0 auto 14px;
-}
-
-.wmg-story-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 11px 16px;
-  box-sizing: border-box;
-  transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
-}
-
-.wmg-story-banner.is-picker {
-  border-radius: 14px;
-  border: 1px solid rgba(201, 166, 118, 0.36);
-  background: rgba(251, 246, 237, 0.94);
-  color: #1f403a;
-  box-shadow: 0 12px 28px rgba(10, 26, 23, 0.22);
-}
-
-.wmg-story-banner.is-picker.is-ready {
-  border-color: rgba(185, 147, 95, 0.78);
-  background: linear-gradient(100deg, rgba(251, 246, 233, 0.98) 0%, rgba(242, 234, 211, 0.97) 100%);
-  box-shadow: 0 14px 32px rgba(10, 26, 23, 0.26), 0 0 0 1px rgba(201, 166, 118, 0.35);
-}
-
-.wmg-story-banner.is-picker.is-error {
-  border-color: rgba(196, 68, 56, 0.56);
-  background: rgba(255, 243, 241, 0.96);
-  color: #7d251e;
-}
-
-.wmg-story-banner.is-host {
-  border: 2px solid #161514;
-  border-left: 7px solid #215652;
-  border-radius: 0;
-  background: #fff3df;
-  color: #161514;
-  box-shadow: 5px 5px 0 #161514;
-}
-
-.wmg-story-banner.is-host.is-ready {
-  border-left-color: #0c6b47;
-  background: linear-gradient(95deg, #eeff53 0%, #fff3df 42%);
-}
-
-.wmg-story-banner.is-host.is-error {
-  border-left-color: #fa4437;
-  background: #ffe8e4;
-  color: #5e1510;
-}
-
-.wmg-story-banner-copy {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-width: 0;
-  flex: 1 1 260px;
-}
-
-.wmg-story-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-
-.wmg-story-banner.is-picker .wmg-story-badge {
-  border-radius: 9999px;
-}
-
-.wmg-story-banner.is-host .wmg-story-badge {
-  border: 1.5px solid #161514;
-  border-radius: 0;
-}
-
-.wmg-story-badge.is-generating {
-  background: #1f534e;
-  color: #f6efe2;
-}
-
-.wmg-story-badge.is-ready {
-  background: #0c6b47;
-  color: #fffaf0;
-}
-
-.wmg-story-badge.is-error {
-  background: #d93829;
-  color: #ffffff;
-}
-
-.wmg-pulse-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #e4cca2;
-  animation: wmg-pulse 1.3s ease-in-out infinite;
-}
-
-.wmg-story-text {
-  font-size: 13.5px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.wmg-story-banner-btn {
-  flex: 0 0 auto;
-  min-height: 36px;
-  padding: 6px 16px;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
-}
-
-.wmg-story-banner.is-picker .wmg-story-banner-btn {
-  border-radius: 9999px;
-  border: 1px solid transparent;
-}
-
-.wmg-story-banner.is-host .wmg-story-banner-btn {
-  border-radius: 0;
-  border: 2px solid #161514;
-  box-shadow: 3px 3px 0 #161514;
-}
-
-.wmg-story-banner-btn.is-ready {
-  background: #1f534e;
-  color: #f8f2e4;
-}
-
-.wmg-story-banner.is-host .wmg-story-banner-btn.is-ready {
-  background: #0c6b47;
-  color: #ffffff;
-}
-
-.wmg-story-banner-btn.is-error {
-  background: #d93829;
-  color: #ffffff;
-}
-
-.wmg-story-banner-btn.is-subtle {
+  transform: translateY(-1px);
   background: #ffffff;
-  color: #161514;
-}
-
-.wmg-story-banner-btn:hover {
-  transform: translateY(-1.5px);
-}
-
-/* ==========================================================================
-   选择廊主视觉宣纸卡片
-   ========================================================================== */
-
-.wmg-hero-card {
-  position: relative;
-  padding: clamp(22px, 3vw, 32px) clamp(20px, 3.6vw, 38px);
-  border-radius: 20px;
-  border: 1px solid rgba(201, 166, 118, 0.36);
-  background: linear-gradient(
-    166deg,
-    rgba(252, 248, 240, 0.96) 0%,
-    rgba(244, 236, 222, 0.94) 100%
-  );
-  box-shadow:
-    0 22px 54px rgba(10, 26, 23, 0.28),
-    inset 0 1px 0 rgba(255, 253, 248, 0.94);
-  text-align: center;
-  overflow: hidden;
-}
-
-.wmg-hero-card::before {
-  content: "";
-  position: absolute;
-  inset: 9px;
-  border-radius: 13px;
-  border: 1px solid rgba(33, 83, 77, 0.13);
-  pointer-events: none;
-}
-
-.wmg-hero-title {
-  margin: 14px 0 0;
-  font-family: var(--font-serif);
-  font-size: clamp(21px, 2.5vw, 28px);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: #19443e;
-}
-
-.wmg-hero-desc {
-  margin: 10px auto 0;
-  max-width: 600px;
-  font-family: var(--font-serif);
-  font-size: 14px;
-  line-height: 1.75;
-  color: #495951;
-}
-
-.wmg-hero-actions {
-  margin-top: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  border-color: rgba(33, 83, 77, 0.5);
 }
 
 .wmg-random-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 0 26px;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 16px;
   border-radius: 9999px;
-  border: 1px solid rgba(19, 54, 50, 0.92);
-  background: linear-gradient(180deg, #215652 0%, #1c4c48 54%, #245b56 100%);
-  color: #f7f1e4;
+  border: 1px solid #163d39;
+  background: linear-gradient(180deg, #215652 0%, #1a4743 100%);
+  color: #faf5ea;
   font-family: var(--font-serif);
-  font-size: 16px;
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.05em;
   cursor: pointer;
-  box-shadow:
-    0 10px 22px -4px rgba(18, 48, 45, 0.36),
-    inset 0 1px 0 rgba(232, 245, 240, 0.24);
-  transition: transform 0.22s ease, box-shadow 0.22s ease, filter 0.22s ease;
+  white-space: nowrap;
+  box-shadow: 0 6px 14px -3px rgba(18, 48, 45, 0.3);
+  transition: transform 0.18s ease, filter 0.18s ease;
 }
 
 .wmg-random-btn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 14px 26px -4px rgba(18, 48, 45, 0.44);
-  filter: brightness(1.06);
+  transform: translateY(-1px);
+  filter: brightness(1.08);
 }
 
 .wmg-random-btn:disabled {
@@ -339,24 +123,155 @@
   cursor: wait;
 }
 
-.wmg-return-secondary {
-  min-height: 44px;
-  padding: 0 20px;
-  border-radius: 9999px;
-  border: 1px solid rgba(33, 83, 77, 0.28);
-  background: rgba(255, 252, 246, 0.86);
-  color: #21534d;
-  font-family: var(--font-serif);
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  cursor: pointer;
-  transition: background 0.2s ease, border-color 0.2s ease;
+/* 选择廊紧凑标题区 */
+.wmg-picker-head {
+  padding: 2px 4px 0;
 }
 
-.wmg-return-secondary:hover {
-  background: #ffffff;
-  border-color: rgba(185, 147, 95, 0.64);
+.wmg-picker-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(19px, 2.4vw, 24px);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #133631;
+}
+
+.wmg-picker-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #4a5c54;
+}
+
+/* ==========================================================================
+   紧凑单行故事进度状态条（杜绝 column-flex 空盒子问题）
+   ========================================================================== */
+
+.mg-host-status-slot {
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto 10px;
+}
+
+.wmg-story-banner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(33, 83, 77, 0.22);
+  background: rgba(252, 248, 240, 0.96);
+  color: #17342f;
+  box-shadow: 0 4px 12px rgba(17, 42, 39, 0.08);
+  box-sizing: border-box;
+  transition: background 0.25s ease, border-color 0.25s ease;
+}
+
+.wmg-story-banner.is-ready {
+  border-color: #216b53;
+  background: linear-gradient(96deg, #edf7f1 0%, #faf5e8 100%);
+  box-shadow: 0 4px 14px rgba(15, 72, 52, 0.14);
+}
+
+.wmg-story-banner.is-error {
+  border-color: rgba(201, 59, 43, 0.52);
+  background: #fff4f2;
+  color: #7d1f16;
+}
+
+.wmg-story-banner-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wmg-story-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.wmg-story-badge.is-generating {
+  background: #1f534e;
+  color: #faf5ea;
+}
+
+.wmg-story-badge.is-ready {
+  background: #146c4a;
+  color: #ffffff;
+}
+
+.wmg-story-badge.is-error {
+  background: #c93b2b;
+  color: #ffffff;
+}
+
+.wmg-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e8cfa0;
+  animation: wmg-pulse 1.3s ease-in-out infinite;
+}
+
+.wmg-story-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wmg-story-banner.is-error .wmg-story-text {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.wmg-story-banner-btn {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+.wmg-story-banner-btn.is-ready {
+  background: #146c4a;
+  color: #ffffff;
+}
+
+.wmg-story-banner-btn.is-error {
+  background: #c93b2b;
+  color: #ffffff;
+}
+
+.wmg-story-banner-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
 }
 
 /* 内联提示与加载卡 */
@@ -364,24 +279,24 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding: 12px 16px;
+  padding: 10px 14px;
   border-radius: 12px;
-  border: 1px solid rgba(196, 68, 56, 0.46);
-  background: rgba(255, 244, 242, 0.96);
-  color: #84261f;
-  font-size: 13.5px;
+  border: 1px solid rgba(201, 59, 43, 0.45);
+  background: #fff4f2;
+  color: #7d1f16;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .wmg-inline-retry {
-  padding: 6px 14px;
+  padding: 5px 12px;
   border-radius: 9999px;
-  border: 1px solid rgba(196, 68, 56, 0.48);
+  border: 1px solid rgba(201, 59, 43, 0.48);
   background: #ffffff;
-  color: #84261f;
-  font-size: 12.5px;
+  color: #7d1f16;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -391,77 +306,70 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 18px 20px;
-  border-radius: 14px;
-  border: 1px solid rgba(201, 166, 118, 0.36);
-  background: rgba(252, 248, 240, 0.94);
-  color: #1f4c46;
+  padding: 14px 18px;
+  border-radius: 12px;
+  border: 1px solid rgba(33, 83, 77, 0.2);
+  background: rgba(252, 248, 240, 0.96);
+  color: #1a4742;
   font-family: var(--font-serif);
-  font-size: 14.5px;
+  font-size: 14px;
 }
 
 /* ==========================================================================
-   游戏目录网格（宣纸墨玉卡片，响应式 1/2/3 列）
+   游戏目录网格（亮色宣纸墨玉卡片，响应式 1/2/3 列）
    ========================================================================== */
 
 .wmg-section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .wmg-section-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 0 4px;
+  gap: 8px;
+  padding: 2px 4px 0;
 }
 
 .wmg-section-head h3 {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: #f7efe0;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #163e39;
 }
 
 .wmg-section-head span {
-  font-family: var(--font-serif);
-  font-size: 12.5px;
-  color: rgba(242, 232, 212, 0.82);
+  font-size: 12px;
+  color: #55665e;
 }
 
 .wmg-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: 12px;
 }
 
 .wmg-game-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 18px 18px 16px;
-  border-radius: 16px;
-  border: 1px solid rgba(201, 166, 118, 0.34);
-  background: linear-gradient(
-    168deg,
-    rgba(252, 248, 240, 0.96) 0%,
-    rgba(245, 237, 224, 0.93) 100%
-  );
-  color: #213733;
-  box-shadow: 0 12px 26px rgba(9, 25, 22, 0.22);
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s ease, box-shadow 0.22s ease;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(33, 83, 77, 0.18);
+  background: rgba(253, 250, 243, 0.96);
+  color: #17342f;
+  box-shadow: 0 6px 18px rgba(17, 42, 39, 0.08);
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .wmg-game-card:hover {
-  transform: translateY(-3px);
-  border-color: rgba(185, 147, 95, 0.72);
-  box-shadow: 0 18px 34px rgba(9, 25, 22, 0.3);
+  transform: translateY(-2px);
+  border-color: rgba(33, 83, 77, 0.42);
+  box-shadow: 0 10px 24px rgba(17, 42, 39, 0.14);
 }
 
 .wmg-game-card-head {
@@ -474,89 +382,81 @@
 .wmg-game-cat {
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px;
+  padding: 2px 9px;
   border-radius: 9999px;
-  background: rgba(33, 86, 82, 0.12);
-  border: 1px solid rgba(33, 86, 82, 0.22);
-  color: #1f534e;
+  background: #e8efec;
+  border: 1px solid rgba(33, 83, 77, 0.2);
+  color: #19443e;
   font-size: 11.5px;
   font-weight: 700;
 }
 
 .wmg-game-cat.is-featured {
   background: #1f534e;
-  border-color: #19443e;
-  color: #f6ead2;
+  border-color: #173f3a;
+  color: #faf5ea;
 }
 
 .wmg-game-time {
   font-size: 12px;
-  color: #5c6a62;
+  color: #5b6a62;
   font-weight: 600;
 }
 
 .wmg-game-title {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 700;
-  color: #173f3a;
-  letter-spacing: 0.03em;
-}
-
-.wmg-game-inspiration {
-  margin: 0;
-  align-self: flex-start;
-  padding: 2px 9px;
-  border-radius: 6px;
-  background: rgba(201, 166, 118, 0.18);
-  color: #775525;
-  font-size: 11.5px;
-  font-weight: 600;
+  color: #133631;
 }
 
 .wmg-game-summary {
   margin: 0;
   flex: 1;
-  font-size: 13.5px;
-  line-height: 1.65;
-  color: #46554d;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #475850;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .wmg-game-card-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding-top: 10px;
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px solid rgba(33, 83, 77, 0.12);
 }
 
 .wmg-game-record {
   font-size: 12px;
-  color: #5a6961;
-  line-height: 1.4;
+  color: #5b6b63;
+  line-height: 1.35;
 }
 
 .wmg-play-btn {
   flex: 0 0 auto;
-  min-height: 36px;
-  padding: 6px 15px;
+  min-height: 34px;
+  padding: 5px 14px;
   border-radius: 9999px;
-  border: 1px solid rgba(25, 68, 62, 0.85);
-  background: linear-gradient(180deg, #215652 0%, #1c4c48 100%);
-  color: #f6f0e4;
+  border: 1px solid #163d39;
+  background: #1f534e;
+  color: #faf5ea;
   font-family: var(--font-serif);
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.04em;
   cursor: pointer;
-  transition: transform 0.18s ease, filter 0.18s ease;
+  white-space: nowrap;
+  transition: transform 0.16s ease, background 0.16s ease;
 }
 
 .wmg-play-btn:hover:not(:disabled) {
   transform: translateY(-1px);
-  filter: brightness(1.08);
+  background: #25645e;
 }
 
 .wmg-play-btn:disabled {
@@ -564,9 +464,446 @@
   cursor: wait;
 }
 
+/* ==========================================================================
+   等待模式全屏舞台皮肤 (.minigame-overlay.mg-fullscreen.is-waiting-mode)
+   - 与「人生岔路口」宣纸青绿风格统一，柔和圆角，高对比度抗强制夜间模式反色
+   - 紧凑单行顶栏 + 单行进度条，手机端首屏直接进入可操作游戏板面
+   ========================================================================== */
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode {
+  color-scheme: only light;
+  --mg-ink: #17342f;
+  --mg-ink-soft: #4c5e56;
+  --mg-paper: #faf5eb;
+  --mg-paper-alt: #f0e8d8;
+  --mg-white: #fffdf8;
+  --mg-red: #c93b2b;
+  --mg-blue: #e8efec;
+  --mg-yellow: #efe3b8;
+  --mg-green-ink: #146c4a;
+  background: #f2e8dc;
+  color: var(--mg-ink);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stage-bg {
+  filter: saturate(0.82) brightness(0.95) blur(8px);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stage-vignette {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(247, 240, 229, 0.88) 0%,
+      rgba(243, 235, 222, 0.82) 52%,
+      rgba(235, 226, 210, 0.9) 100%
+    );
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stage-shell {
+  justify-content: flex-start;
+  padding: clamp(10px, 2vw, 18px) clamp(10px, 3vw, 28px) clamp(20px, 3vw, 32px);
+}
+
+/* 紧凑单行顶栏（桌面和手机永远单行不塌陷） */
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-waiting-hud {
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: 14px;
+  border: 1px solid rgba(33, 83, 77, 0.22);
+  background: rgba(253, 250, 243, 0.96);
+  color: var(--mg-ink);
+  box-shadow: 0 4px 14px rgba(17, 42, 39, 0.08);
+  box-sizing: border-box;
+}
+
+.mg-waiting-hud-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-waiting-hud h2.mg-waiting-title {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(14.5px, 2vw, 18px);
+  font-weight: 700;
+  line-height: 1.25;
+  color: #133631;
+  text-shadow: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mg-waiting-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-back-btn.is-compact,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-switch-btn,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-audio-btn.is-compact {
+  min-height: 34px;
+  padding: 5px 11px;
+  border-radius: 9999px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: rgba(33, 83, 77, 0.26);
+  background: #fffdf8;
+  color: #173f3a;
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: none;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-back-btn.is-compact {
+  background: #1f534e;
+  border-color: #163d39;
+  color: #faf5ea;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-back-btn.is-compact:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: none;
+  background: #25645e;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-switch-btn:hover:not(:disabled),
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-audio-btn.is-compact:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: none;
+  background: #eef3f0;
+  border-color: rgba(33, 83, 77, 0.46);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-audio-btn.is-compact.is-muted {
+  background: #efeae0;
+  color: #6b7770;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stage-arena {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 2px 0 18px;
+  justify-content: flex-start;
+}
+
+/* 柔和精致的宣纸游戏板面 */
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-board-surface,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-result-board {
+  border-radius: 16px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: rgba(33, 83, 77, 0.22);
+  border-top-width: 4px;
+  border-top-color: #1f534e;
+  background: #faf5eb;
+  color: var(--mg-ink);
+  box-shadow: 0 12px 30px rgba(17, 42, 39, 0.12);
+  padding: clamp(14px, 2.4vw, 24px) clamp(12px, 2.6vw, 26px);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-result-board.is-failed {
+  border-top-color: #c93b2b;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-result-seal {
+  border-radius: 9999px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #173f3a;
+  box-shadow: none;
+  transform: none;
+  padding: 4px 14px;
+  font-size: 12.5px;
+  letter-spacing: 0.08em;
+  background: #1f534e;
+  color: #faf5ea;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-result-board.is-failed .mg-result-seal {
+  border-color: #a82c1f;
+  background: #c93b2b;
+  color: #ffffff;
+}
+
+/* 等待模式内所有互动按钮与控件：统一高对比 墨玉 / 朱砂 / 宣纸 视觉 */
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-primary,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-secondary,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-dino-btn,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-keycap,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-option,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-stroop-btn,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-route-tile,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-strategy-card,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-dpad-btn,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-rhythm-pad {
+  border-radius: 11px;
+  border-width: 1.5px;
+  border-style: solid;
+  border-color: rgba(33, 83, 77, 0.28);
+  box-shadow: 0 3px 10px rgba(17, 42, 39, 0.08);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-primary:hover:not(:disabled),
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-secondary:hover:not(:disabled),
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn:hover:not(:disabled),
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-dino-btn:hover:not(:disabled),
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-keycap:hover:not(:disabled),
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-option:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(17, 42, 39, 0.14);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-primary,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn.is-approve {
+  border-color: #163d39;
+  background: #1f534e;
+  color: #faf5ea;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-primary:hover:not(:disabled),
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn.is-approve:hover:not(:disabled) {
+  background: #25645e;
+  color: #ffffff;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn.is-reject {
+  border-color: #a82c1f;
+  background: #c93b2b;
+  color: #ffffff;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn small {
+  color: inherit;
+  opacity: 0.9;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+  font-weight: 700;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-secondary {
+  border-color: rgba(33, 83, 77, 0.28);
+  background: #f2ede2;
+  color: #173f3a;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-secondary:hover:not(:disabled) {
+  background: #e7efec;
+}
+
+/* 文件核对游戏在等待模式下的柔和宣纸样式 */
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-doc-pill {
+  border-radius: 9999px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: rgba(33, 83, 77, 0.24);
+  background: #fffdf8;
+  color: #19443e;
+  box-shadow: none;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-doc-pill.is-active {
+  background: #1f534e;
+  border-color: #163d39;
+  color: #faf5ea;
+  box-shadow: none;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-doc-pill.is-approved {
+  background: #e3f1ea;
+  border-color: #257355;
+  color: #145239;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-doc-pill.is-rejected {
+  background: #c93b2b;
+  border-color: #a82c1f;
+  color: #ffffff;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-paper-sheet {
+  border-radius: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: rgba(33, 83, 77, 0.22);
+  background: #fffdf8;
+  box-shadow: 0 4px 14px rgba(17, 42, 39, 0.08);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-paper-head {
+  border-bottom: 1.5px solid rgba(33, 83, 77, 0.18);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-paper-clip {
+  border-radius: 9999px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: rgba(185, 147, 95, 0.5);
+  background: #f5ebd2;
+  color: #6b4e1e;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-paper-field {
+  min-height: 52px;
+  border-radius: 10px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: rgba(33, 83, 77, 0.18);
+  background: #faf5eb;
+  color: #17342f;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-paper-field:focus-visible,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn:focus-visible,
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-rules-summary:focus-visible {
+  outline: 3px solid #1f534e;
+  outline-offset: 3px;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-paper-field:hover:not(:disabled) {
+  transform: none;
+  box-shadow: 0 2px 8px rgba(17, 42, 39, 0.08);
+  background: #eef3f0;
+  border-color: rgba(33, 83, 77, 0.42);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-paper-field.is-circled {
+  border-width: 1.5px;
+  border-color: #a82c1f;
+  background: #c93b2b;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(201, 59, 43, 0.22);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-rule-clipboard {
+  border-radius: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: rgba(33, 83, 77, 0.2);
+  background: #eef3f0;
+  color: #17342f;
+  box-shadow: 0 4px 12px rgba(17, 42, 39, 0.06);
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-rules-summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn {
+  min-height: 60px;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn small {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-ref-ledger {
+  border-radius: 10px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: rgba(33, 83, 77, 0.22);
+  background: #fffdf8;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-hud-badge {
+  border-radius: 9999px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: rgba(33, 83, 77, 0.24);
+  background: #fffdf8;
+  color: #17342f;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-hud-badge.is-timer {
+  background: #1f534e;
+  border-color: #163d39;
+  color: #faf5ea;
+}
+
+.minigame-overlay.mg-fullscreen.is-waiting-mode .minigame-error {
+  border-radius: 10px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #a82c1f;
+  box-shadow: none;
+}
+
+@media (max-width: 760px) {
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-paper-field {
+    min-height: 56px;
+    padding: 11px 12px;
+  }
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-ref-row {
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-ref-row dt {
+    min-width: 64px;
+  }
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-ref-row dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-btn {
+    min-height: 64px;
+  }
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-tray {
+    position: sticky;
+    bottom: 0;
+    z-index: 30;
+    margin: 12px -12px -12px;
+    padding: 10px 12px max(10px, env(safe-area-inset-bottom));
+    border-top: 1px solid rgba(33, 83, 77, 0.14);
+    background: rgba(250, 247, 239, 0.96);
+    backdrop-filter: blur(10px);
+  }
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stamp-skip {
+    min-height: 44px !important;
+  }
+}
+
 /* MiniGameHost 内错误恢复操作条 */
 .mg-error-box {
-  margin-top: 14px;
+  margin-top: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -600,25 +937,76 @@
   }
 }
 
+/* 手机竖屏专属微调（<=600px） */
 @media (max-width: 600px) {
   .wmg-grid {
     grid-template-columns: 1fr;
+    gap: 10px;
   }
+
   .wmg-story-banner {
-    flex-direction: column;
-    align-items: stretch;
+    padding: 7px 10px;
+    gap: 8px;
   }
+
+  .wmg-story-badge {
+    padding: 2px 8px;
+    font-size: 11.5px;
+  }
+
+  .wmg-story-text {
+    font-size: 12.5px;
+  }
+
   .wmg-story-banner-btn {
-    width: 100%;
-    text-align: center;
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 12px;
   }
-  .wmg-hero-actions {
-    flex-direction: column;
-    align-items: stretch;
+
+  /* 手机顶栏音频按钮仅显示图标（保持 aria-label 完整可访问），保证单行不拥挤 */
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-audio-btn.is-compact {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 4px 6px;
   }
-  .wmg-random-btn,
-  .wmg-return-secondary {
-    width: 100%;
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-audio-btn.is-compact .mg-audio-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-waiting-hud {
+    padding: 6px 9px;
+    margin-bottom: 6px;
+    gap: 6px;
+  }
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-waiting-hud-left,
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-waiting-hud-right {
+    gap: 5px;
+  }
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-waiting-hud h2.mg-waiting-title {
+    font-size: 14.5px;
+  }
+
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-back-btn.is-compact,
+  .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-switch-btn {
+    min-height: 32px;
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+
+  .mg-host-status-slot {
+    margin-bottom: 8px;
   }
 }
 

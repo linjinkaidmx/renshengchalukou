@@ -12,6 +12,7 @@ import { StorySettings } from "../components/StorySettings";
 import { syncGalFontScale } from "../components/galFontScale";
 import { StoryRecovery } from "../components/StoryRecovery";
 import { OpeningGate } from "../components/OpeningGate";
+import { getSafeOpeningStatusMessage } from "../shared/openingStatus";
 import { ClassicalPlaqueBadge, GoldenBrushSwoosh } from "../components/GateDecorations";
 import { XuanAmbientMotes } from "../components/XuanAmbientMotes";
 import { WaitingMiniGameOverlay } from "../minigame/WaitingMiniGameOverlay";
@@ -190,7 +191,7 @@ export function V2StoryPage() {
   // 开场资源是否已就绪（按 runId 存，换局自动失效）：第一张背景图 + 立绘加载完即自动进游戏。
   const [openingAssetsReadyForRun, setOpeningAssetsReadyForRun] = useState<string | null>(null);
   const openingAssetsReady = openingAssetsReadyForRun === runId;
-  // 开局序章：等图期间逐页大字流式呈现（纸嫁衣式沉浸开场）。
+  // 开局序章属于剧情内容：只有第一幕正文与首屏视觉都准备完成后才展示。
   // 一页流完出现「▼ 点击继续」，点击进下一页；流式中点击无效——不可加速不可跳过。
   const [prologuePageIdx, setProloguePageIdx] = useState(0);
   const [prologueTyped, setPrologueTyped] = useState(0);
@@ -270,23 +271,6 @@ export function V2StoryPage() {
   const galPersistKey = runId && activeKey ? `lks-v2-gal:${runId}:${activeKey}` : undefined;
   const pagePersistKey = runId && activeKey ? `lks-v2-page:${runId}:${activeKey}` : undefined;
   const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: "", index: 0 });
-  const [draftPage, setDraftPage] = useState<{ key: string; index: number }>({ key: "", index: 0 });
-  const draftReadRef = useRef<{ key: string; index: number } | null>(null);
-  const previewPages = preview?.pages ?? [];
-  const livePreviewText = preview?.liveText ?? "";
-  const previewDisplayPages = livePreviewText.trim() ? [...previewPages, livePreviewText] : previewPages;
-  const draftIndex = preview?.key === draftPage.key
-    ? Math.min(draftPage.index, Math.max(0, previewDisplayPages.length - 1))
-    : 0;
-  useEffect(() => {
-    if (preview) {
-      draftReadRef.current = { key: preview.key, index: draftIndex };
-    } else if (node && draftReadRef.current) {
-      const index = Math.min(draftReadRef.current.index, Math.max(0, (node.pages?.length || 1) - 1));
-      draftReadRef.current = null;
-      setPageState({ key: node.node_id, index });
-    }
-  }, [preview, draftIndex, node]);
   // 右上角统一控件：Gal 的自动/速度/朗读/收字状态提升到此处，与音乐/齿轮共用一条角标条。
   const [auto, setAuto] = useState(false);
   const [speedIdx, setSpeedIdx] = useState(0);
@@ -620,11 +604,11 @@ export function V2StoryPage() {
   const showOpeningGate =
     openingStreaming ||
     (Boolean(node) && galMode && openingGateRunId === runId && introPhase !== "entered");
-  const showLegacyPreview = Boolean(preview) && !showOpeningGate && !galMode;
 
   // ---------------- 开局序章：逐页大字流式 ----------------
   const gateProloguePages = showOpeningGate ? openingPrologue : [];
-  const showPrologueStage = gateProloguePages.length > 0 && !prologueFinished;
+  // 序章本身也是剧情内容：必须等第一幕正文和首屏视觉全部就绪后才允许展示。
+  const showPrologueStage = openingActReady && openingAssetsReady && gateProloguePages.length > 0 && !prologueFinished;
   const prologuePageText = gateProloguePages[prologuePageIdx] ?? "";
   const prologuePageDone = prologuePageText.length > 0 && prologueTyped >= prologuePageText.length;
   // 换局 / 序章页数变化（新开局推送或重连重放）时重置阅读进度
@@ -776,7 +760,6 @@ export function V2StoryPage() {
   ]);
 
   const waitingStoryReady = Boolean(node) && !openingStreaming && (!galMode || openingAssetsReady);
-  const waitingStoryActReady = Boolean(node) && !openingStreaming;
   const closeWaitingMiniGame = useCallback(() => {
     if (waitingStoryReady) {
       setPrologueFinished(true);
@@ -914,13 +897,7 @@ export function V2StoryPage() {
 
   const waitingStoryStatus = {
     ready: waitingStoryReady,
-    actReady: waitingStoryActReady,
-    stage: progress?.stage ?? null,
-    progressPct: waitingStoryReady ? 100 : openingProgressPct,
-    message: waitingStoryActReady && !waitingStoryReady
-      ? "正文已就绪，正在加载场景与人物…"
-      : progress?.message ?? null,
-    error,
+    failed: Boolean(error),
   };
 
   return (
@@ -930,7 +907,11 @@ export function V2StoryPage() {
           <StoryRecovery
             busy={!error && (busy || !run || openingSelectionRequired || run.status === "completed")}
             error={error || (!busy && run && !openingSelectionRequired && run.status !== "completed" ? "当前剧情尚未生成完成。" : null)}
-            message={progress?.message}
+            message={error
+              ? "准备过程暂时中断，请重试或返回故事列表。"
+              : openingActReady && !openingAssetsReady
+                ? "正在完成最后检查…"
+                : getSafeOpeningStatusMessage(progress?.stage, false)}
             busyActionLabel="正在恢复…"
             retryLabel="继续生成故事"
             onRetry={() => void resume(runId).catch(() => {})}
@@ -948,7 +929,7 @@ export function V2StoryPage() {
         />
       )}
       <StoryControls
-        genreLabel={genreLabel}
+        genreLabel={showOpeningGate ? "故事准备中" : genreLabel}
         progressText={progressText}
         galMode={galMode && !showOpeningGate}
         auto={auto}
@@ -984,7 +965,7 @@ export function V2StoryPage() {
         <div className="v2-story-main">
 
       {minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
-      {!showOpeningGate && busy && (!galMode || !node) && <p className="v2-busy" role="status">{progress?.message || "正在接管剧情生成任务…"}</p>}
+      {!showOpeningGate && busy && (!galMode || !node) && <p className="v2-busy" role="status">正在准备下一段剧情…</p>}
       {showOpeningGate && (
         showPrologueStage ? (
           <section
@@ -1047,46 +1028,12 @@ export function V2StoryPage() {
           <OpeningGate
             ready={openingActReady && openingAssetsReady}
             exiting={introPhase === "exiting"}
-            stage={progress?.stage}
+            stage={openingActReady && !openingAssetsReady ? "validating_choices" : progress?.stage}
             progressPct={openingProgressPct}
-            statusMessage={openingActReady && !openingAssetsReady
-              ? "正文已就绪，正在加载场景与人物…"
-              : progress?.message}
-            genreLabel={genreLabel}
-            previewPages={previewPages}
-            liveText={livePreviewText}
-            draftIndex={draftIndex}
-            onDraftIndexChange={(nextIndex) => {
-              if (preview) setDraftPage({ key: preview.key, index: nextIndex });
-            }}
             onStart={handleStartStory}
             onOpenMiniGame={openWaitingMiniGame}
           />
         )
-      )}
-      {showLegacyPreview && preview && (
-        <section className="v2-card v2-story" aria-label="正在生成的剧情">
-          {previewDisplayPages.length ? (
-            <>
-              <ParagraphText text={previewDisplayPages[draftIndex] ?? ""} />
-              <div className="v2-pager">
-                <button type="button" className="v2-pager-btn" disabled={draftIndex === 0}
-                  onClick={() => setDraftPage({ key: preview.key, index: draftIndex - 1 })}>上一页</button>
-                <span aria-live="polite">
-                  {livePreviewText.trim() && draftIndex === previewDisplayPages.length - 1
-                    ? `第 ${draftIndex + 1} 页 · 正在生成`
-                    : `第 ${draftIndex + 1} 页 / 已生成 ${previewPages.length} 页${livePreviewText.trim() ? " · 下一页生成中" : ""}`}
-                </span>
-                <button type="button" className="v2-pager-btn primary"
-                  disabled={draftIndex >= previewDisplayPages.length - 1}
-                  onClick={() => setDraftPage({ key: preview.key, index: draftIndex + 1 })}>下一页</button>
-              </div>
-              {draftIndex >= previewDisplayPages.length - 1 && busy && (
-                <p className="v2-meta" role="status">后续正文或选项仍在生成，可先阅读当前页。</p>
-              )}
-            </>
-          ) : <p className="v2-meta">{progress?.message || "正在准备第一完整页…"}</p>}
-        </section>
       )}
 
       {reviewItem && !galMode && (
@@ -1118,7 +1065,7 @@ export function V2StoryPage() {
         </div>
       )}
 
-      {node && !showLegacyPreview && !showOpeningGate && (
+      {node && !showOpeningGate && (
         <section className={`v2-card v2-story ${reviewItem ? "is-review-mode" : ""} ${introPhase === "entered" ? "gal-stage-enter" : ""}`}>
           {galMode ? (
             <GalStage
@@ -1432,8 +1379,6 @@ export function V2StoryPage() {
       <WaitingMiniGameOverlay
         open={waitingGameOpen}
         initialMode={waitingGame.mode}
-        genre={genreId}
-        storyTitle={run?.title || run?.intent?.theme || null}
         storyStatus={waitingStoryStatus}
         onClose={closeWaitingMiniGame}
         onEnterStoryNow={closeWaitingMiniGame}

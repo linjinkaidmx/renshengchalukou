@@ -29,7 +29,7 @@ const DEFAULT_MINIGAME_THEME: MinigameThemeMeta = {
 
 export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
   evidence_desk: {
-    categoryLabel: "案卷核验 · 破绽盖章",
+    categoryLabel: "文件核对 · 对照判断",
     themeClass: "mg-theme-evidence",
     accentColor: "#f59e0b",
     defaultScene: "/bg-fallback/scenes/suspense/archive-room.webp",
@@ -39,7 +39,7 @@ export const MINIGAME_THEMES: Record<string, MinigameThemeMeta> = {
       artist: "Kevin MacLeod",
       url: "/music/转折悬念-剧情推进-Comfortable Mystery.mp3",
       mood: "推理排查",
-      timing: "案卷审查",
+      timing: "文件核对",
       rhythm: "慢",
       fade_seconds: 0.9,
       volume: 42,

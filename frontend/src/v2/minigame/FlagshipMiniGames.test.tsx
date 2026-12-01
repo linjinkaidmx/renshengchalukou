@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 describe("6 flagship minigame components", () => {
-  it("EvidenceDeskGame displays official reference ledger and verifies 3 docs", () => {
+  it("EvidenceDeskGame explains the file-check task clearly and verifies 3 files", () => {
     vi.useFakeTimers();
     const onSubmit = vi.fn();
     render(
@@ -42,37 +42,37 @@ describe("6 flagship minigame components", () => {
         sessionId="evd-1"
         challenge={{
           time_limit_ms: 50000,
-          context_note: "50 秒内交叉比对系统底档",
+          context_note: "限时 50 秒核对 3 份文件。发现错误，先点选错误项再驳回；全部一致，就选择通过。",
           docs: [
             {
               doc_id: "d1",
-              doc_type: "内部保密核验单",
-              title: "核准联",
+              doc_type: "资料调阅单",
+              title: "项目资料与费用核对",
               stamp_code: "DOC-407B",
-              reference: [{ label: "备案责任人", value: "温知许" }],
+              reference: [{ label: "登记人", value: "温知许" }],
               fields: [
-                { key: "person", label: "签发责任人", value: "温知徐" },
+                { key: "person", label: "经办人", value: "温知徐" },
                 { key: "code", label: "工牌编号", value: "B-0381" },
               ],
-              rules: ["姓名须与系统备案底档一致"],
+              rules: ["姓名和编号必须与右侧正确记录完全一致。"],
             },
             {
               doc_id: "d2",
-              doc_type: "值班单",
-              title: "复核联",
+              doc_type: "值班登记单",
+              title: "库房出入与器材清点",
               stamp_code: "SEC-119A",
-              reference: [{ label: "备案编码", value: "B-0381" }],
+              reference: [{ label: "编号", value: "B-0381" }],
               fields: [{ key: "code", label: "工牌编号", value: "B-0381" }],
-              rules: ["核对工牌编码"],
+              rules: ["姓名和编号必须与右侧正确记录完全一致。"],
             },
             {
               doc_id: "d3",
-              doc_type: "差旅结算单",
-              title: "专票联",
+              doc_type: "差旅报销单",
+              title: "差旅费用与行程核对",
               stamp_code: "FIN-8824",
               reference: [{ label: "核准金额", value: "¥5,000" }],
-              fields: [{ key: "math", label: "核算合计", value: "¥1,250 × 4项 = 合计 ¥5,400" }],
-              rules: ["合计金额必须相符"],
+              fields: [{ key: "math", label: "费用计算", value: "¥1,250 × 4项 = 合计 ¥5,400" }],
+              rules: ["单价 × 数量必须等于合计金额。"],
             },
           ],
         }}
@@ -80,26 +80,26 @@ describe("6 flagship minigame components", () => {
       />,
     );
 
-    expect(screen.getByText("系统备案底档（对照标准）")).toBeInTheDocument();
+    expect(screen.getByText("正确记录（对照）")).toBeInTheDocument();
     expect(screen.getByText("温知许")).toBeInTheDocument();
 
     // 不圈疑点直接驳回会提示错误
-    fireEvent.click(screen.getByRole("button", { name: /识破驳回/ }));
-    expect(screen.getByRole("alert")).toHaveTextContent("点击圈出");
+    fireEvent.click(screen.getByRole("button", { name: /驳回文件/ }));
+    expect(screen.getByRole("alert")).toHaveTextContent("请先点选你认为有问题的内容");
 
-    fireEvent.click(screen.getByRole("button", { name: /签发责任人/ }));
-    fireEvent.click(screen.getByRole("button", { name: /识破驳回/ }));
+    fireEvent.click(screen.getByRole("button", { name: /经办人/ }));
+    fireEvent.click(screen.getByRole("button", { name: /驳回文件/ }));
     act(() => {
       vi.advanceTimersByTime(600);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /核验放行/ }));
+    fireEvent.click(screen.getByRole("button", { name: /通过文件/ }));
     act(() => {
       vi.advanceTimersByTime(600);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /核算合计/ }));
-    fireEvent.click(screen.getByRole("button", { name: /识破驳回/ }));
+    fireEvent.click(screen.getByRole("button", { name: /费用计算/ }));
+    fireEvent.click(screen.getByRole("button", { name: /驳回文件/ }));
     act(() => {
       vi.advanceTimersByTime(600);
     });
