@@ -6,8 +6,8 @@ import re
 import httpx
 import pytest
 
-from app.config import EngineSettings, get_settings
-from app.core.llm_gateway import LLMCallError, LLMGateway
+from app.core.config import EngineSettings, get_settings
+from app.infrastructure.llm import LLMCallError, LLMGateway
 
 
 def test_provider_pool_order_and_multiple_keys() -> None:
@@ -121,7 +121,7 @@ async def test_non_streaming_html_400_falls_back_to_deepseek(
                 {"choices": [{"message": {"content": "DEEPSEEK_OK"}, "finish_reason": "stop"}]},
             )
 
-    monkeypatch.setattr("app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: Html400Client(calls, **kwargs))
+    monkeypatch.setattr("app.infrastructure.llm.httpx.AsyncClient", lambda **kwargs: Html400Client(calls, **kwargs))
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
@@ -160,7 +160,7 @@ async def test_streaming_html_400_cascades_to_deepseek(
             )
 
     monkeypatch.setattr(
-        "app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: HtmlCascadeClient(calls, **kwargs)
+        "app.infrastructure.llm.httpx.AsyncClient", lambda **kwargs: HtmlCascadeClient(calls, **kwargs)
     )
     gateway = LLMGateway(
         EngineSettings(
@@ -190,7 +190,7 @@ async def test_html_error_text_never_leaks_to_user(monkeypatch: pytest.MonkeyPat
             return _FakeResponse(400, {}, text=_HTML_400)
 
     monkeypatch.setattr(
-        "app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: AllHtml400Client(calls, **kwargs)
+        "app.infrastructure.llm.httpx.AsyncClient", lambda **kwargs: AllHtml400Client(calls, **kwargs)
     )
     gateway = LLMGateway(
         EngineSettings(
@@ -209,7 +209,7 @@ async def test_non_streaming_quota_falls_back_to_deepseek(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[dict] = []
-    monkeypatch.setattr("app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: _FakePostClient(calls, **kwargs))
+    monkeypatch.setattr("app.infrastructure.llm.httpx.AsyncClient", lambda **kwargs: _FakePostClient(calls, **kwargs))
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
@@ -247,7 +247,7 @@ async def test_non_retryable_bad_request_does_not_switch_provider(
             self.calls.append({"url": url, "headers": headers, "json": json})
             return _FakeResponse(400, {"error": {"code": "invalid_request_error", "message": "bad input"}})
 
-    monkeypatch.setattr("app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: BadRequestClient(calls, **kwargs))
+    monkeypatch.setattr("app.infrastructure.llm.httpx.AsyncClient", lambda **kwargs: BadRequestClient(calls, **kwargs))
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
@@ -318,7 +318,7 @@ async def test_streaming_quota_falls_back_to_deepseek_before_first_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
-    monkeypatch.setattr("app.core.llm_gateway.httpx.AsyncClient", lambda **kwargs: _FakeStreamClient(calls, **kwargs))
+    monkeypatch.setattr("app.infrastructure.llm.httpx.AsyncClient", lambda **kwargs: _FakeStreamClient(calls, **kwargs))
     gateway = LLMGateway(
         EngineSettings(
             strict_llm=True,
@@ -341,7 +341,7 @@ async def test_streaming_quota_falls_back_to_deepseek_before_first_token(
 async def test_zhihu_search_rotates_keys_and_sends_timestamp(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.core import search_agent
+    from app.modules.retrieval import service as search_agent
 
     settings = EngineSettings(
         zhihu_access_secret="zhihu-search-key-1",
@@ -396,7 +396,7 @@ async def test_ark_key_pool_rotates_before_leaving_the_provider(
             )
 
     monkeypatch.setattr(
-        "app.core.llm_gateway.httpx.AsyncClient",
+        "app.infrastructure.llm.httpx.AsyncClient",
         lambda **kwargs: MultiArkClient(calls, **kwargs),
     )
     gateway = LLMGateway(
@@ -438,7 +438,7 @@ async def test_stream_does_not_switch_after_partial_output(
             return MidStreamErrorResponse(200)
 
     monkeypatch.setattr(
-        "app.core.llm_gateway.httpx.AsyncClient",
+        "app.infrastructure.llm.httpx.AsyncClient",
         lambda **kwargs: MidStreamErrorClient(calls, **kwargs),
     )
     gateway = LLMGateway(
@@ -486,7 +486,7 @@ async def test_content_filter_refusal_switches_provider_without_leaking(
             )
 
     monkeypatch.setattr(
-        "app.core.llm_gateway.httpx.AsyncClient",
+        "app.infrastructure.llm.httpx.AsyncClient",
         lambda **kwargs: RefusalThenOkClient(calls, **kwargs),
     )
     gateway = LLMGateway(
@@ -523,7 +523,7 @@ async def test_content_filter_mid_story_still_fails_closed(monkeypatch: pytest.M
             )
 
     monkeypatch.setattr(
-        "app.core.llm_gateway.httpx.AsyncClient",
+        "app.infrastructure.llm.httpx.AsyncClient",
         lambda **kwargs: MidStoryRefusalClient(calls, **kwargs),
     )
     gateway = LLMGateway(
@@ -544,8 +544,8 @@ async def test_initial_local_corpus_still_fills_when_topic_detection_dies(
 ) -> None:
     """主题精判挂掉（LLM 429/风控，topic 判不出）时，本地语料兜底不能全库拒收
     ——旧行为素材恒为 0 → 开局必死（2026-11-25 线上实锤）。"""
-    from app.core import search_agent as sa
-    from app.core.models import Intent
+    from app.modules.retrieval import service as sa
+    from app.modules.story.models import Intent
 
     settings = EngineSettings(enable_web_fallback=False)
     monkeypatch.setattr(sa, "get_settings", lambda: settings)

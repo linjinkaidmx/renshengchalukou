@@ -1,5 +1,5 @@
-from app.core.character_registry import CharacterRegistry
-from app.core.models import AppearanceProfile, CharacterCard, Ledger, PersonRecord
+from app.modules.story.characters import CharacterRegistry
+from app.modules.story.models import AppearanceProfile, CharacterCard, Ledger, PersonRecord
 
 
 def _card(

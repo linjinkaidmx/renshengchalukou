@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.main_agent import MainAgent
-from app.core.models import Intent, StoryNode, StoryTree
-from app.core.pipeline.schemas import RawPostItem, StoryBlueprint
-from app.core.source_trace import source_card, zhihu_post_url
+from app.modules.story.service import MainAgent
+from app.modules.story.models import Intent, StoryNode, StoryTree
+from app.modules.story.agents.schemas import RawPostItem, StoryBlueprint
+from app.common.text_utils import source_card, zhihu_post_url
 
 
 def _post(sid: str, *, kind: str, url: str) -> RawPostItem:
@@ -92,7 +92,7 @@ async def test_opening_retrieval_success_and_failure_keep_provenance(monkeypatch
             return posts, posts, {"breakdown": {"live_api": 3}, "degraded": False}
         return [], [], {"breakdown": {}, "degraded": True}
 
-    monkeypatch.setattr("app.core.main_agent.search_initial_top3_posts", fake_search)
+    monkeypatch.setattr("app.modules.story.service.search_initial_top3_posts", fake_search)
     openings = await agent.prepare_openings(run)
     assert len(openings) == 3
     assert run.blueprint is not None

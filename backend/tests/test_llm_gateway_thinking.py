@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 import httpx
 
-from app.config import EngineSettings
-from app.core.llm_gateway import LLMGateway
+from app.core.config import EngineSettings
+from app.infrastructure.llm import LLMGateway
 
 
 def test_chat_json_enable_thinking_prefers_deepseek_and_sets_thinking_enabled(monkeypatch) -> None:

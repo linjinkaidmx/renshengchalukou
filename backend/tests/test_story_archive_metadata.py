@@ -5,13 +5,14 @@ import sqlite3
 
 import pytest
 
-from app.core import api
-from app.core.archive_metadata import opening_title
-from app.core.identity import Actor
-from app.core.main_agent import MainAgent
-from app.core.models import Intent, StoryNode, utc_now
-from app.core.pipeline.story_compose_agent import StoryComposeAgent
-from app.core.run_store import StoryRunStore
+from app.common import deps as api
+from app.modules.story.router import mark_story_played
+from app.modules.story.schemas import opening_title
+from app.modules.auth.service import Actor
+from app.modules.story.service import MainAgent
+from app.modules.story.models import Intent, StoryNode, utc_now
+from app.modules.story.agents.compose import StoryComposeAgent
+from app.modules.story.repository import StoryRunStore
 
 
 THEME = Intent(theme="解谜烧脑", genre="suspense")
@@ -33,8 +34,8 @@ def add_root(run, narrative):
 
 @pytest.mark.asyncio
 async def test_opening_title_in_same_stream_and_persisted(monkeypatch, tmp_path):
-    from app.core import main_agent as ma
-    from app.core.search_agent import assemble_opening_package
+    from app.modules.story import service as ma
+    from app.modules.retrieval.service import assemble_opening_package
 
     class Model:
         is_live = True
@@ -134,20 +135,20 @@ async def test_archive_reentry_updates_time_not_progress(monkeypatch, tmp_path):
     run.last_played_at = utc_now() - timedelta(days=1)
     store.save(run)
     old_time = run.last_played_at
-    await api.mark_story_played(run.run_id, Actor(anon_token="owner"))
+    await mark_story_played(run.run_id, Actor(anon_token="owner"))
     restored = StoryRunStore(store.db_path).get(run.run_id)
     assert restored.last_played_at > old_time
     assert restored.tree.current_node_id == root.node_id
     assert restored.title == STORIES[0][0]
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as exc:
-        await api.mark_story_played(run.run_id, Actor(anon_token="other"))
+        await mark_story_played(run.run_id, Actor(anon_token="other"))
     assert exc.value.status_code == 403
 
 
 def test_clean_opening_strips_scene_marks():
     """场景标记是给配图 Agent 的机器标记，档案摘要/标题兜底里绝不能露出（2026-11-29 线上实测漏出）。"""
-    from app.core.archive_metadata import clean_opening, opening_title
+    from app.modules.story.schemas import clean_opening, opening_title
 
     narrative = "---SCENE:藏经阁后山·卯时·浓雾---\n脚步声到了石阶中段，忽然停住。你把那枚玉简攥进掌心。"
     clean = clean_opening(narrative)
@@ -169,7 +170,7 @@ def test_compose_prompt_title_guidelines_present():
     """取题 prompt 必须带美学要求与示例气质，防流水账式标题（2026-11-29 用户反馈名字不好听）。"""
     import inspect
 
-    from app.core.pipeline.story_compose_agent import StoryComposeAgent
+    from app.modules.story.agents.compose import StoryComposeAgent
     src = inspect.getsource(StoryComposeAgent)
     assert "像一个短篇小说的名字" in src
     assert "严禁用题材名或类型词" in src

@@ -10,10 +10,10 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from app.core.api import _build_image_gen
-from app.core.models import VisualBible
-from app.core.pipeline.visual_plan_agent import VisualPlanAgent
-from image_assets.entry import (
+from app.common.deps import _build_image_gen
+from app.modules.story.models import VisualBible
+from app.modules.story.agents.visual import VisualPlanAgent
+from app.modules.media.image.entry import (
     BACKGROUND_STYLE_ANCHORS,
     BG_NEGATIVE_PROMPT,
     PORTRAIT_STYLE,
@@ -22,7 +22,7 @@ from image_assets.entry import (
     StoryAssetGenerator,
     face_variation,
 )
-from image_assets.provider import MockProvider
+from app.modules.media.image.provider import MockProvider
 
 
 def _scene_prompt_with_composition():

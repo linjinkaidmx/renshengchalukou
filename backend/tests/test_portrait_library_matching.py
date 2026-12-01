@@ -16,10 +16,10 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from image_assets.portrait_library import PortraitLibrary  # noqa: E402
+from app.modules.media.image.portrait_library import PortraitLibrary  # noqa: E402
 
 # 补图 Agent 并发往真实库写图，测试用隔离快照避免数量波动；未设置时退回真实库。
-SHIPPED = Path(os.environ.get("PORTRAIT_TEST_LIB", str(BACKEND_DIR / "portrait_library")))
+SHIPPED = Path(os.environ.get("PORTRAIT_TEST_LIB", str(BACKEND_DIR / "resources" / "portraits")))
 
 
 def test_shipped_library_has_tags_for_every_image() -> None:

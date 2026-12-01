@@ -9,13 +9,13 @@
 
 from __future__ import annotations
 
-from app.core.models import (
+from app.modules.story.models import (
     Ledger,
     PersonRecord,
     SpeechSegment,
     VisualBible,
 )
-from app.core.pipeline.visual_plan_agent import VisualPlanAgent, strip_scene_marks
+from app.modules.story.agents.visual import VisualPlanAgent, strip_scene_marks
 
 
 def _ledger() -> Ledger:

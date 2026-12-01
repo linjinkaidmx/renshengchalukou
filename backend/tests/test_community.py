@@ -3,12 +3,13 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core import api
-from app.core.community_store import CommunityStore
-from app.core.identity import Actor
-from app.core.main_agent import MainAgent
-from app.core.models import Choice, Intent, StoryNode, VisualAsset
-from app.core.run_store import StoryRunStore
+from app.common import deps as api
+from app.modules import api_v2_router
+from app.modules.community.repository import CommunityStore
+from app.modules.auth.service import Actor, get_actor
+from app.modules.story.service import MainAgent
+from app.modules.story.models import Choice, Intent, StoryNode, VisualAsset
+from app.modules.story.repository import StoryRunStore
 
 
 def _make_completed_run(
@@ -80,8 +81,8 @@ def test_community_publish_browse_like_replay_and_delete(monkeypatch, tmp_path) 
 
     current_actor = {"actor": Actor(anon_token="author-a")}
     app = FastAPI()
-    app.include_router(api.router)
-    app.dependency_overrides[api.get_actor] = lambda: current_actor["actor"]
+    app.include_router(api_v2_router)
+    app.dependency_overrides[get_actor] = lambda: current_actor["actor"]
     client = TestClient(app)
 
     # 1. 未完结故事不允许发布
@@ -263,8 +264,8 @@ def test_unlisted_qr_share_link_serves_full_story_and_stays_off_square(monkeypat
 
     current_actor = {"actor": Actor(anon_token="author-qr")}
     app = FastAPI()
-    app.include_router(api.router)
-    app.dependency_overrides[api.get_actor] = lambda: current_actor["actor"]
+    app.include_router(api_v2_router)
+    app.dependency_overrides[get_actor] = lambda: current_actor["actor"]
     client = TestClient(app)
 
     run_id = _make_completed_run(

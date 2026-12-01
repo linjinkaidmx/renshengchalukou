@@ -1,8 +1,8 @@
 import pytest
 
-from app.core.appearance_agent import AppearanceAgent
-from app.core.models import Intent, Ledger
-from app.core.main_agent import MainAgent
+from app.modules.story.characters import AppearanceAgent
+from app.modules.story.models import Intent, Ledger
+from app.modules.story.service import MainAgent
 
 
 class FakeLLM:

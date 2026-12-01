@@ -11,8 +11,8 @@ import asyncio
 
 import pytest
 
-from app.core.models import Intent
-from app.core.pipeline.story_compose_agent import StoryComposeAgent
+from app.modules.story.models import Intent
+from app.modules.story.agents.compose import StoryComposeAgent
 
 
 def _prologue_llm(pages_payload, fail=False):
@@ -217,7 +217,7 @@ def test_protagonist_gender_rule_injected_in_decide_prologue_and_opening():
 
 def test_normalize_narration_second_person_and_prologue_guard():
     """引号外叙述漏出「我/我的/我们」必须净化为「你/你的/你们」，引号内对白与成语固定词保持原样。"""
-    from app.core.text_guards import normalize_narration_second_person, sanitize_story_prose
+    from app.common.text_utils import normalize_narration_second_person, sanitize_story_prose
 
     raw = (
         "---SCENE:街角·傍晚·晴---\n"

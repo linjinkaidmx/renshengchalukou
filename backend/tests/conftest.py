@@ -37,8 +37,8 @@ def isolate_test_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     ):
         monkeypatch.delenv(name, raising=False)
 
-    from app.core import api as core_api
-    from app.core import search_agent
+    from app.common import deps as core_api
+    from app.modules.retrieval import service as search_agent
 
     def _reset_caches() -> None:
         search_agent._RAW_CACHE = None

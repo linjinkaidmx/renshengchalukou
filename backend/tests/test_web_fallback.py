@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from app.core import web_fallback as wf
+from app.infrastructure import zhihu_client as wf
 
 
 def test_parse_results_keeps_real_urls_and_skips_baidu_redirects():

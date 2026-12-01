@@ -12,11 +12,12 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app.core import api as core_api
-from app.core.main_agent import MainAgent
-from app.core.minigame_registry import MINIGAME_PRESETS
-from app.core.models import Choice, Intent, StoryNode, utc_now
-from app.core.run_store import StoryRunStore
+from app.common import deps as core_api
+from app.modules import api_v2_router
+from app.modules.story.service import MainAgent
+from app.modules.minigame.registry import MINIGAME_PRESETS
+from app.modules.story.models import Choice, Intent, StoryNode, utc_now
+from app.modules.story.repository import StoryRunStore
 
 
 @pytest.fixture
@@ -31,7 +32,7 @@ def waiting_app(monkeypatch, tmp_path):
     monkeypatch.setenv("STRICT_LLM", "false")
     store.set_pin_checker(agent.has_active_prefetch)
     app = FastAPI()
-    app.include_router(core_api.router)
+    app.include_router(api_v2_router)
     return app, store, agent
 
 

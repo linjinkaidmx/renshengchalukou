@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import asyncio
 
-from app.core.genre_prompts import (
+from app.modules.guide.prompts import (
     WRITING_STYLE_PACKS,
     build_system_prompt,
     resolve_writing_style,
     select_genre,
 )
-from app.core.models import Intent
-from app.core.pipeline import guide_skill
-from app.core.pipeline.continuation_agent import ContinuityContext, ContinuationWriterAgent
-from app.core.pipeline.opening_candidates import OpeningSelectorAgent
-from app.core.pipeline.schemas import ProtagonistPrototype
-from app.core.pipeline.story_compose_agent import StoryComposeAgent
+from app.modules.story.models import Intent
+from app.modules.guide import service as guide_skill
+from app.modules.story.agents.continuation import ContinuityContext, ContinuationWriterAgent
+from app.modules.story.legacy_opening.opening_candidates import OpeningSelectorAgent
+from app.modules.story.agents.schemas import ProtagonistPrototype
+from app.modules.story.agents.compose import StoryComposeAgent
 
 
 def test_guide_collects_writing_style_with_default_last_and_no_custom():

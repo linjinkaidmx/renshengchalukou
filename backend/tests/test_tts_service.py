@@ -7,7 +7,7 @@ import types
 import httpx
 import pytest
 
-from app.core.tts_service import (
+from app.modules.voice.service import (
     EDGE_VOICES,
     TTSNotConfiguredError,
     TTSService,
@@ -100,7 +100,7 @@ def test_breeze_persona_voice_matching_instructions_and_edge_fallback(tmp_path, 
                 return _FakeResponse(500, content=b"")
             return _FakeResponse(200, content=b"ID3-BREEZE-PERSONA-MP3")
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _FakeAsyncClient)
     svc = TTSService(
         breeze_api_key="brz_live_test",
         breeze_base_url="https://api.breeze.blue/v1",
@@ -250,7 +250,7 @@ def test_breeze_strict_age_and_gender_from_character_features(tmp_path, monkeypa
             posts.append({"url": url, "json": json})
             return _Resp(200, content=b"ID3-AGE-LOCKED-MP3")
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _Client)
     svc = TTSService(breeze_api_key="brz_age_test", cache_dir=tmp_path / "tts-age")
 
     # 1. 未填 age，仅在特征/身份中有“满头白发”“拄着拐杖”“修表老人”，绝不能选中青年男声
@@ -301,7 +301,7 @@ def test_breeze_strict_age_and_gender_from_character_features(tmp_path, monkeypa
     assert posts[2]["url"].endswith("/voc_old_male_real")
     assert "instructions" not in posts[2]["json"]
 
-    from app.core.tts_service import _normalize_age_bucket
+    from app.modules.voice.service import _normalize_age_bucket
     assert _normalize_age_bucket("10岁", "小学生") == "child"
     assert _normalize_age_bucket("68岁", "大学教授") == "old"
 
@@ -360,7 +360,7 @@ def test_breeze_prepare_stream_and_progressive_cache_and_fallback(tmp_path, monk
                 return _StreamResp(502, [])
             return _StreamResp(200, [b"CHUNK1-", b"CHUNK2-MP3"])
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _StreamClient)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _StreamClient)
     svc = TTSService(breeze_api_key="brz_stream_test", cache_dir=tmp_path / "tts-stream")
 
     async def _run_stream_flow():
@@ -522,7 +522,7 @@ def test_breeze_primary_voice_listing_gender_mapping_and_cache(tmp_path, monkeyp
             requests_seen.append({"method": "POST", "url": url, "params": params, "headers": headers, "json": json})
             return _FakeResponse(200, content=b"ID3-FAKE-MP3-AUDIO")
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _FakeAsyncClient)
     svc = TTSService(
         breeze_api_key="brz_test_key_123",
         breeze_base_url="https://api.breeze.blue/v1",
@@ -582,7 +582,7 @@ def test_explicit_zhipu_provider_and_disabled_guard(tmp_path, monkeypatch: pytes
             calls.append({"url": url, "headers": headers, "json": json})
             return _FakeResp()
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _FakeClient)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _FakeClient)
     svc = TTSService(
         tts_provider="zhipu",
         breeze_api_key="",
@@ -654,7 +654,7 @@ def test_breeze_recognizes_extended_female_honorifics_without_explicit_gender(tm
             posts.append({"url": url, "json": json})
             return _Resp(200, content=b"ID3-APO-MP3")
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _Client)
     svc = TTSService(breeze_api_key="brz_apo_test", cache_dir=tmp_path / "tts-apo")
     res = asyncio.run(
         svc.synthesize(
@@ -726,7 +726,7 @@ def test_tts_disconnect_short_circuits_stream_and_synthesize_without_caching(
             stream_calls.append(url)
             return _PartialStreamResp()
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _Client)
     cache_dir = tmp_path / "tts-dc"
     svc = TTSService(breeze_api_key="brz_dc_test", cache_dir=cache_dir)
 
@@ -824,7 +824,7 @@ def test_tts_live_request_preempts_queued_low_priority_prewarm(
                 await release_first.wait()
             return _PostResp(content=f"MP3:{text}".encode("utf-8"))
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _Client)
     svc = TTSService(breeze_api_key="brz_prio_test", cache_dir=tmp_path / "tts-prio")
 
     async def _run():
@@ -932,7 +932,7 @@ def test_resolve_voice_id_deduplicates_per_story_without_crossing_gender(tmp_pat
 
 def test_six_archetype_voice_selection_and_strict_age_thresholds(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """严格六类音色直选：60+ 才允许老者音，<35 用青年音，且停用 Breeze 提示词并共享音频缓存。"""
-    from app.core.tts_service import classify_voice_archetype, resolve_voice_age_group
+    from app.modules.voice.service import classify_voice_archetype, resolve_voice_age_group
 
     # 1. 年龄段硬阈值校验
     assert resolve_voice_age_group("60岁") == "old"
@@ -991,7 +991,7 @@ def test_six_archetype_voice_selection_and_strict_age_thresholds(tmp_path, monke
             posts.append({"url": url, "json": json})
             return _Resp(content=b"ID3-SIX-MP3")
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _Client)
     svc = TTSService(breeze_api_key="brz_six_test", cache_dir=tmp_path / "tts-six")
     catalog = asyncio.run(svc.list_voices())
 
@@ -1069,7 +1069,7 @@ def test_young_female_avoids_robotic_breeze_voices_and_edge_prefers_xiaoxiao(
             posts.append({"url": url, "json": json})
             return _Resp(content=b"ID3-NATURAL-FEMALE")
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _Client)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _Client)
     svc = TTSService(breeze_api_key="brz_natural_f", cache_dir=tmp_path / "tts-natural-f")
     catalog = asyncio.run(svc.list_voices())
 
@@ -1182,7 +1182,7 @@ def test_standard_mandarin_and_taiwan_only_and_accent_free_old_female(tmp_path) 
 
 def test_breeze_multi_key_pool_rotation_and_failover(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """BREEZE_API_KEY + BREEZE_API_KEYS 应自动合并去重、轮询并在 429/401 时无缝切换备用 Key。"""
-    import app.core.tts_service as tts_mod
+    import app.modules.voice.service as tts_mod
 
     tts_mod._BREEZE_KEY_COOLDOWNS.clear()
     tts_mod._BREEZE_KEY_CURSOR = 0
@@ -1281,8 +1281,8 @@ def test_breeze_multi_key_pool_rotation_and_failover(tmp_path, monkeypatch: pyte
                 return _FailoverStreamResp(429, [])
             return _FailoverStreamResp(200, [b"ID3-STREAM-BACKUP"])
 
-    monkeypatch.setattr("app.core.tts_service.httpx.AsyncClient", _FailoverClient)
-    monkeypatch.setattr("app.core.tts_service._REAL_HTTPX_ASYNC_CLIENT", object)
+    monkeypatch.setattr("app.modules.voice.service.httpx.AsyncClient", _FailoverClient)
+    monkeypatch.setattr("app.modules.voice.service._REAL_HTTPX_ASYNC_CLIENT", object)
 
     # 1. 拉取目录遇到 429 自动切换 backup key
     voices = asyncio.run(svc.list_voices())

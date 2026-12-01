@@ -4,12 +4,18 @@ import asyncio
 import pytest
 from fastapi import HTTPException
 
-from app.core import api
-from app.core.identity import Actor
-from app.core.main_agent import MainAgent
-from app.core.models import Choice, Intent, StoryNode
-from app.core.pipeline.schemas import OpeningCandidate, StoryBlueprint
-from app.core.run_store import StoryRunStore
+from app.common import deps as api
+from app.modules.auth.service import Actor
+from app.modules.story.router import (
+    _confirmation_payload,
+    choose_node_stream,
+    confirm_opening_stream,
+    quick_open_stream,
+)
+from app.modules.story.service import MainAgent
+from app.modules.story.models import Choice, Intent, StoryNode
+from app.modules.story.agents.schemas import OpeningCandidate, StoryBlueprint
+from app.modules.story.repository import StoryRunStore
 
 
 @pytest.fixture
@@ -63,12 +69,12 @@ async def test_quick_open_failure_reentry_repeat_failure_then_replay(isolated, m
 
     monkeypatch.setattr(agent, "quick_open_stream", generate)
     for _ in range(2):
-        response = await api.quick_open_stream(run.run_id, actor)
+        response = await quick_open_stream(run.run_id, actor)
         assert "event: error" in await collect(response)
         persisted = StoryRunStore(store.db_path).get(run.run_id)
         assert persisted.status == "opening" and not persisted.tree.nodes
-    assert "event: done" in await collect(await api.quick_open_stream(run.run_id, actor))
-    assert "event: done" in await collect(await api.quick_open_stream(run.run_id, actor))
+    assert "event: done" in await collect(await quick_open_stream(run.run_id, actor))
+    assert "event: done" in await collect(await quick_open_stream(run.run_id, actor))
     assert calls == 3
     assert len(store.list_runs()) == 1
     assert set(store.get(run.run_id).tree.nodes) == {"root"}
@@ -89,10 +95,10 @@ async def test_disconnect_rejoins_one_opening_worker(isolated, monkeypatch):
         yield {"event": "done", "data": {"run": saved.public_dump(), "node": root.model_dump(mode="json"), "choices": []}}
 
     monkeypatch.setattr(agent, "quick_open_stream", generate)
-    first = await api.quick_open_stream(run.run_id, actor)
+    first = await quick_open_stream(run.run_id, actor)
     assert "event: progress" in await anext(first.body_iterator)
     await first.body_iterator.aclose()
-    second = await api.quick_open_stream(run.run_id, actor)
+    second = await quick_open_stream(run.run_id, actor)
     assert "event: progress" in await anext(second.body_iterator)
     release.set()
     assert "event: done" in await collect(second)
@@ -116,18 +122,18 @@ async def test_confirmed_opening_failure_preserves_choice_and_resumes(isolated, 
         if len(calls) == 1:
             raise RuntimeError("forced first scene failure")
         root = await commit_root(agent, saved)
-        yield {"event": "done", "data": api._confirmation_payload(saved, agent.node_view(saved, root.node_id))}
+        yield {"event": "done", "data": _confirmation_payload(saved, agent.node_view(saved, root.node_id))}
 
     monkeypatch.setattr(agent, "confirm_opening_stream", generate)
-    assert "event: error" in await collect(await api.confirm_opening_stream(run.run_id, "one", actor))
+    assert "event: error" in await collect(await confirm_opening_stream(run.run_id, "one", actor))
     persisted = StoryRunStore(store.db_path).get(run.run_id)
     assert persisted.opening_id == "one"
     assert persisted.blueprint.selected_opening_id == "one"
     with pytest.raises(HTTPException) as exc:
-        await api.confirm_opening_stream(run.run_id, "two", actor)
+        await confirm_opening_stream(run.run_id, "two", actor)
     assert exc.value.status_code == 409
-    assert "event: done" in await collect(await api.confirm_opening_stream(run.run_id, "one", actor))
-    assert "event: done" in await collect(await api.confirm_opening_stream(run.run_id, "one", actor))
+    assert "event: done" in await collect(await confirm_opening_stream(run.run_id, "one", actor))
+    assert "event: done" in await collect(await confirm_opening_stream(run.run_id, "one", actor))
     assert calls == ["one", "one"]
     assert len(store.list_runs()) == 1
 
@@ -154,7 +160,7 @@ async def test_branch_and_ending_retry_keeps_choice_tree_and_receipt(isolated, m
     monkeypatch.setattr(agent, "_build_child_node", build)
     payload = {"choice_id": "a", "request_id": "same-choice", "navigation_epoch": 0}
     for _ in range(2):
-        response = await api.choose_node_stream(run.run_id, root.node_id, payload, actor)
+        response = await choose_node_stream(run.run_id, root.node_id, payload, actor)
         assert "event: error" in await collect(response)
         persisted = StoryRunStore(store.db_path).get(run.run_id)
         assert persisted.pending_choice["request_id"] == "same-choice"
@@ -162,8 +168,8 @@ async def test_branch_and_ending_retry_keeps_choice_tree_and_receipt(isolated, m
         assert persisted.tree.current_node_id == "root"
         assert set(persisted.tree.nodes) == {"root", "sibling"}
         assert persisted.tree.nodes["root"].narrative == root.narrative
-    assert "event: done" in await collect(await api.choose_node_stream(run.run_id, "root", payload, actor))
-    assert "event: done" in await collect(await api.choose_node_stream(run.run_id, "root", payload, actor))
+    assert "event: done" in await collect(await choose_node_stream(run.run_id, "root", payload, actor))
+    assert "event: done" in await collect(await choose_node_stream(run.run_id, "root", payload, actor))
     persisted = StoryRunStore(store.db_path).get(run.run_id)
     assert persisted.status == "completed" and persisted.ending_text == "已恢复的结局。"
     assert persisted.pending_choice is None
@@ -180,6 +186,6 @@ async def test_missing_pointer_never_overwrites_existing_tree(isolated):
     run.tree.current_node_id = "missing"
     store.save(run)
     with pytest.raises(HTTPException) as exc:
-        await api.quick_open_stream(run.run_id, actor)
+        await quick_open_stream(run.run_id, actor)
     assert exc.value.status_code == 409
     assert store.get(run.run_id).tree.nodes["root"].narrative == root.narrative

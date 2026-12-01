@@ -40,13 +40,12 @@ desktop.ini
 .env.*
 !.env.example
 !.env.*.example
+backend/storage/
 backend/data/
 backend/logs/
 frontend/test-results/
 frontend/playwright-report/
 frontend/coverage/
-
-skills/story-weaver/data/test-runs/
 
 # Local agent registries and disposable test caches
 .box-agent/

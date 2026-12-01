@@ -16,15 +16,15 @@ _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _BACKEND_DIR not in sys.path:
     sys.path.insert(0, _BACKEND_DIR)
 
-from music_assets.sheet_import import format_report, import_from_sheet  # noqa: E402
+from app.modules.media.music.sheet_import import format_report, import_from_sheet  # noqa: E402
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="BGM 收歌登记表批量入库")
     parser.add_argument("--sheet", required=True, help="队友填好的登记表 xlsx 路径")
     parser.add_argument("--audio-dir", required=True, help="歌曲文件所在文件夹")
-    parser.add_argument("--library", default=os.path.join(_BACKEND_DIR, "music_library"),
-                        help="曲库根目录（默认 backend/music_library）")
+    parser.add_argument("--library", default=os.path.join(_BACKEND_DIR, "resources", "music"),
+                        help="曲库根目录（默认 backend/resources/music）")
     args = parser.parse_args()
 
     report = import_from_sheet(args.sheet, args.audio_dir, args.library)

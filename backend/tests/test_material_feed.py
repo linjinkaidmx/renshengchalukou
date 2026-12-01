@@ -9,11 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core import search_agent as sa
-from app.core.models import Intent, SourceDigest
-from app.core.pipeline import branch_retrieval_agent as bra
-from app.core.pipeline.schemas import NarrativeGap, RawPostItem
-from app.core.pipeline.story_compose_agent import _digest_text
+from app.modules.retrieval import service as sa
+from app.modules.story.models import Intent, SourceDigest
+from app.modules.retrieval import branch_retrieval as bra
+from app.modules.story.agents.schemas import NarrativeGap, RawPostItem
+from app.modules.story.agents.compose import _digest_text
 
 
 def _post(pid: str, title: str, text: str) -> RawPostItem:

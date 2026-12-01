@@ -13,14 +13,9 @@
 
 ```text
 renshengchalukou-main/
-├── backend/         # FastAPI v2 叙事引擎（app/core/ 提供 /api/v2/*、SQLite 持久化、image_assets/ 文生图、检索与批处理脚本）
-├── frontend/        # React + Vite + TypeScript v2 前端（src/v2/、src/shared/，默认 / 跳转 /v2，经 Vite /api 代理连后端）
-├── rensheng-demo/   # 《人生岔路口》独立自包含离线 Demo（Node 22 + Fastify，51 事件已离线入库，无需 .env）
-├── skills/
-│   └── story-weaver/ # 独立可打包运行的 Story Weaver Python Skill（纯标准库，自带单测）
-├── data/            # 仓库内知乎真实素材库（zhihu_stories_clean.json、sources/、raw/、zhihu_stories_catalog.md）
-├── docs/            # 现行文档：搜索 Agent 架构、修复验收、团队分工（索引见 docs/README.md）
-├── design/          # 设计稿 / logo / 演示截图素材
+├── backend/         # FastAPI v2 叙事引擎（app/ 源码、resources/ 静态素材库、storage/ 运行态数据与缓存、scripts/ 脚本）
+├── frontend/        # React + Vite + TypeScript 前端（src/modules/ 按业务分包、src/shared/、默认 / 跳转 /v2）
+├── docs/            # 现行文档：主链路架构、搜索 Agent 架构、团队分工（索引见 docs/README.md）
 ├── .cnb.yml         # CNB CI 门禁流水线配置
 └── README.md        # 本文件
 ```
@@ -105,32 +100,12 @@ npm run dev
 
 ## 其他可运行模块
 
-### 1. `rensheng-demo` · 独立离线 Demo（零配置试玩）
-
-一个自包含的最小可运行工程：Node ESM + Fastify 后端状态机 + 沉浸式阅读前端，51 个事件与 107 篇知乎出处已离线入库，游玩期 0 次 LLM 调用、0 次在线搜索调用，**不需要 `.env` 和任何 API Key**。
-
-```bash
-cd rensheng-demo
-npm install
-npm start               # 默认 http://localhost:8787
-```
-
-Windows 下也可直接双击 `rensheng-demo/start.cmd`；若 `8787` 端口被占用，在 PowerShell 中执行 `$env:PORT=8799; npm start`。仅重新抓取/编织事件库时才需参考 `rensheng-demo/.env.example`。
-
-### 2. `backend/image_assets/` · 文生图资产模块自检
-
-验证缓存命中、并发去重、超时占位降级与持久化复用逻辑（默认内置测试不消耗线上生图额度）：
+### `backend/scripts/sync_materials.py` · 语料库导入导出脚本
 
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe demo_image_assets.py
+.\.venv\Scripts\python.exe scripts/sync_materials.py stats
 ```
-
-（若遇 Windows 中文路径 `.venv` `_ssl` 异常，同样可通过 `$env:PYTHONPATH="$PWD\.venv\Lib\site-packages;$PWD"` 配合全局 `python demo_image_assets.py` 运行。）
-
-### 3. `skills/story-weaver/` · Story Weaver Python Skill
-
-仓库内保留 `scripts/`（纯 Python 标准库实现，零第三方依赖）、`templates/`、`tests/` 与合成测试夹具，由 CI 与后端站外兜底真实加载；旧版 Skill 规范文档（V3 / V4.2）已清理，不再维护，入口引导以 `backend/app/core/pipeline/guide_skill.py` 的现行三表契约为准。
 
 ---
 
@@ -142,18 +117,9 @@ cd backend
 # 1. 后端 pytest
 cd backend && pytest tests/ -v && cd ..
 
-# 2. Story Weaver Skill 单元测试
-PYTHONPATH=skills/story-weaver python -m unittest discover -s skills/story-weaver/tests -v
-
-# 3. 前端单元测试 + TypeScript 类型检查 + Vite 打包 + oxlint
+# 2. 前端单元测试 + TypeScript 类型检查 + Vite 打包 + oxlint
 cd frontend && npm test && npm run build && npm run lint && cd ..
-
-# 4. 离线 Demo 数据体检与 36 局 E2E
-cd rensheng-demo && npm test && cd ..
 ```
-
-> PowerShell 中若需设置 `PYTHONPATH` 运行 Skill 单测，可执行：  
-> `$env:PYTHONPATH="skills\story-weaver"; python -m unittest discover -s skills\story-weaver\tests -v`
 
 ---
 

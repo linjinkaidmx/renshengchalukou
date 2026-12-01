@@ -1,7 +1,0 @@
-{
-  "schema_version": "story-weaver.consistency-ledger.v1",
-  "run_id": "RUN_ID",
-  "comparisons": [],
-  "allowed_statuses": ["HARD_CONFLICT", "VALID_TRANSITION", "CONTEXTUAL_DIFFERENCE", "NEEDS_REVIEW", "UNKNOWN"],
-  "rule": "每个新片段都与完整 Story Bible 的所有相关历史事实比较，不得只看上一帖。"
-}

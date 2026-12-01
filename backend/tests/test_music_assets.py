@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from music_assets import (
+from app.modules.media.music import (
     MusicCurator,
     MusicLibraryStore,
     MusicService,
@@ -49,7 +49,7 @@ def store(tmp_path: Path) -> MusicLibraryStore:
 
 @pytest.fixture()
 def client() -> TestClient:
-    from app.core.api import router
+    from app.modules import api_v2_router as router
     from fastapi import FastAPI
 
     app = FastAPI()
@@ -228,8 +228,8 @@ class TestSelect:
         assert third.track_id != second.track_id
 
     def test_main_agent_apply_bgm_uses_path_history_and_is_idempotent(self, store: MusicLibraryStore):
-        from app.core.main_agent import MainAgent
-        from app.core.models import StoryNode, StoryRun, StoryTree
+        from app.modules.story.service import MainAgent
+        from app.modules.story.models import StoryNode, StoryRun, StoryTree
 
         for tid in ("m005", "m017", "m018"):
             store.add(make_card(tid, mood="温情治愈", timing="剧情推进", rhythm="慢"))
@@ -342,23 +342,23 @@ class TestMusicAPI:
         saved_path = list(sys.path)
         saved_modules = {
             k: v for k, v in sys.modules.items()
-            if k == "music_assets" or k.startswith("music_assets.")
+            if k == "app.modules.media.music" or k.startswith("app.modules.media.music.")
         }
         try:
             for k in list(saved_modules):
                 del sys.modules[k]
             sys.path[:] = [p for p in sys.path if Path(p).resolve() != Path(backend_dir).resolve()]
-            import app.core.api as api
+            import app.common.deps as api
             importlib.reload(api)
             assert api._MUSIC is not None
             assert len(api._MUSIC.store.approved_tracks()) >= 8
         finally:
             sys.path[:] = saved_path
             for k in list(sys.modules):
-                if k == "music_assets" or k.startswith("music_assets."):
+                if k == "app.modules.media.music" or k.startswith("app.modules.media.music."):
                     del sys.modules[k]
             sys.modules.update(saved_modules)
-            importlib.reload(sys.modules["app.core.api"])
+            importlib.reload(sys.modules["app.common.deps"])
 
     def test_list_tracks_returns_list(self, client: TestClient):
         # 曲库进 git：首批人工审核曲目 + 仓库原创合成曲目都在，只校验返回结构稳定。

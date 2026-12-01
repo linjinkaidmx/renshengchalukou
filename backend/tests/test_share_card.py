@@ -3,11 +3,12 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core import api
-from app.core.identity import Actor
-from app.core.main_agent import MainAgent
-from app.core.models import Choice, Intent, StoryNode, VisualAsset
-from app.core.run_store import StoryRunStore
+from app.common import deps as api
+from app.modules import api_v2_router
+from app.modules.auth.service import Actor, get_actor
+from app.modules.story.service import MainAgent
+from app.modules.story.models import Choice, Intent, StoryNode, VisualAsset
+from app.modules.story.repository import StoryRunStore
 
 
 def test_share_card_endpoint_generates_and_caches_verdict(monkeypatch, tmp_path) -> None:
@@ -38,8 +39,8 @@ def test_share_card_endpoint_generates_and_caches_verdict(monkeypatch, tmp_path)
     monkeypatch.setattr(api, "_OPEN_JOBS", {})
 
     app = FastAPI()
-    app.include_router(api.router)
-    app.dependency_overrides[api.get_actor] = lambda: Actor(anon_token="owner-share")
+    app.include_router(api_v2_router)
+    app.dependency_overrides[get_actor] = lambda: Actor(anon_token="owner-share")
     client = TestClient(app)
 
     # 1. 未完结故事应返回 400
@@ -207,7 +208,7 @@ def test_default_main_agent_wires_live_llm_gateway_for_share_verdict(monkeypatch
 
 def test_path_history_exposes_choices_bgm_and_custom_choice_flag(tmp_path) -> None:
     """回归：重走来时路需要每幕 3 个原选项、当年选中 ID、custom 标记与 BGM。"""
-    from app.core.models import BgmSelection
+    from app.modules.story.models import BgmSelection
 
     store = StoryRunStore(tmp_path / "replay-history.db")
     agent = MainAgent(enable_prefetch=False, on_run_mutated=store.save_async)

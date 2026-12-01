@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from image_assets.provider import ZhipuProvider
+from app.modules.media.image.provider import ZhipuProvider
 
 
 def _white_bg_with_watermark(w: int = 320, h: int = 400) -> bytes:
@@ -111,7 +111,7 @@ def test_portrait_becomes_transparent_and_drops_watermark() -> None:
 
 def test_bundled_model_present() -> None:
     """u2netp 模型随仓库分发，部署无需联网下载。"""
-    import image_assets.provider as prov_mod
+    import app.modules.media.image.provider as prov_mod
     from pathlib import Path
 
     model = Path(prov_mod.__file__).parent / "models" / "u2netp.onnx"

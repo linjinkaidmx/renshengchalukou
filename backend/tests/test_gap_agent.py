@@ -2,8 +2,8 @@
 
 import pytest
 
-from app.core.pipeline.gap_agent import GapAgent
-from app.core.pipeline.guide_skill import derive_initial_gap
+from app.modules.story.agents.gap import GapAgent
+from app.modules.guide.service import derive_initial_gap
 
 
 def _tables():

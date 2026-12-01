@@ -11,10 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core import search_agent as sa
-from app.core.models import Intent
-from app.core.pipeline.schemas import RawPostItem
-from app.core.pipeline.topic_agent import TopicInferAgent
+from app.modules.retrieval import service as sa
+from app.modules.story.models import Intent
+from app.modules.story.agents.schemas import RawPostItem
+from app.modules.story.agents.gap import TopicInferAgent
 
 
 def _raw(pid: str, title: str, content: str, theme: str, vote: int = 10) -> dict:

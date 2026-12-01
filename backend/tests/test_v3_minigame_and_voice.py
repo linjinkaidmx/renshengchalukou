@@ -7,10 +7,10 @@ from datetime import timedelta
 
 import pytest
 
-from app.core.main_agent import MainAgent
-from app.core.minigame_registry import MemorySequenceGame, MiniGameValidationError
-from app.core.minigame_service import MiniGameError, MiniGameService
-from app.core.models import (
+from app.modules.story.service import MainAgent
+from app.modules.minigame.registry import MemorySequenceGame, MiniGameValidationError
+from app.modules.minigame.service import MiniGameError, MiniGameService
+from app.modules.story.models import (
     CharacterCard,
     Choice,
     Intent,
@@ -23,8 +23,8 @@ from app.core.models import (
     StoryTree,
     utc_now,
 )
-from app.core.run_store import StoryRunStore
-from app.core.speech_segments import build_speech_segments
+from app.modules.story.repository import StoryRunStore
+from app.modules.voice.speech_parser import build_speech_segments
 
 
 class _StoryAgentStub:
@@ -236,9 +236,9 @@ def test_minigame_trigger_only_marks_first_bold_key_choice():
 def test_character_voice_update_endpoint_reuses_existing_ledger_person(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app.core import api as api_module
+    from app.common import deps as api_module
     from app.main import app
-    from app.core.models import StoryTree
+    from app.modules.story.models import StoryTree
 
     store = StoryRunStore(tmp_path / "voice-api.sqlite")
     agent = MainAgent(on_run_mutated=store.save_async)
@@ -298,9 +298,9 @@ def test_character_voice_update_endpoint_reuses_existing_ledger_person(tmp_path,
 def test_minigame_http_start_resume_complete_and_choose_bypass_protection(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app.core import api as api_module
+    from app.common import deps as api_module
     from app.main import app
-    from app.core.models import StoryTree
+    from app.modules.story.models import StoryTree
 
     store = StoryRunStore(tmp_path / "minigame-api.sqlite")
     agent = MainAgent(on_run_mutated=store.save_async)
@@ -626,9 +626,9 @@ def test_minigame_two_step_judge_then_commit(tmp_path, monkeypatch):
     import hashlib
     from fastapi.testclient import TestClient
 
-    from app.core import api as api_module
+    from app.common import deps as api_module
     from app.main import app
-    from app.core.models import StoryTree
+    from app.modules.story.models import StoryTree
 
     store = StoryRunStore(tmp_path / "two-step.sqlite")
     agent = MainAgent(enable_prefetch=False, on_run_mutated=store.save_async)
@@ -787,7 +787,7 @@ async def test_cancel_prefetch_cancels_unselected_sibling_and_keeps_chosen_worke
 
 
 def test_five_new_minigame_adapters_contracts_and_forged_flag_guards():
-    from app.core.minigame_registry import (
+    from app.modules.minigame.registry import (
         ClueLockGame,
         CrossroadRouteGame,
         DEFAULT_MINIGAME_REGISTRY,
@@ -795,7 +795,7 @@ def test_five_new_minigame_adapters_contracts_and_forged_flag_guards():
         StroopCalmGame,
         TimingStrikeGame,
     )
-    from app.core.minigame_games import is_route_connected
+    from app.modules.minigame.games import is_route_connected
 
     assert set(DEFAULT_MINIGAME_REGISTRY.list_types()) == {
         "evidence_desk",
@@ -915,7 +915,7 @@ def test_five_new_minigame_adapters_contracts_and_forged_flag_guards():
 def test_minigame_catalog_preview_endpoints_and_gate_types(tmp_path):
     from fastapi.testclient import TestClient
 
-    from app.core.minigame_registry import MINIGAME_PRESETS
+    from app.modules.minigame.registry import MINIGAME_PRESETS
     from app.main import app
 
     client = TestClient(app)
@@ -985,12 +985,12 @@ def test_minigame_catalog_preview_endpoints_and_gate_types(tmp_path):
 
 
 def test_memory_sequence_reverse_mode_and_story_context_clues():
-    from app.core.minigame_context import (
+    from app.modules.minigame.context import (
         GENRE_CLUE_POOLS,
         build_memory_sequence_config,
         extract_story_clue_symbols,
     )
-    from app.core.models import ForeshadowRecord
+    from app.modules.story.models import ForeshadowRecord
 
     game = MemorySequenceGame()
     reverse_challenge = game.create_challenge(
@@ -1097,8 +1097,8 @@ def test_memory_sequence_reverse_mode_and_story_context_clues():
 
 
 def test_minigame_scheduler_plans_half_evenly_and_hits_key_beats():
-    from app.core.minigame_scheduler import plan_minigame_depths
-    from app.core.models import BudgetPlan, _split_stage_quota
+    from app.modules.minigame.service import plan_minigame_depths
+    from app.modules.story.models import BudgetPlan, _split_stage_quota
 
     assert plan_minigame_depths(BudgetPlan(target_nodes=0)) == ()
     assert plan_minigame_depths(BudgetPlan(target_nodes=1)) == ()
@@ -1120,9 +1120,9 @@ def test_minigame_scheduler_plans_half_evenly_and_hits_key_beats():
 
 
 def test_minigame_scheduler_path_pacing_catchup_and_no_repeat_types():
-    from app.core.minigame_registry import MINIGAME_PRESETS, get_minigame_preset
-    from app.core.minigame_scheduler import plan_minigame_depths, should_attach_minigame
-    from app.core.models import BudgetPlan, _split_stage_quota
+    from app.modules.minigame.registry import MINIGAME_PRESETS, get_minigame_preset
+    from app.modules.minigame.service import plan_minigame_depths, should_attach_minigame
+    from app.modules.story.models import BudgetPlan, _split_stage_quota
 
     all_types = [preset["type"] for preset in MINIGAME_PRESETS]
     remaining_only = get_minigame_preset(exclude_types=all_types[:-1])

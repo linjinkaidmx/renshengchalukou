@@ -11,9 +11,9 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from app.core.api import _build_image_gen
-from app.core.main_agent import MainAgent
-from app.core.models import (
+from app.common.deps import _build_image_gen
+from app.modules.story.service import MainAgent
+from app.modules.story.models import (
     AppearanceProfile,
     CharacterVisual,
     Ledger,
@@ -21,7 +21,7 @@ from app.core.models import (
     StoryRun,
     VisualAsset,
 )
-from image_assets.entry import CharacterProfile
+from app.modules.media.image.entry import CharacterProfile
 
 
 def test_image_gen_defaults_to_library_first(monkeypatch):
@@ -155,8 +155,8 @@ def test_placeholder_url_is_not_ready(monkeypatch):
 
 
 def test_ensure_node_visual_reschedules_and_persists_without_version_collision(tmp_path):
-    from app.core.models import Choice, Intent, SceneSpec, StoryNode, VisualPlan
-    from app.core.run_store import StoryRunStore
+    from app.modules.story.models import Choice, Intent, SceneSpec, StoryNode, VisualPlan
+    from app.modules.story.repository import StoryRunStore
 
     async def _run():
         store = StoryRunStore(db_path=tmp_path / "runs.db")
@@ -228,9 +228,9 @@ def test_ensure_node_visual_reschedules_and_persists_without_version_collision(t
 
 def test_scene_cache_isolated_by_style_key_and_avoids_duplicate_prompt():
     """不同画风指纹产出不同缓存 key 避免跨局串画风，且不会重复叠加「无人物」。"""
-    from image_assets.entry import StoryAssetGenerator
-    from image_assets.provider import MockProvider
-    from image_assets.service import AssetService
+    from app.modules.media.image.entry import StoryAssetGenerator
+    from app.modules.media.image.provider import MockProvider
+    from app.modules.media.image.service import AssetService
 
     async def _run():
         provider = MockProvider(delay=0.0)
@@ -253,8 +253,8 @@ def test_scene_cache_isolated_by_style_key_and_avoids_duplicate_prompt():
 
 def test_multi_scene_persists_partial_immediately_before_second_scene_and_portraits(tmp_path):
     """多场景节点在首图与立绘完成后必须立即 partial 落库（支持自动进游戏），不等后续场景全部画完。"""
-    from app.core.models import Intent, SceneSpec, StoryNode, VisualBible, VisualPlan
-    from app.core.run_store import StoryRunStore
+    from app.modules.story.models import Intent, SceneSpec, StoryNode, VisualBible, VisualPlan
+    from app.modules.story.repository import StoryRunStore
 
     async def _run():
         store = StoryRunStore(db_path=tmp_path / "partial.db")
@@ -283,7 +283,7 @@ def test_multi_scene_persists_partial_immediately_before_second_scene_and_portra
                 ]
 
             async def ensure_portrait(self, profile, state="idle"):
-                from image_assets.entry import Portrait
+                from app.modules.media.image.entry import Portrait
                 return Portrait(character_id=profile.character_id, url=f"/assets/{profile.character_id}_{state}.png", slot="left", state=state)
 
         agent = MainAgent(image_gen=ProgressiveImageGen(), on_run_mutated=recording_save)
@@ -333,7 +333,7 @@ def test_multi_scene_persists_partial_immediately_before_second_scene_and_portra
 
 def test_refine_node_scene_prompts_enriches_and_falls_back(monkeypatch):
     """场景视觉精炼能补充环境静物并过滤人物词，且在 LLM 故障时静默回退。"""
-    from app.core.models import Intent, SceneSpec, StoryNode, VisualBible, VisualPlan
+    from app.modules.story.models import Intent, SceneSpec, StoryNode, VisualBible, VisualPlan
 
     class LiveLLM:
         is_live = True
@@ -393,9 +393,9 @@ def test_refine_node_scene_prompts_enriches_and_falls_back(monkeypatch):
 
 def test_prefetch_branch_first_bg_only_draws_first_scene_and_cancels_cleanly(tmp_path):
     """免费场景线在 lookahead 落库后只预画首张背景并存入 partial，切走/清理时能取消未用分支。"""
-    from app.core.models import Intent, StoryNode
-    from app.core.run_store import StoryRunStore
-    from image_assets.provider import ZhipuProvider
+    from app.modules.story.models import Intent, StoryNode
+    from app.modules.story.repository import StoryRunStore
+    from app.modules.media.image.provider import ZhipuProvider
 
     async def _run():
         store = StoryRunStore(db_path=tmp_path / "prefetch_bg.db")

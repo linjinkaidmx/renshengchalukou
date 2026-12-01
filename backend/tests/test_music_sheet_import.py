@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from music_assets.sheet_import import import_from_sheet, read_sheet_rows
-from music_assets.storage import MusicLibraryStore
+from app.modules.media.music.sheet_import import import_from_sheet, read_sheet_rows
+from app.modules.media.music.storage import MusicLibraryStore
 
 openpyxl = pytest.importorskip("openpyxl")
 

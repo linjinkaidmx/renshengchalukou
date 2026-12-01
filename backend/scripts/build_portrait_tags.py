@@ -24,7 +24,7 @@ from pathlib import Path
 import json
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "portrait_library" / "tags.json"
+OUT = ROOT / "resources" / "portraits" / "tags.json"
 
 # key 为文件名（不含扩展名），与 portrait_library 中的 .webp 一一对应。
 TAGS: dict[str, dict] = {

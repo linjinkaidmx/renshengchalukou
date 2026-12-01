@@ -3,13 +3,12 @@
 # 语法参考：https://docs.cnb.cool/zh/build/grammar.html
 #
 # 核心语义：
-#   PR（pull_request）  = 测试门禁——Skill、FastAPI 和新前端全通过才能合并
-#   合并（push 到 main）= 再跑一遍 Skill、FastAPI 与新前端回归测试 + 部署上线（部署仍为守卫模式）
+#   PR（pull_request）  = 测试门禁——FastAPI 和新前端全通过才能合并
+#   合并（push 到 main）= 再跑一遍 FastAPI 与新前端回归测试 + 部署上线（部署仍为守卫模式）
 #
-# PR 与 main 均验证完整 Story Weaver Skill、FastAPI Backend 和 React 前端：
-#   ① Story Weaver Skill 单元测试（web_fallback 纯标准库单源实现）
-#   ② FastAPI 后端 pytest 全量测试
-#   ③ 前端 vitest + 构建 + lint
+# PR 与 main 均验证完整 FastAPI Backend 和 React 前端：
+#   ① FastAPI 后端 pytest 全量测试
+#   ② 前端 vitest + 构建 + lint
 #   任一失败返回非零退出码，门禁即失败。
 # ============================================================
 
@@ -22,16 +21,13 @@ main:
       docker:
         image: node:22 # 账号系统使用 node:sqlite（Node 22 内置），CI 必须用 22
       stages:
-        - name: 门禁测试（Skill + FastAPI + 前端）
+        - name: 门禁测试（FastAPI + 前端）
           script: |
             set -eu
             apt-get update
             apt-get install -y --no-install-recommends python3 python3-venv
             python3 -m venv /tmp/story-weaver-venv
             /tmp/story-weaver-venv/bin/python -m pip install -r backend/requirements.txt
-            PYTHONPATH=skills/story-weaver python3 -m unittest discover -s skills/story-weaver/tests -v
-            export STORY_WEAVER_SKILL_ROOT="$(pwd)/skills/story-weaver"
-            export STORY_WEAVER_APPROVED_CATALOG="$STORY_WEAVER_SKILL_ROOT/data/approved_catalog.json"
             cd backend && /tmp/story-weaver-venv/bin/python -m pytest tests/ -q && cd ..
             cd frontend
             npm ci
@@ -48,16 +44,13 @@ main:
       docker:
         image: node:22 # 账号系统使用 node:sqlite（Node 22 内置），CI 必须用 22
       stages:
-        - name: 回归测试（Skill + FastAPI + 前端）
+        - name: 回归测试（FastAPI + 前端）
           script: |
             set -eu
             apt-get update
             apt-get install -y --no-install-recommends python3 python3-venv
             python3 -m venv /tmp/story-weaver-venv
             /tmp/story-weaver-venv/bin/python -m pip install -r backend/requirements.txt
-            PYTHONPATH=skills/story-weaver python3 -m unittest discover -s skills/story-weaver/tests -v
-            export STORY_WEAVER_SKILL_ROOT="$(pwd)/skills/story-weaver"
-            export STORY_WEAVER_APPROVED_CATALOG="$STORY_WEAVER_SKILL_ROOT/data/approved_catalog.json"
             cd backend && /tmp/story-weaver-venv/bin/python -m pytest tests/ -q && cd ..
             cd frontend
             npm ci

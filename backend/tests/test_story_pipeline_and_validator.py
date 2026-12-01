@@ -15,11 +15,11 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app.config import EngineSettings
-from app.core.llm_gateway import LLMGateway
-from app.core.main_agent import MainAgent
-from app.core.models import Intent
-from app.core.pipeline import (
+from app.core.config import EngineSettings
+from app.infrastructure.llm import LLMGateway
+from app.modules.story.service import MainAgent
+from app.modules.story.models import Intent
+from app.modules.story.agents import (
     BranchPoint,
     CandidateChoiceSpec,
     ContinuityContext,
@@ -33,7 +33,7 @@ from app.core.pipeline import (
     TimelineEventRecord,
     TurningPointCatcherAgent,
 )
-from app.core.search_agent import search_initial_top3_posts, search_sequel_top1_post
+from app.modules.retrieval.service import search_initial_top3_posts, search_sequel_top1_post
 
 
 def _make_offline_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -141,7 +141,7 @@ async def test_completeness_loop_and_sequel_circuit_breaker(
 
     # 3) 测试续集检索去重与 MainAgent 熔断保护
     monkeypatch.setattr(
-        "app.core.main_agent.search_initial_top3_posts",
+        "app.modules.story.service.search_initial_top3_posts",
         lambda *a, **kw: _async_return(([short_base], [short_base], {"queries": []})),
     )
 
@@ -153,7 +153,7 @@ async def test_completeness_loop_and_sequel_circuit_breaker(
             return sequel_summer, {"queries": queries}
         return None, {"queries": queries}
 
-    monkeypatch.setattr("app.core.main_agent.search_sequel_top1_post", fake_sequel_search)
+    monkeypatch.setattr("app.modules.story.service.search_sequel_top1_post", fake_sequel_search)
 
     agent = MainAgent(max_sequel_rounds=3)
     run = agent.create_run(intent)
@@ -488,7 +488,8 @@ async def test_validator_hybrid_llm_semantic_check_and_repair(
 async def test_api_v2_three_openings_sse_confirm_and_full_playthrough(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.core.api import confirm_opening_stream, router as core_router
+    from app.modules import api_v2_router as core_router
+    from app.modules.story.router import confirm_opening_stream
     from app.main import create_app
 
     _make_offline_env(monkeypatch)
@@ -532,7 +533,7 @@ async def test_api_v2_three_openings_sse_confirm_and_full_playthrough(
         chosen_opening = cands[1]["opening_id"]
 
         # 3. 验证确认开局 SSE 路由（直接消费 StreamingResponse.body_iterator 绕开沙箱 _ssl 对 anyio 的限制）
-        from app.core.identity import Actor
+        from app.modules.auth.service import Actor
         import hashlib
         cookie_token = client.cookies["lks_anon"]
         actor = Actor(anon_token=hashlib.sha256(cookie_token.encode()).hexdigest())
@@ -645,7 +646,7 @@ async def test_branch_dynamic_retrieval_hit_and_fallback_to_continuation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _make_offline_env(monkeypatch)
-    from app.core.pipeline.schemas import RawPostItem
+    from app.modules.story.agents.schemas import RawPostItem
 
     agent = MainAgent(enable_prefetch=False)
     intent = Intent(
@@ -680,7 +681,7 @@ async def test_branch_dynamic_retrieval_hit_and_fallback_to_continuation(
         return [matched_post], {"breakdown": {"live_api": 1}}
 
     monkeypatch.setattr(
-        "app.core.pipeline.branch_retrieval_agent.search_sequel_posts",
+        "app.modules.retrieval.branch_retrieval.search_sequel_posts",
         fake_sequel_hit,
     )
     node1 = await agent.choose(run, root.node_id, root.choices[0].choice_id)
@@ -707,7 +708,7 @@ async def test_branch_dynamic_retrieval_hit_and_fallback_to_continuation(
         return [off_topic_short], {"breakdown": {"local_corpus": 1}}
 
     monkeypatch.setattr(
-        "app.core.pipeline.branch_retrieval_agent.search_sequel_posts",
+        "app.modules.retrieval.branch_retrieval.search_sequel_posts",
         fake_sequel_miss,
     )
     node2 = await agent.choose(run, node1.node_id, node1.choices[0].choice_id)
@@ -725,14 +726,15 @@ async def test_custom_free_text_branch_and_continuity_guard(
     _make_offline_env(monkeypatch)
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
-    from app.core import api as core_api
+    from app.common import deps as core_api
+    from app.modules import api_v2_router
 
     monkeypatch.setenv("V2_ENABLE_PREFETCH", "false")
     core_api._RUNS.clear()
     core_api._AGENT = MainAgent(enable_prefetch=False)
 
     app = FastAPI()
-    app.include_router(core_api.router)
+    app.include_router(api_v2_router)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         create_resp = await client.post(
@@ -859,10 +861,11 @@ async def test_api_v2_guide_chat_multiturn_collection(
     _make_offline_env(monkeypatch)
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
-    from app.core import api as core_api
+    from app.common import deps as core_api
+    from app.modules import api_v2_router
 
     app = FastAPI()
-    app.include_router(core_api.router)
+    app.include_router(api_v2_router)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         # 第 1 轮：AI 开场，需收集表一五项必填（story_wish / tone / time_budget / protagonist_gender / writing_style）
@@ -966,7 +969,7 @@ async def test_api_v2_guide_chat_multiturn_collection(
         assert set(d4["tables"]) == {"schema_version", "user_facts", "derived", "locks", "causality_ledger"}
 
         # 三表可被下游 /stories 的 from_blueprint_tables 直接吃下
-        from app.core.models import Intent
+        from app.modules.story.models import Intent
         intent = Intent.from_blueprint_tables(d4["tables"])
         assert "修仙" in intent.theme
         assert intent.duration_estimate == "20分钟"
@@ -1013,14 +1016,15 @@ async def test_rewind_and_history_rollback_ledger_and_allow_rechoose(
     _make_offline_env(monkeypatch)
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
-    from app.core import api as core_api
+    from app.common import deps as core_api
+    from app.modules import api_v2_router
 
     monkeypatch.setenv("V2_ENABLE_PREFETCH", "true")
     core_api._RUNS.clear()
     core_api._AGENT = MainAgent(enable_prefetch=True)
 
     app = FastAPI()
-    app.include_router(core_api.router)
+    app.include_router(api_v2_router)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         create_resp = await client.post(
@@ -1135,9 +1139,9 @@ async def test_rewind_and_history_rollback_ledger_and_allow_rechoose(
 async def test_empty_retrieval_no_hardcoded_fallback_and_llm_prediction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.core import search_agent
-    from app.core.llm_gateway import LLMCallError
-    from app.core.models import RetrievalDirective
+    from app.modules.retrieval import service as search_agent
+    from app.infrastructure.llm import LLMCallError
+    from app.modules.story.models import RetrievalDirective
 
     _make_offline_env(monkeypatch)
     monkeypatch.setattr(search_agent, "load_local_corpus", lambda: [])
@@ -1335,9 +1339,9 @@ async def test_prepare_openings_backfills_to_three_when_retrieval_returns_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _make_offline_env(monkeypatch)
-    from app.core import main_agent as ma
-    from app.core.models import Intent
-    from app.core.pipeline.schemas import RawPostItem
+    from app.modules.story import service as ma
+    from app.modules.story.models import Intent
+    from app.modules.story.agents.schemas import RawPostItem
 
     only_post = RawPostItem(
         content_id="zh-only-1",
@@ -1371,8 +1375,8 @@ async def test_search_initial_top3_posts_backfills_from_local_when_live_filtered
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _make_offline_env(monkeypatch)
-    from app.core import search_agent as sa
-    from app.core.models import Intent
+    from app.modules.retrieval import service as sa
+    from app.modules.story.models import Intent
 
     monkeypatch.setattr(sa.get_settings(), "enable_zhihu_cli", False)
     monkeypatch.setattr(sa.get_settings(), "enable_web_fallback", False)
@@ -1412,8 +1416,8 @@ async def test_search_initial_top3_posts_backfills_from_local_when_live_filtered
 async def test_llm_chat_json_tolerates_think_tags_prose_and_code_fences(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.config import EngineSettings
-    from app.core.llm_gateway import LLMGateway, _parse_json_from_text
+    from app.core.config import EngineSettings
+    from app.infrastructure.llm import LLMGateway, _parse_json_from_text
 
     # 1. 带 <think> 标签
     raw_think = '<think>先分析一下转折点数量……</think>\n{"turning_point_count": 3, "summaries": ["辞职"]}'
@@ -1455,8 +1459,8 @@ async def test_llm_chat_json_tolerates_think_tags_prose_and_code_fences(
 async def test_llm_gateway_ark_thinking_param_and_retry_expands_tokens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.config import EngineSettings
-    from app.core.llm_gateway import LLMGateway
+    from app.core.config import EngineSettings
+    from app.infrastructure.llm import LLMGateway
 
     ark_gw = LLMGateway(
         EngineSettings(
@@ -1506,8 +1510,8 @@ async def test_llm_gateway_ark_thinking_param_and_retry_expands_tokens(
 async def test_robust_json_extraction_last_valid_trailing_comma_self_repair_and_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.config import EngineSettings
-    from app.core.llm_gateway import LLMGateway, _parse_json_from_text
+    from app.core.config import EngineSettings
+    from app.infrastructure.llm import LLMGateway, _parse_json_from_text
 
     # 1. 前面有 [1]、[2] 编号与草稿对象，后面才是目标完整 JSON（且含嵌套对象）
     noisy = (
@@ -1583,8 +1587,8 @@ async def test_robust_json_extraction_last_valid_trailing_comma_self_repair_and_
 async def test_deepseek_thinking_fallback_chain_and_empty_length_disables_json_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.config import EngineSettings
-    from app.core.llm_gateway import LLMGateway
+    from app.core.config import EngineSettings
+    from app.infrastructure.llm import LLMGateway
 
     ds_gw = LLMGateway(EngineSettings(strict_llm=True, deepseek_api_key="sk-fake"))
 

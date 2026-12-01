@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from image_assets.provider import (
+from app.modules.media.image.provider import (
     GenRequest,
     SceneRoutingProvider,
     ZhipuProvider,
@@ -28,7 +28,7 @@ class _RecordingProvider:
         self.requests.append(req)
         if self.fail:
             raise RuntimeError(f"{self.name} down")
-        from image_assets.provider import GenResult
+        from app.modules.media.image.provider import GenResult
 
         return GenResult(image_url=f"mock://{self.name}.png", seed=0,
                          provider=self.name, cost_ms=0)

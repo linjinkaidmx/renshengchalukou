@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from app.core import main_agent as ma
-from app.core import search_agent as sa
-from app.core.models import Intent
-from app.core.pipeline.schemas import NarrativeGap, RawPostItem
+from app.modules.story import service as ma
+from app.modules.retrieval import service as sa
+from app.modules.story.models import Intent
+from app.modules.story.agents.schemas import NarrativeGap, RawPostItem
 
 
 def _post(pid: str, title: str, text: str) -> RawPostItem:
@@ -187,7 +187,7 @@ async def test_quick_open_stream_uses_search_package_digest(monkeypatch: pytest.
 @pytest.mark.asyncio
 async def test_compose_agent_decides_two_or_three_choices(monkeypatch: pytest.MonkeyPatch) -> None:
     """拼接 Agent 按剧情自己定选项数：只给 2 个时不再硬凑第 3 个。"""
-    from app.core.pipeline.story_compose_agent import StoryComposeAgent
+    from app.modules.story.agents.compose import StoryComposeAgent
 
     intent = Intent(theme="裸辞后的选择", genre="realistic", duration_estimate="short")
 
@@ -275,8 +275,8 @@ async def test_prefetch_branches_use_search_digest_and_full_chapter(monkeypatch:
 @pytest.mark.asyncio
 async def test_continuation_llm_path_consumes_digest_not_raw_text(monkeypatch: pytest.MonkeyPatch) -> None:
     """续写走 LLM 时喂拆分稿五块与锚点，不喂整篇原文。"""
-    from app.core.pipeline.continuation_agent import ContinuationWriterAgent
-    from app.core.pipeline.schemas import BranchPoint, ContinuityContext, ProtagonistPrototype
+    from app.modules.story.agents.continuation import ContinuationWriterAgent
+    from app.modules.story.agents.schemas import BranchPoint, ContinuityContext, ProtagonistPrototype
 
     captured: dict[str, str] = {}
 
@@ -301,8 +301,8 @@ async def test_continuation_llm_path_consumes_digest_not_raw_text(monkeypatch: p
 
     agent = ContinuationWriterAgent(StrictLLM())
     monkeypatch.setattr(
-        "app.core.pipeline.continuation_agent.select_genre",
-        lambda _intent: __import__("app.core.genre_prompts", fromlist=["get_pack"]).get_pack("realistic"),
+        "app.modules.story.agents.continuation.select_genre",
+        lambda _intent: __import__("app.modules.guide.prompts", fromlist=["get_pack"]).get_pack("realistic"),
     )
     digest = sa.SourceDigest(
         summary="裸辞后的第一笔账", outline="交工牌→算存款→被催租",
@@ -328,7 +328,7 @@ async def test_continuation_llm_path_consumes_digest_not_raw_text(monkeypatch: p
 @pytest.mark.asyncio
 async def test_compose_decide_and_foreshadow_roundtrip(monkeypatch: pytest.MonkeyPatch) -> None:
     """拼接 Agent 写前决策 + 伏笔种子回传；主 Agent 落账后能喂给下一章。"""
-    from app.core.pipeline.story_compose_agent import StoryComposeAgent
+    from app.modules.story.agents.compose import StoryComposeAgent
 
     decisions = {
         "calls": 0,
@@ -378,7 +378,7 @@ async def test_compose_decide_and_foreshadow_roundtrip(monkeypatch: pytest.Monke
     assert "母亲" in composed["foreshadow_delta"]["planted"][0]
 
     # 账本落账 + 再喂料闭环
-    from app.core.models import Ledger
+    from app.modules.story.models import Ledger
     ledger = Ledger()
     ledger.apply_foreshadow_delta(composed["foreshadow_delta"], "node-1", "root")
     assert len(ledger.foreshadows) == 1
@@ -394,7 +394,7 @@ async def test_compose_decide_and_foreshadow_roundtrip(monkeypatch: pytest.Monke
 @pytest.mark.asyncio
 async def test_branch_gap_agent_derives_per_choice() -> None:
     """BranchGapAgent 读故事一次，为每个选项派生各自缺口。"""
-    from app.core.pipeline.branch_gap_agent import BranchGapAgent
+    from app.modules.story.agents.gap import BranchGapAgent
 
     class GapLLM:
         is_live = True
@@ -428,7 +428,7 @@ async def test_branch_gap_agent_derives_per_choice() -> None:
 @pytest.mark.asyncio
 async def test_branch_gap_agent_falls_back_offline() -> None:
     """无 LLM 时每个选项用规则派生，保证离线可跑。"""
-    from app.core.pipeline.branch_gap_agent import BranchGapAgent
+    from app.modules.story.agents.gap import BranchGapAgent
 
     class OfflineLLM:
         is_live = False

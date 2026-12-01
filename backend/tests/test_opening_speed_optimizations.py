@@ -4,10 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 
-from app.core.models import Intent, Ledger, PersonRecord, SpeechSegment
-from app.core.pipeline.schemas import RawPostItem
-from app.core.search_agent import build_source_digest
-from app.core.speech_segments import attribute_speech_segments_with_llm
+from app.modules.story.models import Intent, Ledger, PersonRecord, SpeechSegment
+from app.modules.story.agents.schemas import RawPostItem
+from app.modules.retrieval.service import build_source_digest
+from app.modules.voice.speech_parser import attribute_speech_segments_with_llm
 
 
 def test_attribute_speech_segments_tiered_thinking_for_multi_speaker_complex_batch() -> None:

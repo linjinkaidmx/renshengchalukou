@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import asyncio
 
-from app.core.genre_prompts import NOVEL_PARAGRAPH_GUIDANCE
-from app.core.main_agent import MainAgent
-from app.core.models import Choice, Intent, Ledger, PersonRecord, SpeechSegment, StoryNode
-from app.core.pipeline.ledger_updater import LedgerUpdaterAgent
-from app.core.pipeline.schemas import ProtagonistPrototype
-from app.core.pipeline.visual_plan_agent import VisualPlanAgent
-from app.core.protagonist_name import _FEMALE_CHAR_NAMES, ensure_ledger_persons_named, is_placeholder_character_name
-from app.core.run_store import StoryRunStore
-from app.core.speech_segments import build_speech_segments
+from app.modules.guide.prompts import NOVEL_PARAGRAPH_GUIDANCE
+from app.modules.story.service import MainAgent
+from app.modules.story.models import Choice, Intent, Ledger, PersonRecord, SpeechSegment, StoryNode
+from app.modules.story.agents.ledger import LedgerUpdaterAgent
+from app.modules.story.agents.schemas import ProtagonistPrototype
+from app.modules.story.agents.visual import VisualPlanAgent
+from app.common.text_utils import _FEMALE_CHAR_NAMES, ensure_ledger_persons_named, is_placeholder_character_name
+from app.modules.story.repository import StoryRunStore
+from app.modules.voice.speech_parser import build_speech_segments
 
 
 def test_build_speech_segments_two_groups_and_cross_pairing() -> None:
@@ -393,7 +393,7 @@ def test_mid_split_quotes_coalesce_and_trailing_statement_punctuation_cleaned() 
 
 
 def test_page_pronoun_mapping_and_llm_generation_attribution(tmp_path) -> None:
-    from app.core.speech_segments import attribute_speech_segments_with_llm
+    from app.modules.voice.speech_parser import attribute_speech_segments_with_llm
 
     # 账本里有多个无 gender 标注的配角时，当前页只出现了「路知遥」，页内「她」应精确归属到「路知遥」
     ledger = Ledger(
@@ -725,7 +725,7 @@ def test_action_and_expression_brackets_and_logical_cue_polishing() -> None:
 
 
 def test_consecutive_narration_merges_and_splits_over_four_lines_by_logic(tmp_path) -> None:
-    from app.core.speech_segments import NARRATION_MAX_CHARS, attribute_speech_segments_with_llm
+    from app.modules.voice.speech_parser import NARRATION_MAX_CHARS, attribute_speech_segments_with_llm
 
     ledger = Ledger(
         persons=[
@@ -838,7 +838,7 @@ def test_consecutive_narration_merges_and_splits_over_four_lines_by_logic(tmp_pa
 
 def test_possessive_voice_attribution_and_deepseek_thinking_gender_backfill() -> None:
     """“她的声音很平”不应错归为主角「你」；深度思考校准应带原文上下文并回写说话人与账本性别。"""
-    from app.core.speech_segments import attribute_speech_segments_with_llm
+    from app.modules.voice.speech_parser import attribute_speech_segments_with_llm
 
     ledger = Ledger(
         persons=[
@@ -955,7 +955,7 @@ def test_possessive_voice_attribution_and_deepseek_thinking_gender_backfill() ->
 
 def test_ledger_deep_thinking_character_extraction_filters_background_and_syncs_cards() -> None:
     """人物表与对话卡片保持单源因果一致：不把环境路人造进人物表、DeepSeek 深度思考确定全量属性并双向同步。"""
-    from app.core.speech_segments import sync_segment_speakers_to_ledger
+    from app.modules.voice.speech_parser import sync_segment_speakers_to_ledger
 
     narrative = (
         "你妈把最后一盘炒空心菜端上来，顺手把信封往你那边推了推。\n"
@@ -1097,7 +1097,7 @@ def test_ledger_deep_thinking_character_extraction_filters_background_and_syncs_
 
 def test_natural_prose_not_shattered_into_awkward_bracket_fragments() -> None:
     """普通比喻、时间状语、不是/是解释句与意识到延续句不被切碎或乱套【】，且带逗号引语完整保留。"""
-    from app.core.speech_segments import attribute_speech_segments_with_llm
+    from app.modules.voice.speech_parser import attribute_speech_segments_with_llm
 
     ledger = Ledger(
         persons=[
@@ -1182,7 +1182,7 @@ def test_natural_prose_not_shattered_into_awkward_bracket_fragments() -> None:
 
 def test_existing_male_character_not_renamed_to_random_placeholder_across_nodes() -> None:
     """同路径有双份同名旧分身与第二男配角时，「他」稳定归属当前出场男配角顾屿，绝不捏造沈怀川等假名写进账本。"""
-    from app.core.speech_segments import sync_segment_speakers_to_ledger
+    from app.modules.voice.speech_parser import sync_segment_speakers_to_ledger
 
     ledger = Ledger(
         persons=[
@@ -1252,7 +1252,7 @@ def test_existing_male_character_not_renamed_to_random_placeholder_across_nodes(
 
 def test_dialogue_ab_swap_prevention_and_batch_splitting() -> None:
     """防止句后描写复用造成 A/B 镜像互换、补全跨段声线/抬头归属、拦截包带假人并验证 DeepSeek 小批切片。"""
-    from app.core.speech_segments import attribute_speech_segments_with_llm
+    from app.modules.voice.speech_parser import attribute_speech_segments_with_llm
 
     ledger = Ledger(
         persons=[
@@ -1413,7 +1413,7 @@ def test_dialogue_ab_swap_prevention_and_batch_splitting() -> None:
 
 def test_full_chapter_context_no_hint_speaker_and_scene_presence_rules() -> None:
     """方案1验证：校准批次附带整幕全文且不传 hint_speaker 锚定；规则层防止回忆句/呼语与远景人物抢占代词。"""
-    from app.core.speech_segments import attribute_speech_segments_with_llm
+    from app.modules.voice.speech_parser import attribute_speech_segments_with_llm
 
     ledger = Ledger(
         persons=[
@@ -1556,7 +1556,7 @@ def test_full_chapter_context_no_hint_speaker_and_scene_presence_rules() -> None
 
 def test_unquoted_bracket_inner_thoughts_never_become_dialogue_for_tts() -> None:
     """回归：无引号 `人物【动作】 心理`、夹带短引用的心理描写、以及显式心理引导词引号独白均不可误标为 dialogue（避免触发 TTS）。"""
-    from app.core.speech_segments import attribute_speech_segments_with_llm
+    from app.modules.voice.speech_parser import attribute_speech_segments_with_llm
 
     ledger = Ledger(
         persons=[
@@ -1664,8 +1664,8 @@ def test_unquoted_bracket_inner_thoughts_never_become_dialogue_for_tts() -> None
 def test_unnamed_stranger_shows_triple_question_mark_not_previous_speaker() -> None:
     """尚未揭晓名字的陌生人/黑影统一标为 ??? (__unknown__)，绝不用前序角色名字覆盖也不写进账本。"""
     import asyncio
-    from app.core.main_agent import MainAgent
-    from app.core.speech_segments import (
+    from app.modules.story.service import MainAgent
+    from app.modules.voice.speech_parser import (
         UNKNOWN_SPEAKER_ID,
         UNKNOWN_SPEAKER_NAME,
         attribute_speech_segments_with_llm,
@@ -1761,13 +1761,13 @@ def test_unnamed_stranger_shows_triple_question_mark_not_previous_speaker() -> N
 
 def test_ensure_story_voice_bindings_enforces_one_to_one_to_one_and_repairs_conflicts(tmp_path) -> None:
     """角色、音色、说话卡片实现 1对1对1 精确绑定，并自动修复错配性别与纯动作误标对话。"""
-    from app.core.models import IdentityAnchor, SpeechSegment, StoryRun
-    from app.core.speech_segments import (
+    from app.modules.story.models import IdentityAnchor, SpeechSegment, StoryRun
+    from app.modules.voice.speech_parser import (
         UNKNOWN_SPEAKER_ID,
         UNKNOWN_SPEAKER_NAME,
         ensure_story_voice_bindings,
     )
-    from app.core.tts_service import TTSService
+    from app.modules.voice.service import TTSService
 
     svc = TTSService(breeze_api_key="", zhipu_api_key="", cache_dir=tmp_path / "tts-bind")
     run = StoryRun(
@@ -2075,11 +2075,11 @@ def test_ensure_story_voice_bindings_enforces_one_to_one_to_one_and_repairs_conf
 
 def test_second_person_cleanup_and_ledger_real_name_reconciliation(tmp_path) -> None:
     """引号外漏出「我/我的」须净化且归属「你」；账本误标苏晚而正文叫江叙时须自动纠偏并保持 1对1。"""
-    from app.core.main_agent import MainAgent
-    from app.core.models import Choice, IdentityAnchor, SpeechSegment, StoryNode, StoryRun
-    from app.core.pipeline.ledger_updater import LedgerUpdaterAgent
-    from app.core.pipeline.schemas import LedgerDelta, ProtagonistPrototype
-    from app.core.speech_segments import (
+    from app.modules.story.service import MainAgent
+    from app.modules.story.models import Choice, IdentityAnchor, SpeechSegment, StoryNode, StoryRun
+    from app.modules.story.agents.ledger import LedgerUpdaterAgent
+    from app.modules.story.agents.schemas import LedgerDelta, ProtagonistPrototype
+    from app.modules.voice.speech_parser import (
         UNKNOWN_SPEAKER_NAME,
         _resolve_llm_speaker,
         build_speech_segments,

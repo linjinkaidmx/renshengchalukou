@@ -8,7 +8,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from image_assets.provider import GenRequest, HTTPProvider
+from app.modules.media.image.provider import GenRequest, HTTPProvider
 
 
 class _FakeResp:
@@ -106,7 +106,7 @@ async def test_non_size_400_does_not_retry(monkeypatch: pytest.MonkeyPatch) -> N
 
 # ---------- 场景省钱线：智谱 CogView-4 路由（2026-11-25 成本决策） ----------
 
-from image_assets.provider import MockProvider, SceneRoutingProvider, ZhipuProvider
+from app.modules.media.image.provider import MockProvider, SceneRoutingProvider, ZhipuProvider
 
 
 @pytest.mark.asyncio
@@ -119,7 +119,7 @@ async def test_routing_sends_scenes_to_cheap_provider_and_portraits_to_ark() -> 
 
         async def generate(self, req):
             calls.append((self.name, req.aspect))
-            from image_assets.provider import GenResult
+            from app.modules.media.image.provider import GenResult
             return GenResult(image_url="mock://x", seed=1, provider=self.name, cost_ms=0)
 
     router = SceneRoutingProvider(_Recorder("ark"), _Recorder("zhipu"))
@@ -131,7 +131,7 @@ async def test_routing_sends_scenes_to_cheap_provider_and_portraits_to_ark() -> 
 
 @pytest.mark.asyncio
 async def test_routing_falls_back_to_ark_when_cheap_provider_fails() -> None:
-    from image_assets.provider import GenResult
+    from app.modules.media.image.provider import GenResult
 
     class _Boom:
         async def generate(self, req):

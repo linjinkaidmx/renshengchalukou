@@ -19,22 +19,22 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 # 补图 Agent 并发往真实库写图，测试用隔离快照避免数量波动；未设置时退回真实库。
-SHIPPED = Path(os.environ.get("PORTRAIT_TEST_LIB", str(BACKEND_DIR / "portrait_library")))
+SHIPPED = Path(os.environ.get("PORTRAIT_TEST_LIB", str(BACKEND_DIR / "resources" / "portraits")))
 
-from image_assets.entry import (  # noqa: E402
+from app.modules.media.image.entry import (  # noqa: E402
     PORTRAIT_STYLE,
     STYLE_ANCHORS,
     CharacterProfile,
     StoryAssetGenerator,
 )
-from image_assets.portrait_library import PortraitLibrary  # noqa: E402
-from image_assets.style_family import (  # noqa: E402
+from app.modules.media.image.portrait_library import PortraitLibrary  # noqa: E402
+from app.modules.media.image.utils import (  # noqa: E402
     ANIME_CEL,
     INK_WASH,
     PHOTO_CINEMATIC,
     family_for,
 )
-from app.core.models import StoryRun  # noqa: E402
+from app.modules.story.models import StoryRun  # noqa: E402
 
 
 class _FakeStore:

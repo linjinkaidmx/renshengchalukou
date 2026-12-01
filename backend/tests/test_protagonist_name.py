@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from app.core.protagonist_name import pick_protagonist_name
+from app.common.text_utils import pick_protagonist_name
 
 
 def test_custom_name_wins():

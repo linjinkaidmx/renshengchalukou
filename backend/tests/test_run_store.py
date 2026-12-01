@@ -7,10 +7,10 @@ from datetime import timedelta
 
 import pytest
 
-from app.core.main_agent import MainAgent
-from app.core.models import Intent, StoryRun, utc_now
-from app.core.pipeline.schemas import OpeningCandidate, RawPostItem, StoryBlueprint
-from app.core.run_store import StoryRunStore
+from app.modules.story.service import MainAgent
+from app.modules.story.models import Intent, StoryRun, utc_now
+from app.modules.story.agents.schemas import OpeningCandidate, RawPostItem, StoryBlueprint
+from app.modules.story.repository import StoryRunStore
 
 
 def test_story_run_store_persists_across_instances(tmp_path):
@@ -178,7 +178,7 @@ async def test_restart_continuity_across_openings_prefetch_and_public_dump(tmp_p
 async def test_api_v2_responses_exclude_internal_post_caches(monkeypatch):
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
-    from app.core import api as core_api
+    from app.modules import api_v2_router
 
     monkeypatch.setenv("STRICT_LLM", "false")
     monkeypatch.setenv("ENABLE_ZHIHU_CLI", "false")
@@ -187,7 +187,7 @@ async def test_api_v2_responses_exclude_internal_post_caches(monkeypatch):
     monkeypatch.setenv("ARK_API_KEY", "")
 
     app = FastAPI()
-    app.include_router(core_api.router)
+    app.include_router(api_v2_router)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         create_resp = await client.post(

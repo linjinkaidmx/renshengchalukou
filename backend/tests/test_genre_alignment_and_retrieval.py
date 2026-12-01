@@ -4,24 +4,24 @@ from __future__ import annotations
 
 import pytest
 
-from app.config import EngineSettings
-from app.core import search_agent as sa
-from app.core.llm_gateway import LLMGateway
-from app.core.models import Intent
-from app.core.pipeline.branch_retrieval_agent import BranchRetrievalAgent
-from app.core.pipeline.continuation_agent import (
+from app.core.config import EngineSettings
+from app.modules.retrieval import service as sa
+from app.infrastructure.llm import LLMGateway
+from app.modules.story.models import Intent
+from app.modules.retrieval.branch_retrieval import BranchRetrievalAgent
+from app.modules.story.agents.continuation import (
     ContinuationWriterAgent,
     structure_prompt_block,
 )
-from app.core.pipeline.schemas import (
+from app.modules.story.agents.schemas import (
     BranchPoint,
     CandidateChoiceSpec,
     ContinuityContext,
     ProtagonistPrototype,
     RawPostItem,
 )
-from app.core.pipeline.story_compose_agent import StoryComposeAgent
-from app.core.pipeline.story_validator_agent import StoryValidatorAgent
+from app.modules.story.agents.compose import StoryComposeAgent
+from app.modules.story.agents.validator import StoryValidatorAgent
 
 
 def _make_offline(monkeypatch: pytest.MonkeyPatch) -> None:

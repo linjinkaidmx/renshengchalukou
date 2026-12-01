@@ -11,8 +11,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from app.core.genre_prompts import build_system_prompt
-from app.core.models import (
+from app.modules.guide.prompts import build_system_prompt
+from app.modules.story.models import (
     BudgetPlan,
     CharacterVisual,
     CompositionDirective,
@@ -23,7 +23,7 @@ from app.core.models import (
     VisualBible,
     VisualPlan,
 )
-from app.core.pipeline.visual_bible_agent import VisualBibleAgent
+from app.modules.story.agents.visual import VisualBibleAgent
 
 
 def test_pagination_defaults_are_short_pages():
@@ -36,7 +36,7 @@ def test_pagination_defaults_are_short_pages():
 
 
 def test_system_prompt_carries_short_page_spec():
-    from app.core.genre_prompts import get_pack
+    from app.modules.guide.prompts import get_pack
 
     prompt = build_system_prompt(get_pack(None), "step")
     assert "70~110 字" in prompt
@@ -89,9 +89,9 @@ def test_opening_prompt_uses_budget_pagination_and_scene_marker():
     为什么：v2 主链路的开局 prompt 曾写死 500~700 字/5~6 页，导致批次1改的
     分页参数只对续章生效、开局每页仍 400+ 字，分镜配图对不上。
     """
-    from app.core.genre_prompts import select_genre
-    from app.core.models import Intent
-    from app.core.pipeline.story_compose_agent import StoryComposeAgent
+    from app.modules.guide.prompts import select_genre
+    from app.modules.story.models import Intent
+    from app.modules.story.agents.compose import StoryComposeAgent
 
     agent = StoryComposeAgent.__new__(StoryComposeAgent)  # 只测 prompt 构造，不碰 LLM
     intent = Intent(theme="深夜出租屋里的灵异事件", world="surreal")

@@ -7,7 +7,8 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app.core import api as core_api
+from app.common import deps as core_api
+from app.modules import api_v2_router
 
 
 @pytest.fixture
@@ -20,7 +21,7 @@ def app(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "")
     monkeypatch.setenv("ARK_API_KEY", "")
     test_app = FastAPI()
-    test_app.include_router(core_api.router)
+    test_app.include_router(api_v2_router)
     return test_app
 
 
@@ -157,7 +158,7 @@ async def test_mock_relogin_recovers_the_same_account_and_guest_game_records(app
 
 @pytest.mark.asyncio
 async def test_legacy_ownerless_runs_are_not_public(app):
-    from app.core.models import StoryRun
+    from app.modules.story.models import StoryRun
     core_api._RUNS.save(StoryRun(run_id="legacy-unowned"))
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -179,8 +180,8 @@ async def test_mock_login_not_exposed_outside_dev(app, monkeypatch):
 @pytest.mark.asyncio
 async def test_five_choices_completion_restart_and_branch_revisit(app, monkeypatch):
     """Drive the real v2 HTTP engine, persist 5 choices, reload and revisit a branch."""
-    from app.core.main_agent import MainAgent
-    from app.core.run_store import StoryRunStore
+    from app.modules.story.service import MainAgent
+    from app.modules.story.repository import StoryRunStore
 
     monkeypatch.setenv("V2_ENABLE_PREFETCH", "false")
     monkeypatch.setattr(
@@ -252,8 +253,8 @@ async def test_five_choices_completion_restart_and_branch_revisit(app, monkeypat
 async def test_stream_choice_api_duplicate_and_rewind(app, monkeypatch):
     import asyncio
     import json
-    from app.core.main_agent import MainAgent
-    from app.core.run_store import StoryRunStore
+    from app.modules.story.service import MainAgent
+    from app.modules.story.repository import StoryRunStore
 
     monkeypatch.setattr(core_api, "_AGENT",
         MainAgent(enable_prefetch=False, on_run_mutated=core_api._RUNS.save_async))

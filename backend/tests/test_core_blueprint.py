@@ -15,10 +15,10 @@ import threading
 
 import pytest
 
-from app.core import search_agent as sa
-from app.core.compose_agent import _to_second_person
-from app.core.main_agent import MainAgent
-from app.core.models import (
+from app.modules.retrieval import service as sa
+from app.modules.story.agents.compose import _to_second_person
+from app.modules.story.service import MainAgent
+from app.modules.story.models import (
     BudgetPlan,
     Intent,
     RetrievalDirective,
@@ -26,7 +26,7 @@ from app.core.models import (
     StoryRun,
     StoryTree,
 )
-from app.core.search_agent import (
+from app.modules.retrieval.service import (
     body_is_story,
     build_queries,
     infer_preferred_themes,
@@ -68,9 +68,9 @@ def test_budget_from_duration_three_tiers():
 
 
 def test_ledger_three_tables_and_modal_slice():
-    from app.core.models import EventRecord, PersonRecord, TimelineRecord
+    from app.modules.story.models import EventRecord, PersonRecord, TimelineRecord
 
-    ledger = __import__("app.core.models", fromlist=["Ledger"]).Ledger()
+    ledger = __import__("app.modules.story.models", fromlist=["Ledger"]).Ledger()
     ledger.persons.append(PersonRecord(person_id="p1", name="林舟", role="主角", locked=True))
     ledger.timeline.append(TimelineRecord(event_id="t1", seq=1, description="裸辞"))
     ledger.events.append(EventRecord(fact_id="f1", fact="已经离职", source_ids=["post-1"]))
@@ -157,7 +157,7 @@ def test_cli_search_runs_queries_concurrently(monkeypatch):
 
 
 def test_theme_relevance_inference():
-    from app.core.models import Intent as I
+    from app.modules.story.models import Intent as I
     intent = I(keywords=["裸辞"], theme="想离职")
     pref = infer_preferred_themes(intent, ["裸辞后来怎么样了"], None)
     assert "quit_job" in pref
@@ -166,7 +166,7 @@ def test_theme_relevance_inference():
 @pytest.mark.asyncio
 async def test_search_returns_materials_with_capsules(monkeypatch):
     # 强制无密钥无 CLI，走本地预囤池
-    from app import config
+    from app.core import config
     monkeypatch.setenv("ENABLE_ZHIHU_CLI", "false")
     monkeypatch.setenv("ENABLE_WEB_FALLBACK", "false")
     monkeypatch.setenv("STRICT_LLM", "false")
@@ -251,7 +251,7 @@ def test_budget_minutes_and_stage_for_depth():
 
 def test_budget_structure_role_scheduling():
     """全局反转调度：hook 首幕 / twist 唯一一次中段反转 / 结局按局长二选一。"""
-    from app.core.models import rounds_for_minutes
+    from app.modules.story.models import rounds_for_minutes
 
     assert rounds_for_minutes(6) == 4
     assert rounds_for_minutes(12) == 7
@@ -281,8 +281,8 @@ def test_budget_structure_role_scheduling():
 
 def test_structure_prompt_blocks_and_opening_hook_rules():
     """首幕开场铁律注入 + 结构使命提示块生成。"""
-    from app.core.pipeline.continuation_agent import structure_prompt_block
-    from app.core.pipeline.story_compose_agent import StoryComposeAgent
+    from app.modules.story.agents.continuation import structure_prompt_block
+    from app.modules.story.agents.compose import StoryComposeAgent
 
     agent = StoryComposeAgent()
     intent = Intent(theme="裸辞后的选择", tone="冷静", genre="realistic")
@@ -300,7 +300,7 @@ def test_structure_prompt_blocks_and_opening_hook_rules():
 
 
 def test_genre_selection_and_ask_taxonomy_alignment():
-    from app.core.genre_prompts import (
+    from app.modules.guide.prompts import (
         GENRE_PACKS,
         build_system_prompt,
         list_genres,
@@ -360,8 +360,8 @@ def test_genre_selection_and_ask_taxonomy_alignment():
 
 
 def test_split_pages_formats_and_cliche_stripping():
-    from app.core.compose_agent import _parse_model_output
-    from app.core.genre_prompts import HORROR
+    from app.modules.story.agents.compose import _parse_model_output
+    from app.modules.guide.prompts import HORROR
 
     # 1. 标准 ---PAGE--- 分隔符 + 违禁套话剔除；模型按旧习惯补的 KANSHAN 段要被整体剥掉
     raw1 = (
@@ -454,7 +454,7 @@ async def test_ten_minute_horror_run_takes_seven_choices(monkeypatch):
 async def test_api_v2_genres_and_paginated_flow(monkeypatch):
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
-    from app.core.api import router as core_router
+    from app.modules import api_v2_router as core_router
     from app.main import create_app
 
     monkeypatch.setenv("STRICT_LLM", "false")
@@ -528,7 +528,7 @@ async def test_api_v2_genres_and_paginated_flow(monkeypatch):
 
 def test_split_pages_shorter_multi_paragraph_output():
     """验证 ~300 字的多段落正文在缺少 ---PAGE--- 时也会被拆成 5 页，不会坍缩为 1 页。"""
-    from app.core.compose_agent import _split_pages
+    from app.modules.story.agents.compose import _split_pages
 
     body = "\n\n".join(
         [
@@ -548,9 +548,9 @@ def test_split_pages_shorter_multi_paragraph_output():
 
 
 def test_novel_paragraphs_preserved_without_punctuation_splitting():
-    from app.core.compose_agent import _split_pages, _normalize_paragraphs
-    from app.core.llm_gateway import normalize_narrative_paragraphs
-    from app.core.genre_prompts import build_system_prompt, HORROR, NOVEL_PARAGRAPH_GUIDANCE
+    from app.modules.story.agents.compose import _split_pages, _normalize_paragraphs
+    from app.infrastructure.llm import normalize_narrative_paragraphs
+    from app.modules.guide.prompts import build_system_prompt, HORROR, NOVEL_PARAGRAPH_GUIDANCE
 
     long_para = "你重新检查门锁。楼道没有任何动静。" * 35
     body = long_para + "\r\n \r\n“等一下。”\r\n她握紧你的手。\r\n\r\n“明天再说。”"

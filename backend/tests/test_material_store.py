@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from app.core import search_agent
-from app.core.material_store import MaterialStore
-from app.core.models import Intent, RetrievalDirective
+from app.modules.retrieval import service as search_agent
+from app.modules.retrieval.repository import MaterialStore
+from app.modules.story.models import Intent, RetrievalDirective
 
 
 def _sample_post(cid: str, title: str = "裸辞三个月后的真实经历", vote: int = 88) -> dict:

@@ -6,12 +6,12 @@ import asyncio
 
 import pytest
 
-from app.core.archive_metadata import opening_title
-from app.core.llm_gateway import LLMCallError
-from app.core.models import Intent
-from app.core.pipeline.continuation_agent import ContinuationWriterAgent
-from app.core.pipeline.story_compose_agent import StoryComposeAgent
-from app.core.text_guards import (
+from app.modules.story.schemas import opening_title
+from app.infrastructure.llm import LLMCallError
+from app.modules.story.models import Intent
+from app.modules.story.agents.continuation import ContinuationWriterAgent
+from app.modules.story.agents.compose import StoryComposeAgent
+from app.common.text_utils import (
     ThinkTagStreamFilter,
     clean_markdown_title,
     looks_like_planning_outline,
@@ -155,7 +155,7 @@ def test_continuation_stream_rejects_outline_and_retries():
             return prose
 
     async def _run():
-        from app.core.genre_prompts import select_genre
+        from app.modules.guide.prompts import select_genre
 
         llm = RetryContinuationLLM()
         writer = ContinuationWriterAgent(llm)
@@ -277,8 +277,8 @@ def test_compose_opening_retries_short_unpaged_and_repairs_missing_choices():
 
 
 def test_ensure_paginated_pages_never_pads_unrelated_templates_in_live_mode():
-    from app.core.genre_prompts import select_genre
-    from app.core.main_agent import MainAgent
+    from app.modules.guide.prompts import select_genre
+    from app.modules.story.service import MainAgent
 
     pack = select_genre(Intent(theme="青春成长", genre="romance"))
     short_real = "你拿起笔，在名单最前面写下自己的名字。"
@@ -300,9 +300,9 @@ def test_ensure_paginated_pages_never_pads_unrelated_templates_in_live_mode():
 
 
 def test_continuation_stream_handles_paired_body_markers_without_losing_prose():
-    from app.core.compose_agent import completed_stream_pages
-    from app.core.genre_prompts import select_genre
-    from app.core.pipeline.continuation_agent import ContinuationWriterAgent
+    from app.modules.story.agents.compose import completed_stream_pages
+    from app.modules.guide.prompts import select_genre
+    from app.modules.story.agents.continuation import ContinuationWriterAgent
 
     pack = select_genre(Intent(theme="职场", genre="realistic"))
     page1 = "你把加班补贴明细单拍在工位隔板上，对面工位的老周手一抖，咖啡差点洒进键盘缝里。" * 2
@@ -340,9 +340,9 @@ def test_continuation_stream_handles_paired_body_markers_without_losing_prose():
 
 def test_continuation_stream_retries_on_empty_body_truncated_markers_and_unclosed_plan(caplog):
     import logging
-    from app.core.genre_prompts import select_genre
-    from app.core.llm_gateway import LLMCallError
-    from app.core.pipeline.continuation_agent import ContinuationWriterAgent
+    from app.modules.guide.prompts import select_genre
+    from app.infrastructure.llm import LLMCallError
+    from app.modules.story.agents.continuation import ContinuationWriterAgent
 
     pack = select_genre(Intent(theme="现实", genre="realistic"))
     good_prose = (

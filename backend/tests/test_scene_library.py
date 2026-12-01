@@ -5,9 +5,9 @@ import asyncio
 import json
 from pathlib import Path
 
-from app.core.api import _build_image_gen
-from app.core.main_agent import MainAgent
-from app.core.models import (
+from app.common.deps import _build_image_gen
+from app.modules.story.service import MainAgent
+from app.modules.story.models import (
     Intent,
     SceneSpec,
     StoryNode,
@@ -15,10 +15,10 @@ from app.core.models import (
     VisualBible,
     VisualPlan,
 )
-from image_assets.entry import StoryAssetGenerator
-from image_assets.provider import MockProvider
-from image_assets.scene_library import SceneLibrary
-from image_assets.service import AssetService
+from app.modules.media.image.entry import StoryAssetGenerator
+from app.modules.media.image.provider import MockProvider
+from app.modules.media.image.scene_library import SceneLibrary
+from app.modules.media.image.service import AssetService
 
 
 _BG_FALLBACK_DIR = Path(__file__).resolve().parents[2] / "frontend" / "public" / "bg-fallback"
@@ -219,7 +219,7 @@ def test_build_image_gen_attaches_scene_library(monkeypatch):
 
 def test_library_only_mode_works_without_any_api_key(monkeypatch):
     """ENABLE_IMAGE_GEN=library / local 无需任何 API key 即可产出立绘与场景图，不触发外网生图。"""
-    from image_assets.entry import CharacterProfile
+    from app.modules.media.image.entry import CharacterProfile
 
     monkeypatch.delenv("ZHIPU_API_KEY", raising=False)
     monkeypatch.delenv("ARK_API_KEY", raising=False)

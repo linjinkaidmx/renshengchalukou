@@ -2,11 +2,12 @@ import asyncio
 
 import pytest
 
-from app.core import api
-from app.core.identity import Actor
-from app.core.main_agent import MainAgent
-from app.core.models import Intent, StoryNode
-from app.core.run_store import StoryRunStore
+from app.common import deps as api
+from app.modules.auth.service import Actor
+from app.modules.story.router import delete_story, get_node, get_story
+from app.modules.story.service import MainAgent
+from app.modules.story.models import Intent, StoryNode
+from app.modules.story.repository import StoryRunStore
 
 
 def _saved_ending(store: StoryRunStore, agent: MainAgent):
@@ -56,13 +57,13 @@ async def test_story_reads_do_not_wait_for_visual_repair_and_dedupe_job(monkeypa
 
     monkeypatch.setattr(agent, "ensure_node_visual", slow_repair)
 
-    story = await asyncio.wait_for(api.get_story(run.run_id, actor=actor), timeout=0.1)
+    story = await asyncio.wait_for(get_story(run.run_id, actor=actor), timeout=0.1)
     assert story["run"]["ending_text"] == "故事已经完整结束。"
     await asyncio.wait_for(started.wait(), timeout=1)
     task = jobs[(run.run_id, node.node_id)]
 
     detail = await asyncio.wait_for(
-        api.get_node(run.run_id, node.node_id, actor=actor), timeout=0.1
+        get_node(run.run_id, node.node_id, actor=actor), timeout=0.1
     )
     assert detail["node"]["narrative"] == "故事已经完整结束。"
     assert calls == 1
@@ -88,11 +89,11 @@ async def test_delete_story_cancels_pending_visual_repair(monkeypatch, tmp_path)
         await asyncio.Event().wait()
 
     monkeypatch.setattr(agent, "ensure_node_visual", slow_repair)
-    await api.get_story(run.run_id, actor=actor)
+    await get_story(run.run_id, actor=actor)
     await asyncio.wait_for(started.wait(), timeout=1)
     task = jobs[(run.run_id, node.node_id)]
 
-    result = await api.delete_story(run.run_id, actor=actor)
+    result = await delete_story(run.run_id, actor=actor)
     assert result == {"deleted": True, "run_id": run.run_id}
     await asyncio.gather(task, return_exceptions=True)
     assert task.cancelled()

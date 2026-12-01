@@ -1,9 +1,10 @@
 import pytest
 
-from app.core import api
-from app.core.identity import Actor
-from app.core.main_agent import MainAgent
-from app.core.models import AppearanceProfile, Intent, PersonRecord
+from app.common import deps as api
+from app.modules.auth.service import Actor
+from app.modules.story.router import get_ledger, get_story
+from app.modules.story.service import MainAgent
+from app.modules.story.models import AppearanceProfile, Intent, PersonRecord
 
 
 def _run():
@@ -48,7 +49,7 @@ async def test_ledger_endpoint_returns_only_people_visible_on_requested_path(mon
     run.ledger.persons.extend([protagonist, branch_a, branch_b])
     monkeypatch.setitem(api._RUNS, run.run_id, run)
 
-    response = await api.get_ledger(run.run_id, path_id="root/a/choice-1", actor=Actor(anon_token=run.anon_token))
+    response = await get_ledger(run.run_id, path_id="root/a/choice-1", actor=Actor(anon_token=run.anon_token))
     assert response["path_id"] == "root/a/choice-1"
     profiles = response["ledger"]["characterProfiles"]
     assert {item["characterId"] for item in profiles} == {"p-protagonist", "character-a"}
@@ -76,7 +77,7 @@ async def test_story_endpoint_exposes_shared_character_profiles_for_current_root
     )
     monkeypatch.setitem(api._RUNS, run.run_id, run)
 
-    response = await api.get_story(run.run_id, actor=Actor(anon_token=run.anon_token))
+    response = await get_story(run.run_id, actor=Actor(anon_token=run.anon_token))
     profiles = response["run"]["ledger"]["characterProfiles"]
     assert len(profiles) == 1
     assert profiles[0]["characterId"] == "p-protagonist"

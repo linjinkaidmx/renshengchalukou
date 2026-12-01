@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.minigame_context import (
+from app.modules.minigame.context import (
     build_dino_runner_config,
     build_evidence_desk_config,
     build_preview_evidence_desk_config,
 )
-from app.core.minigame_flagship import (
+from app.modules.minigame.flagship import (
     BulletDodgeGame,
     DinoRunnerGame,
     EvidenceDeskGame,
@@ -16,9 +16,9 @@ from app.core.minigame_flagship import (
     StealthSlideGame,
     _step_slide,
 )
-from app.core.minigame_games import MiniGameValidationError
-from app.core.minigame_registry import DEFAULT_MINIGAME_REGISTRY, MINIGAME_PRESETS, get_minigame_preset
-from app.core.models import Choice, Intent, Ledger, PersonRecord, StoryNode, StoryRun
+from app.modules.minigame.games import MiniGameValidationError
+from app.modules.minigame.registry import DEFAULT_MINIGAME_REGISTRY, MINIGAME_PRESETS, get_minigame_preset
+from app.modules.story.models import Choice, Intent, Ledger, PersonRecord, StoryNode, StoryRun
 
 
 def test_evidence_desk_adapter_contract_and_context_injection() -> None:

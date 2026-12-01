@@ -3,10 +3,10 @@ import asyncio
 import time
 import pytest
 
-from app.core.main_agent import MainAgent
-from app.core.models import Intent, StoryNode, Choice
-from app.core.genre_prompts import select_genre
-from app.core.pipeline.continuation_agent import ContinuationWriterAgent
+from app.modules.story.service import MainAgent
+from app.modules.story.models import Intent, StoryNode, Choice
+from app.modules.guide.prompts import select_genre
+from app.modules.story.agents.continuation import ContinuationWriterAgent
 
 
 @pytest.mark.asyncio
