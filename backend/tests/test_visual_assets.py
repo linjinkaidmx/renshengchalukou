@@ -1,7 +1,7 @@
 """批次3测试：出图装配开关 + 增量定妆 + 资产落库契约。
 
 不真调文生图供应商，只守住：
-- 开关关闭/无 key 时 _build_image_gen 返回 None（可一键回滚成纯文字）
+- 未配置 ENABLE_IMAGE_GEN 时默认走本地静态库（library-first），ENABLE_IMAGE_GEN=true 缺 key 自动降级本地库，显式设 false/0/off 时返回 None
 - 增量定妆按 person_id 锁定、复用已有定妆、种子稳定
 - 节点资产模型能存多背景 + 立绘 + 状态
 """
@@ -24,18 +24,31 @@ from app.core.models import (
 from image_assets.entry import CharacterProfile
 
 
-def test_image_gen_disabled_by_default(monkeypatch):
+def test_image_gen_defaults_to_library_first(monkeypatch):
     monkeypatch.delenv("ENABLE_IMAGE_GEN", raising=False)
-    assert _build_image_gen() is None
+    monkeypatch.delenv("ARK_API_KEY", raising=False)
+    monkeypatch.delenv("ZHIPU_API_KEY", raising=False)
+    gen = _build_image_gen()
+    assert gen is not None
+    assert gen.is_library_only is True
+    assert getattr(gen, "portrait_library", None) is not None
+    assert getattr(gen, "scene_library", None) is not None
 
 
-def test_image_gen_disabled_without_any_key(monkeypatch):
-    """2026-11-26 新契约：方舟 key 撤除后，只配智谱也能启用生图；
-    只有当 ARK 与 ZHIPU 两把 key 都缺失时才整体禁用。"""
+def test_image_gen_explicitly_disabled(monkeypatch):
+    for val in ("false", "0", "off"):
+        monkeypatch.setenv("ENABLE_IMAGE_GEN", val)
+        assert _build_image_gen() is None
+
+
+def test_image_gen_falls_back_to_library_without_any_key(monkeypatch):
+    """ENABLE_IMAGE_GEN=true 但 ARK 与 ZHIPU 两把 key 都缺失时，自动降级为纯本地静态库而非关停出图。"""
     monkeypatch.setenv("ENABLE_IMAGE_GEN", "true")
     monkeypatch.delenv("ARK_API_KEY", raising=False)
     monkeypatch.delenv("ZHIPU_API_KEY", raising=False)
-    assert _build_image_gen() is None
+    gen = _build_image_gen()
+    assert gen is not None
+    assert gen.is_library_only is True
 
 
 def test_image_gen_enabled_with_zhipu_only(monkeypatch):

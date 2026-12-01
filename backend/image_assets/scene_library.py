@@ -154,12 +154,13 @@ class SceneEntry:
 
 
 def default_manifest_path() -> str | None:
-    """定位仓库内置静态场景库 manifest（优先 frontend/public/bg-fallback，次选 backend/bg_library）。"""
+    """定位仓库内置静态场景库 manifest（优先 frontend/public/bg-fallback，次选 frontend/dist/bg-fallback 与 backend/bg_library）。"""
     here = os.path.dirname(os.path.abspath(__file__))
     backend_dir = os.path.dirname(here)
     repo_root = os.path.dirname(backend_dir)
     for cand in (
         os.path.join(repo_root, "frontend", "public", "bg-fallback", "manifest.json"),
+        os.path.join(repo_root, "frontend", "dist", "bg-fallback", "manifest.json"),
         os.path.join(backend_dir, "bg_library", "manifest.json"),
     ):
         if os.path.isfile(cand):
@@ -191,15 +192,15 @@ class SceneLibrary:
         base_name = os.path.basename(os.path.normpath(self.library_dir)) if self.library_dir else ""
         if not url_prefix and base_name in ("bg-fallback", "bg_library"):
             url_prefix = "/bg-fallback"
-        # 当加载仅含清单的 backend/bg_library 时，同步探测 sibling frontend/public/bg-fallback 核实静态文件
+        # 当加载仅含清单的 backend/bg_library 时，同步探测 sibling frontend/public|dist/bg-fallback 核实静态文件
         self._asset_dir = self.library_dir
         if base_name == "bg_library" and not os.path.isdir(os.path.join(self.library_dir, "scenes")):
-            repo_bg = os.path.join(
-                os.path.dirname(os.path.dirname(self.library_dir)),
-                "frontend", "public", "bg-fallback",
-            )
-            if os.path.isdir(repo_bg):
-                self._asset_dir = repo_bg
+            repo_root = os.path.dirname(os.path.dirname(self.library_dir))
+            for sub in ("public", "dist"):
+                repo_bg = os.path.join(repo_root, "frontend", sub, "bg-fallback")
+                if os.path.isdir(repo_bg):
+                    self._asset_dir = repo_bg
+                    break
         self.url_prefix = url_prefix.rstrip("/")
         self.entries: list[SceneEntry] = []
         self._by_key: dict[str, SceneEntry] = {}

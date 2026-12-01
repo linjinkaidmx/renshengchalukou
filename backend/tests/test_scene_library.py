@@ -320,3 +320,20 @@ def test_library_only_scene_fallback_handles_anime_cel_and_unlisted_places(monke
         assert fantasy_entry.scene_key.startswith("fantasy/")
 
     asyncio.run(_run())
+
+
+def test_scene_library_dist_fallback_url_prefix(monkeypatch, tmp_path):
+    """生产环境只部署 frontend/dist/bg-fallback 时，通过 SCENE_LIBRARY_DIR 指向该目录应自动识别 /bg-fallback 前缀。"""
+    import shutil
+
+    dist_bg = tmp_path / "frontend" / "dist" / "bg-fallback"
+    shutil.copytree(_BG_FALLBACK_DIR, dist_bg)
+
+    monkeypatch.setenv("ENABLE_IMAGE_GEN", "library")
+    monkeypatch.setenv("SCENE_LIBRARY_DIR", str(dist_bg))
+    gen = _build_image_gen()
+    assert gen is not None
+    assert gen.is_library_only is True
+    assert gen.scene_library is not None
+    assert gen.scene_library.url_prefix == "/bg-fallback"
+    assert len(gen.scene_library.entries) == 58

@@ -64,14 +64,17 @@ def _ensure_backend_on_path() -> None:
 
 
 def _build_image_gen():
-    """装配文生图链路；默认关闭，只有显式打开开关且配了 key 才启用。
+    """装配文生图链路；默认走本地静态库（library），保留显式关闭开关与模型兜底模式。
 
-    为什么带开关：出图按张计费且依赖外部供应商，出问题要能一键退回纯文字版本，
-    玩家无感。没配 key 或开关关闭时返回 None，主 Agent 直接跳过出图。
+    模式说明（ENABLE_IMAGE_GEN）：
+    - library / local（默认）：纯本地静态库模式，零 API key 直接优先匹配预置立绘库与场景库；
+    - true / 1 / yes：优先本地静态库，未命中再调用已配置的 ZHIPU_API_KEY / ARK_API_KEY 实时出图；
+      若未配置任何生图 key，自动降级为纯本地静态库模式而不关停出图；
+    - false / 0 / no / off：显式关闭出图，返回 None（可一键无感退回纯文字版）。
     2026-11-26：方舟 key 撤除后不再强依赖 ARK_API_KEY——只配智谱也能跑全量生图。
     2026-11-29：支持 ENABLE_IMAGE_GEN=library / local（纯本地静态库模式，无需任何 API key）。
     """
-    mode = os.getenv("ENABLE_IMAGE_GEN", "false").strip().lower()
+    mode = os.getenv("ENABLE_IMAGE_GEN", "library").strip().lower()
     library_only = mode in ("library", "local")
     if mode not in ("1", "true", "yes", "library", "local"):
         return None
@@ -96,14 +99,12 @@ def _build_image_gen():
         assets_dir = backend_dir / "public" / "assets"
         assets_dir.mkdir(parents=True, exist_ok=True)
         store = None
-        if library_only:
+        roles = None if library_only else resolve_image_roles(
+            os.getenv("ZHIPU_API_KEY", ""), os.getenv("ARK_API_KEY", "")
+        )
+        if library_only or roles is None:
             provider: Any = LibraryOnlyProvider(assets_dir=str(assets_dir))
         else:
-            roles = resolve_image_roles(
-                os.getenv("ZHIPU_API_KEY", ""), os.getenv("ARK_API_KEY", "")
-            )
-            if roles is None:
-                return None
             portrait_role, scene_role = roles
 
             # 立绘：方舟在位时优先方舟原生 RGBA；否则免费 cogview-3-flash 顶上。
@@ -148,6 +149,11 @@ def _build_image_gen():
             elif (backend_dir.parent / "frontend" / "public" / "bg-fallback").is_dir():
                 scene_library = SceneLibrary(
                     str(backend_dir.parent / "frontend" / "public" / "bg-fallback"),
+                    url_prefix="/bg-fallback",
+                )
+            elif (backend_dir.parent / "frontend" / "dist" / "bg-fallback").is_dir():
+                scene_library = SceneLibrary(
+                    str(backend_dir.parent / "frontend" / "dist" / "bg-fallback"),
                     url_prefix="/bg-fallback",
                 )
             else:
