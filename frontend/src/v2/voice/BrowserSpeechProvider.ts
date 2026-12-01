@@ -1,4 +1,5 @@
 import type { SpeechSegment } from "../types";
+import { normalizeSpokenDoorplateNumbers } from "./spokenText";
 import {
   DEFAULT_NARRATOR_VOICE_ID,
   type VoiceOption,
@@ -123,7 +124,7 @@ export class BrowserSpeechProvider implements VoiceProvider {
     if (!this.synthesis || typeof SpeechSynthesisUtterance === "undefined") {
       throw new Error("当前浏览器不支持语音合成");
     }
-    const chunks = splitIntoChunks(segment.text);
+    const chunks = splitIntoChunks(normalizeSpokenDoorplateNumbers(segment.text));
     if (chunks.length === 0) return;
 
     if (

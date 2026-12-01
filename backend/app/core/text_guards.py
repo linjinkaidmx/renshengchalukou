@@ -71,11 +71,74 @@ def looks_like_planning_outline(text: str) -> bool:
 
 
 def sanitize_story_prose(text: str) -> str:
-    """清洗模型正文中的思考标签与误带的首行 Markdown 标题。"""
+    """清洗模型正文中的思考标签、误带的首行 Markdown 标题，以及引号外漏出的第一人称代词。"""
     cleaned = strip_think_tags(text)
     if not looks_like_planning_outline(cleaned):
         cleaned = strip_leading_markdown_heading(cleaned)
-    return cleaned.strip()
+    return normalize_narration_second_person(cleaned).strip()
+
+
+_QUOTED_DIALOGUE_SPAN_RE = re.compile(r'“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|"[^"\n]*"')
+_IDIOM_PROTECT_RE = re.compile(
+    r"(?:唯我独尊|舍我其谁|我行我素|你追我赶|你推我搡|你一言我一语|你死我活|你争我夺|你来我往|卿卿我我|你我之间|你我他|"
+    r"自我|忘我|无我|物我|敌我|本我|超我|故我|你我)"
+)
+_MARKER_LINE_RE = re.compile(r"^\s*(?:---PAGE---|---SCENE:[^-\n][^\n]*---)\s*$")
+_FIRST_PERSON_PROSE_RE = re.compile(r"我自己|我们|咱们|俺们|我的|我|俺")
+_FIRST_PERSON_MAP = {
+    "我自己": "你自己",
+    "我们": "你们",
+    "咱们": "你们",
+    "俺们": "你们",
+    "我的": "你的",
+    "我": "你",
+    "俺": "你",
+}
+
+
+def _convert_prose_chunk_second_person(chunk: str) -> str:
+    if not chunk or ("我" not in chunk and "咱" not in chunk and "俺" not in chunk):
+        return chunk
+    protected: list[str] = []
+
+    def _stash(match: re.Match[str]) -> str:
+        idx = len(protected)
+        protected.append(match.group(0))
+        return f"\x00P{idx}\x00"
+
+    masked = _IDIOM_PROTECT_RE.sub(_stash, chunk)
+    converted = _FIRST_PERSON_PROSE_RE.sub(lambda m: _FIRST_PERSON_MAP.get(m.group(0), m.group(0)), masked)
+    for idx, token in enumerate(protected):
+        converted = converted.replace(f"\x00P{idx}\x00", token)
+    return converted
+
+
+def normalize_narration_second_person(text: str) -> str:
+    """将引号外叙述/心理/动作描写中漏出的「我/我的/我们」归一化为「你/你的/你们」，100% 保留引号内对白原貌。"""
+    src = str(text or "")
+    if not src or ("我" not in src and "咱" not in src and "俺" not in src):
+        return src
+
+    lines = src.split("\n")
+    out_lines: list[str] = []
+    for line in lines:
+        if not line or _MARKER_LINE_RE.match(line):
+            out_lines.append(line)
+            continue
+        if "我" not in line and "咱" not in line and "俺" not in line:
+            out_lines.append(line)
+            continue
+        parts: list[str] = []
+        cursor = 0
+        for qm in _QUOTED_DIALOGUE_SPAN_RE.finditer(line):
+            if qm.start() > cursor:
+                parts.append(_convert_prose_chunk_second_person(line[cursor : qm.start()]))
+            parts.append(qm.group(0))
+            cursor = qm.end()
+        if cursor < len(line):
+            parts.append(_convert_prose_chunk_second_person(line[cursor:]))
+        out_lines.append("".join(parts))
+    return "\n".join(out_lines)
 
 
 def clean_markdown_title(text: str) -> str:

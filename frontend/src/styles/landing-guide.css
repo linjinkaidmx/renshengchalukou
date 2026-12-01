@@ -4,14 +4,14 @@
   --lg-sans: var(--font-sans);
   --lg-paper-base: #f2e8dc;
   --lg-paper-card: #fffaf0;
-  --lg-jade-dark: #19443e;
-  --lg-jade-mid: #21534d;
-  --lg-jade-light: #2b6059;
-  --lg-ink-body: #34352c;
-  --lg-muted: #526055;
-  --lg-soft: #626d63;
+  --lg-jade-dark: #0f2824;
+  --lg-jade-mid: #153833;
+  --lg-jade-light: #1e4a44;
+  --lg-ink-body: #171c19;
+  --lg-muted: #26332d;
+  --lg-soft: #33413a;
   --lg-gold: #c39d6b;
-  --lg-gold-deep: #8c6733;
+  --lg-gold-deep: #634214;
   --lg-ivory: #f5f0e5;
   --lg-border: rgba(33, 83, 77, 0.18);
   --lg-border-strong: rgba(33, 83, 77, 0.42);
@@ -276,7 +276,7 @@
 }
 /* 一问一卡聚焦态：历史消息适度退后，悬停或聚焦时恢复清晰 */
 .lg-log.has-active-ask .lg-msg.is-history {
-  opacity: 0.72;
+  opacity: 0.86;
 }
 .lg-log.has-active-ask .lg-msg.is-history:hover,
 .lg-log.has-active-ask .lg-msg.is-history:focus-within {
@@ -482,7 +482,7 @@
 }
 .lg-tag.ai {
   background: rgba(201, 166, 118, 0.22);
-  color: #725124;
+  color: #52350e;
   border-color: rgba(185, 147, 95, 0.45);
 }
 .lg-ask-q {
@@ -501,7 +501,7 @@
 .lg-ask-desc {
   position: relative;
   font-size: 12.5px;
-  color: #585b4f;
+  color: #26332d;
   margin: 0 0 14px;
   line-height: 1.6;
 }
@@ -585,7 +585,7 @@
   background: #1d4e4a;
 }
 .lg-opt .desc {
-  color: #5e6457;
+  color: #2c3832;
   font-size: 12px;
   line-height: 1.5;
   margin: 5px 0 0 44px;
@@ -613,7 +613,7 @@
   outline: none;
 }
 .lg-custom-input::placeholder {
-  color: #7c857c;
+  color: #4b5952;
 }
 .lg-custom-input:focus {
   border-color: var(--lg-jade-mid);
@@ -691,7 +691,7 @@
   border-radius: 999px;
   background: rgba(201, 166, 118, 0.2);
   border: 1px solid rgba(185, 147, 95, 0.42);
-  color: #725124;
+  color: #52350e;
 }
 .lg-answered-val {
   color: var(--lg-muted);
@@ -830,11 +830,11 @@
 }
 .lg-src.ai {
   background: rgba(201, 166, 118, 0.22);
-  color: #725124;
+  color: #52350e;
 }
 .lg-src.must {
   background: rgba(185, 116, 62, 0.16);
-  color: #7d451b;
+  color: #5c2e0c;
 }
 .lg-table td .desc {
   color: var(--lg-soft);
@@ -930,7 +930,7 @@
 .lg-error {
   margin-top: 14px;
   font-size: 13px;
-  color: #8f2d27;
+  color: #681d18;
   background: rgba(185, 68, 68, 0.11);
   border: 1px solid rgba(185, 68, 68, 0.32);
   padding: 10px 14px;

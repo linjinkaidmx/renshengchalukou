@@ -5,6 +5,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { paginateNarrative, formatReadingParagraphs } from "../../shared/paginateNarrative";
 import { v2Api } from "../api";
 import { BranchHistoryRail } from "../components/BranchHistoryRail";
+import { SharePosterModal } from "../components/SharePosterModal";
 import { useReviewNode } from "../useReviewNode";
 import { StoryRecovery } from "../components/StoryRecovery";
 import { VoicePlayer } from "../voice/VoicePlayer";
@@ -24,6 +25,7 @@ export function V2EndingPage() {
   const loadingRef = useRef(false);
   const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: runId, index: 0 });
   const [autoPlayKey, setAutoPlayKey] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const voiceProvider = useMemo(() => createVoiceProvider(), []);
 
   useEffect(() => {
@@ -133,7 +135,9 @@ export function V2EndingPage() {
             ↩ 退回上一分支
           </button>
         )}
+        <button type="button" className="v2-link" onClick={() => nav(`/v2/replay/${encodeURIComponent(runId)}`)}>重走来时路</button>
         <button className="v2-link" onClick={() => nav(`/v2/tree/${runId}`)}>分支地图</button>
+        <button className="v2-link" onClick={() => nav("/v2/community")}>社区广场</button>
         </div>
       </div>
       {!run ? <p>加载结局…</p> : (
@@ -249,6 +253,20 @@ export function V2EndingPage() {
             </ul>
           </section>
           <div className="v2-ending-actions">
+            <button
+              type="button"
+              className="v2-primary"
+              onClick={() => setShareOpen(true)}
+            >
+              生成分享海报
+            </button>
+            <button
+              type="button"
+              className="v2-secondary-btn"
+              onClick={() => nav(`/v2/replay/${encodeURIComponent(runId)}`)}
+            >
+              重走一遍来时路
+            </button>
             {history.length > 1 && (
               <button
                 type="button"
@@ -259,10 +277,13 @@ export function V2EndingPage() {
                 ↩ 回退到上一分支重选结局
               </button>
             )}
+            <button type="button" className="v2-secondary-btn" onClick={() => nav("/v2/community")}>
+              逛逛社区广场
+            </button>
             <button type="button" className="v2-secondary-btn" onClick={() => nav("/v2")}>
               返回首页
             </button>
-            <button className="v2-primary" onClick={() => nav("/v2")}>再走一条路（新周目）</button>
+            <button className="v2-secondary-btn" onClick={() => nav("/v2")}>再走一条路（新周目）</button>
           </div>
           </div>
           <BranchHistoryRail
@@ -275,7 +296,13 @@ export function V2EndingPage() {
           />
         </div>
       )}
-
+      <SharePosterModal
+        open={shareOpen}
+        runId={runId}
+        initialRun={run}
+        history={history}
+        onClose={() => setShareOpen(false)}
+      />
     </main>
   );
 }

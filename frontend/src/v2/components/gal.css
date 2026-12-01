@@ -917,6 +917,21 @@ body:has(.gal) {
 .gal[data-dialog-theme="jade-paper"] .gal-dialog-text.is-narrator {
   color: #526055;
 }
+/* 浅宣纸底上的正文配色：.gal-dialog-text 自带米白 var(--stage-ivory)，主题只改
+   .gal-dialog 的 color 时它不会跟随（自带 color 优先继承），必须逐档覆盖。
+   2026-11-30 线上实测：宣纸卡上白字完全不可读。 */
+.gal[data-dialog-theme="jade-paper"] .gal-dialog-text {
+  color: #2c3027;
+  text-shadow: none;
+}
+.gal[data-dialog-theme="jade-paper"] .gal-dialog[data-beat-type="inner"] .gal-dialog-text {
+  color: #1f4740;
+  border-left-color: rgba(33, 83, 77, 0.5);
+}
+.gal[data-dialog-theme="jade-paper"] .gal-dialog[data-beat-type="action"] .gal-dialog-text,
+.gal[data-dialog-theme="jade-paper"] .gal-dialog[data-beat-type="expression"] .gal-dialog-text {
+  color: #7a5218;
+}
 .gal[data-dialog-theme="jade-paper"] .gal-caret {
   background: #21534d;
 }

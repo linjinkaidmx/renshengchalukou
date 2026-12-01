@@ -96,7 +96,51 @@ describe("V2EndingPage", () => {
     const homeBtn = screen.getByRole("button", { name: "返回首页" });
     expect(homeBtn.closest(".v2-ending-actions")).toBeTruthy();
 
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({
+      share_card: {
+        run_id: "run-end-1",
+        title: "监控室门后",
+        genre: "suspense",
+        genre_label: "悬疑·烧脑",
+        tone: "烧脑",
+        theme: "旧案真相",
+        cover_url: "/life-crossroads/covers/suspense.webp",
+        completed_at: "2026-11-30T12:00:00Z",
+        stage_count: 2,
+        choice_trail: ["走向那扇门"],
+        verdict: "有些门一旦推开，余生都会站在光影分界线上。",
+        candidate_quotes: ["有些门一旦推开，余生都会站在光影分界线上。"],
+        ending_excerpt: "两人一起推开监控室的门。",
+      },
+    });
+    const shareBtn = screen.getByRole("button", { name: "生成分享海报" });
+    fireEvent.click(shareBtn);
+    expect(await screen.findByRole("dialog", { name: "生成你的通关分享海报" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭分享海报弹窗" }));
+
     fireEvent.click(homeBtn);
     expect(screen.getByText("已回到首页")).toBeTruthy();
+  });
+
+  it("提供重走一遍来时路入口并跳转到 /v2/replay/:runId", async () => {
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-end-1",
+      current_node_id: "node-2",
+      history: historyItems,
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/v2/ending/run-end-1"]}>
+        <Routes>
+          <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+          <Route path="/v2/replay/:runId" element={<div>replay-route-ok</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const replayBtn = await screen.findByRole("button", { name: "重走一遍来时路" });
+    fireEvent.click(replayBtn);
+    expect(await screen.findByText("replay-route-ok")).toBeTruthy();
   });
 });

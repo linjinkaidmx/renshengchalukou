@@ -477,6 +477,42 @@ describe("P0 archived story recovery", () => {
     expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。");
   });
 
+  it("uses xuan-paper prologue for regular genres and keeps dark prologue for horror/suspense", async () => {
+    vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+      (_id, onEvent) => {
+        onEvent?.({
+          event: "prologue",
+          data: { pages: ["雾色漫过窗台。"] },
+        });
+        return new Promise(() => {});
+      },
+    );
+
+    // 常规题材：走宣纸青绿主题序章
+    current = run("opening");
+    const regularView = openPage();
+    await waitFor(() =>
+      expect(regularView.container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull(),
+    );
+    expect(regularView.container.querySelector(".v2-opening-gate.is-prologue")).not.toHaveClass("is-prologue-dark");
+    expect(regularView.container.querySelector(".v2-prologue-head")).not.toBeNull();
+    expect(regularView.container.querySelector(".v2-prologue-motes")).not.toBeNull();
+    cleanup();
+
+    // 恐怖 / 悬疑题材：保留原黑底白字序章
+    for (const genre of ["horror", "suspense"] as const) {
+      current = { ...run("opening"), intent: { genre } } as unknown as StoryRun;
+      const darkView = openPage();
+      await waitFor(() =>
+        expect(darkView.container.querySelector(".v2-opening-gate.is-prologue.is-prologue-dark")).not.toBeNull(),
+      );
+      expect(darkView.container.querySelector(".v2-prologue-head")).toBeNull();
+      expect(darkView.container.querySelector(".v2-prologue-motes")).toBeNull();
+      expect(darkView.container.querySelector(".v2-prologue-marker")?.textContent).toBe("序 章");
+      cleanup();
+    }
+  });
+
   it("uses accurate retry labels on opening and ending recovery pages", async () => {
     vi.spyOn(v2Api, "getRun").mockRejectedValue(new Error("offline"));
 

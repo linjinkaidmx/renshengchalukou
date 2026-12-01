@@ -9,6 +9,62 @@ const STAGE_CUE_RE = /【([^】]*)】/g;
 const LEADING_PUNCT_RE = /^[\s，,、:：;；。]+/;
 const HAS_SPEECH_CHARS_RE = /[\w\u4e00-\u9fff]/;
 
+const ZH_DIGITS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"] as const;
+const DOORPLATE_MEASURE_UNIT_LOOKAHEAD =
+  "(?!(?:元|块|毛|角|分|万|千|百|亿|米|厘米|毫米|公里|千米|里|尺|寸|斤|两|公斤|克|千克|吨|" +
+  "岁|年|月|日|天|周|小时|分钟|秒|个|名|位|人|只|条|件|次|遍|回|页|字|句|段|章|本|张|份|套|" +
+  "辆|架|艘|棵|朵|颗|粒|滴|杯|碗|瓶|盒|箱|袋|包|倍|成|折|度|%|％))";
+const DOORPLATE_EXPLICIT_PREFIX_RE = new RegExp(
+  "((?:门牌号|门牌|房号|房间号|室号|病房号|宿舍号|寝室号|包间号|门号|床号|柜号|工位号|座位号|车厢号|" +
+    "房间|病房|宿舍|寝室|包间|套房|客房|会议室|办公室|诊室|实验室|教室|公寓)" +
+    "(?:\\s*(?:是|为|叫|写着|印着|贴着|刻着))?[\\s:：#\\-“\"「『【（(]*)" +
+    "(\\d{2,5})(?![\\d.])" +
+    DOORPLATE_MEASURE_UNIT_LOOKAHEAD,
+  "g",
+);
+const DOORPLATE_BUILDING_PREFIX_RE = new RegExp(
+  "((?:单元|栋|幢|座|楼|层)[\\s:：#\\-“\"「『【（(]*)" +
+    "(\\d{3,5})(?![\\d.])" +
+    DOORPLATE_MEASURE_UNIT_LOOKAHEAD,
+  "g",
+);
+const DOORPLATE_SUFFIX_RE =
+  /(?<![\d.])(0\d|\d{3,5})(?=(?:室|号房|号室|房间|号门牌|号门|门牌|病房|宿舍|寝室|包间|客房|公寓|门口|门前|门外|门内|门里|门后|的门|那扇门|这扇门|房门|房(?!子)))/g;
+const DOORPLATE_HAO_SUFFIX_RE = /(?<![\d.年月])(\d{3,5})(?=号(?!码))/g;
+const DOORPLATE_STANDALONE_X0X_RE = new RegExp(
+  "(?<![\\d.])([1-9]0[1-9])(?![\\d.])" + DOORPLATE_MEASURE_UNIT_LOOKAHEAD,
+  "g",
+);
+const DOORPLATE_NON_ROOM_CTX_RE =
+  /(?:第|约|大概|大约|超过|不到|将近|一共|总共|共|满|差|赚了|花了|欠了|赔了|付了|借了|存了|给了|收了|重|长|宽|高|深|距|离|海拔|公元|前|负|±|\+|￥|¥|\$|年|月)$/;
+
+function digitsToZh(digits: string): string {
+  return digits.replace(/\d/g, (d) => ZH_DIGITS[Number(d)] ?? d);
+}
+
+/** 将朗读文本中的门牌号/房间号（如 702）归一化为逐位中文读法（七零二），不改动屏幕原始展示。 */
+export function normalizeSpokenDoorplateNumbers(text: string): string {
+  const src = String(text || "");
+  if (!src || !/\d/.test(src)) return src;
+
+  let out = src.replace(DOORPLATE_EXPLICIT_PREFIX_RE, (_m, prefix: string, digits: string) => {
+    return `${prefix}${digitsToZh(digits)}`;
+  });
+  out = out.replace(DOORPLATE_BUILDING_PREFIX_RE, (_m, prefix: string, digits: string) => {
+    return `${prefix}${digitsToZh(digits)}`;
+  });
+  out = out.replace(DOORPLATE_SUFFIX_RE, (_m, digits: string) => digitsToZh(digits));
+  out = out.replace(DOORPLATE_HAO_SUFFIX_RE, (_m, digits: string) => digitsToZh(digits));
+  out = out.replace(DOORPLATE_STANDALONE_X0X_RE, (full: string, digits: string, offset: number) => {
+    const prefixCompact = out.slice(0, offset).replace(/\s+/g, "").slice(-6);
+    if (prefixCompact && DOORPLATE_NON_ROOM_CTX_RE.test(prefixCompact)) {
+      return full;
+    }
+    return digitsToZh(digits);
+  });
+  return out;
+}
+
 const FEMALE_HINT_RE =
   /(?:女|female|woman|girl|她|奶奶|外婆|姥姥|阿婆|老妇|老太太|婆婆|大妈|大娘|阿姨|母亲|妈妈|姐姐|妹妹|表姐|表妹|学姐|学妹|师姐|师妹|女士|女孩|少女|姑娘|小姐|嫂子|姑姑|闺女|闺蜜|女友|前女友|老婆|妻子|媳妇|太太)/i;
 const MALE_HINT_RE =
@@ -30,7 +86,7 @@ export function extractStageCueText(rawText: string): string {
 }
 
 /**
- * 剥离台词中的所有【动作/神态】舞台提示与前导连接符号，仅留人物实际说出的话语供 TTS 合成。
+ * 剥离台词中的所有【动作/神态】舞台提示与前导连接符号，并将门牌号转为逐位中文读法，仅留实际朗读文本供 TTS 合成。
  */
 export function extractSpokenDialogueText(rawText: string): string {
   const withoutCues = String(rawText || "").replace(STAGE_CUE_RE, " ");
@@ -39,7 +95,7 @@ export function extractSpokenDialogueText(rawText: string): string {
   if (!stripped || !HAS_SPEECH_CHARS_RE.test(stripped)) {
     return "";
   }
-  return stripped;
+  return normalizeSpokenDoorplateNumbers(stripped);
 }
 
 /** 仅语言描写（dialogue）才触发 Galgame 台词语音朗读。 */

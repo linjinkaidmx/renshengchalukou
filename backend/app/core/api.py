@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta, timezone
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -20,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .character_registry import CharacterRegistry
+from .community_store import CommunityStore, VALID_POSTER_STYLES
 from .genre_prompts import list_genres
 from .identity import Actor, IDENTITIES, get_actor, log_in_mock, log_out, mock_code_for_user
 from .llm_gateway import LLMCallError
@@ -46,6 +48,7 @@ from .run_store import StoryRunStore
 from .tts_service import TTSNotConfiguredError, TTSService, extract_spoken_dialogue_text
 
 router = APIRouter(prefix="/api/v2", tags=["core-v2"])
+logger = logging.getLogger(__name__)
 
 
 def _ensure_backend_on_path() -> None:
@@ -165,6 +168,7 @@ def _build_image_gen():
 
 # SQLite + 有界 LRU 热缓存持久化仓储（支持服务重启后恢复对局，并保护在途后台预生成对局）
 _RUNS = StoryRunStore()
+_COMMUNITY = CommunityStore()
 
 
 def _build_music_service():
@@ -209,6 +213,7 @@ _AGENT = MainAgent(
 _MINIGAMES = MiniGameService()
 # Detached producers are shared by reconnecting HTTP streams.
 _OPEN_JOBS: dict[str, tuple[asyncio.Task, list[dict[str, Any]], str]] = {}
+_VISUAL_REPAIR_JOBS: dict[tuple[str, str], asyncio.Task[None]] = {}
 _PREVIEW_SESSIONS: dict[str, MiniGameSession] = {}
 _PREVIEW_SESSION_LIMIT = 200
 _RUNS.set_pin_checker(_AGENT.has_active_prefetch)
@@ -245,6 +250,41 @@ def _get_run(run_id: str, actor: Actor) -> StoryRun:
 async def _save_run(run: StoryRun) -> StoryRun:
     async with _AGENT.run_lock(run.run_id):
         return await _RUNS.save_async(run)
+
+
+def _schedule_node_visual_repair(run: StoryRun, target: StoryNode | None = None) -> None:
+    target = target or run.tree.nodes.get(run.tree.current_node_id or "")
+    if target is None:
+        return
+    key = (run.run_id, target.node_id)
+    existing = _VISUAL_REPAIR_JOBS.get(key)
+    if existing is not None and not existing.done():
+        return
+    task = asyncio.create_task(_AGENT.ensure_node_visual(run, target))
+    _VISUAL_REPAIR_JOBS[key] = task
+
+    def _cleanup(done: asyncio.Task[None]) -> None:
+        if _VISUAL_REPAIR_JOBS.get(key) is done:
+            _VISUAL_REPAIR_JOBS.pop(key, None)
+        if done.cancelled():
+            return
+        exc = done.exception()
+        if exc is not None:
+            logger.warning(
+                "后台节点修复失败 run=%s node=%s: %s: %s",
+                run.run_id, target.node_id, type(exc).__name__, exc,
+            )
+
+    task.add_done_callback(_cleanup)
+
+
+def _cancel_node_visual_repairs(run_id: str) -> None:
+    for key, task in list(_VISUAL_REPAIR_JOBS.items()):
+        if key[0] != run_id:
+            continue
+        _VISUAL_REPAIR_JOBS.pop(key, None)
+        if not task.done():
+            task.cancel()
 
 
 @router.get("/health")
@@ -335,6 +375,7 @@ async def auth_mock_login(
     code = str((payload or {}).get("login_code") or "").strip()
     user, code = log_in_mock(request, response, nickname, code)
     count = _RUNS.claim_anon_runs(actor.anon_token or "", user["id"])
+    _COMMUNITY.claim_anon_posts(actor.anon_token or "", user["id"])
     return {"user": user, "claimed_runs_count": count, "mock_login_code": code}
 
 
@@ -631,10 +672,10 @@ async def get_node(run_id: str, node_id: str, actor: Actor = Depends(get_actor))
     target = run.tree.nodes.get(node_id)
     if target is None:
         raise HTTPException(status_code=404, detail="NODE_NOT_FOUND")
-    await _AGENT.ensure_node_visual(run, target)
     node = _AGENT.node_view(run, node_id)
     if not node:
         raise HTTPException(status_code=404, detail="NODE_NOT_FOUND")
+    _schedule_node_visual_repair(run, target)
     return {"node": node}
 
 
@@ -1025,10 +1066,185 @@ async def mark_story_played(run_id: str, actor: Actor = Depends(get_actor)) -> d
     return {"last_played_at": run.last_played_at.isoformat()}
 
 
+@router.get("/stories/{run_id}/share-card")
+async def get_story_share_card(
+    run_id: str,
+    refresh_verdict: bool = False,
+    actor: Actor = Depends(get_actor),
+) -> dict[str, Any]:
+    """返回已完结故事的分享海报元数据（含 DeepSeek 通关判词与抉择足迹）。"""
+    run = _get_run(run_id, actor)
+    try:
+        card = await _AGENT.generate_share_card(run, force_refresh_verdict=refresh_verdict)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    published = _COMMUNITY.get_post_by_run(run_id, actor)
+    card["community_post"] = (
+        {
+            "post_id": published["post_id"],
+            "user_note": published["user_note"],
+            "poster_style": published["poster_style"],
+            "likes_count": published["likes_count"],
+            "replays_count": published["replays_count"],
+        }
+        if published is not None
+        else None
+    )
+    return {"share_card": card}
+
+
+# ---------------------------------------------------------------------------
+# 岔路口社区广场 API（分享发布、广场浏览/筛选/排序、共鸣点赞、同主题再走一遍）
+# ---------------------------------------------------------------------------
+
+
+@router.post("/community/posts")
+async def publish_community_post(
+    payload: dict[str, Any],
+    request: Request,
+    actor: Actor = Depends(get_actor),
+) -> dict[str, Any]:
+    """将已完结的对局连同海报判词、版式与旅人感想发布到社区广场。"""
+    run_id = str(payload.get("run_id") or "").strip()
+    if not run_id:
+        raise HTTPException(status_code=400, detail="RUN_ID_REQUIRED")
+    run = _get_run(run_id, actor)
+    if run.status != "completed":
+        raise HTTPException(status_code=400, detail="STORY_NOT_COMPLETED")
+
+    try:
+        card = await _AGENT.generate_share_card(run, force_refresh_verdict=False)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    raw_title = (
+        str(payload.get("title") or "")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .strip()
+        .strip("《》「」『』\"' ")[:24]
+    )
+    post_title = raw_title or str(card.get("title") or run.title or "人生岔路口")[:24]
+
+    raw_quote = str(payload.get("quote") or "").replace("\r", " ").replace("\n", " ").strip()
+    quote = (raw_quote or str(card.get("verdict") or "")).strip()[:80]
+    if not quote:
+        quote = "有些路不是想明白了才走，而是迈出第一步才看见方向。"
+
+    user_note = str(payload.get("user_note") or "").replace("\r", " ").replace("\n", " ").strip()[:140]
+    raw_style = str(payload.get("poster_style") or "xuan").strip().lower()
+    poster_style = raw_style if raw_style in VALID_POSTER_STYLES else "xuan"
+
+    nickname = str(payload.get("author_nickname") or "").strip()[:24]
+    if not nickname and actor.user_id:
+        user = IDENTITIES.session_user(request.cookies.get("lks_sid"))
+        if user and user.get("nickname"):
+            nickname = str(user["nickname"]).strip()[:24]
+    if not nickname:
+        nickname = "看山旅人"
+
+    post = _COMMUNITY.publish_post(
+        run_id=run.run_id,
+        actor=actor,
+        author_nickname=nickname,
+        title=post_title,
+        genre=str(card.get("genre") or "realistic"),
+        genre_label=str(card.get("genre_label") or "都市·现实"),
+        tone=str(card.get("tone") or ""),
+        theme=str(card.get("theme") or ""),
+        cover_url=str(card.get("cover_url") or ""),
+        quote=quote,
+        user_note=user_note,
+        choice_trail=list(card.get("choice_trail") or []),
+        ending_excerpt=str(card.get("ending_excerpt") or ""),
+        stage_count=int(card.get("stage_count") or 1),
+        poster_style=poster_style,
+    )
+    return {"post": post}
+
+
+@router.get("/community/posts")
+async def list_community_posts(
+    genre: str | None = None,
+    sort: str = "latest",
+    limit: int = 24,
+    offset: int = 0,
+    actor: Actor = Depends(get_actor),
+) -> dict[str, Any]:
+    """公开获取社区广场作品列表，支持题材筛选与最新/最多共鸣排序。"""
+    norm_sort = "popular" if sort == "popular" else "latest"
+    posts, total = _COMMUNITY.list_posts(
+        genre=genre,
+        sort=norm_sort,
+        limit=limit,
+        offset=offset,
+        actor=actor,
+    )
+    return {"posts": posts, "total": total}
+
+
+@router.get("/community/posts/{post_id}")
+async def get_community_post(
+    post_id: str,
+    actor: Actor = Depends(get_actor),
+) -> dict[str, Any]:
+    """公开获取单个社区分享作品详情。"""
+    post = _COMMUNITY.get_post(post_id, actor=actor)
+    if post is None:
+        raise HTTPException(status_code=404, detail="COMMUNITY_POST_NOT_FOUND")
+    return {"post": post}
+
+
+@router.post("/community/posts/{post_id}/like")
+async def toggle_community_like(
+    post_id: str,
+    actor: Actor = Depends(get_actor),
+) -> dict[str, Any]:
+    """为社区作品切换共鸣点赞状态（同访客/用户自动去重）。"""
+    result = _COMMUNITY.toggle_like(post_id, actor)
+    if result is None:
+        raise HTTPException(status_code=404, detail="COMMUNITY_POST_NOT_FOUND")
+    liked, likes_count = result
+    return {"post_id": post_id, "liked": liked, "likes_count": likes_count}
+
+
+@router.post("/community/posts/{post_id}/replay")
+async def replay_community_post(
+    post_id: str,
+    actor: Actor = Depends(get_actor),
+) -> dict[str, Any]:
+    """记录同主题再走一遍次数，并返回可直接建局的种子设定。"""
+    post = _COMMUNITY.record_replay(post_id, actor=actor)
+    if post is None:
+        raise HTTPException(status_code=404, detail="COMMUNITY_POST_NOT_FOUND")
+    return {
+        "post_id": post_id,
+        "replays_count": post["replays_count"],
+        "seed": {
+            "theme": post["theme"] or post["title"],
+            "genre": post["genre"],
+            "tone": post["tone"] or "克制真实",
+        },
+    }
+
+
+@router.delete("/community/posts/{post_id}")
+async def delete_community_post(
+    post_id: str,
+    actor: Actor = Depends(get_actor),
+) -> dict[str, Any]:
+    """作者撤回自己发布到社区广场的作品。"""
+    outcome = _COMMUNITY.delete_post(post_id, actor)
+    if outcome == "not_found":
+        raise HTTPException(status_code=404, detail="COMMUNITY_POST_NOT_FOUND")
+    if outcome == "forbidden":
+        raise HTTPException(status_code=403, detail="COMMUNITY_POST_FORBIDDEN")
+    return {"deleted": True, "post_id": post_id}
+
+
 @router.get("/stories/{run_id}")
 async def get_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     run = _get_run(run_id, actor)
-    await _AGENT.ensure_node_visual(run)
     payload = run.public_dump()
     current = run.tree.nodes.get(run.tree.current_node_id or "")
     active_path = current.path_id if current else "root"
@@ -1042,6 +1258,7 @@ async def get_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str,
         fast_open = job[2] == "quick"
     else:
         fast_open = settings.fast_open and (settings.strict_llm or not settings.use_mock_llm)
+    _schedule_node_visual_repair(run)
     return {"run": payload, "fast_open": fast_open}
 
 
@@ -1054,6 +1271,7 @@ async def list_stories(actor: Actor = Depends(get_actor)) -> dict[str, Any]:
 @router.delete("/stories/{run_id}")
 async def delete_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     _get_run(run_id, actor)
+    _cancel_node_visual_repairs(run_id)
     job = _OPEN_JOBS.pop(run_id, None)
     if job and not job[0].done():
         job[0].cancel()

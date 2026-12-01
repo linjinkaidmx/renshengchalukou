@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+import zlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .storage import MusicLibraryStore, TrackCard
@@ -119,6 +122,9 @@ class MusicService:
 
     def __init__(self, store: MusicLibraryStore):
         self.store = store
+        self._lock = threading.Lock()
+        self._slot_cursors: dict[str, int] = {}
+        self._slot_last_track: dict[str, str] = {}
 
     # ---------- 对外主入口 ----------
     def select_for_node(
@@ -128,6 +134,9 @@ class MusicService:
         is_ending: bool = False,
         narrative_excerpt: str = "",
         bgm_hint: dict | None = None,
+        *,
+        run_id: str | None = None,
+        recent_track_ids: Sequence[str] | None = None,
     ) -> BgmSelection | None:
         """为一幕选曲；库里没有合适的就返回 None（前端保持上一首或静默）。"""
         try:
@@ -141,37 +150,74 @@ class MusicService:
                     need.rhythm = "中"
             else:
                 need = derive_need(stage_kind, tension, is_ending, narrative_excerpt)
-            return self.select(need)
+            return self.select(need, run_id=run_id, recent_track_ids=recent_track_ids)
         except Exception as exc:  # noqa: BLE001 - 兜底第三级：曲库整体异常 → 静默不放
             logger.warning("[music] 选曲失败（静默不放）: %s: %s", type(exc).__name__, exc)
             return None
 
-    def select(self, need: BgmNeed) -> BgmSelection | None:
+    def select(
+        self,
+        need: BgmNeed,
+        *,
+        run_id: str | None = None,
+        recent_track_ids: Sequence[str] | None = None,
+    ) -> BgmSelection | None:
         tracks = self.store.approved_tracks()
         if not tracks:
             return None
 
         # 打分：基调命中(7) 绝对压倒其他维度之和(≤6)，再按时机命中(3) > 节奏接近(0~2)；
-        # 同分靠编号稳定序。默认曲不参与打分——它们是兜底通道的专用曲，
-        # 不允许靠默认标记+1 压过标签完全一致的真曲（实测发现的抢位问题）。
-        best: tuple[int, TrackCard] | None = None
+        # 默认曲不参与打分——它们是兜底通道的专用曲，
+        # 不允许靠默认标记压过标签一致的正式曲。
+        scored: list[tuple[int, TrackCard]] = []
         for card in tracks:
             if card.is_default:
                 continue
+            if card.mood != need.mood:
+                continue
             if not self.store.file_exists(card):
                 continue  # 清单里有但文件不在（如部署漏拉）：当不存在
-            score = 0
-            if card.mood == need.mood:
-                score += 7
+            score = 7
             if card.timing == need.timing:
                 score += 3
             d = abs(RHYTHM_ORDER.get(card.rhythm, 1) - RHYTHM_ORDER.get(need.rhythm, 1))
             score += (2, 1, 0)[min(d, 2)]
-            if best is None or score > best[0] or (score == best[0] and card.track_id < best[1].track_id):
-                best = (score, card)
+            scored.append((score, card))
 
-        if best is not None and best[1].mood == need.mood:
-            return self._selection(best[1], is_default=False)
+        if scored:
+            scored.sort(key=lambda item: (-item[0], item[1].track_id))
+            max_score = scored[0][0]
+            top_tier = [card for score, card in scored if score == max_score]
+
+            recent_list = [tid for tid in (recent_track_ids or ()) if tid]
+            recent_set = set(recent_list)
+
+            # 第一优先：本局尚未播过的最高分档曲目
+            pool = [card for card in top_tier if card.track_id not in recent_set]
+
+            # 第二优先：最高分档本局已播完时，跨幕平滑扩展到同基调同主槽或相邻节奏的未播曲
+            if not pool and recent_set:
+                extended = [
+                    (score, card)
+                    for score, card in scored
+                    if card.track_id not in recent_set
+                    and (card.timing == need.timing or score >= max_score - 1)
+                ]
+                if extended:
+                    ext_max = extended[0][0]
+                    pool = [card for score, card in extended if score == ext_max]
+
+            # 第三优先：槽位曲目都播完一轮后，按最久未播顺序回绕，避免紧邻重复
+            if not pool:
+                same_timing = [card for _, card in scored if card.timing == need.timing]
+                cycle_pool = same_timing if len(top_tier) == 1 and len(same_timing) > 1 else top_tier
+                last_pos = {tid: idx for idx, tid in enumerate(recent_list)}
+                oldest_pos = min(last_pos.get(card.track_id, -1) for card in cycle_pool)
+                pool = [card for card in cycle_pool if last_pos.get(card.track_id, -1) == oldest_pos]
+
+            slot_key = f"{need.mood}|{need.timing}|{need.rhythm}"
+            chosen = self._pick_rotated(slot_key, pool, run_id, recent_list)
+            return self._selection(chosen, is_default=False)
 
         # 兜底①：精确匹配不到本基调的曲 → 该基调默认曲
         default = self.store.default_for_mood(need.mood)
@@ -187,6 +233,37 @@ class MusicService:
             return self._selection(any_default[0], is_default=True)
         # 兜底②：连全局默认曲都没有 → 不放音乐
         return None
+
+    def _pick_rotated(
+        self,
+        slot_key: str,
+        pool: list[TrackCard],
+        run_id: str | None,
+        recent_list: list[str],
+    ) -> TrackCard:
+        """从候选池中按槽位游标轮换选曲，并尽量避开上一曲/上一局末尾曲。"""
+        with self._lock:
+            if len(pool) == 1:
+                chosen = pool[0]
+                self._slot_last_track[slot_key] = chosen.track_id
+                return chosen
+
+            if slot_key not in self._slot_cursors:
+                if run_id:
+                    seed = zlib.crc32(f"{run_id}:{slot_key}".encode("utf-8")) % len(pool)
+                else:
+                    seed = 0
+                self._slot_cursors[slot_key] = seed
+
+            idx = self._slot_cursors[slot_key] % len(pool)
+            avoid_id = recent_list[-1] if recent_list else self._slot_last_track.get(slot_key)
+            if avoid_id and pool[idx].track_id == avoid_id:
+                idx = (idx + 1) % len(pool)
+
+            chosen = pool[idx]
+            self._slot_cursors[slot_key] = (idx + 1) % len(pool)
+            self._slot_last_track[slot_key] = chosen.track_id
+            return chosen
 
     # ---------- 视图 ----------
     def _selection(self, card: TrackCard, is_default: bool) -> BgmSelection:

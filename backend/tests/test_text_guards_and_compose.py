@@ -187,3 +187,113 @@ def test_continuation_stream_rejects_outline_and_retries():
             )
 
     asyncio.run(_run())
+
+
+def test_parse_composed_flexible_separators_and_no_cope_fallback():
+    class _DummyLLM:
+        is_live = False
+
+    agent = StoryComposeAgent(_DummyLLM())
+
+    # 支持冒号、破折号以及纯动词选项行，且忽略末尾标题
+    raw = (
+        "你站在教室门口，手里还捏着那张没签名的报名表。\n\n"
+        "<<<CHOICES>>>\n"
+        "1. 当场签下自己的名字：直接把名单递回给她\n"
+        "2. 转身先去操场找老友—把昨晚约好的事交代清楚\n"
+        "3. 先收进书包明天再决定\n"
+        "<<<TITLE>>>\n"
+        "报名表上的墨水还没干"
+    )
+    body, choices, _fs = agent.parse_composed(raw)
+    assert "报名表" in body
+    assert [c["label"] for c in choices] == [
+        "当场签下自己的名字",
+        "转身先去操场找老友",
+        "先收进书包明天再决定",
+    ]
+
+    # 即使完全没有 <<<CHOICES>>>，parse_composed 也绝不塞入 "先 cope 眼前的处境" 等垃圾兜底
+    body2, choices2, _ = agent.parse_composed("你把球捡起来。")
+    assert body2 == "你把球捡起来。"
+    assert choices2 == []
+
+
+def test_compose_opening_retries_short_unpaged_and_repairs_missing_choices():
+    short_bad = "笔尖悬在纸上，你先签了名，字占满整格，然后站起来去还篮球。"
+    full_without_choices = (
+        "你先在报名表第一格落了笔，黑水在纸面微微洇开一点毛边。\n\n"
+        "---PAGE---\n\n"
+        "前排女生接过表，指尖轻敲了一下你的桌角：「等会儿校门口见？」\n\n"
+        "---PAGE---\n\n"
+        "走廊尽头老友抱着篮球冲你挥手，两边只隔着三十米。"
+    )
+
+    class _RepairingLLM:
+        is_live = True
+        strict_required = True
+        stream_calls = 0
+        repair_calls = 0
+
+        async def chat_json(self, system, user, **_kwargs):
+            if "分发" in system or "契合度" in system or "适配导演" in system:
+                return {"strategy": "original", "fit_score": 0.5, "reason": "direct"}
+            if "序章" in system:
+                return {"pages": []}
+            self.repair_calls += 1
+            assert "报名表" in user or "篮球" in user
+            return {
+                "choices": [
+                    {"label": "留下来陪她核对名单", "hint": "先回应眼前这条刚发芽的线索"},
+                    {"label": "跑过去赴老友的球约", "hint": "把旧交情放在眼前先接住"},
+                ]
+            }
+
+        async def stream_text(self, system, user, **_kwargs):
+            self.stream_calls += 1
+            payload = short_bad if self.stream_calls == 1 else full_without_choices
+            yield payload
+
+    async def _run():
+        llm = _RepairingLLM()
+        agent = StoryComposeAgent(llm)
+        events = [
+            ev
+            async for ev in agent.compose_opening_stream(
+                Intent(theme="青春成长", tone="甜蜜", genre="romance"), None, []
+            )
+        ]
+        assert llm.stream_calls == 2
+        assert llm.repair_calls == 1
+        composed = next(ev for ev in events if ev.get("event") == "composed")
+        assert "---PAGE---" in composed["body"]
+        assert [c["label"] for c in composed["choices"]] == [
+            "留下来陪她核对名单",
+            "跑过去赴老友的球约",
+        ]
+        assert all("cope" not in c["label"].lower() for c in composed["choices"])
+
+    asyncio.run(_run())
+
+
+def test_ensure_paginated_pages_never_pads_unrelated_templates_in_live_mode():
+    from app.core.genre_prompts import select_genre
+    from app.core.main_agent import MainAgent
+
+    pack = select_genre(Intent(theme="青春成长", genre="romance"))
+    short_real = "你拿起笔，在名单最前面写下自己的名字。"
+    pages = MainAgent._ensure_paginated_pages(
+        short_real,
+        pack=pack,
+        pages_range=(8, 10),
+        page_chars=(70, 110),
+        theme="青春成长",
+        step_index=0,
+        allow_heuristic_padding=False,
+    )
+    joined = "\n".join(pages)
+    assert "你拿起笔" in joined
+    assert "聚会散场走到地铁口" not in joined
+    assert "牵动全局的事" not in joined
+    assert "把桌上的账本和消息再翻了一遍" not in joined
+    assert "钟表走针的声音" not in joined

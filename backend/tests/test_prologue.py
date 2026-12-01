@@ -214,3 +214,45 @@ def test_protagonist_gender_rule_injected_in_decide_prologue_and_opening():
 
     asyncio.run(_run())
 
+
+def test_normalize_narration_second_person_and_prologue_guard():
+    """引号外叙述漏出「我/我的/我们」必须净化为「你/你的/你们」，引号内对白与成语固定词保持原样。"""
+    from app.core.text_guards import normalize_narration_second_person, sanitize_story_prose
+
+    raw = (
+        "---SCENE:街角·傍晚·晴---\n"
+        "我站在路灯底下，手心攥着我的旧钥匙。“这是我的伞，我先走了。”\n\n"
+        "自我安慰之后，我们之间的距离像是你来我往的试探。---PAGE---\n"
+        "我低头看了眼你的消息，其实我早就知道了。"
+    )
+    cleaned = sanitize_story_prose(raw)
+    assert "你站在路灯底下，手心攥着你的旧钥匙。“这是我的伞，我先走了。”" in cleaned
+    assert "自我安慰之后，你们之间的距离像是你来我往的试探。" in cleaned
+    assert "你低头看了眼你的消息，其实你早就知道了。" in cleaned
+
+    # 序章生成时不仅包含第二人称铁律，若返回引号外漏出「我/我的」也会被自动净化
+    async def _run():
+        llm = _prologue_llm(
+            {
+                "pages": [
+                    "我端起杯子走向她。",
+                    "我听见自己说：「这是我的座位。」",
+                    "我的手指顿在半空。",
+                    "我们的视线撞在一起。",
+                ]
+            }
+        )
+        agent = StoryComposeAgent(llm)
+        pages = await agent.compose_prologue(Intent(theme="重逢", genre="romance"))
+        assert "全程必须使用第二人称「你/你的」称呼主角" in llm.chat_json_calls[0]["user"]
+        assert pages == [
+            "你端起杯子走向她。",
+            "你听见自己说：「这是我的座位。」",
+            "你的手指顿在半空。",
+            "你们的视线撞在一起。",
+        ]
+        assert normalize_narration_second_person("你我之间的旧账算不清。") == "你我之间的旧账算不清。"
+
+    asyncio.run(_run())
+
+

@@ -1283,11 +1283,16 @@
    剧本加载过场 / 第一幕准备 / 开场候选页：宣纸水彩 · 青绿山水 · 墨玉烫金局部主题
    ========================================================================== */
 .v2-page.is-xuan-theme {
-  --v2-muted: #526055;
-  --v2-soft: #626d63;
-  --v2-border: rgba(33, 83, 77, 0.2);
-  --v2-border-strong: rgba(33, 83, 77, 0.42);
-  color: #34352c;
+  --text-strong: #0f2824;
+  --text-primary: #171c19;
+  --text-secondary: #26332d;
+  --text-muted: #33413a;
+  --text-placeholder: #4b5952;
+  --v2-muted: #26332d;
+  --v2-soft: #33413a;
+  --v2-border: rgba(33, 83, 77, 0.22);
+  --v2-border-strong: rgba(33, 83, 77, 0.45);
+  color: #171c19;
 }
 .v2-page.is-xuan-theme::before {
   background:
@@ -1357,14 +1362,14 @@
 /* 排版、状态与徽章 */
 .v2-page.is-xuan-theme .v2-h2,
 .v2-page.is-xuan-theme .v2-opening-title {
-  color: #19443e;
+  color: #0f2824;
   letter-spacing: 0.04em;
 }
 .v2-page.is-xuan-theme .v2-h3 {
-  color: #526055;
+  color: #24312b;
 }
 .v2-page.is-xuan-theme .v2-opening-sub {
-  color: #526055;
+  color: #24312b;
 }
 .v2-page.is-xuan-theme .v2-genre-badge {
   font-family: var(--v2-serif);
@@ -1376,17 +1381,17 @@
   box-shadow: 0 3px 8px rgba(25, 68, 62, 0.16);
 }
 .v2-page.is-xuan-theme .v2-note {
-  color: #46534b;
+  color: #1d2622;
   background: rgba(255, 251, 245, 0.78);
   border: 1px dashed rgba(33, 83, 77, 0.24);
 }
 .v2-page.is-xuan-theme .v2-busy {
-  color: #19443e;
+  color: #0f2824;
   background: rgba(33, 83, 77, 0.09);
   border-color: rgba(33, 83, 77, 0.24);
 }
 .v2-page.is-xuan-theme .v2-error {
-  color: #8f2d27;
+  color: #681d18;
   background: rgba(185, 68, 68, 0.11);
   border-color: rgba(185, 68, 68, 0.32);
 }
@@ -1418,62 +1423,142 @@
   100% { transform: translateX(250%); }
 }
 
-/* 开局序章：纸嫁衣式沉浸开场——全屏纯黑、居中竖条大字、逐页流式、点击翻页（不可加速）。
-   特异性带上 .v2-page 并放在 xuan-theme 规则之后，保证任何题材主题下都是纯黑幕、无卡片无边框。 */
+/* 开局序章：与主界面（宣纸水彩 · 青绿山水 · 墨玉鎏金）完全统一的沉浸开场，黑色高对比正文，逐页流式不可加速。
+   关键属性保持 !important：防止被 opening-gate.css (0,4,0) 卡片规则或 (0,5,0) 子元素规则覆盖位置与底图。 */
 .v2-page .v2-opening-gate.is-prologue {
-  position: fixed;
-  inset: 0;
+  position: fixed !important;
+  inset: 0 !important;
   z-index: 1100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0;
-  padding: 24px;
-  background: #050506;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: clamp(64px, 7vh, 88px) clamp(18px, 4vw, 48px) clamp(76px, 13vh, 148px) !important;
+  background:
+    radial-gradient(ellipse at 50% 24%, rgba(255, 250, 240, 0.56) 0%, rgba(250, 243, 232, 0.24) 56%, transparent 78%),
+    linear-gradient(
+      180deg,
+      rgba(247, 240, 229, 0.82) 0%,
+      rgba(244, 236, 223, 0.54) 48%,
+      rgba(238, 229, 214, 0.24) 100%
+    ),
+    url("/life-crossroads/assets/bg-desktop.jpg") center bottom / cover no-repeat !important;
+  background-color: #f2e8dc !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  filter: none !important;
+  transform: none !important;
+  opacity: 1 !important;
+  overflow: hidden auto !important;
+  text-align: left;
   cursor: default;
   user-select: none;
   -webkit-user-select: none;
+  animation: none !important;
+  transition: none !important;
+}
+@media (max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5) {
+  .v2-page .v2-opening-gate.is-prologue {
+    background:
+      radial-gradient(ellipse at 50% 24%, rgba(255, 250, 240, 0.56) 0%, rgba(250, 243, 232, 0.26) 56%, transparent 78%),
+      linear-gradient(
+        180deg,
+        rgba(247, 240, 229, 0.82) 0%,
+        rgba(244, 236, 223, 0.54) 48%,
+        rgba(238, 229, 214, 0.26) 100%
+      ),
+      url("/life-crossroads/assets/bg-mobile.jpg") center bottom / cover no-repeat !important;
+    background-color: #f2e8dc !important;
+  }
+}
+.v2-page .v2-opening-gate.is-prologue.is-page-done {
+  cursor: pointer;
 }
 .v2-page .v2-opening-gate.is-prologue::before {
-  content: none;  /* 撤掉古典双线内框 */
+  content: none !important;  /* 外层全屏遮罩不绘框，由居中宣纸阅读卡片绘制古典双线内框 */
 }
-/* 居中窄竖条：560px 纸卷式排版区，两侧大片留黑 */
+/* 锁定微尘画布全屏定位，避免被 (0,5,0) 子元素规则压成 relative 挤歪布局 */
+.v2-page .v2-opening-gate.is-prologue .v2-prologue-motes {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 0 !important;
+  pointer-events: none !important;
+}
+/* 居中宣纸卷轴阅读卡片：轻浮于山水画卷中上方，正文保持纯粹黑色高对比 */
 .v2-prologue-column {
-  width: min(560px, calc(100vw - 48px));
-  min-height: min(64vh, 560px);
+  position: relative;
+  z-index: 1;
+  margin: auto;
+  width: min(680px, calc(100vw - 36px));
+  min-height: min(54vh, 460px);
+  padding: clamp(30px, 4.2vw, 44px) clamp(26px, 4.6vw, 52px) clamp(24px, 3.4vw, 32px);
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  border-radius: 20px;
+  border: 1px solid rgba(33, 83, 77, 0.22);
+  background: linear-gradient(
+    166deg,
+    rgba(252, 248, 240, 0.93) 0%,
+    rgba(245, 237, 224, 0.89) 56%,
+    rgba(239, 229, 213, 0.91) 100%
+  );
+  backdrop-filter: blur(18px) saturate(132%);
+  -webkit-backdrop-filter: blur(18px) saturate(132%);
+  box-shadow:
+    0 26px 64px rgba(17, 42, 39, 0.16),
+    0 6px 18px rgba(17, 42, 39, 0.07),
+    inset 0 1px 0 rgba(255, 253, 249, 0.94);
+  overflow: hidden;
+  animation: v2-gate-card-rise 0.72s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
-.v2-prologue-marker {
-  font-family: var(--v2-serif);
-  font-size: 14px;
-  letter-spacing: 0.6em;
-  color: #c9b98a;
-  text-align: center;
+.v2-prologue-column::before {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border-radius: 13px;
+  border: 1px solid rgba(33, 83, 77, 0.13);
+  pointer-events: none;
+}
+.v2-prologue-column > :not(.v2-opening-gate__filament):not(.v2-gate-corner) {
+  position: relative;
+  z-index: 1;
+}
+.v2-prologue-column > .v2-opening-gate__filament {
+  position: absolute;
+  top: 0;
+  left: 24px;
+  right: 24px;
+}
+.v2-prologue-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
 .v2-prologue-text {
   font-family: var(--v2-serif);
-  font-size: clamp(26px, 3.2vw, 38px);
-  line-height: 2;
-  color: #f5f3ec;
+  font-size: clamp(24px, 2.9vw, 34px);
+  line-height: 1.95;
+  color: #111412;
   min-height: 4.2em;
-  margin: clamp(20px, 4vh, 40px) 0 0;
+  margin: clamp(22px, 3.6vh, 36px) 0 0;
   white-space: pre-wrap;
   text-align: left;
-  text-shadow: 0 0 24px rgba(245, 243, 236, 0.08);
+  text-shadow: none;
 }
 .v2-prologue-caret {
   display: inline-block;
   width: 2px;
   height: 0.95em;
   margin-left: 6px;
-  background: #c9b98a;
+  background: #1f534e;
   vertical-align: -0.12em;
   animation: v2-prologue-caret 1.05s steps(2, start) infinite;
 }
@@ -1481,39 +1566,200 @@
   50% { opacity: 0; }
 }
 .v2-prologue-footer {
+  position: relative;
   margin-top: auto;
-  padding-top: 24px;
+  padding-top: 20px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  color: #6f6f77;
+  font-family: var(--v2-serif);
+  color: #26332d;
   font-size: 13px;
+  letter-spacing: 0.08em;
+}
+.v2-prologue-footer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 10%;
+  right: 10%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(33, 83, 77, 0) 0%,
+    rgba(33, 83, 77, 0.2) 30%,
+    rgba(185, 147, 95, 0.36) 50%,
+    rgba(33, 83, 77, 0.2) 70%,
+    rgba(33, 83, 77, 0) 100%
+  );
 }
 .v2-prologue-next {
-  color: #c9b98a;
+  color: #111412;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   animation: v2-prologue-next-pulse 1.6s ease-in-out infinite;
 }
 @keyframes v2-prologue-next-pulse {
-  50% { opacity: 0.35; }
+  50% { opacity: 0.45; }
 }
-/* 打字音效开关：右上角一粒小字，点击只切音效不翻页（特异性高于 xuan-theme 的子元素规则） */
+/* 打字音效开关：右上角宣纸玉扣胶囊，点击只切音效不翻页。
+   !important 锁定定位：opening-gate.css 与 v2.css:1356 的 (0,5,0) 子元素规则
+   会把 absolute 压回 relative，导致按钮掉进文档流。 */
 .v2-page .v2-opening-gate.is-prologue .v2-prologue-mute {
-  position: absolute;
+  position: absolute !important;
+  top: 18px;
+  right: 22px;
+  padding: 7px 14px;
+  background: rgba(252, 247, 238, 0.9) !important;
+  border: 1px solid rgba(33, 83, 77, 0.24) !important;
+  border-radius: 999px;
+  color: #141916 !important;
+  font-family: var(--v2-serif);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  box-shadow:
+    0 4px 14px rgba(25, 68, 62, 0.08),
+    inset 0 1px 0 rgba(255, 253, 249, 0.85);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  cursor: pointer;
+  z-index: 2;
+  transition:
+    border-color 0.2s ease,
+    background 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.v2-page .v2-opening-gate.is-prologue .v2-prologue-mute:hover {
+  background: #fffdf9 !important;
+  border-color: rgba(33, 83, 77, 0.46) !important;
+  color: #0d2521 !important;
+  transform: translateY(-1px);
+}
+@media (max-width: 600px) {
+  .v2-page .v2-opening-gate.is-prologue {
+    padding: 58px 14px clamp(64px, 12vh, 110px) !important;
+  }
+  .v2-prologue-column {
+    width: calc(100vw - 28px);
+    min-height: min(52vh, 400px);
+    padding: 26px 20px 22px;
+    border-radius: 18px;
+  }
+  .v2-prologue-text {
+    font-size: clamp(20px, 5.4vw, 26px);
+    margin-top: 18px;
+  }
+  .v2-page .v2-opening-gate.is-prologue .v2-prologue-mute {
+    top: 14px;
+    right: 14px;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+}
+
+/* 恐怖/悬疑题材序章：保留纸嫁衣式全屏纯黑幕与暖白大字沉浸风格 */
+.v2-page .v2-opening-gate.is-prologue.is-prologue-dark {
+  padding: 24px !important;
+  background: #050506 !important;
+  background-color: #050506 !important;
+}
+@media (max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5) {
+  .v2-page .v2-opening-gate.is-prologue.is-prologue-dark {
+    padding: 24px !important;
+    background: #050506 !important;
+    background-color: #050506 !important;
+  }
+}
+@media (max-width: 600px) {
+  .v2-page .v2-opening-gate.is-prologue.is-prologue-dark {
+    padding: 24px !important;
+  }
+  .v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-column {
+    width: min(560px, calc(100vw - 48px));
+    min-height: min(64vh, 560px);
+    padding: 0;
+  }
+  .v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-text {
+    font-size: clamp(26px, 3.2vw, 38px);
+    margin-top: clamp(20px, 4vh, 40px);
+  }
+  .v2-page .v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-mute {
+    top: 18px;
+    right: 22px;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+}
+.v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-column {
+  width: min(560px, calc(100vw - 48px));
+  min-height: min(64vh, 560px);
+  padding: 0;
+  justify-content: center;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  overflow: visible;
+  animation: none;
+}
+.v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-column::before {
+  content: none;
+}
+.v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-marker {
+  font-family: var(--v2-serif);
+  font-size: 14px;
+  letter-spacing: 0.6em;
+  color: #c9b98a;
+  text-align: center;
+}
+.v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-text {
+  font-size: clamp(26px, 3.2vw, 38px);
+  line-height: 2;
+  color: #f5f3ec;
+  margin: clamp(20px, 4vh, 40px) 0 0;
+  text-shadow: 0 0 24px rgba(245, 243, 236, 0.08);
+}
+.v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-caret {
+  background: #c9b98a;
+}
+.v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-footer {
+  padding-top: 24px;
+  color: #6f6f77;
+  font-family: inherit;
+  letter-spacing: normal;
+}
+.v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-footer::before {
+  content: none;
+}
+.v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-next {
+  color: #c9b98a;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.v2-page .v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-mute {
   top: 18px;
   right: 22px;
   padding: 6px 12px;
-  background: transparent;
-  border: 1px solid rgba(201, 185, 138, 0.28);
-  border-radius: 999px;
-  color: #c9b98a;
+  background: transparent !important;
+  border: 1px solid rgba(201, 185, 138, 0.28) !important;
+  color: #c9b98a !important;
+  font-family: inherit;
   font-size: 12px;
+  font-weight: 400;
   letter-spacing: 0.08em;
-  cursor: pointer;
-  transition: border-color 0.2s ease, color 0.2s ease;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
-.v2-prologue-mute:hover {
-  border-color: rgba(201, 185, 138, 0.6);
-  color: #e6d9b0;
+.v2-page .v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-mute:hover {
+  background: transparent !important;
+  border-color: rgba(201, 185, 138, 0.6) !important;
+  color: #e6d9b0 !important;
+  transform: none;
 }
 
 /* 翻页器（宣纸主题） */
@@ -1523,13 +1769,13 @@
 .v2-page.is-xuan-theme .v2-pager-btn {
   border: 1px solid rgba(33, 83, 77, 0.24);
   background: rgba(255, 251, 245, 0.86);
-  color: #21534d;
+  color: #143530;
   box-shadow: none;
 }
 .v2-page.is-xuan-theme .v2-pager-btn:hover:not(:disabled) {
   border-color: #21534d;
   background: #fffdf9;
-  color: #19443e;
+  color: #0d2521;
 }
 .v2-page.is-xuan-theme .v2-pager-btn.primary {
   border-color: rgba(19, 54, 50, 0.9);
@@ -1561,13 +1807,13 @@
   border: 1px solid rgba(33, 83, 77, 0.28);
   border-radius: 999px;
   background: rgba(255, 251, 245, 0.86);
-  color: #21534d;
+  color: #143530;
   box-shadow: none;
 }
 .v2-page.is-xuan-theme .v2-secondary-btn:hover:not(:disabled) {
   background: #fffdf9;
   border-color: #21534d;
-  color: #19443e;
+  color: #0d2521;
 }
 
 /* 开场三选一页（OpeningPage） */
@@ -1581,11 +1827,11 @@
     inset 0 1px 0 rgba(255, 253, 249, 0.85);
 }
 .v2-page.is-xuan-theme .v2-link {
-  color: #21534d;
+  color: #143530;
   font-weight: 500;
 }
 .v2-page.is-xuan-theme .v2-link:hover:not(:disabled) {
-  color: #19443e;
+  color: #0d2521;
 }
 .v2-page.is-xuan-theme .v2-opening-card {
   border: 1px solid rgba(33, 83, 77, 0.18);
@@ -1604,12 +1850,12 @@
     inset 0 0 0 1px rgba(29, 78, 74, 0.24);
 }
 .v2-page.is-xuan-theme .v2-opening-body {
-  color: #34352c;
+  color: #171c19;
 }
 .v2-page.is-xuan-theme .v2-chip {
   border: 1px solid rgba(33, 83, 77, 0.26);
   background: rgba(255, 251, 245, 0.86);
-  color: #21534d;
+  color: #143530;
 }
 .v2-page.is-xuan-theme .v2-chip.on {
   border-color: rgba(19, 54, 50, 0.9);
@@ -1622,7 +1868,7 @@
   box-shadow: 0 6px 18px rgba(25, 68, 62, 0.07);
 }
 .v2-page.is-xuan-theme .v2-progress-head {
-  color: #19443e;
+  color: #0f2824;
 }
 .v2-page.is-xuan-theme .v2-progress-bar {
   background: rgba(33, 83, 77, 0.12);
@@ -1632,17 +1878,17 @@
 }
 .v2-page.is-xuan-theme .v2-step-pill {
   background: rgba(255, 251, 245, 0.85);
-  color: #526055;
+  color: #26332d;
   border-color: rgba(33, 83, 77, 0.2);
 }
 .v2-page.is-xuan-theme .v2-step-pill.active {
   background: rgba(201, 166, 118, 0.24);
-  color: #725124;
+  color: #52350e;
   border-color: rgba(185, 147, 95, 0.5);
 }
 .v2-page.is-xuan-theme .v2-step-pill.done {
   background: rgba(33, 83, 77, 0.12);
-  color: #19443e;
+  color: #0f2824;
   border-color: rgba(33, 83, 77, 0.34);
 }
 
@@ -1656,28 +1902,28 @@
     inset 0 1px 0 rgba(255, 253, 249, 0.85);
 }
 .v2-page.is-xuan-theme .v2-ctrl-genre {
-  color: #19443e;
+  color: #0f2824;
 }
 .v2-page.is-xuan-theme .v2-ctrl-badge.is-progress {
-  color: #526055;
+  color: #24312b;
 }
 .v2-page.is-xuan-theme .v2-ctrl-plaque-sep,
 .v2-page.is-xuan-theme .v2-ctrl-sep {
   background: linear-gradient(180deg, transparent, rgba(33, 83, 77, 0.26), transparent);
 }
 .v2-page.is-xuan-theme .v2-ctrl-btn {
-  color: #21534d;
+  color: #143530;
 }
 .v2-page.is-xuan-theme .v2-ctrl-icon {
-  color: #466158;
+  color: #1b3d37;
 }
 .v2-page.is-xuan-theme .v2-ctrl-btn:hover:not(:disabled) {
   background: rgba(33, 83, 77, 0.08);
   border-color: rgba(33, 83, 77, 0.26);
-  color: #19443e;
+  color: #0d2521;
 }
 .v2-page.is-xuan-theme .v2-ctrl-btn:hover:not(:disabled) .v2-ctrl-icon {
-  color: #19443e;
+  color: #0d2521;
 }
 .v2-page.is-xuan-theme .v2-ctrl-btn.on {
   background: linear-gradient(180deg, #245c57 0%, #1b4a46 100%);
@@ -1693,20 +1939,20 @@
 .v2-page.is-xuan-theme .v2-settings-drawer {
   background: linear-gradient(168deg, #f8f1e6 0%, #efe4d3 100%);
   border-left: 1px solid rgba(33, 83, 77, 0.22);
-  color: #34352c;
+  color: #171c19;
 }
 .v2-page.is-xuan-theme .v2-settings-inner::before {
   border-color: rgba(33, 83, 77, 0.14);
 }
 .v2-page.is-xuan-theme .v2-settings-eyebrow,
 .v2-page.is-xuan-theme .v2-settings-section h4 {
-  color: #5b7269;
+  color: #26332d;
 }
 .v2-page.is-xuan-theme .v2-settings-head h3,
 .v2-page.is-xuan-theme .v2-settings-step,
 .v2-page.is-xuan-theme .v2-settings-choice,
 .v2-page.is-xuan-theme .v2-settings-font-label {
-  color: #19443e;
+  color: #0f2824;
 }
 .v2-page.is-xuan-theme .v2-settings-section {
   border-top-color: rgba(33, 83, 77, 0.14);
@@ -1715,14 +1961,14 @@
 .v2-page.is-xuan-theme .v2-settings-summary,
 .v2-page.is-xuan-theme .v2-settings-switch small,
 .v2-page.is-xuan-theme .v2-settings-shortcuts {
-  color: #526055;
+  color: #24312b;
 }
 .v2-page.is-xuan-theme .v2-settings-close,
 .v2-page.is-xuan-theme .v2-settings-nav-btn,
 .v2-page.is-xuan-theme .v2-settings-item-actions button {
   background: rgba(255, 251, 245, 0.86);
   border-color: rgba(33, 83, 77, 0.22);
-  color: #21534d;
+  color: #143530;
   box-shadow: none;
 }
 .v2-page.is-xuan-theme .v2-settings-close:hover,
@@ -1730,14 +1976,14 @@
 .v2-page.is-xuan-theme .v2-settings-item-actions button:hover:not(:disabled) {
   background: #fffdf9;
   border-color: #21534d;
-  color: #19443e;
+  color: #0d2521;
 }
 .v2-page.is-xuan-theme .v2-settings-pref-card {
   background: rgba(255, 251, 245, 0.78);
   border-color: rgba(33, 83, 77, 0.16);
 }
 .v2-page.is-xuan-theme .v2-settings-switch {
-  color: #19443e;
+  color: #0f2824;
 }
 .v2-page.is-xuan-theme .v2-settings-switch-track {
   background: #d9d0be;
@@ -1758,7 +2004,7 @@
   border-color: rgba(33, 83, 77, 0.18);
 }
 .v2-page.is-xuan-theme .v2-settings-seg-btn {
-  color: #526055;
+  color: #24312b;
 }
 .v2-page.is-xuan-theme .v2-settings-seg-btn.is-active {
   background: #215652;
@@ -1791,12 +2037,12 @@
   color: #f5f0e5;
 }
 .v2-page.is-xuan-theme .v2-settings-next {
-  color: #21534d;
+  color: #143530;
 }
 .v2-page.is-xuan-theme .v2-settings-shortcuts kbd {
   background: rgba(255, 251, 245, 0.9);
   border-color: rgba(33, 83, 77, 0.24);
-  color: #19443e;
+  color: #0f2824;
 }
 
 /* ==========================================================================
@@ -1805,43 +2051,43 @@
    ========================================================================== */
 
 .v2-page.is-xuan-theme .v2-hero h1 {
-  color: #19443e;
+  color: #0f2824;
   letter-spacing: 0.08em;
 }
 .v2-page.is-xuan-theme .v2-tagline,
 .v2-page.is-xuan-theme .v2-footnote,
 .v2-page.is-xuan-theme .v2-page-status,
 .v2-page.is-xuan-theme .v2-sources {
-  color: #526055;
+  color: #26332d;
 }
 .v2-page.is-xuan-theme .v2-list {
-  color: #34352c;
+  color: #171c19;
 }
 .v2-page.is-xuan-theme .v2-list a,
 .v2-page.is-xuan-theme .v2-sources a {
-  color: #1d4e4a;
+  color: #143530;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .v2-page.is-xuan-theme .v2-list a:hover,
 .v2-page.is-xuan-theme .v2-sources a:hover {
-  color: #123631;
+  color: #0d2521;
 }
 .v2-page.is-xuan-theme .v2-badge {
   background: rgba(201, 166, 118, 0.22);
-  color: #725124;
+  color: #52350e;
   border: 1px solid rgba(185, 147, 95, 0.45);
   border-radius: 999px;
   padding: 1px 8px;
   font-weight: 600;
 }
 .v2-page.is-xuan-theme .v2-genre-hint {
-  color: #21534d;
+  color: #143530;
   background: rgba(33, 83, 77, 0.08);
   border: 1px solid rgba(33, 83, 77, 0.16);
 }
 .v2-page.is-xuan-theme .v2-narrative {
-  color: #2f332c;
+  color: #171c19;
 }
 .v2-page.is-xuan-theme .v2-card > .v2-h2 {
   display: flex;
@@ -2126,7 +2372,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .v2-opening-gate-progress-fill.is-indeterminate,
-  .v2-recovery-bar::after {
+  .v2-recovery-bar::after,
+  .v2-prologue-column,
+  .v2-prologue-caret,
+  .v2-prologue-next {
     animation: none;
   }
 }

@@ -49,6 +49,23 @@ _PLACEHOLDER_EXACT_NAMES = frozenset({
 _PLACEHOLDER_SUFFIX_RE = re.compile(
     r"(?:同事|老板|房东|男生|女生|男子|女子|陌生人|路人|邻居|住户|保安|客户|对象|前任|店员|服务员|司机|室友|闺蜜|同学)$"
 )
+_COMMON_SURNAMES = frozenset(
+    "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻"
+    "柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳鲍史唐费廉岑薛雷贺倪汤"
+    "滕殷罗毕郝邬安常乐于时傅皮卞齐康伍余元卜顾孟平黄和穆萧尹姚邵湛汪祁毛禹"
+    "狄米贝明臧计伏成戴谈宋茅庞熊纪舒屈项祝董梁杜阮蓝闵席季麻强贾路娄危江童"
+    "颜郭梅盛林刁钟徐邱骆高夏蔡田樊胡凌霍虞万支柯管卢莫经房裘缪解应宗丁宣邓"
+    "郁单杭洪包诸左石崔吉钮龚程裴陆荣翁荀羊惠甄曲封芮储靳松井段富乌焦巴弓牧"
+    "谷车侯全班秋仲宫宁仇甘厉祖武符刘景詹龙叶幸司黎薄印宿白怀蒲索赖卓屠蒙池"
+    "乔阴闻辛党翟谭贡劳姬申桑桂牛边燕尚温庄晏柴瞿阎连艾鱼容向古易慎戈廖衡步"
+    "都耿满弘匡国文寇冷简饶空曾沙关游竺权盖桓公楚商迟涂练端楼"
+)
+_COMPOUND_SURNAMES = (
+    "欧阳", "司马", "诸葛", "夏侯", "上官", "慕容", "南宫", "东方", "皇甫", "令狐", "闻人",
+)
+_KINSHIP_OR_ROLE_ALIAS_RE = re.compile(
+    r"^(?:[你我他她它的]|老|小|大)|(?:妈|爸|母|父|爹|娘|爷|奶|姥|叔|伯|姑|姨|舅|婶|兄|弟|姐|妹|哥|嫂|婆|公|总|长|师|生|员)$"
+)
 _FEMALE_HINT_WORDS_RE = re.compile(r"(?:女|姐|妹|妈|母|妻|嫂|姑|姨|娘|闺蜜|女友|前女友|学姐|学妹|女生|女子|她)")
 _MALE_HINT_WORDS_RE = re.compile(r"(?:男|兄|弟|哥|叔|爸|父|夫|爷|大叔|男友|前男友|学长|学弟|男生|男子|保安|他)")
 
@@ -65,6 +82,20 @@ def is_placeholder_character_name(name: str | None) -> bool:
     if len(t) >= 2 and _PLACEHOLDER_SUFFIX_RE.search(t):
         return True
     return False
+
+
+def is_likely_personal_name(name: str | None) -> bool:
+    """判断字符串是否像真实 2~4 字中文人名（而非「你妈/他/同事/管理员」等亲属称谓或代词）。"""
+    t = str(name or "").strip()
+    if len(t) < 2 or len(t) > 4:
+        return False
+    if is_placeholder_character_name(t):
+        return False
+    if _KINSHIP_OR_ROLE_ALIAS_RE.search(t):
+        return False
+    if any(t.startswith(cs) for cs in _COMPOUND_SURNAMES):
+        return True
+    return t[0] in _COMMON_SURNAMES
 
 
 def pick_character_name(
