@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { v2Api } from "../api";
-import { ClassicalPlaqueBadge, GoldenBrushSwoosh } from "../components/GateDecorations";
 import type { MiniGameCatalogItem, MiniGameRecord, MiniGameSession } from "../types";
 import { MiniGameHost } from "./MiniGameHost";
 import { minigameSfx } from "./minigameAudio";
@@ -10,19 +9,13 @@ import "./waiting-minigame.css";
 export interface WaitingStoryStatus {
   /** 第一幕正文与首屏视觉均已就绪，退出后可直接进入阅读 */
   ready: boolean;
-  /** 第一幕正文已就绪（背景图或立绘可能仍在加载） */
-  actReady?: boolean;
-  stage?: string | null;
-  progressPct?: number | null;
-  message?: string | null;
-  error?: string | null;
+  /** 后台准备过程是否中断；具体错误留在故事页面处理，不在小游戏里暴露 */
+  failed?: boolean;
 }
 
 export interface WaitingMiniGameOverlayProps {
   open: boolean;
   initialMode?: "picker" | "random";
-  genre?: string | null;
-  storyTitle?: string | null;
   storyStatus: WaitingStoryStatus;
   onClose: () => void;
   onEnterStoryNow?: () => void;
@@ -32,19 +25,23 @@ function isSessionExpiredError(message: string): boolean {
   return /MINIGAME_SESSION_EXPIRED|MINIGAME_PREVIEW_NOT_FOUND|已过期|已失效|未找到|404|409/i.test(message);
 }
 
+function cleanGameTitle(title: string): string {
+  if (/台灯证物核查|文件核对/i.test(title)) return "文件核对";
+  const cleaned = title.replace(/\s*[·・]\s*(?:案卷|横版|全屏|交互|独立)?试玩\s*$/, "").trim();
+  return cleaned || title;
+}
+
 /**
  * 故事生成等待期间的全屏沉浸式小游戏覆盖层：
  * - 始终挂载于等待页面之上，不跳转路由、不卸载原等待页、绝不中断后台 SSE 生成任务；
  * - 仅调用独立的试玩与记录接口（catalog / preview/start / preview/submit / records），
  *   与故事分支、因果账本、人物关系、当前节点完全隔离；
- * - 实时感知后台 AI 生成状态：生成中显示轻量进度条，生成完成时不强行打断游玩，
- *   而是给出「第一幕已准备完成」提示，用户退出小游戏后直接进入第一幕。
+ * - 实时感知后台 AI 生成状态：生成中显示紧凑单行进度条，生成完成时不强行打断游玩，
+ *   而是给出「第一幕已就绪」提示，用户退出小游戏后直接进入第一幕。
  */
 export function WaitingMiniGameOverlay({
   open,
   initialMode = "picker",
-  genre,
-  storyTitle,
   storyStatus,
   onClose,
   onEnterStoryNow,
@@ -91,10 +88,9 @@ export function WaitingMiniGameOverlay({
       const res = await v2Api.listMinigameCatalog();
       if (openEpochRef.current !== epoch) return;
       setGames(res.games ?? []);
-    } catch (err: unknown) {
+    } catch {
       if (openEpochRef.current !== epoch) return;
-      const msg = err instanceof Error ? err.message : String(err || "目录加载失败");
-      setCatalogError(`小游戏目录暂时无法加载（${msg}），后台故事生成不受影响。`);
+      setCatalogError("小游戏列表暂时无法加载，请重试。故事准备不会受到影响。");
     } finally {
       if (openEpochRef.current === epoch) {
         setCatalogLoading(false);
@@ -134,10 +130,9 @@ export function WaitingMiniGameOverlay({
       if (openEpochRef.current !== epoch || requestSeqRef.current !== seq) return;
       lastGameTypeRef.current = res.session.game_type;
       setActiveSession(res.session);
-    } catch (err: unknown) {
+    } catch {
       if (openEpochRef.current !== epoch || requestSeqRef.current !== seq) return;
-      const msg = err instanceof Error ? err.message : String(err || "启动失败");
-      const friendly = `小游戏暂时启动失败（${msg}），不影响正在生成的故事，你可以重试或换一款。`;
+      const friendly = "这款小游戏暂时无法启动，不影响故事准备。请重试或换一款。";
       if (activeSession) {
         setGameError(friendly);
       } else {
@@ -225,10 +220,10 @@ export function WaitingMiniGameOverlay({
         const msg = err instanceof Error ? err.message : String(err || "成绩提交失败");
         if (isSessionExpiredError(msg)) {
           setSubmitExpired(true);
-          setGameError("本局小游戏会话已过期，成绩未能记录（不影响正在生成的故事）。你可以重开一局或直接返回。");
+          setGameError("本局会话已过期，成绩未能保存（不影响故事生成）。可重开一局或直接返回。");
         } else {
           setSubmitExpired(false);
-          setGameError(`本局成绩提交失败（${msg}），不影响正在生成的故事。你可以重试提交、重开一局或直接返回。`);
+          setGameError("成绩暂时没有保存成功，不影响故事准备。可以重试提交、重开一局或直接返回。");
         }
       } finally {
         if (openEpochRef.current === epoch) {
@@ -274,18 +269,8 @@ export function WaitingMiniGameOverlay({
 
   if (!open) return null;
 
-  const pct =
-    typeof storyStatus.progressPct === "number" && Number.isFinite(storyStatus.progressPct) && storyStatus.progressPct > 0
-      ? Math.max(8, Math.min(99, Math.round(storyStatus.progressPct)))
-      : null;
-  const pickerTopbarNote = storyStatus.error
-    ? "故事生成遇到问题 · 请返回处理"
-    : storyStatus.ready
-      ? "第一幕已准备就绪 · 可随时进入"
-      : "后台 AI 持续生成中 · 游玩不影响剧情与账本";
-
   const renderStoryBanner = (variant: "host" | "picker") => {
-    if (storyStatus.error) {
+    if (storyStatus.failed) {
       return (
         <div
           className={`wmg-story-banner is-error is-${variant}`}
@@ -293,10 +278,8 @@ export function WaitingMiniGameOverlay({
           aria-live="assertive"
         >
           <div className="wmg-story-banner-copy">
-            <span className="wmg-story-badge is-error">生成异常</span>
-            <span className="wmg-story-text">
-              后台故事连接出现异常：{storyStatus.error}
-            </span>
+            <span className="wmg-story-badge is-error">准备中断</span>
+            <span className="wmg-story-text">返回故事页面后，可以继续处理这次准备任务。</span>
           </div>
           <button
             type="button"
@@ -317,25 +300,19 @@ export function WaitingMiniGameOverlay({
           aria-live="polite"
         >
           <div className="wmg-story-banner-copy">
-            <span className="wmg-story-badge is-ready">✦ 第一幕已就绪</span>
-            <span className="wmg-story-text">
-              故事已经准备完成，可继续玩完本局，退出小游戏后将直接进入第一幕。
-            </span>
+            <span className="wmg-story-badge is-ready">✦ 第一幕已准备好</span>
+            <span className="wmg-story-text">你可以继续玩，也可以现在开始阅读。</span>
           </div>
           <button
             type="button"
             className="wmg-story-banner-btn is-ready"
             onClick={handleExit}
           >
-            进入第一幕 →
+            开始阅读 →
           </button>
         </div>
       );
     }
-
-    const statusCopy = storyStatus.actReady
-      ? "第一幕正文已就绪，正在加载场景与人物画面…"
-      : storyStatus.message || "AI 正在后台为你生成第一幕故事…";
 
     return (
       <div
@@ -346,36 +323,24 @@ export function WaitingMiniGameOverlay({
         <div className="wmg-story-banner-copy">
           <span className="wmg-story-badge is-generating">
             <span className="wmg-pulse-dot" aria-hidden="true" />
-            <span>后台生成中{pct !== null ? ` · ${pct}%` : ""}</span>
+            <span>正在准备</span>
           </span>
-          <span className="wmg-story-text">{statusCopy}</span>
+          <span className="wmg-story-text">正在为你准备第一幕。小游戏独立运行，不会影响故事进度。</span>
         </div>
-        {variant === "host" && !submitting ? (
-          <button
-            type="button"
-            className="wmg-story-banner-btn is-subtle"
-            onClick={() => {
-              minigameSfx.playBackspace();
-              handleBackToPicker();
-            }}
-          >
-            换一款游戏
-          </button>
-        ) : null}
       </div>
     );
   };
 
-  // 全屏游戏舞台：直接复用现有 MiniGameHost（完整保留动画、音效、配乐与背景）
+  // 全屏游戏舞台：复用现有 MiniGameHost（使用紧凑的等待模式顶部栏与宣纸青绿皮肤）
   if (activeSession) {
     const scoreSuffix = lastScore !== null ? `（得分 ${lastScore}）` : "";
     const resultMessageOverride = {
       passed: storyStatus.ready
-        ? `本局挑战成功${scoreSuffix}！成绩已记入档案，第一幕故事已准备完成，退出即可直接进入阅读。`
-        : `本局挑战成功${scoreSuffix}！成绩已记入小游戏档案，完全不影响当前故事剧情与因果账本。`,
+        ? `挑战成功${scoreSuffix}！成绩已记录，你可以开始阅读第一幕。`
+        : `挑战成功${scoreSuffix}！成绩已记录，故事仍在准备中。`,
       failed: storyStatus.ready
-        ? "本局未通过，仅作等待热身，不影响任何剧情——第一幕故事已准备完成，退出即可直接进入阅读。"
-        : "本局未通过，仅作等待热身，完全不影响第一幕故事生成与剧情分支。",
+        ? "本局未通过，不影响故事。第一幕已经准备好，可以开始阅读。"
+        : "本局未通过，不影响故事准备，可以再试一局。",
     };
 
     const errorRecoveryActions = gameError ? (
@@ -403,7 +368,7 @@ export function WaitingMiniGameOverlay({
           className="minigame-primary"
           onClick={handleExit}
         >
-          {storyStatus.ready ? "进入第一幕 →" : "返回等待界面"}
+          {storyStatus.ready ? "开始阅读 →" : "返回等待界面"}
         </button>
       </>
     ) : null;
@@ -422,23 +387,34 @@ export function WaitingMiniGameOverlay({
       </button>
     ) : null;
 
+    const switchGameBtn = !submitting ? (
+      <button
+        type="button"
+        className="mg-switch-btn"
+        onClick={() => {
+          minigameSfx.playBackspace();
+          handleBackToPicker();
+        }}
+      >
+        换游戏
+      </button>
+    ) : null;
+
     return (
       <MiniGameHost
+        variant="waiting"
         session={activeSession}
+        displayTitle={cleanGameTitle(activeSession.title)}
         busy={submitting || Boolean(launchingType)}
         error={gameError}
-        eyebrow="等待第一幕 · 休闲游艺"
-        continueLabel={storyStatus.ready ? "进入第一幕 →" : "返回等待界面"}
-        genre={genre}
-        storyContext={
-          storyTitle
-            ? `后台正在编织「${storyTitle}」，本局游玩与故事剧情完全隔离`
-            : "后台正在持续生成第一幕，本局游玩与故事剧情完全隔离"
-        }
-        contextPrefix=""
-        backLabel={storyStatus.ready ? "← 进入第一幕" : "← 返回等待界面"}
+        continueLabel={storyStatus.ready ? "开始阅读 →" : "返回等待界面"}
+        genre={null}
+        backgroundUrl={null}
+        storyContext={null}
+        backLabel={storyStatus.ready ? "← 开始阅读" : "← 返回"}
         backAlwaysEnabled
         replayLabel="再玩一局"
+        headerExtraAction={switchGameBtn}
         statusBanner={renderStoryBanner("host")}
         resultMessageOverride={resultMessageOverride}
         extraResultAction={extraResultAction}
@@ -451,7 +427,7 @@ export function WaitingMiniGameOverlay({
     );
   }
 
-  // 全屏游戏选择廊（沿用人生岔路口宣纸青绿 · 墨玉鎏金视觉体系）
+  // 全屏游戏选择廊（宣纸青绿浅色水彩底，手机首屏直出游戏卡片）
   const renderGameCard = (game: MiniGameCatalogItem) => {
     const rec = recordMap.get(game.type);
     const isLaunching = launchingType === game.type;
@@ -464,15 +440,12 @@ export function WaitingMiniGameOverlay({
           <span className="wmg-game-time">约 {game.estimated_seconds} 秒</span>
         </div>
         <h3 className="wmg-game-title">{game.title}</h3>
-        {game.inspiration ? (
-          <p className="wmg-game-inspiration">{game.inspiration}</p>
-        ) : null}
         <p className="wmg-game-summary">{game.summary}</p>
         <div className="wmg-game-card-foot">
           <span className="wmg-game-record">
             {rec
               ? `玩过 ${rec.play_count} 次 · 通关 ${rec.pass_count} 次${rec.best_score !== null ? ` · 最高 ${rec.best_score}` : ""}`
-              : "独立成绩记录"}
+              : "随时可退出"}
           </span>
           <button
             type="button"
@@ -480,7 +453,7 @@ export function WaitingMiniGameOverlay({
             disabled={Boolean(launchingType)}
             onClick={() => void startGame(game.type)}
           >
-            {isLaunching ? "正在开局…" : "开始游玩 →"}
+            {isLaunching ? "进入中…" : "开始玩 →"}
           </button>
         </div>
       </article>
@@ -502,48 +475,28 @@ export function WaitingMiniGameOverlay({
             className="wmg-back-btn"
             onClick={handleExit}
           >
-            {storyStatus.ready ? "← 进入第一幕" : "← 返回等待界面"}
+            {storyStatus.ready ? "← 开始阅读" : "← 返回"}
           </button>
-          <span className="wmg-topbar-note">
-            {pickerTopbarNote}
-          </span>
+          <button
+            type="button"
+            className="wmg-random-btn"
+            disabled={Boolean(launchingType)}
+            onClick={() => void startGame("random")}
+          >
+            <span aria-hidden="true">🎲</span>
+            <span>{launchingType === "random" ? "抽选中…" : "随机来一局"}</span>
+          </button>
         </header>
 
         {renderStoryBanner("picker")}
 
-        <section className="wmg-hero-card">
-          <span className="v2-gate-corner v2-gate-corner--tl" aria-hidden="true" />
-          <span className="v2-gate-corner v2-gate-corner--tr" aria-hidden="true" />
-          <span className="v2-gate-corner v2-gate-corner--bl" aria-hidden="true" />
-          <span className="v2-gate-corner v2-gate-corner--br" aria-hidden="true" />
-
-          <ClassicalPlaqueBadge text="候幕 · 游艺一局" accent={storyStatus.ready} />
-          <h2 id="wmg-picker-title" className="wmg-hero-title">
-            等第一幕落笔时，先玩一局小游戏
+        <section className="wmg-picker-head">
+          <h2 id="wmg-picker-title" className="wmg-picker-title">
+            边等边玩 · 选一款小游戏
           </h2>
-          <GoldenBrushSwoosh gradientId="wmgPickerSwooshGrad" />
-          <p className="wmg-hero-desc">
-            从现役 {games.length || 8} 款小游戏中任选一款，或直接随机开局。生成完成后会即时提醒，随时退出即可进入第一幕。
+          <p className="wmg-picker-desc">
+            小游戏独立运行，退出后可继续等待故事准备完成。成绩只记录在小游戏里，不会改变故事走向。
           </p>
-
-          <div className="wmg-hero-actions">
-            <button
-              type="button"
-              className="wmg-random-btn"
-              disabled={Boolean(launchingType)}
-              onClick={() => void startGame("random")}
-            >
-              <span aria-hidden="true">🎲</span>
-              <span>{launchingType === "random" ? "正在随机抽选开局…" : "随机来一局"}</span>
-            </button>
-            <button
-              type="button"
-              className="wmg-return-secondary"
-              onClick={handleExit}
-            >
-              {storyStatus.ready ? "直接进入第一幕 →" : "先回等待界面看进度"}
-            </button>
-          </div>
         </section>
 
         {pickerError ? (
@@ -569,7 +522,7 @@ export function WaitingMiniGameOverlay({
               onClick={() => void loadCatalog(openEpochRef.current)}
               disabled={catalogLoading}
             >
-              重新加载目录
+              重新加载
             </button>
           </div>
         ) : null}
@@ -581,31 +534,31 @@ export function WaitingMiniGameOverlay({
               <i />
               <i />
             </span>
-            <span>正在为你部署全屏小游戏舞台…</span>
+            <span>正在进入小游戏…</span>
           </div>
         ) : null}
 
         {catalogLoading && games.length === 0 ? (
           <div className="wmg-loading-card" role="status">
-            正在读取正式小游戏目录…
+            正在加载小游戏列表…
           </div>
         ) : (
           <>
             {featuredGames.length > 0 ? (
-              <section className="wmg-section" aria-label="旗舰推荐小游戏">
+              <section className="wmg-section" aria-label="热门精选小游戏">
                 <div className="wmg-section-head">
-                  <h3>✦ 旗舰推荐（{featuredGames.length} 款）</h3>
-                  <span>高互动节奏 · 随时可进可退</span>
+                  <h3>热门精选（{featuredGames.length} 款）</h3>
+                  <span>互动节奏快</span>
                 </div>
                 <div className="wmg-grid">{featuredGames.map(renderGameCard)}</div>
               </section>
             ) : null}
 
             {classicGames.length > 0 ? (
-              <section className="wmg-section" aria-label="经典益智小游戏">
+              <section className="wmg-section" aria-label="轻松益智小游戏">
                 <div className="wmg-section-head">
-                  <h3>✦ 经典益智（{classicGames.length} 款）</h3>
-                  <span>轻巧解谜 · 舒缓等幕</span>
+                  <h3>轻松益智（{classicGames.length} 款）</h3>
+                  <span>轻巧解谜</span>
                 </div>
                 <div className="wmg-grid">{classicGames.map(renderGameCard)}</div>
               </section>

@@ -160,12 +160,12 @@ MINIGAME_PRESETS: tuple[dict[str, Any], ...] = (
     # ---- 6 款 Steam / 4399 高质感旗舰新作（故事推进默认优先抽取） ----
     {
         "type": "evidence_desk",
-        "title": "台灯证物核查",
+        "title": "文件核对",
         "category": "推理解谜",
         "featured": True,
-        "inspiration": "Steam《Papers, Please》核查盖章灵感",
-        "summary": "50 秒内交叉比对系统底档与 3 份案卷，揪出形近字、错账、越权等隐蔽破绽后盖章裁决。",
-        "estimated_seconds": 35,
+        "inspiration": "文件审核与资料比对灵感",
+        "summary": "限时核对 3 份文件：对照正确记录，找出姓名、编号、金额、时间或权限中的错误。",
+        "estimated_seconds": 50,
         "config": {"time_limit_ms": 50000},
     },
     {

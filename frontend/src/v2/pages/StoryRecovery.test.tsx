@@ -258,7 +258,7 @@ describe("P0 archived story recovery", () => {
     await expectScene("/assets/scenes/cur.png");
   });
 
-  it("shows live first-act text and automatically enters the stage after the first image loads", async () => {
+  it("keeps partial first-act text hidden and automatically enters after the first image loads", async () => {
     // jsdom 不会真的下载图片：让 new Image() 同步触发 onload，模拟「首图加载完成」。
     const OriginalImage = globalThis.Image;
     globalThis.Image = class {
@@ -284,27 +284,26 @@ describe("P0 archived story recovery", () => {
       );
 
       const { container } = openPage();
-      expect(await screen.findByText("素材已就绪，正在准备写作…")).toBeInTheDocument();
+      expect(await screen.findByText("正在编织第一幕…")).toBeInTheDocument();
       const startButton = screen.getByRole("button", { name: "开始你的故事" });
       expect(startButton).toBeDisabled();
       expect(container.querySelector(".gal")).toBeNull();
 
       act(() => emitOpeningEvent({ event: "delta", data: { text: "第一幕实时文字片段。" } }));
-      expect(await screen.findByText("第一幕实时文字片段。")).toBeInTheDocument();
-      expect(screen.getByText("第一幕正文正在生成…")).toBeInTheDocument();
+      expect(screen.queryByText("第一幕实时文字片段。")).not.toBeInTheDocument();
+      expect(screen.getByText("正在编织第一幕…")).toBeInTheDocument();
 
       act(() => emitOpeningEvent({
         event: "pages",
         data: { pages: ["第一幕已完成的第一页。"], stage: "writing" },
       }));
-      expect(await screen.findByText("第一幕已完成的第一页。")).toBeInTheDocument();
-      expect(screen.getByText("第一幕正文正在生成 · 已完成 1 页")).toBeInTheDocument();
+      expect(screen.queryByText("第一幕已完成的第一页。")).not.toBeInTheDocument();
+      expect(screen.queryByText(/已完成 1 页/)).not.toBeInTheDocument();
       expect(screen.queryByText("第一幕实时文字片段。")).not.toBeInTheDocument();
 
       act(() => emitOpeningEvent({ event: "delta", data: { text: "第二页正在生成的文字片段。" } }));
-      fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-      expect(await screen.findByText("第二页正在生成的文字片段。")).toBeInTheDocument();
-      expect(screen.getByText("第 2 页 · 正在生成")).toBeInTheDocument();
+      expect(screen.queryByText("第二页正在生成的文字片段。")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
       expect(screen.queryByText("第一幕已完成的第一页。")).not.toBeInTheDocument();
 
       const firstActGalNode: StoryNode = {
@@ -356,15 +355,16 @@ describe("P0 archived story recovery", () => {
     current = run("running", pendingVisualNode);
     finishOpening({ run: current, node: pendingVisualNode, choices: pendingVisualNode.choices });
 
-    expect(await screen.findByText("正文已就绪，正在加载场景与人物…")).toBeInTheDocument();
+    const safeStatus = container.querySelector(".v2-opening-gate-status")?.textContent || "";
+    expect(safeStatus).toMatch(/正在为你准备第一幕|正在准备故事素材|正在整理故事线索|正在编织第一幕|正在完成最后检查/);
+    expect(safeStatus).not.toContain("正文已就绪");
     expect(screen.getByRole("button", { name: "开始你的故事" })).toBeDisabled();
     // 不展示正文文字、不进 Gal
     expect(screen.queryByText(root.narrative)).not.toBeInTheDocument();
     expect(container.querySelector(".gal")).toBeNull();
   });
 
-  it("shows the prologue as paged large text; clicking is required page by page before entering", async () => {
-    // jsdom 不会真的下载图片：让 new Image() 同步触发 onload，模拟「首图加载完成」。
+  it("shows the prologue only after the first act and its first visual are ready", async () => {
     const OriginalImage = globalThis.Image;
     globalThis.Image = class {
       onload: (() => void) | null = null;
@@ -378,26 +378,20 @@ describe("P0 archived story recovery", () => {
       vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
         (_id, onEvent) =>
           new Promise((resolve) => {
-            onEvent?.({
-              event: "prologue",
-              data: { pages: ["第一页的序章文字。", "第二页停在翻转的瞬间。"] },
-            });
+            onEvent?.({ event: "prologue", data: { pages: ["第一页的序章文字。", "第二页停在翻转的瞬间。"] } });
             finishOpening = resolve;
           }),
       );
 
       const { container } = openPage();
-      // 序章页出现并逐字流式：等第一页整页文字流完（此时该页已可点击翻页）
-      await waitFor(() =>
-        expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。"),
-        { timeout: 3000 },
-      );
-      expect(container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull();
-      // 第一页流完，点击进第二页
-      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
-      // 顺便让正文与图片就绪——但序章没读完仍不能进
+      await waitFor(() => expect(finishOpening).toBeTypeOf("function"));
+      // 生成尚未完成时，序章也属于剧情内容，必须保持隐藏。
+      expect(container.querySelector(".v2-prologue-text")).toBeNull();
+      expect(screen.getByText("正在为你准备第一幕…")).toBeInTheDocument();
+
       const firstActGalNode: StoryNode = {
         ...root,
+        stage_kind: "intro",
         speech_segments: [{
           segment_id: "seg-1", page_index: 0, order: 1, speaker_type: "character",
           character_id: "p_npc", speaker_name: "林晚", beat_type: "dialogue", text: "你好。",
@@ -405,16 +399,23 @@ describe("P0 archived story recovery", () => {
         visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
       };
       current = run("running", firstActGalNode);
-      finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
+      await act(async () => {
+        finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
+      });
 
-      // 第二页流完出现「点击继续」；此时图已就绪，但玩家还没读完序章——不进 Gal
+      // 正文与首屏视觉都就绪后才出现序章；仍然逐页阅读，不会自动跳过。
+      await waitFor(() =>
+        expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。"),
+        { timeout: 3000 },
+      );
+      expect(container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull();
+      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
       await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
       await waitFor(() =>
         expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第二页停在翻转的瞬间。"),
         { timeout: 3000 },
       );
       expect(container.querySelector(".gal")).toBeNull();
-      // 最后一页点击完成后，素材已就绪即自动步入第一幕舞台，无需再点开始。
       fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
       await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
       expect(screen.getByText("林晚")).toBeInTheDocument();
@@ -453,65 +454,107 @@ describe("P0 archived story recovery", () => {
   });
 
   it("prologue mute toggle switches sound only and never advances the page", async () => {
-    current = run("opening");
-    // 生成流保持挂起（序章期间本来就在等图），只推 prologue 事件
-    vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
-      (_id, onEvent) => {
-        onEvent?.({
-          event: "prologue",
-          data: { pages: ["第一页的序章文字。", "第二页停在翻转的瞬间。"] },
-        });
-        return new Promise(() => {});
-      },
-    );
+    const OriginalImage = globalThis.Image;
+    globalThis.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+    } as unknown as typeof Image;
 
-    const { container } = openPage();
-    await waitFor(() =>
-      expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。"),
-      { timeout: 3000 },
-    );
-    await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
-    // 点音效开关：只切音效，绝不触发翻页——仍停在第 1 页
-    fireEvent.click(container.querySelector(".v2-prologue-mute")!);
-    expect(container.querySelector(".v2-prologue-page")?.textContent).toContain("1 / 2");
-    expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。");
-  });
-
-  it("uses xuan-paper prologue for regular genres and keeps dark prologue for horror/suspense", async () => {
-    vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
-      (_id, onEvent) => {
-        onEvent?.({
-          event: "prologue",
-          data: { pages: ["雾色漫过窗台。"] },
-        });
-        return new Promise(() => {});
-      },
-    );
-
-    // 常规题材：走宣纸青绿主题序章
-    current = run("opening");
-    const regularView = openPage();
-    await waitFor(() =>
-      expect(regularView.container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull(),
-    );
-    expect(regularView.container.querySelector(".v2-opening-gate.is-prologue")).not.toHaveClass("is-prologue-dark");
-    expect(regularView.container.querySelector(".v2-prologue-head")).not.toBeNull();
-    expect(regularView.container.querySelector(".v2-prologue-motes")).not.toBeNull();
-    cleanup();
-
-    // 恐怖 / 悬疑题材：保留原黑底白字序章
-    for (const genre of ["horror", "suspense"] as const) {
-      current = { ...run("opening"), intent: { genre } } as unknown as StoryRun;
-      const darkView = openPage();
-      await waitFor(() =>
-        expect(darkView.container.querySelector(".v2-opening-gate.is-prologue.is-prologue-dark")).not.toBeNull(),
+    try {
+      current = run("opening");
+      let finishOpening!: (val: { run: StoryRun; node: StoryNode; choices: StoryNode["choices"] }) => void;
+      vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+        (_id, onEvent) => new Promise((resolve) => {
+          onEvent?.({ event: "prologue", data: { pages: ["第一页的序章文字。", "第二页停在翻转的瞬间。"] } });
+          finishOpening = resolve;
+        }),
       );
-      expect(darkView.container.querySelector(".v2-prologue-head")).toBeNull();
-      expect(darkView.container.querySelector(".v2-prologue-motes")).toBeNull();
-      expect(darkView.container.querySelector(".v2-prologue-marker")?.textContent).toBe("序 章");
-      cleanup();
+
+      const { container } = openPage();
+      await waitFor(() => expect(finishOpening).toBeTypeOf("function"));
+      expect(container.querySelector(".v2-prologue-text")).toBeNull();
+      const readyNode: StoryNode = {
+        ...root,
+        stage_kind: "intro",
+        speech_segments: [{
+          segment_id: "seg-1", page_index: 0, order: 1, speaker_type: "character",
+          character_id: "p_npc", speaker_name: "林晚", beat_type: "dialogue", text: "你好。",
+        }],
+        visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
+      };
+      current = run("running", readyNode);
+      await act(async () => finishOpening({ run: current, node: readyNode, choices: readyNode.choices }));
+      await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
+
+      // 点音效开关：只切音效，绝不触发翻页——仍停在第 1 页。
+      fireEvent.click(container.querySelector(".v2-prologue-mute")!);
+      expect(container.querySelector(".v2-prologue-page")?.textContent).toContain("1 / 2");
+      expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。");
+    } finally {
+      globalThis.Image = OriginalImage;
     }
   });
+
+  it("uses the right prologue theme only after the first act is ready", async () => {
+    const OriginalImage = globalThis.Image;
+    globalThis.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+    } as unknown as typeof Image;
+
+    let finishOpening!: (val: { run: StoryRun; node: StoryNode; choices: StoryNode["choices"] }) => void;
+    vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+      (_id, onEvent) => new Promise((resolve) => {
+        onEvent?.({ event: "prologue", data: { pages: ["雾色漫过窗台。"] } });
+        finishOpening = resolve;
+      }),
+    );
+
+    const readyNode = (): StoryNode => ({
+      ...root,
+      stage_kind: "intro",
+      speech_segments: [{
+        segment_id: "seg-1", page_index: 0, order: 1, speaker_type: "character",
+        character_id: "p_npc", speaker_name: "林晚", beat_type: "dialogue", text: "你好。",
+      }],
+      visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
+    });
+
+    try {
+      current = run("opening");
+      const regularView = openPage();
+      expect(regularView.container.querySelector(".v2-prologue-text")).toBeNull();
+      await waitFor(() => expect(finishOpening).toBeTypeOf("function"));
+      const regularNode = readyNode();
+      current = run("running", regularNode);
+      await act(async () => finishOpening({ run: current, node: regularNode, choices: regularNode.choices }));
+      await waitFor(() => expect(regularView.container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull());
+      expect(regularView.container.querySelector(".v2-opening-gate.is-prologue")).not.toHaveClass("is-prologue-dark");
+      expect(regularView.container.querySelector(".v2-prologue-head")).not.toBeNull();
+      expect(regularView.container.querySelector(".v2-prologue-motes")).not.toBeNull();
+      cleanup();
+
+      for (const genre of ["horror", "suspense"] as const) {
+        current = { ...run("opening"), intent: { genre } } as unknown as StoryRun;
+        const darkView = openPage();
+        expect(darkView.container.querySelector(".v2-prologue-text")).toBeNull();
+        await waitFor(() => expect(finishOpening).toBeTypeOf("function"));
+        const darkNode = readyNode();
+        current = { ...run("running", darkNode), intent: { genre } } as unknown as StoryRun;
+        await act(async () => finishOpening({ run: current, node: darkNode, choices: darkNode.choices }));
+        await waitFor(() => expect(darkView.container.querySelector(".v2-opening-gate.is-prologue.is-prologue-dark")).not.toBeNull());
+        expect(darkView.container.querySelector(".v2-prologue-head")).toBeNull();
+        expect(darkView.container.querySelector(".v2-prologue-motes")).toBeNull();
+        expect(darkView.container.querySelector(".v2-prologue-marker")?.textContent).toBe("序 章");
+        cleanup();
+      }
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
+
 
   it("uses accurate retry labels on opening and ending recovery pages", async () => {
     vi.spyOn(v2Api, "getRun").mockRejectedValue(new Error("offline"));

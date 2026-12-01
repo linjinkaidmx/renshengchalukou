@@ -35,9 +35,8 @@ interface EvidenceDeskGameProps {
 }
 
 /**
- * 证物核查台（升级版 · 借鉴 Steam《Papers, Please》）：
- * 50 秒倒计时内，把左侧待审案卷与右侧「系统备案底档 + 红头细则」交叉比对，
- * 识别形近字、工号错位、算术错账、日期越界、权限越权 5 类隐蔽找茬点。
+ * 文件核对挑战：限时把待核对文件与右侧正确记录进行比较，
+ * 找出姓名、编号、金额、时间或权限中的错误。
  */
 export function EvidenceDeskGame({
   sessionId,
@@ -47,7 +46,9 @@ export function EvidenceDeskGame({
 }: EvidenceDeskGameProps) {
   const docs = (Array.isArray(challenge.docs) ? challenge.docs : []) as EvidenceDoc[];
   const timeLimitMs = Number(challenge.time_limit_ms ?? 50000);
-  const contextNote = typeof challenge.context_note === "string" ? challenge.context_note : "";
+  const contextNote = typeof challenge.context_note === "string" && challenge.context_note.trim()
+    ? challenge.context_note
+    : "对照右侧的正确记录，检查姓名、编号、金额、时间和权限。";
 
   const [docIndex, setDocIndex] = useState(0);
   const [selectedFieldKey, setSelectedFieldKey] = useState<string | null>(null);
@@ -88,7 +89,7 @@ export function EvidenceDeskGame({
     (verdict: "approve" | "reject") => {
       if (!currentDoc || busy || stamped || submittedRef.current) return;
       if (verdict === "reject" && !selectedFieldKey) {
-        setHintError("请先在左侧案卷中点击圈出 1 处破绽字段，再盖「识破驳回」章。");
+        setHintError("请先点选你认为有问题的内容，再点击“驳回文件”。");
         minigameSfx.playBackspace();
         return;
       }
@@ -148,16 +149,17 @@ export function EvidenceDeskGame({
   }, [busy, currentDoc, handleVerdict, stamped]);
 
   if (!currentDoc) {
-    return <p className="minigame-hint">暂无核查案卷，请跳过以继续剧情。</p>;
+    return <p className="minigame-hint">没有可核对的文件，可以跳过挑战继续故事。</p>;
   }
 
   const secLeft = Math.ceil(remainingMs / 1000);
   const urgent = secLeft <= 12;
+  const rulesDefaultOpen = typeof window === "undefined" ? true : window.innerWidth > 760;
 
   return (
     <div className={`minigame-body mg-evidence-desk ${stamped ? `is-shaking-${stamped}` : ""}`}>
       <div className="mg-evidence-topbar">
-        <div className="mg-evidence-step-pills" aria-label="案卷审查进度">
+        <div className="mg-evidence-step-pills" aria-label="文件核对进度">
           {docs.map((doc, idx) => {
             const done = decisions[idx];
             const stateCls =
@@ -170,13 +172,13 @@ export function EvidenceDeskGame({
                     : "";
             return (
               <span key={doc.doc_id} className={`mg-doc-pill ${stateCls}`}>
-                案卷 {idx + 1}/{docs.length}
-                {done ? (done.verdict === "approve" ? " · 放行" : " · 驳回") : ""}
+                文件 {idx + 1}/{docs.length}
+                {done ? (done.verdict === "approve" ? " · 通过" : " · 驳回") : ""}
               </span>
             );
           })}
           <span className={`mg-doc-pill ${urgent ? "is-rejected" : "is-active"}`}>
-            剩余 {secLeft}s
+            剩余 {secLeft} 秒
           </span>
         </div>
         {contextNote ? <p className="minigame-prompt-hint">{contextNote}</p> : null}
@@ -211,11 +213,11 @@ export function EvidenceDeskGame({
               <p className="mg-paper-subtitle">{currentDoc.title}</p>
             </div>
             <div className="mg-paper-clip" aria-hidden="true">
-              案卷复核联
+              文件核对单
             </div>
           </div>
 
-          <div className="mg-paper-fields" role="group" aria-label="点击可疑字段以圈出破绽">
+          <div className="mg-paper-fields" role="group" aria-label="点选你认为有问题的内容">
             {currentDoc.fields.map((field, fIdx) => {
               const isPicked = selectedFieldKey === field.key;
               return (
@@ -230,14 +232,9 @@ export function EvidenceDeskGame({
                     setHintError(null);
                   }}
                 >
-                  <span className="mg-field-label">
-                    <kbd className="mg-kbd" aria-hidden="true">
-                      {fIdx + 1}
-                    </kbd>
-                    <span>{field.label}</span>
-                  </span>
+                  <span className="mg-field-label">{field.label}</span>
                   <strong className="mg-field-value">{field.value}</strong>
-                  {isPicked ? <span className="mg-red-circle-tag">已圈疑点</span> : null}
+                  {isPicked ? <span className="mg-red-circle-tag">已标记</span> : null}
                 </button>
               );
             })}
@@ -245,15 +242,15 @@ export function EvidenceDeskGame({
 
           {stamped ? (
             <div className={`mg-stamp-imprint is-${stamped}`} role="status">
-              {stamped === "approve" ? "核验放行 · APPROVED" : "识破驳回 · REJECTED"}
+              {stamped === "approve" ? "文件已通过" : "文件已驳回"}
             </div>
           ) : null}
         </article>
 
-        <aside className="mg-rule-clipboard" aria-label="系统备案底档与核查细则">
+        <aside className="mg-rule-clipboard" aria-label="正确记录与判断规则">
           {currentDoc.reference && currentDoc.reference.length > 0 ? (
             <div className="mg-ref-ledger">
-              <h4>系统备案底档（对照标准）</h4>
+              <h4>正确记录（对照）</h4>
               <dl className="mg-ref-list">
                 {currentDoc.reference.map((row, idx) => (
                   <div className="mg-ref-row" key={idx}>
@@ -265,14 +262,14 @@ export function EvidenceDeskGame({
             </div>
           ) : null}
 
-          <div className="mg-rules-block">
-            <h4>红头核查细则</h4>
+          <details className="mg-rules-block" open={rulesDefaultOpen}>
+            <summary className="mg-rules-summary">判断规则</summary>
             <ul className="mg-rule-list">
               {currentDoc.rules.map((rule, idx) => (
                 <li key={idx}>{rule}</li>
               ))}
             </ul>
-          </div>
+          </details>
 
           {hintError ? (
             <p className="minigame-error" role="alert">
@@ -289,10 +286,8 @@ export function EvidenceDeskGame({
           disabled={busy || Boolean(stamped)}
           onClick={() => handleVerdict("approve")}
         >
-          <span className="mg-stamp-cap">核验放行</span>
-          <small>
-            全部相符 · 按 <kbd aria-hidden="true">A</kbd>
-          </small>
+          <span className="mg-stamp-cap">通过文件</span>
+          <small>没有发现问题</small>
         </button>
         <button
           type="button"
@@ -300,14 +295,12 @@ export function EvidenceDeskGame({
           disabled={busy || Boolean(stamped)}
           onClick={() => handleVerdict("reject")}
         >
-          <span className="mg-stamp-cap">识破驳回</span>
-          <small>
-            圈出破绽 · 按 <kbd aria-hidden="true">R</kbd>
-          </small>
+          <span className="mg-stamp-cap">驳回文件</span>
+          <small>先点出错误项，再驳回</small>
         </button>
         <button
           type="button"
-          className="minigame-secondary"
+          className="minigame-secondary mg-stamp-skip"
           disabled={busy || Boolean(stamped)}
           onClick={() => {
             submittedRef.current = true;

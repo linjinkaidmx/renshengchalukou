@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.minigame_context import build_dino_runner_config, build_evidence_desk_config
+from app.core.minigame_context import (
+    build_dino_runner_config,
+    build_evidence_desk_config,
+    build_preview_evidence_desk_config,
+)
 from app.core.minigame_flagship import (
     BulletDodgeGame,
     DinoRunnerGame,
@@ -38,7 +42,7 @@ def test_evidence_desk_adapter_contract_and_context_injection() -> None:
         ),
     )
     title, cfg = build_evidence_desk_config(node, node.choices[0], run)
-    assert "核查" in title
+    assert title == "文件核对"
     assert cfg["actor_name"] == "温知许"
 
     chal = game.create_challenge(cfg)
@@ -73,6 +77,15 @@ def test_evidence_desk_adapter_contract_and_context_injection() -> None:
 
     with pytest.raises(MiniGameValidationError, match="passed"):
         game.validate_answer({"passed": True}, chal.expected_answer)
+
+
+def test_waiting_evidence_desk_preview_has_neutral_independent_context() -> None:
+    title, cfg = build_preview_evidence_desk_config()
+    assert title == "文件核对"
+    assert cfg["context_note"] == "限时 50 秒核对 3 份文件。发现错误，先点选错误项再驳回；全部一致，就选择通过。"
+    assert cfg["actor_name"] and cfg["other_name"] and cfg["place_name"]
+    assert "story" not in str(cfg).lower()
+
 
 
 def test_dino_runner_adapter_and_story_context_binding() -> None:

@@ -21,6 +21,8 @@ interface MiniGameHostProps {
   session: MiniGameSession;
   busy?: boolean;
   error?: string | null;
+  variant?: "story" | "waiting";
+  displayTitle?: string;
   eyebrow?: string;
   continueLabel?: string;
   backgroundUrl?: string | null;
@@ -30,6 +32,7 @@ interface MiniGameHostProps {
   backLabel?: string;
   backAlwaysEnabled?: boolean;
   replayLabel?: string;
+  headerExtraAction?: ReactNode;
   statusBanner?: ReactNode;
   resultMessageOverride?: { passed?: string; failed?: string };
   extraResultAction?: ReactNode;
@@ -122,6 +125,8 @@ export function MiniGameHost({
   session,
   busy = false,
   error,
+  variant = "story",
+  displayTitle,
   eyebrow = "关键选择 · 过场挑战",
   continueLabel = "继续故事",
   backgroundUrl,
@@ -131,6 +136,7 @@ export function MiniGameHost({
   backLabel = "← 返回",
   backAlwaysEnabled = false,
   replayLabel = "换一题再试",
+  headerExtraAction,
   statusBanner,
   resultMessageOverride,
   extraResultAction,
@@ -140,6 +146,8 @@ export function MiniGameHost({
   onSubmit,
   onContinue,
 }: MiniGameHostProps) {
+  const isWaiting = variant === "waiting";
+  const resolvedTitle = displayTitle?.trim() || session.title;
   const Game = GAME_COMPONENTS[session.game_type];
   const challenge = (session.challenge_payload ?? {}) as Record<string, unknown>;
   const committed = session.status === "committed";
@@ -205,7 +213,7 @@ export function MiniGameHost({
 
   return (
     <div
-      className={`minigame-overlay mg-fullscreen ${theme.themeClass}`}
+      className={`minigame-overlay mg-fullscreen ${theme.themeClass}${isWaiting ? " is-waiting-mode" : ""}`}
       role="presentation"
       onPointerDown={() => bgmPlayer.activate()}
     >
@@ -222,14 +230,13 @@ export function MiniGameHost({
         aria-modal="true"
         aria-labelledby="minigame-title"
       >
-        <header className="mg-hud-bar">
-          <div className="minigame-dialog-header">
-            <div className="mg-hud-tags">
-              <span className="mg-editorial-mark" aria-hidden="true" />
+        {isWaiting ? (
+          <header className="mg-waiting-hud">
+            <div className="mg-waiting-hud-left">
               {onBack ? (
                 <button
                   type="button"
-                  className="mg-back-btn"
+                  className="mg-back-btn is-compact"
                   disabled={!backAlwaysEnabled && busy}
                   onClick={() => {
                     minigameSfx.playBackspace();
@@ -239,45 +246,93 @@ export function MiniGameHost({
                   {backLabel}
                 </button>
               ) : null}
-              <span className="minigame-eyebrow">{eyebrow}</span>
-              <span className="mg-hud-category">{theme.categoryLabel}</span>
+              <h2 id="minigame-title" className="mg-waiting-title">
+                {resolvedTitle}
+              </h2>
             </div>
-            <h2 id="minigame-title">{session.title}</h2>
-            {storyContext ? (
-              <p className="mg-hud-context">{contextPrefix}{storyContext}</p>
-            ) : null}
-          </div>
 
-          <div className="mg-hud-audio" aria-label="音频控制">
-            <button
-              type="button"
-              className={`mg-audio-btn ${bgmMuted ? "is-muted" : ""}`}
-              aria-pressed={!bgmMuted}
-              onClick={() => bgmPlayer.toggleMute()}
-            >
-              <span aria-hidden="true">{bgmMuted ? "🔇" : "🎵"}</span>
-              <span>{bgmMuted ? "配乐已关" : "配乐开"}</span>
-            </button>
-            <button
-              type="button"
-              className={`mg-audio-btn ${sfxMuted ? "is-muted" : ""}`}
-              aria-pressed={!sfxMuted}
-              onClick={() => minigameSfx.toggleMute()}
-            >
-              <span aria-hidden="true">{sfxMuted ? "🔕" : "🔊"}</span>
-              <span>{sfxMuted ? "音效已关" : "音效开"}</span>
-            </button>
-          </div>
-        </header>
+            <div className="mg-waiting-hud-right" aria-label="游戏快捷控制">
+              {headerExtraAction}
+              <button
+                type="button"
+                className={`mg-audio-btn is-compact ${bgmMuted ? "is-muted" : ""}`}
+                aria-pressed={!bgmMuted}
+                aria-label={bgmMuted ? "配乐已关，点击开启" : "配乐开，点击关闭"}
+                onClick={() => bgmPlayer.toggleMute()}
+              >
+                <span aria-hidden="true">{bgmMuted ? "🔇" : "🎵"}</span>
+                <span className="mg-audio-text">{bgmMuted ? "配乐关" : "配乐"}</span>
+              </button>
+              <button
+                type="button"
+                className={`mg-audio-btn is-compact ${sfxMuted ? "is-muted" : ""}`}
+                aria-pressed={!sfxMuted}
+                aria-label={sfxMuted ? "音效已关，点击开启" : "音效开，点击关闭"}
+                onClick={() => minigameSfx.toggleMute()}
+              >
+                <span aria-hidden="true">{sfxMuted ? "🔕" : "🔊"}</span>
+                <span className="mg-audio-text">{sfxMuted ? "音效关" : "音效"}</span>
+              </button>
+            </div>
+          </header>
+        ) : (
+          <header className="mg-hud-bar">
+            <div className="minigame-dialog-header">
+              <div className="mg-hud-tags">
+                <span className="mg-editorial-mark" aria-hidden="true" />
+                {onBack ? (
+                  <button
+                    type="button"
+                    className="mg-back-btn"
+                    disabled={!backAlwaysEnabled && busy}
+                    onClick={() => {
+                      minigameSfx.playBackspace();
+                      onBack();
+                    }}
+                  >
+                    {backLabel}
+                  </button>
+                ) : null}
+                <span className="minigame-eyebrow">{eyebrow}</span>
+                <span className="mg-hud-category">{theme.categoryLabel}</span>
+              </div>
+              <h2 id="minigame-title">{resolvedTitle}</h2>
+              {storyContext ? (
+                <p className="mg-hud-context">{contextPrefix}{storyContext}</p>
+              ) : null}
+            </div>
+
+            <div className="mg-hud-audio" aria-label="音频控制">
+              <button
+                type="button"
+                className={`mg-audio-btn ${bgmMuted ? "is-muted" : ""}`}
+                aria-pressed={!bgmMuted}
+                onClick={() => bgmPlayer.toggleMute()}
+              >
+                <span aria-hidden="true">{bgmMuted ? "🔇" : "🎵"}</span>
+                <span>{bgmMuted ? "配乐已关" : "配乐开"}</span>
+              </button>
+              <button
+                type="button"
+                className={`mg-audio-btn ${sfxMuted ? "is-muted" : ""}`}
+                aria-pressed={!sfxMuted}
+                onClick={() => minigameSfx.toggleMute()}
+              >
+                <span aria-hidden="true">{sfxMuted ? "🔕" : "🔊"}</span>
+                <span>{sfxMuted ? "音效已关" : "音效开"}</span>
+              </button>
+            </div>
+          </header>
+        )}
 
         {statusBanner ? <div className="mg-host-status-slot">{statusBanner}</div> : null}
 
         <div className="mg-stage-arena">
           {hasResult ? (
             <div className={"minigame-result mg-result-board " + (isPassed ? "is-passed" : "is-failed")}>
-              <span className="mg-editorial-cross" aria-hidden="true" />
+              {!isWaiting ? <span className="mg-editorial-cross" aria-hidden="true" /> : null}
               <span className="mg-result-seal" aria-hidden="true">
-                {isPassed ? "CLEAR" : "RETRY"}
+                {isWaiting ? (isPassed ? "挑战通过" : "再接再厉") : isPassed ? "CLEAR" : "RETRY"}
               </span>
               <strong>{isPassed ? "挑战成功" : "挑战未通过"}</strong>
               <p>{isPassed ? resultCopy.passed : resultCopy.failed}</p>
@@ -315,7 +370,7 @@ export function MiniGameHost({
             </div>
           ) : Game ? (
             <div className="mg-board-surface">
-              <span className="mg-editorial-cross" aria-hidden="true" />
+              {!isWaiting ? <span className="mg-editorial-cross" aria-hidden="true" /> : null}
               <Game
                 key={session.session_id}
                 sessionId={session.session_id}

@@ -16,6 +16,7 @@
 /* 加载过场与恢复页全视口居中构图：让卡片轻浮于山水画卷中上方，底部旅人与岔路完整露出 */
 .v2-page.is-xuan-theme.is-loading-stage,
 body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.gal)) {
+  color-scheme: only light;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -756,32 +757,33 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 7px;
   min-height: 46px;
-  padding: 0 24px;
+  padding: 0 22px;
   border-radius: 9999px;
-  border: 1px solid rgba(168, 125, 65, 0.85);
-  background: linear-gradient(180deg, #b98c4d 0%, #9b7035 56%, #8c622b 100%);
-  color: #fffaf0;
+  border: 1px solid #153c38;
+  background: linear-gradient(180deg, #215652 0%, #1c4c48 56%, #18423e 100%);
+  color: #faf5ea;
   font-family: var(--font-serif);
-  font-size: 15.5px;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   cursor: pointer;
   overflow: hidden;
+  white-space: nowrap;
   box-shadow:
-    0 10px 22px -6px rgba(124, 83, 28, 0.44),
-    0 3px 8px rgba(124, 83, 28, 0.2),
-    inset 0 1px 0 rgba(255, 245, 224, 0.36);
-  transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.26s ease, filter 0.24s ease;
+    0 10px 22px -6px rgba(18, 48, 45, 0.42),
+    0 3px 8px rgba(18, 48, 45, 0.2),
+    inset 0 1px 0 rgba(232, 245, 240, 0.26);
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.24s ease, filter 0.22s ease;
 }
 
 .v2-gate-minigame-btn:hover {
-  transform: translateY(-2px) scale(1.012);
-  filter: brightness(1.06);
+  transform: translateY(-2px) scale(1.01);
+  filter: brightness(1.08);
   box-shadow:
-    0 14px 26px -6px rgba(124, 83, 28, 0.52),
-    0 4px 10px rgba(124, 83, 28, 0.24);
+    0 14px 26px -6px rgba(18, 48, 45, 0.5),
+    0 4px 10px rgba(18, 48, 45, 0.24);
 }
 
 .v2-gate-minigame-btn:active {
@@ -792,7 +794,7 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   position: absolute;
   inset: 3px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 246, 226, 0.34);
+  border: 1px solid rgba(228, 204, 162, 0.4);
   pointer-events: none;
 }
 
@@ -803,25 +805,26 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
 }
 
 .v2-gate-minigame-random {
-  min-height: 44px;
+  min-height: 46px;
   padding: 0 16px;
   border-radius: 9999px;
-  border: 1px solid rgba(185, 147, 95, 0.54);
-  background: rgba(255, 251, 243, 0.9);
-  color: #6d4d1d;
+  border: 1px solid rgba(33, 83, 77, 0.34);
+  background: #fffdf8;
+  color: #19443e;
   font-family: var(--font-serif);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   cursor: pointer;
+  white-space: nowrap;
   box-shadow: 0 4px 12px rgba(25, 68, 62, 0.08);
   transition: transform 0.2s ease, background 0.2s ease, border-color 0.2s ease;
 }
 
 .v2-gate-minigame-random:hover {
   transform: translateY(-1.5px);
-  background: #fffdf7;
-  border-color: rgba(168, 125, 65, 0.88);
+  background: #f2f7f5;
+  border-color: rgba(33, 83, 77, 0.62);
 }
 
 /* 序章舞台左上角小游戏入口（与右上角音效按钮对称，不抢正文视觉） */
@@ -1141,6 +1144,20 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
     width: min(244px, 100%);
     min-height: 46px;
     font-size: 16px;
+  }
+  .v2-gate-minigame-entry {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+  .v2-gate-minigame-btn,
+  .v2-gate-minigame-random {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 14px;
+    letter-spacing: 0.04em;
   }
 }
 

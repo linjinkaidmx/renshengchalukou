@@ -163,42 +163,35 @@ afterEach(() => {
 });
 
 describe("等待第一幕生成期间可玩小游戏", () => {
-  it("小游戏选择廊顶部提示会随故事生成、完成和异常状态同步", async () => {
+  it("等待小游戏只显示中性状态，不暴露题材、标题、原始进度消息或错误", async () => {
     const onClose = vi.fn();
-    const baseProps = {
-      open: true,
-      initialMode: "picker" as const,
-      genre: "suspense",
-      storyTitle: "雨夜抉择",
-      onClose,
-    };
+    vi.spyOn(v2Api, "startMinigamePreview").mockResolvedValue({
+      session: makePreviewSession({ title: "台灯证物核查 · 案卷试玩" }),
+    });
+    const baseProps = { open: true, initialMode: "picker" as const, onClose };
     const { rerender } = render(
-      <WaitingMiniGameOverlay
-        {...baseProps}
-        storyStatus={{ ready: false, progressPct: 24, message: "正在检索真实素材…" }}
-      />,
+      <WaitingMiniGameOverlay {...baseProps} storyStatus={{ ready: false }} />,
     );
 
-    expect(await screen.findByText("后台 AI 持续生成中 · 游玩不影响剧情与账本")).toBeInTheDocument();
+    expect(await screen.findByText("正在准备")).toBeInTheDocument();
+    expect(screen.getByText("正在为你准备第一幕。小游戏独立运行，不会影响故事进度。")).toBeInTheDocument();
+    expect(screen.queryByText(/言情|温情|待生成|正在检索真实素材|24%/)).not.toBeInTheDocument();
 
-    rerender(
-      <WaitingMiniGameOverlay
-        {...baseProps}
-        storyStatus={{ ready: true, actReady: true, progressPct: 100 }}
-      />,
-    );
-    expect(screen.getByText("第一幕已准备就绪 · 可随时进入")).toBeInTheDocument();
+    rerender(<WaitingMiniGameOverlay {...baseProps} storyStatus={{ ready: true }} />);
+    expect(screen.getByText("✦ 第一幕已准备好")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "开始阅读 →" })).toBeInTheDocument();
 
-    rerender(
-      <WaitingMiniGameOverlay
-        {...baseProps}
-        storyStatus={{ ready: false, error: "上游模型连接超时" }}
-      />,
-    );
-    expect(screen.getByText("故事生成遇到问题 · 请返回处理")).toBeInTheDocument();
+    rerender(<WaitingMiniGameOverlay {...baseProps} storyStatus={{ ready: false, failed: true }} />);
+    expect(screen.getByText("准备中断")).toBeInTheDocument();
+    expect(screen.queryByText(/上游模型连接超时/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /随机来一局/ }));
+    expect(await screen.findByRole("dialog", { name: "文件核对" })).toBeInTheDocument();
+    expect(screen.queryByText(/案卷试玩|待生成|言情|温情/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "换游戏" })).toBeInTheDocument();
   });
 
-  it("进入游戏、完成结算并返回等待界面时，SSE 持续运行且进度与实时正文不丢失", async () => {
+  it("进入游戏、完成结算并返回等待界面时，SSE 持续运行但半成品正文始终隐藏", async () => {
     let emitOpeningEvent!: (ev: { event: string; data: Record<string, unknown> }) => void;
     const quickSpy = vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
       (_id, onEvent) =>
@@ -206,7 +199,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
           emitOpeningEvent = (ev) => onEvent?.(ev);
           emitOpeningEvent({
             event: "progress",
-            data: { stage: "searching", progress: 24, message: "正在检索真实素材…" },
+            data: { stage: "searching", progress: 24, message: "正在准备故事素材…" },
           });
         }),
     );
@@ -221,46 +214,37 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     });
 
     renderStory();
+    expect(await screen.findByText("正在准备故事素材…")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /玩一局小游戏/ }));
 
-    expect(await screen.findByText("正在检索真实素材…")).toBeInTheDocument();
-    const entryBtn = screen.getByRole("button", { name: /玩一局小游戏/ });
-    fireEvent.click(entryBtn);
-
-    // 游艺选择廊展示正式目录与个人记录
     expect(await screen.findByText("解开线索密码锁")).toBeInTheDocument();
     expect(screen.getByText(/玩过 2 次 · 通关 1 次/)).toBeInTheDocument();
-
-    // 点击具体游戏进入全屏 MiniGameHost
-    const startBtns = screen.getAllByRole("button", { name: "开始游玩 →" });
-    fireEvent.click(startBtns[1]); // clue_lock（经典益智位于旗舰之后）
+    fireEvent.click(screen.getAllByRole("button", { name: "开始玩 →" })[1]);
     await waitFor(() => expect(previewStartSpy).toHaveBeenCalledWith("clue_lock", undefined));
     const dialog = await screen.findByRole("dialog", { name: "解开线索密码锁" });
-    expect(dialog).toBeInTheDocument();
 
-    // 游玩期间后台 SSE 持续推送进度与实时正文片段（全屏游戏内状态条与底层等待页均同步更新）
-    act(() => {
-      emitOpeningEvent({
-        event: "pages",
-        data: { pages: ["第一幕后台已经写完的第一页正文。"], stage: "writing" },
-      });
-    });
-    expect(await within(dialog).findByText(/第一幕正文正在生成 · 已完成 1 页/)).toBeInTheDocument();
+    // 游戏中后台 SSE 仍继续，但正文 delta/pages 不进入小游戏界面。
+    act(() => emitOpeningEvent({
+      event: "pages",
+      data: { pages: ["第一幕后台已经写完的第一页正文。"], stage: "writing" },
+    }));
+    expect(within(dialog).getByText("正在为你准备第一幕。小游戏独立运行，不会影响故事进度。")).toBeInTheDocument();
+    expect(within(dialog).queryByText("第一幕后台已经写完的第一页正文。")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/已完成 1 页/)).not.toBeInTheDocument();
 
-    // 提交小游戏答案并看到隔离说明的结算界面
     fireEvent.keyDown(window, { key: "4" });
     fireEvent.keyDown(window, { key: "7" });
     fireEvent.keyDown(window, { key: "2" });
     fireEvent.click(screen.getByRole("button", { name: "解锁确认" }));
     await waitFor(() => expect(previewSubmitSpy).toHaveBeenCalledWith("mg-preview-1", { code: "472" }));
     expect(await screen.findByText("挑战成功")).toBeInTheDocument();
-    expect(screen.getByText(/不影响当前故事剧情与因果账本/)).toBeInTheDocument();
+    expect(screen.getByText(/成绩已记录，故事仍在准备中/)).toBeInTheDocument();
 
-    // 返回等待界面：原有等待进度与后台刚写出的第一页预览完好保留
     fireEvent.click(screen.getByRole("button", { name: "返回等待界面" }));
-    expect(await screen.findByText("第一幕后台已经写完的第一页正文。")).toBeInTheDocument();
-    expect(screen.getByText("第一幕正文正在生成 · 已完成 1 页")).toBeInTheDocument();
+    expect(screen.queryByText("第一幕后台已经写完的第一页正文。")).not.toBeInTheDocument();
+    expect(screen.queryByText(/已完成 1 页/)).not.toBeInTheDocument();
+    expect(screen.getByText("正在编织第一幕…")).toBeInTheDocument();
 
-    // 严格隔离：只启动过 1 次开局流，绝未触碰剧情分支专用小游戏接口
     expect(quickSpy).toHaveBeenCalledTimes(1);
     expect(storyStartSpy).not.toHaveBeenCalled();
     expect(storyCompleteSpy).not.toHaveBeenCalled();
@@ -287,7 +271,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     });
 
     const { container } = renderStory();
-    expect(await screen.findByText("第一幕正文正在生成…")).toBeInTheDocument();
+    expect(await screen.findByText("正在编织第一幕…")).toBeInTheDocument();
 
     // 通过「🎲 随机开玩」直接进入全屏小游戏
     fireEvent.click(screen.getByRole("button", { name: /随机开玩/ }));
@@ -305,7 +289,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     });
 
     // 1. 游戏不被强行中断：全屏小游戏舞台仍在，且展示「第一幕已就绪」提示条
-    expect(await screen.findByText("✦ 第一幕已就绪")).toBeInTheDocument();
+    expect(await screen.findByText("✦ 第一幕已准备好")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "解开线索密码锁" })).toBeInTheDocument();
     expect(container.querySelector(".gal")).toBeNull();
 
@@ -316,10 +300,10 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     fireEvent.click(screen.getByRole("button", { name: "解锁确认" }));
     await waitFor(() => expect(previewSubmitSpy).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("挑战成功")).toBeInTheDocument();
-    expect(screen.getByText(/第一幕故事已准备完成，退出即可直接进入阅读/)).toBeInTheDocument();
+    expect(screen.getByText(/你可以开始阅读第一幕/)).toBeInTheDocument();
 
     // 3. 用户点击退出小游戏 -> 直接自动进入已生成好的第一幕，不再重新生成
-    fireEvent.click(screen.getAllByRole("button", { name: "进入第一幕 →" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "开始阅读 →" })[0]);
     await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
     expect(screen.getByText("林晚")).toBeInTheDocument();
     expect(quickSpy).toHaveBeenCalledTimes(1);
@@ -332,7 +316,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
         new Promise((_resolve, reject) => {
           onEvent?.({
             event: "progress",
-            data: { stage: "digesting", progress: 42, message: "正在拆解素材…" },
+            data: { stage: "digesting", progress: 42, message: "正在整理故事线索…" },
           });
           rejectOpening = reject;
         }),
@@ -343,7 +327,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     vi.spyOn(v2Api, "submitMinigamePreview").mockRejectedValueOnce(new Error("MINIGAME_SESSION_EXPIRED"));
 
     renderStory();
-    expect(await screen.findByText("正在拆解素材…")).toBeInTheDocument();
+    expect(await screen.findByText("正在整理故事线索…")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /随机开玩/ }));
     expect(await screen.findByRole("dialog", { name: "解开线索密码锁" })).toBeInTheDocument();
@@ -353,14 +337,16 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     fireEvent.keyDown(window, { key: "7" });
     fireEvent.keyDown(window, { key: "2" });
     fireEvent.click(screen.getByRole("button", { name: "解锁确认" }));
-    expect(await screen.findByText(/本局小游戏会话已过期，成绩未能记录/)).toBeInTheDocument();
+    expect(await screen.findByText(/本局会话已过期，成绩未能保存/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重开一局" })).toBeInTheDocument();
 
     // 后台故事 SSE 出错 -> 游戏覆盖层不被意外卸载，且必须展示故事异常告警，不遮挡必要错误提示
     await act(async () => {
       rejectOpening(new Error("上游模型连接超时"));
     });
-    expect(await screen.findByText(/后台故事连接出现异常：上游模型连接超时/)).toBeInTheDocument();
+    const activeDialog = screen.getByRole("dialog", { name: "解开线索密码锁" });
+    expect(await within(activeDialog).findByText("准备中断")).toBeInTheDocument();
+    expect(within(activeDialog).queryByText("上游模型连接超时")).not.toBeInTheDocument();
 
     // 点击「返回处理 →」回到恢复页即可一键续接故事
     fireEvent.click(screen.getByRole("button", { name: "返回处理 →" }));
@@ -373,7 +359,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
         new Promise(() => {
           onEvent?.({
             event: "progress",
-            data: { stage: "searching", progress: 20, message: "正在检索真实素材…" },
+            data: { stage: "searching", progress: 20, message: "正在准备故事素材…" },
           });
         }),
     );
@@ -383,7 +369,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     vi.spyOn(v2Api, "startMinigamePreview").mockResolvedValue({
       session: makePreviewSession(),
     });
-    vi.spyOn(v2Api, "submitMinigamePreview")
+    const submitSpy = vi.spyOn(v2Api, "submitMinigamePreview")
       .mockRejectedValueOnce(new Error("临时超时"))
       .mockResolvedValueOnce({
         session: makePreviewSession({ status: "committed", result: "passed" }),
@@ -391,30 +377,32 @@ describe("等待第一幕生成期间可玩小游戏", () => {
       });
 
     renderStory();
-    expect(await screen.findByText("正在检索真实素材…")).toBeInTheDocument();
+    expect(await screen.findByText("正在准备故事素材…")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /玩一局小游戏/ }));
-    expect(await screen.findByText(/小游戏目录暂时无法加载/)).toBeInTheDocument();
+    expect(await screen.findByText(/小游戏列表暂时无法加载/)).toBeInTheDocument();
 
-    // 点击重新加载目录成功
-    fireEvent.click(screen.getByRole("button", { name: "重新加载目录" }));
+    // 点击重新加载成功
+    fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
     expect(await screen.findByText("解开线索密码锁")).toBeInTheDocument();
 
     // 开始游玩并触发一次提交失败 -> 重试提交成功
-    fireEvent.click(screen.getAllByRole("button", { name: "开始游玩 →" })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: "开始玩 →" })[1]);
     expect(await screen.findByRole("dialog", { name: "解开线索密码锁" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "4" });
     fireEvent.keyDown(window, { key: "7" });
     fireEvent.keyDown(window, { key: "2" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "解锁确认" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "解锁确认" }));
 
-    expect(await screen.findByText(/本局成绩提交失败（临时超时）/)).toBeInTheDocument();
+    await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/成绩暂时没有保存成功/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "重试提交成绩" }));
     expect(await screen.findByText("挑战成功")).toBeInTheDocument();
     expect(screen.getByText(/得分 88/)).toBeInTheDocument();
   });
 
-  it("用户中途提前退出小游戏，继续显示原有等待进度，且可随时再次进入；三开头确认页也支持等待小游戏", async () => {
+  it("用户中途退出小游戏仍隐藏半成品正文；开头确认页也支持独立等待小游戏", async () => {
     let emitOpeningEvent!: (ev: { event: string; data: Record<string, unknown> }) => void;
     const quickSpy = vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
       (_id, onEvent) =>
@@ -422,7 +410,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
           emitOpeningEvent = (ev) => onEvent?.(ev);
           emitOpeningEvent({
             event: "progress",
-            data: { stage: "digesting", progress: 45, message: "正在精读并拆分真实素材" },
+            data: { stage: "digesting", progress: 45, message: "正在整理故事线索…" },
           });
         }),
     );
@@ -431,7 +419,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     });
 
     renderStory();
-    expect(await screen.findByText("正在精读并拆分真实素材")).toBeInTheDocument();
+    expect(await screen.findByText("正在整理故事线索…")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /随机开玩/ }));
     expect(await screen.findByRole("dialog", { name: "解开线索密码锁" })).toBeInTheDocument();
@@ -440,10 +428,11 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     act(() => {
       emitOpeningEvent({ event: "delta", data: { text: "实时写出的中途正文片段。" } });
     });
-    fireEvent.click(screen.getByRole("button", { name: "← 返回等待界面" }));
+    fireEvent.click(screen.getByRole("button", { name: "← 返回" }));
 
     expect(screen.queryByRole("dialog", { name: "解开线索密码锁" })).not.toBeInTheDocument();
-    expect(await screen.findByText("实时写出的中途正文片段。")).toBeInTheDocument();
+    expect(screen.queryByText("实时写出的中途正文片段。")).not.toBeInTheDocument();
+    expect(screen.getByText("正在编织第一幕…")).toBeInTheDocument();
     expect(quickSpy).toHaveBeenCalledTimes(1);
 
     // 验证 V2OpeningPage（非 fast_open 确认开局链路）在确认生成期间同样支持玩小游戏且完成后不打断
@@ -470,7 +459,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     vi.spyOn(v2Api, "confirmOpeningStream").mockImplementation(
       (_rid, _oid, onProgress) =>
         new Promise((resolve) => {
-          onProgress?.({ stage: "rewrite_story", progress: 60, message: "防 OOC 融合改写中…" });
+          onProgress?.({ stage: "rewrite_story", progress: 60, message: "正在编织第一幕…" });
           finishConfirm = resolve;
         }),
     );
@@ -486,7 +475,7 @@ describe("等待第一幕生成期间可玩小游戏", () => {
 
     const confirmBtn = await screen.findByRole("button", { name: /选定此开头作为定基文并进入故事/ });
     fireEvent.click(confirmBtn);
-    expect(await screen.findByText("防 OOC 融合改写中…")).toBeInTheDocument();
+    expect(await screen.findByText("正在编织第一幕…")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /随机开玩/ }));
     expect(await screen.findByRole("dialog", { name: "解开线索密码锁" })).toBeInTheDocument();
@@ -500,9 +489,9 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     });
 
     // 不中断正在玩的游戏，只显示已就绪提示；退出后直接跳转故事页
-    expect(await screen.findByText("✦ 第一幕已就绪")).toBeInTheDocument();
+    expect(await screen.findByText("✦ 第一幕已准备好")).toBeInTheDocument();
     expect(screen.queryByText("已进入故事第一幕页面")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "进入第一幕 →" }));
+    fireEvent.click(screen.getByRole("button", { name: "开始阅读 →" }));
     expect(await screen.findByText("已进入故事第一幕页面")).toBeInTheDocument();
   });
 });

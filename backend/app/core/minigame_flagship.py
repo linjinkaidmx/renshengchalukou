@@ -1,7 +1,7 @@
-"""6 款高质感 Steam / 4399 旗舰过场小游戏适配器。
+"""6 款高质感 Steam / 4399 过场小游戏适配器。
 
 包含：
-1. `evidence_desk`（证物核查台 —— Steam《Papers, Please》桌面交叉审阅盖章）
+1. `evidence_desk`（文件核对 —— 对照记录找出错误并作出判断）
 2. `dino_runner`（极速小恐龙快跑 —— Chrome 小恐龙 × 4399 横版跑酷）
 3. `bullet_dodge`（狭路弹幕突围 —— 《Undertale》战斗框 + 4399《坚持 20 秒》）
 4. `gold_grapple`（限时打捞 —— 4399《黄金矿工》摆钩寻证）
@@ -27,7 +27,7 @@ def _ensure_no_forged_flags(answer: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 1. 证物核查台 (evidence_desk) —— 多卷交叉比对 + 5 类隐蔽破绽找茬
+# 1. 文件核对 (evidence_desk) —— 对照正确记录找出错误
 # ---------------------------------------------------------------------------
 
 _LOOKALIKE_CHAR_MAP: dict[str, str] = {
@@ -79,90 +79,90 @@ def _swap_code_chars(code: str) -> str:
 
 _DESK_CASE_SPECS: tuple[dict[str, Any], ...] = (
     {
-        "doc_type": "内部保密核验单",
-        "title": "项目资料调阅与费用核准联",
+        "doc_type": "资料调阅单",
+        "title": "项目资料与费用核对",
         "stamp_code": "DOC-407B",
-        "person_label": "签发责任人",
-        "code_label": "工牌与案卷号",
+        "person_label": "经办人",
+        "code_label": "工牌编号",
         "badge_valid": "B-0381",
-        "math_label": "核算与合计",
+        "math_label": "费用计算",
         "unit_price": 1250,
         "qty": 4,
         "math_bad": 5400,
-        "schedule_label": "核准日期与时段",
+        "schedule_label": "日期与时间",
         "valid_window_ref": "2026-10-10 ~ 2026-10-18 · 09:00-22:30",
         "valid_schedule": "2026-10-14 · 20:15-21:40",
         "bad_schedule_choices": ["2026-10-21 · 20:15-21:40", "2026-10-14 · 22:40-21:55"],
-        "auth_label": "授权区域与签批",
+        "auth_label": "授权范围",
         "auth_zone_suffix": "A/B区",
         "valid_auth_suffix": "A区 · 单人复核",
         "overreach_zone": "核心机密C库 · 单人复核",
     },
     {
-        "doc_type": "夜间值班交接单",
-        "title": "库房出入登记与器材清点联",
+        "doc_type": "值班登记单",
+        "title": "库房出入与器材清点",
         "stamp_code": "SEC-119A",
-        "person_label": "值班登记人",
-        "code_label": "备案工牌编号",
+        "person_label": "值班人",
+        "code_label": "工牌编号",
         "badge_valid": "SEC-2749",
-        "math_label": "清点明细与估值",
+        "math_label": "清点数量与金额",
         "unit_price": 1600,
         "qty": 3,
         "math_bad": 4500,
-        "schedule_label": "登记日期与进出",
+        "schedule_label": "登记日期与时间",
         "valid_window_ref": "2026-10-12 ~ 2026-10-20 · 18:00-23:00",
         "valid_schedule": "2026-10-16 · 21:10-22:25",
         "bad_schedule_choices": ["2026-10-23 · 21:10-22:25", "2026-10-16 · 22:35-21:50"],
-        "auth_label": "核准库房与权限",
+        "auth_label": "库房权限",
         "auth_zone_suffix": "东翼资料室",
-        "valid_auth_suffix": "东翼资料室 · 常规权限",
+        "valid_auth_suffix": "已批准 · 常规权限",
         "overreach_zone": "顶层财务金库 · 越级开启",
     },
     {
-        "doc_type": "紧急差旅结算单",
-        "title": "专票报销与行程复核凭证",
+        "doc_type": "差旅报销单",
+        "title": "差旅费用与行程核对",
         "stamp_code": "FIN-8824",
-        "person_label": "报销申报人",
-        "code_label": "财务备案编码",
+        "person_label": "报销人",
+        "code_label": "财务编号",
         "badge_valid": "FIN-8824",
-        "math_label": "单日标准与总计",
+        "math_label": "费用计算",
         "unit_price": 850,
         "qty": 6,
         "math_bad": 5300,
-        "schedule_label": "行程日期与班次",
+        "schedule_label": "出行日期与时间",
         "valid_window_ref": "2026-10-08 ~ 2026-10-19 · 06:00-22:00",
         "valid_schedule": "2026-10-15 · 14:20-16:05",
         "bad_schedule_choices": ["2026-10-24 · 14:20-16:05", "2026-10-15 · 19:40-18:10"],
-        "auth_label": "审批区域与额度",
+        "auth_label": "报销范围",
         "auth_zone_suffix": "华东驻点",
-        "valid_auth_suffix": "华东驻点 · 专票已核",
+        "valid_auth_suffix": "专票已核 · 常规额度",
         "overreach_zone": "跨境特批通道 · 无主管联签",
     },
     {
-        "doc_type": "实训借用留档单",
-        "title": "晚间设备调拨与归还回执",
+        "doc_type": "设备借用单",
+        "title": "设备借用与归还记录",
         "stamp_code": "LAB-3519",
-        "person_label": "借用负责人",
-        "code_label": "登记借用编号",
+        "person_label": "借用人",
+        "code_label": "借用编号",
         "badge_valid": "LAB-3519",
-        "math_label": "器材数量与押金",
+        "math_label": "设备数量与押金",
         "unit_price": 900,
         "qty": 5,
         "math_bad": 4800,
-        "schedule_label": "借用日期与归还",
+        "schedule_label": "借用与归还时间",
         "valid_window_ref": "2026-10-09 ~ 2026-10-22 · 08:30-22:30",
         "valid_schedule": "2026-10-17 · 19:00-21:15",
         "bad_schedule_choices": ["2026-10-27 · 19:00-21:15", "2026-10-17 · 21:50-20:40"],
-        "auth_label": "借用场所与审批",
-        "auth_zone_suffix": "三号实验楼",
-        "valid_auth_suffix": "三号实验楼 · 导师已核",
+        "auth_label": "借用权限",
+        "auth_zone_suffix": "设备借用区",
+        "valid_auth_suffix": "导师已核 · 常规权限",
         "overreach_zone": "封存特区实验室 · 越权领用",
     },
 )
 
 
 class EvidenceDeskGame:
-    """证物核查台：50 秒内交叉比对系统备案底档与 3 份案卷，识破 5 类隐蔽伪造并盖章裁决。"""
+    """文件核对：限时对照正确记录检查 3 份文件，并判断通过或驳回。"""
 
     game_type = "evidence_desk"
 
@@ -262,10 +262,10 @@ class EvidenceDeskGame:
                 flaw_key = "auth"
 
             reference = [
-                {"label": "备案责任人", "value": person_ref},
-                {"label": "备案编码", "value": code_ref},
-                {"label": "核准窗口", "value": spec["valid_window_ref"]},
-                {"label": "授权范围", "value": zone_ref},
+                {"label": "登记人", "value": person_ref},
+                {"label": "编号", "value": code_ref},
+                {"label": "允许时间", "value": spec["valid_window_ref"]},
+                {"label": "允许地点", "value": zone_ref},
             ]
             fields = [
                 {"key": "person", "label": spec["person_label"], "value": person_val},
@@ -275,9 +275,9 @@ class EvidenceDeskGame:
                 {"key": "auth", "label": spec["auth_label"], "value": auth_val},
             ]
             rules = [
-                "签发/责任人姓名及工牌编码须与右侧「系统备案底档」逐字完全一致（谨防形近字与错位数字）",
-                "须核对单价×数量与合计金额是否算术相符，且日期时段在核准窗口内并遵循先后顺序",
-                "授权场所与审批权限不得超出系统备案范围；全部相符才可放行",
+                "姓名和编号必须与右侧正确记录完全一致。",
+                "单价 × 数量必须等于合计金额；办理时间必须在允许时间内。",
+                "办理地点和权限不能超出右侧记录。",
             ]
 
             docs_payload.append(

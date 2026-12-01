@@ -8,23 +8,21 @@ afterEach(() => {
 });
 
 describe("OpeningGate", () => {
-  it("加载态展示古典海棠牌匾、四步里程碑与等待态按钮", () => {
+  it("加载态展示清楚的准备进度，不暴露题材或后端原始消息", () => {
     const onStart = vi.fn();
     const { container } = render(
       <OpeningGate
         ready={false}
         exiting={false}
         stage="materials_ready"
-        statusMessage="素材就位，正在判断怎么用、然后落笔…"
-        genreLabel="言情·温情"
         onStart={onStart}
       />,
     );
 
     expect(screen.getByText("第一幕 · 序章")).toBeInTheDocument();
-    expect(screen.getByText("正在为你梳理第一幕正文")).toBeInTheDocument();
-    expect(screen.getByText("素材就位，正在判断怎么用、然后落笔…")).toBeInTheDocument();
-    expect(screen.getByText("言情·温情")).toBeInTheDocument();
+    expect(screen.getByText("正在为你准备第一幕")).toBeInTheDocument();
+    expect(screen.getByText("正在编织第一幕…")).toBeInTheDocument();
+    expect(screen.queryByText(/言情|温情|素材就位/)).not.toBeInTheDocument();
 
     const steps = container.querySelectorAll(".v2-gate-step");
     expect(steps).toHaveLength(4);
@@ -49,7 +47,6 @@ describe("OpeningGate", () => {
         ready
         exiting={false}
         stage="ready"
-        genreLabel="现实·克制"
         onStart={onStart}
       />,
     );
@@ -67,42 +64,34 @@ describe("OpeningGate", () => {
     expect(container.querySelector(".v2-gate-cta__ripple")).not.toBeNull();
   });
 
-  it("支持流式预览翻页与退场过渡状态类", () => {
-    const onDraftIndexChange = vi.fn();
+  it("退场时不渲染任何未完成的故事正文", () => {
     const { container } = render(
       <OpeningGate
         ready
         exiting
-        previewPages={["第一页正文内容。", "第二页正文内容。"]}
-        draftIndex={0}
-        onDraftIndexChange={onDraftIndexChange}
         onStart={vi.fn()}
       />,
     );
 
-    expect(container.querySelector(".v2-opening-gate")).toHaveClass("is-exiting", "has-preview");
-    expect(screen.getByText("第一页正文内容。")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    expect(onDraftIndexChange).toHaveBeenCalledWith(1);
+    expect(container.querySelector(".v2-opening-gate")).toHaveClass("is-exiting");
+    expect(container.querySelector(".v2-opening-gate")).not.toHaveClass("has-preview");
+    expect(screen.queryByText(/第一页正文|第二页正文/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "开始你的故事" })).toBeDisabled();
   });
 
-  it("将尚未完成的 delta 正文作为临时页展示，并标记正在生成", () => {
+  it("写作阶段只显示固定的中性状态，不显示 delta 或已生成页数", () => {
     render(
       <OpeningGate
         ready={false}
         exiting={false}
         stage="writing"
-        previewPages={["已经完成的第一页。"]}
-        liveText="正在逐字生成的第二页。"
-        draftIndex={1}
         onStart={vi.fn()}
       />,
     );
 
-    expect(screen.getByText("正在逐字生成的第二页。")).toBeInTheDocument();
-    expect(screen.getByText("第 2 页 · 正在生成")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "上一页" })).toBeEnabled();
+    expect(screen.getByText("正在编织第一幕…")).toBeInTheDocument();
+    expect(screen.queryByText(/已经完成的第一页|正在逐字生成|已生成 \d+ 页/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "上一页" })).not.toBeInTheDocument();
   });
 
   it("等待态传入 onOpenMiniGame 时展示玩一局小游戏与随机开玩入口，就绪态自动收起", () => {
@@ -112,7 +101,6 @@ describe("OpeningGate", () => {
         ready={false}
         exiting={false}
         stage="writing"
-        statusMessage="第一幕正文正在生成…"
         onStart={vi.fn()}
         onOpenMiniGame={onOpenMiniGame}
       />,

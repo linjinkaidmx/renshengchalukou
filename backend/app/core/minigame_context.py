@@ -649,37 +649,37 @@ def build_evidence_desk_config(
     *,
     base_config: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """构造结合剧情人物与地点的证物核查台配置。"""
+    """构造结合剧情人物与地点的文件核对配置。"""
     actor, other, place = _pick_story_actors_and_place(node, target_choice, run)
     raw_label = re.sub(r"\s+", "", target_choice.label or "").strip()
     short_label = raw_label[:14] + ("…" if len(raw_label) > 14 else "")
-    title = "台灯证物核查"
+    title = "文件核对"
     config = dict(base_config or {})
     config.update(
         {
             "actor_name": actor,
             "other_name": other,
             "place_name": place,
-            "context_note": f"围绕「{short_label}」比对系统底档与 3 份案卷真伪" if short_label else "",
+            "context_note": f"围绕「{short_label}」核对 3 份文件与正确记录" if short_label else "对照右侧正确记录，检查 3 份文件。",
         }
     )
     return title, config
 
 
 def build_preview_evidence_desk_config() -> tuple[str, dict[str, Any]]:
-    """实验室试玩专用证物核查台配置。"""
+    """等待小游戏专用配置：不读取故事题材、标题、人物或剧情上下文。"""
     rng = secrets.SystemRandom()
     samples = [
-        ("温知许", "陆则衍", "东区档案室", "50 秒内比对系统底档，找出形近字、错账或越权破绽"),
-        ("顾沉", "苏晴", "城西车站", "交叉核验差旅单据、工牌编号与行程先后"),
-        ("沈知", "林晚", "三号实验楼", "复核晚间调拨清单与授权范围"),
+        ("温知许", "陆则衍", "东区档案室"),
+        ("顾沉", "苏晴", "城西车站"),
+        ("沈知", "林晚", "三号实验楼"),
     ]
-    actor, other, place, note = rng.choice(samples)
-    return "台灯证物核查 · 案卷试玩", {
+    actor, other, place = rng.choice(samples)
+    return "文件核对", {
         "actor_name": actor,
         "other_name": other,
         "place_name": place,
-        "context_note": note,
+        "context_note": "限时 50 秒核对 3 份文件。发现错误，先点选错误项再驳回；全部一致，就选择通过。",
     }
 
 
