@@ -18,9 +18,12 @@ from uuid import uuid4
 from app.core.compose_agent import (
     _GENRE_ACTION_POOLS,
     _GENRE_HEURISTIC_SCENES,
+    _TAG_BODY_OPEN,
+    _TAG_PLAN_OPEN,
     _best_excerpt,
     _de_ai,
     completed_stream_pages,
+    extract_stream_body,
     _parse_model_output,
     _split_pages,
     _to_second_person,
@@ -456,52 +459,73 @@ class ContinuationWriterAgent(DynamicLLMAgent):
             return pages, "\n\n".join(pages)
         prefix = list(work.get("pages") or [])
         plan = str(work.get("plan") or "")
-        system += (
+        base_system = system + (
             "\n【人称与人物账本铁律】引号外叙述、心理、动作描写必须 100% 使用第二人称「你」「你的」「你们」，"
             "严禁在引号外漏出第一人称「我」「我的」或用第三人称称呼主角；"
             "凡与「你」对话或互动的已知人物，必须严格沿用人物账本中登记的唯一姓名，严禁中途改名，"
             "严禁照抄参考素材里的原帖人名。"
-            "\n允许使用 <<<PLAN>>> 与 <<<BODY>>> 私有规划标记；正文仍按原有完整分页、篇幅及逻辑要求生成。若是结局，计划因果收束而不是新选项。"
+        )
+        base_prompt = prompt
+        planned_system = base_system + (
+            "\n允许使用 <<<PLAN>>> 与 <<<BODY>>> 私有规划标记；<<<BODY>>> 仅在规划结束、正文开始前出现一次，"
+            "严禁在正文末尾重复或闭合 <<<BODY>>>；正文仍按原有完整分页、篇幅及逻辑要求生成。若是结局，计划因果收束而不是新选项。"
         )
         if prefix:
-            prompt += (
+            prefix_tail = (
                 "\n【已完成、不可改写的正文】\n" + "\n---PAGE---\n".join(prefix)
                 + "\n【已定计划】" + plan
                 + f"\n从最后一页之后继续，只写余下约 {max(1, pages_range[0]-len(prefix))}"
                   f"~{max(1, pages_range[1]-len(prefix))} 页，绝对不要重复已完成正文，沿用原计划。"
             )
+            planned_prompt = base_prompt + prefix_tail
+            retry_prefix_prompt = base_prompt + (
+                "\n【已完成、不可改写的正文】\n" + "\n---PAGE---\n".join(prefix)
+                + f"\n从最后一页之后继续，只写余下约 {max(1, pages_range[0]-len(prefix))}"
+                  f"~{max(1, pages_range[1]-len(prefix))} 页，绝对不要重复已完成正文。"
+            )
         else:
-            prompt += (
+            planned_prompt = base_prompt + (
                 "\n先用 <<<PLAN>>> 开始输出简洁的私有章节计划：事件因果、关键线索/伏笔、"
-                "最终悬停点及三条可行抉择；再输出 <<<BODY>>>，随后只写面向玩家的正文，"
+                "最终悬停点及三条可行抉择；再输出一次 <<<BODY>>>，随后只写面向玩家的正文（严禁在文末重复输出 <<<BODY>>>），"
                 "各完整页以 ---PAGE--- 分隔。计划不要出现在正文。"
             )
+            retry_prefix_prompt = base_prompt
         work["stage"] = "writing"
         started = time.perf_counter()
         stream = getattr(self.llm, "stream_text", None)
-        body = ""
+        logger = logging.getLogger(__name__)
+        pages: list[str] = []
         retry_reason = ""
         for attempt in range(2):
-            cur_system = system
-            cur_prompt = prompt
-            if attempt > 0:
-                if retry_reason == "short":
-                    cur_system = system + (
+            if attempt == 0:
+                cur_system = planned_system
+                cur_prompt = planned_prompt
+            else:
+                work["pages"] = list(prefix)
+                if retry_reason in ("short", "empty"):
+                    cur_system = base_system + (
                         f"\n\n【重要纠偏】必须完整写出 {pages_range[0]}~{pages_range[1]} 页小说正文，"
-                        "并以 ---PAGE--- 分页，严禁过短草草收尾。"
+                        "并以 ---PAGE--- 分页，严禁过短、留空或只写标题/计划。"
+                        "严禁输出任何尖括号标记、选项分隔符、旁白分隔符或 Markdown # 标题。"
                     )
-                    cur_prompt = prompt + (
-                        f"\n\n【重要纠偏】上一轮续写正文过短且未按要求分页。"
-                        f"请重新完整写出 {pages_range[0]}~{pages_range[1]} 页（每页 {page_chars[0]}~{page_chars[1]} 字），"
-                        "用 ---PAGE--- 分隔。"
+                    cur_prompt = retry_prefix_prompt + (
+                        f"\n\n【重要纠偏】上一轮未输出有效完整正文。"
+                        f"请直接从第二人称故事正文第一句开始续写 {pages_range[0]}~{pages_range[1]} 页（每页 {page_chars[0]}~{page_chars[1]} 字），"
+                        "用 ---PAGE--- 分隔；严禁输出任何尖括号规划标记、选项列表、创作大纲或 # 标题！"
                     )
                 else:
-                    cur_system = system + "\n\n【重要纠偏】严禁输出创作方案、章节定位、大纲分析、Markdown标题（#）或写作思考过程。"
-                    cur_prompt = prompt + "\n\n【重要纠偏】上一轮输出了非正文的策划/思考文本。请直接从第二人称故事正文第一句开始续写，禁止任何 # 标题或大纲列表！"
+                    cur_system = base_system + (
+                        "\n\n【重要纠偏】严禁输出创作方案、章节定位、大纲分析、Markdown标题（#）、写作思考过程，"
+                        "以及任何尖括号规划标记、选项或旁白分隔符。"
+                    )
+                    cur_prompt = retry_prefix_prompt + (
+                        "\n\n【重要纠偏】上一轮输出了非正文的策划/思考文本或未闭合标记。"
+                        "请直接从第二人称故事正文第一句开始续写，用 ---PAGE--- 分页，"
+                        "严禁输出任何尖括号标记、# 标题或大纲列表！"
+                    )
             raw = ""
             first_token = False
             aborted_outline = False
-            pending_pages: list[str] = []
             released = False
             if stream is None:
                 # Compatibility for injected legacy/mock gateways, not a live-path fallback.
@@ -522,17 +546,19 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                         first_token = True
                         work["ttft_ms"] = (time.perf_counter() - started) * 1000
                     raw += chunk
-                    if "<<<PLAN>>>" in raw and "<<<BODY>>>" in raw:
-                        work["plan"] = raw.split("<<<PLAN>>>", 1)[1].split("<<<BODY>>>", 1)[0].strip()
-                    body_so_far = raw.split("<<<BODY>>>", 1)[-1] if "<<<BODY>>>" in raw else raw
-                    in_private_plan = "<<<PLAN>>>" in raw and "<<<BODY>>>" not in raw
+                    plan_m = _TAG_PLAN_OPEN.search(raw)
+                    body_m = _TAG_BODY_OPEN.search(raw)
+                    if plan_m and body_m and body_m.start() > plan_m.end():
+                        work["plan"] = raw[plan_m.end():body_m.start()].strip()
+                    body_so_far = extract_stream_body(raw) if (plan_m or body_m) else raw
+                    in_private_plan = bool(plan_m and not body_m)
                     if not released:
                         if not in_private_plan and looks_like_planning_outline(body_so_far):
                             aborted_outline = True
                             retry_reason = "outline"
                             break
                         if not in_private_plan and (
-                            len(body_so_far) >= 180 or "---PAGE---" in body_so_far or "<<<BODY>>>" in raw
+                            len(body_so_far) >= 180 or "---PAGE---" in body_so_far or bool(body_m)
                         ):
                             released = True
                         else:
@@ -542,65 +568,104 @@ class ContinuationWriterAgent(DynamicLLMAgent):
                         for p in completed_stream_pages(raw, pack, max(1, pages_range[1] - len(prefix)))
                     ]
                     if new_pages:
-                        pending_pages = [*prefix, *new_pages]
-                        work["pages"] = pending_pages
+                        work["pages"] = [*prefix, *new_pages]
                         work.setdefault("first_page_ms", (time.perf_counter() - started) * 1000)
+
+            def _log_diag(reason: str, cand: str = "", p_pages: list[str] | None = None) -> None:
+                p_cnt = len(p_pages) if p_pages is not None else 0
+                p_chars = sum(len(p) for p in p_pages) if p_pages else 0
+                logger.warning(
+                    "continuation_agent %s attempt=%d raw_len=%d clean_len=%d parsed_pages=%d parsed_chars=%d "
+                    "markers(plan=%d,body=%d,page=%d,choices=%d,kanshan=%d) head=%r tail=%r",
+                    reason, attempt, len(raw), len(cand), p_cnt, p_chars,
+                    len(_TAG_PLAN_OPEN.findall(raw)), len(_TAG_BODY_OPEN.findall(raw)),
+                    raw.count("---PAGE---"), raw.count("CHOICES"), raw.count("KANSHAN"),
+                    raw[:120], raw[-120:] if len(raw) > 120 else "",
+                )
+
             if aborted_outline:
-                logging.getLogger(__name__).warning("continuation_agent detected planning outline in stream head; retrying cleanly")
+                _log_diag("detected planning outline in stream head; retrying cleanly")
+                work["pages"] = list(prefix)
                 continue
-            if not raw or len(raw.strip()) < (30 if prefix else 160):
+            if _TAG_PLAN_OPEN.search(raw) and not _TAG_BODY_OPEN.search(raw):
+                _log_diag("incomplete plan without body marker")
                 if attempt == 0:
-                    retry_reason = "short"
+                    retry_reason = "incomplete_plan"
+                    work["pages"] = list(prefix)
                     continue
-                raise LLMCallError("ContinuationWriterAgent 未获取有效完整正文")
-            candidate_body = raw.split("<<<BODY>>>", 1)[-1] if "<<<BODY>>>" in raw else raw
-            if "<<<PLAN>>>" in candidate_body:
                 raise LLMCallError("章节规划未完成，未获得有效正文")
+
+            candidate_body = extract_stream_body(raw)
             if looks_like_planning_outline(candidate_body):
+                _log_diag("output looked like planning outline", candidate_body)
                 if attempt == 0:
                     retry_reason = "outline"
-                    logging.getLogger(__name__).warning("continuation_agent output looked like planning outline; retrying cleanly")
+                    work["pages"] = list(prefix)
                     continue
                 raise LLMCallError("续写模型返回了创作大纲而非故事正文，未提交无效内容")
+
             clean_candidate = sanitize_story_prose(candidate_body)
+            explicit = "---PAGE---" in clean_candidate
+            if explicit:
+                parsed_pages = [
+                    normalize_narration_second_person(p)
+                    for p in completed_stream_pages(
+                        clean_candidate, pack, max(1, pages_range[1] - len(prefix)), final=True
+                    )
+                ]
+            else:
+                parsed_pages, _, _ = _parse_model_output(
+                    clean_candidate, pack=pack,
+                    pages_range=(max(1, pages_range[0] - len(prefix)), max(1, pages_range[1] - len(prefix))),
+                    page_chars=page_chars,
+                )
+                parsed_pages = [normalize_narration_second_person(p) for p in parsed_pages]
+            parsed_pages = [p for p in parsed_pages if p.strip()]
+            parsed_chars = sum(len(p) for p in parsed_pages)
+
+            if not parsed_pages:
+                _log_diag("parsed pages empty", clean_candidate, parsed_pages)
+                if attempt == 0:
+                    retry_reason = "empty"
+                    work["pages"] = list(prefix)
+                    continue
+                if not prefix:
+                    raise LLMCallError("续写正文为空")
+                raise LLMCallError("ContinuationWriterAgent 未获取有效完整正文")
+
+            min_chars = 30 if prefix else (80 if explicit and len(parsed_pages) >= 2 else 160)
+            if parsed_chars < min_chars:
+                _log_diag("parsed pages too short", clean_candidate, parsed_pages)
+                if attempt == 0:
+                    retry_reason = "short"
+                    work["pages"] = list(prefix)
+                    continue
+                raise LLMCallError("ContinuationWriterAgent 未获取有效完整正文")
+
             if (
                 attempt == 0
                 and not prefix
                 and getattr(self.llm, "strict_required", False)
-                and "---PAGE---" not in raw
-                and len(clean_candidate) < 220
+                and not explicit
+                and parsed_chars < 220
             ):
+                _log_diag("output too short/unpaged", clean_candidate, parsed_pages)
                 retry_reason = "short"
-                logging.getLogger(__name__).warning(
-                    "continuation_agent output too short/unpaged (chars=%d); retrying cleanly",
-                    len(clean_candidate),
-                )
+                work["pages"] = list(prefix)
                 continue
-            body = clean_candidate
+
+            pages = [*prefix, *parsed_pages]
             break
         else:
             raise LLMCallError("续写模型连续返回创作大纲而非故事正文，未提交无效内容")
-        explicit = "---PAGE---" in body
-        if explicit:
-            pages = [
-                normalize_narration_second_person(p)
-                for p in completed_stream_pages(body, pack, max(1, pages_range[1] - len(prefix)), final=True)
-            ]
-        else:
-            pages, _, _ = _parse_model_output(
-                body, pack=pack,
-                pages_range=(max(1, pages_range[0]-len(prefix)), max(1, pages_range[1]-len(prefix))),
-                page_chars=page_chars,
-            )
-            pages = [normalize_narration_second_person(p) for p in pages]
-        pages = [*prefix, *pages]
+
         if not pages:
             raise LLMCallError("续写正文为空")
         work["pages"] = pages
         work["body_complete"] = True
         work["writing_ms"] = (time.perf_counter() - started) * 1000
         work["stage"] = "validating_choices"
-        logging.getLogger(__name__).info(
+        logger.info(
             "narrative_stream ttft_ms=%s first_page_ms=%s writing_ms=%.1f pages=%s",
             work.get("ttft_ms"), work.get("first_page_ms"), work["writing_ms"], len(pages),
         )

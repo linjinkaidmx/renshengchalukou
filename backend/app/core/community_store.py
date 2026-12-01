@@ -73,6 +73,7 @@ def _row_to_post(
         "poster_style": str(row["poster_style"] or "xuan"),
         "likes_count": int(row["likes_count"] or 0),
         "replays_count": int(row["replays_count"] or 0),
+        "status": str(row["status"] or "published"),
         "created_at": str(row["created_at"]),
         "updated_at": str(row["updated_at"]),
         "liked_by_me": post_id in liked_ids if liked_ids is not None else False,
@@ -164,6 +165,132 @@ class CommunityStore:
             [key, *post_ids],
         ).fetchall()
         return {str(r["post_id"]) for r in rows}
+
+    def ensure_share_link(
+        self,
+        *,
+        run_id: str,
+        actor: Actor,
+        author_nickname: str,
+        title: str,
+        genre: str,
+        genre_label: str,
+        tone: str,
+        theme: str,
+        cover_url: str,
+        quote: str,
+        choice_trail: list[str],
+        ending_excerpt: str,
+        stage_count: int,
+        poster_style: str = "xuan",
+    ) -> dict[str, Any]:
+        """确保已完结故事拥有可用于扫码/链接直达的专属分享 ID。
+
+        若已公开发布到社区广场（published），原样保留已发布内容；否则创建或刷新 unlisted 私密分享记录，
+        不出现在社区广场列表中，但扫码可阅读完整故事。
+        """
+        now_iso = utc_now().isoformat()
+        clean_style = poster_style if poster_style in VALID_POSTER_STYLES else "xuan"
+        trail_json = json.dumps(list(choice_trail), ensure_ascii=False)
+        with self._lock:
+            conn = self._connect()
+            try:
+                existing = conn.execute(
+                    "SELECT * FROM community_posts WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if existing is not None and str(existing["status"]) == "published":
+                    post_id = str(existing["post_id"])
+                    liked = self._liked_set(conn, actor, [post_id])
+                    return _row_to_post(existing, actor=actor, liked_ids=liked)
+
+                if existing is not None:
+                    post_id = str(existing["post_id"])
+                    keep_nick = str(existing["author_nickname"] or "").strip() or author_nickname
+                    keep_style = str(existing["poster_style"] or "").strip() or clean_style
+                    conn.execute(
+                        """
+                        UPDATE community_posts
+                        SET author_user_id = COALESCE(?, author_user_id),
+                            author_anon_token = COALESCE(?, author_anon_token),
+                            author_nickname = ?,
+                            title = ?,
+                            genre = ?,
+                            genre_label = ?,
+                            tone = ?,
+                            theme = ?,
+                            cover_url = ?,
+                            quote = ?,
+                            choice_trail_json = ?,
+                            ending_excerpt = ?,
+                            stage_count = ?,
+                            poster_style = ?,
+                            status = 'unlisted',
+                            updated_at = ?
+                        WHERE post_id = ?
+                        """,
+                        (
+                            actor.user_id,
+                            actor.anon_token,
+                            keep_nick,
+                            title,
+                            genre,
+                            genre_label,
+                            tone,
+                            theme,
+                            cover_url,
+                            quote,
+                            trail_json,
+                            ending_excerpt,
+                            max(1, int(stage_count)),
+                            keep_style if keep_style in VALID_POSTER_STYLES else clean_style,
+                            now_iso,
+                            post_id,
+                        ),
+                    )
+                else:
+                    post_id = uuid.uuid4().hex[:12]
+                    conn.execute(
+                        """
+                        INSERT INTO community_posts (
+                            post_id, run_id, author_user_id, author_anon_token, author_nickname,
+                            title, genre, genre_label, tone, theme, cover_url,
+                            quote, user_note, choice_trail_json, ending_excerpt,
+                            stage_count, poster_style, likes_count, replays_count,
+                            status, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, 0, 'unlisted', ?, ?)
+                        """,
+                        (
+                            post_id,
+                            run_id,
+                            actor.user_id,
+                            actor.anon_token,
+                            author_nickname,
+                            title,
+                            genre,
+                            genre_label,
+                            tone,
+                            theme,
+                            cover_url,
+                            quote,
+                            trail_json,
+                            ending_excerpt,
+                            max(1, int(stage_count)),
+                            clean_style,
+                            now_iso,
+                            now_iso,
+                        ),
+                    )
+                conn.commit()
+                row = conn.execute(
+                    "SELECT * FROM community_posts WHERE post_id = ?",
+                    (post_id,),
+                ).fetchone()
+                assert row is not None
+                liked = self._liked_set(conn, actor, [post_id])
+                return _row_to_post(row, actor=actor, liked_ids=liked)
+            finally:
+                conn.close()
 
     def publish_post(
         self,
@@ -289,7 +416,7 @@ class CommunityStore:
             conn = self._connect()
             try:
                 row = conn.execute(
-                    "SELECT * FROM community_posts WHERE post_id = ? AND status = 'published'",
+                    "SELECT * FROM community_posts WHERE post_id = ? AND status IN ('published', 'unlisted')",
                     (post_id,),
                 ).fetchone()
                 if row is None:
@@ -367,7 +494,7 @@ class CommunityStore:
                 with conn:
                     conn.execute("BEGIN IMMEDIATE")
                     exists = conn.execute(
-                        "SELECT post_id FROM community_posts WHERE post_id = ? AND status = 'published'",
+                        "SELECT post_id FROM community_posts WHERE post_id = ? AND status IN ('published', 'unlisted')",
                         (post_id,),
                     ).fetchone()
                     if exists is None:
@@ -405,7 +532,7 @@ class CommunityStore:
                     conn.execute("BEGIN IMMEDIATE")
                     cur = conn.execute(
                         "UPDATE community_posts SET replays_count = replays_count + 1 "
-                        "WHERE post_id = ? AND status = 'published'",
+                        "WHERE post_id = ? AND status IN ('published', 'unlisted')",
                         (post_id,),
                     )
                     if cur.rowcount == 0:
@@ -429,7 +556,7 @@ class CommunityStore:
                 with conn:
                     conn.execute("BEGIN IMMEDIATE")
                     row = conn.execute(
-                        "SELECT * FROM community_posts WHERE post_id = ? AND status = 'published'",
+                        "SELECT * FROM community_posts WHERE post_id = ? AND status IN ('published', 'unlisted')",
                         (post_id,),
                     ).fetchone()
                     if row is None:

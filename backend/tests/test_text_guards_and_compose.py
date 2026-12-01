@@ -297,3 +297,119 @@ def test_ensure_paginated_pages_never_pads_unrelated_templates_in_live_mode():
     assert "牵动全局的事" not in joined
     assert "把桌上的账本和消息再翻了一遍" not in joined
     assert "钟表走针的声音" not in joined
+
+
+def test_continuation_stream_handles_paired_body_markers_without_losing_prose():
+    from app.core.compose_agent import completed_stream_pages
+    from app.core.genre_prompts import select_genre
+    from app.core.pipeline.continuation_agent import ContinuationWriterAgent
+
+    pack = select_genre(Intent(theme="职场", genre="realistic"))
+    page1 = "你把加班补贴明细单拍在工位隔板上，对面工位的老周手一抖，咖啡差点洒进键盘缝里。" * 2
+    page2 = "会议室玻璃门外有人敲了两下，行政主管探进半个身子，冲你比了个十分钟后楼下谈的手势。" * 2
+
+    paired_raw = f"<<<PLAN>>>写清楚对质经过<<<BODY>>>\n{page1}\n---PAGE---\n{page2}\n<<<BODY>>>"
+    stream_pages = completed_stream_pages(paired_raw, pack, 6, final=True)
+    assert len(stream_pages) == 2
+    assert "明细单" in stream_pages[0]
+    assert "会议室" in stream_pages[1]
+
+    closing_raw = f"<<<PLAN>>>写清楚对质经过<<<BODY>>>\n{page1}\n---PAGE---\n{page2}\n<<</BODY>>>"
+    assert len(completed_stream_pages(closing_raw, pack, 6, final=True)) == 2
+
+    class PairedMarkerLLM:
+        is_live = True
+        calls = 0
+
+        async def stream_text(self, system, user, **_kwargs):
+            self.calls += 1
+            yield paired_raw
+
+    async def _run():
+        llm = PairedMarkerLLM()
+        writer = ContinuationWriterAgent(llm)
+        pages, narrative = await writer._stream_chapter(
+            "请以第二人称续写。", "续写这一章", pack, (2, 5), (40, 120), 4000, None,
+        )
+        assert llm.calls == 1
+        assert len(pages) == 2
+        assert "明细单" in narrative and "会议室" in narrative
+
+    asyncio.run(_run())
+
+
+def test_continuation_stream_retries_on_empty_body_truncated_markers_and_unclosed_plan(caplog):
+    import logging
+    from app.core.genre_prompts import select_genre
+    from app.core.llm_gateway import LLMCallError
+    from app.core.pipeline.continuation_agent import ContinuationWriterAgent
+
+    pack = select_genre(Intent(theme="现实", genre="realistic"))
+    good_prose = (
+        "你拎着便利店塑料袋走回出租屋楼梯间，声控灯慢半拍才亮起来，门缝上还贴着上个月的催缴单。\n\n"
+        "---PAGE---\n\n"
+        "房东发来一条语音，说今晚九点前要是没补齐差额，明天一早就得另找地方腾屋子。\n\n"
+        "---PAGE---\n\n"
+        "你蹲在门槛边翻开记账本，把下周能预支的报销单一项项划掉，手里只剩最后一通能打的电话。"
+    )
+
+    class ScriptedRetryLLM:
+        is_live = True
+
+        def __init__(self, first_output: str) -> None:
+            self.first_output = first_output
+            self.calls = 0
+            self.prompts: list[tuple[str, str]] = []
+
+        async def stream_text(self, system, user, **_kwargs):
+            self.calls += 1
+            self.prompts.append((system, user))
+            yield self.first_output if self.calls == 1 else good_prose
+
+    async def _run():
+        # 1. 仅输出 <<<PLAN>>>（含 ---PAGE--- 字样）+ 空 <<<BODY>>>
+        plan_with_page_mention = (
+            "<<<PLAN>>>本章先写还钱压力，严格分5页并用 ---PAGE--- 分隔，最后停在电话响起。" * 4
+            + "\n<<<BODY>>>\n"
+        )
+        llm1 = ScriptedRetryLLM(plan_with_page_mention)
+        pages1, nar1 = await ContinuationWriterAgent(llm1)._stream_chapter(
+            "sys", "usr", pack, (2, 5), (40, 120), 4000, None,
+        )
+        assert llm1.calls == 2
+        assert "<<<PLAN>>>" not in llm1.prompts[1][0] and "<<<BODY>>>" not in llm1.prompts[1][0]
+        assert "<<<PLAN>>>" not in llm1.prompts[1][1] and "<<<BODY>>>" not in llm1.prompts[1][1]
+        assert len(pages1) == 3 and "催缴单" in nar1
+
+        # 2. <<<BODY>>> 后正文被 ---CHOICES--- / ---KANSHAN--- 截空
+        choices_only = "<<<PLAN>>>计划<<<BODY>>>\n---CHOICES---\n1. 硬扛到底\n2. 先去借钱\n---KANSHAN---\n旁白"
+        llm2 = ScriptedRetryLLM(choices_only)
+        pages2, _ = await ContinuationWriterAgent(llm2)._stream_chapter(
+            "sys", "usr", pack, (2, 5), (40, 120), 4000, None,
+        )
+        assert llm2.calls == 2 and len(pages2) == 3
+
+        # 3. 首轮规划未闭合（有 <<<PLAN>>> 无 <<<BODY>>>）
+        unclosed_plan = "<<<PLAN>>>" + ("先写主角下楼买菜再接到通知的因果线，一共写两百多字。" * 8)
+        llm3 = ScriptedRetryLLM(unclosed_plan)
+        pages3, _ = await ContinuationWriterAgent(llm3)._stream_chapter(
+            "sys", "usr", pack, (2, 5), (40, 120), 4000, None,
+        )
+        assert llm3.calls == 2 and len(pages3) == 3
+
+        # 4. 连续两次 <<<BODY>>> 后为空正文时，抛 LLMCallError("续写正文为空") 并记录诊断日志
+        class AlwaysEmptyBodyLLM:
+            is_live = True
+
+            async def stream_text(self, *_args, **_kwargs):
+                yield "<<<PLAN>>>只有计划没有正文<<<BODY>>>   "
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(LLMCallError, match="续写正文为空"):
+                await ContinuationWriterAgent(AlwaysEmptyBodyLLM())._stream_chapter(
+                    "sys", "usr", pack, (2, 5), (40, 120), 4000, None,
+                )
+        assert any("markers(plan=" in rec.message and "parsed pages empty" in rec.message for rec in caplog.records)
+
+    asyncio.run(_run())

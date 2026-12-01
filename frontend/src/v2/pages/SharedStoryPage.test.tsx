@@ -2,108 +2,129 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../api";
-import type { CommunityPost, StoryRun } from "../types";
+import type { BranchHistoryItem, CommunityPost, SharedStoryPayload } from "../types";
 import { SharedStoryPage } from "./SharedStoryPage";
-
-const samplePost: CommunityPost = {
-  post_id: "post-share-1",
-  run_id: "run-share-1",
-  author_nickname: "阿山",
-  title: "志愿表摊在饭桌上",
-  genre: "realistic",
-  genre_label: "都市·现实",
-  tone: "克制真实",
-  theme: "家庭与选择",
-  cover_url: "/life-crossroads/covers/realistic.webp",
-  quote: "腊月里你回来得早，妈在电话里说柜子要腾地方。",
-  user_note: "把话挑明之后心里反而轻了",
-  choice_trail: ["给爸妈倒了杯水", "坐回桌边把志愿表摊平"],
-  ending_excerpt: "那晚谁也没有立刻签字，但饭桌上的茶一直温着。",
-  stage_count: 5,
-  poster_style: "brutalist",
-  likes_count: 6,
-  replays_count: 2,
-  created_at: "2026-11-30T10:00:00Z",
-  updated_at: "2026-11-30T10:00:00Z",
-  liked_by_me: false,
-  is_mine: true,
-};
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
+const chapters: BranchHistoryItem[] = [
+  {
+    node_id: "n1",
+    depth: 0,
+    stage_kind: "intro",
+    chosen_from_label: "",
+    is_custom_choice: false,
+    is_ending: false,
+    is_current: false,
+    time_marker: "深夜站台",
+    summary: "月台等车",
+    narrative: "站台顶棚往下漏着细雨，你把伞柄捏得泛白。",
+    pages: ["站台顶棚往下漏着细雨，你把伞柄捏得泛白。"],
+    genre: "realistic",
+    choices: [
+      { choice_id: "c1", label: "先去便利店买伞", hint: "买把透明伞", tension: "steady", search_hint: "", source_id: "" },
+      { choice_id: "c2", label: "留在站台原地等", hint: "静观其变", tension: "steady", search_hint: "", source_id: "" },
+    ],
+    next_chosen_label: "先去便利店买伞",
+    next_choice_id: "c1",
+    next_is_custom_choice: false,
+  },
+  {
+    node_id: "n2",
+    depth: 1,
+    stage_kind: "ending",
+    chosen_from_label: "先去便利店买伞",
+    is_custom_choice: false,
+    is_ending: true,
+    is_current: true,
+    time_marker: "终章 · 雨停之后",
+    summary: "晴窗",
+    narrative: "第二天清晨，便利店门口的积水已经映出晴天。",
+    pages: ["第二天清晨，便利店门口的积水已经映出晴天。"],
+    genre: "realistic",
+    choices: [],
+    next_chosen_label: "",
+    next_choice_id: "",
+    next_is_custom_choice: false,
+  },
+];
+
+const mockPost: CommunityPost = {
+  post_id: "shareqr123",
+  run_id: "run-qr-1",
+  author_nickname: "看山旅人",
+  title: "雨停前的一把透明伞",
+  genre: "realistic",
+  genre_label: "都市·现实",
+  tone: "克制温柔",
+  theme: "车站重逢",
+  cover_url: "/life-crossroads/covers/realistic.webp",
+  quote: "你把晴天留给了身后还没赶到的人。",
+  user_note: "",
+  choice_trail: ["先去便利店买伞"],
+  ending_excerpt: "第二天清晨，便利店门口的积水已经映出晴天。",
+  stage_count: 2,
+  poster_style: "xuan",
+  likes_count: 3,
+  replays_count: 1,
+  status: "unlisted",
+  created_at: "2026-12-01T12:00:00Z",
+  updated_at: "2026-12-01T12:00:00Z",
+  liked_by_me: false,
+  is_mine: false,
+};
+
+const mockStory: SharedStoryPayload = {
+  run_id: "run-qr-1",
+  title: "雨停前的一把透明伞",
+  genre: "realistic",
+  genre_label: "都市·现实",
+  prologue: ["候车室的灯暗了一瞬，又重新亮起。"],
+  chapters,
+};
+
 describe("SharedStoryPage", () => {
-  it("渲染公开海报详情，支持点赞、同主题再走一遍与作者撤回", async () => {
-    vi.spyOn(v2Api, "getCommunityPost").mockResolvedValue({ post: samplePost });
-    const spyLike = vi.spyOn(v2Api, "toggleCommunityLike").mockResolvedValue({
-      post_id: "post-share-1",
-      liked: true,
-      likes_count: 7,
-    });
-    const spyReplay = vi.spyOn(v2Api, "replayCommunityPost").mockResolvedValue({
-      post_id: "post-share-1",
-      replays_count: 3,
-      seed: { theme: "家庭与选择", genre: "realistic", tone: "克制真实" },
-    });
-    const spyCreate = vi.spyOn(v2Api, "createRunFromSeed").mockResolvedValue({
-      run: { run_id: "run-new-77" } as StoryRun,
-    });
-    const spyDelete = vi.spyOn(v2Api, "deleteCommunityPost").mockResolvedValue({
-      deleted: true,
-      post_id: "post-share-1",
+  it("renders the full story (prologue, all chapters, and choices) by default and supports poster toggle + immersive replay", async () => {
+    vi.spyOn(v2Api, "getCommunityPost").mockResolvedValue({
+      post: mockPost,
+      story: mockStory,
     });
 
-    render(
-      <MemoryRouter initialEntries={["/v2/share/post-share-1"]}>
+    const { container } = render(
+      <MemoryRouter initialEntries={["/v2/share/shareqr123"]}>
         <Routes>
           <Route path="/v2/share/:postId" element={<SharedStoryPage />} />
-          <Route path="/v2/story/:runId" element={<div>new-story-route</div>} />
-          <Route path="/v2/community" element={<div>community-list-route</div>} />
         </Routes>
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("《志愿表摊在饭桌上》")).toBeTruthy();
-    expect(screen.getByText("把话挑明之后心里反而轻了")).toBeTruthy();
-    expect(screen.getByText("给爸妈倒了杯水")).toBeTruthy();
+    // 默认直接展示完整故事而非只展示一张海报图片
+    expect(await screen.findByText("《雨停前的一把透明伞》")).toBeInTheDocument();
+    expect(screen.getByText("扫码专属分享")).toBeInTheDocument();
+    expect(screen.getByText("候车室的灯暗了一瞬，又重新亮起。")).toBeInTheDocument();
+    expect(screen.getByText("站台顶棚往下漏着细雨，你把伞柄捏得泛白。")).toBeInTheDocument();
+    expect(screen.getByText("第二天清晨，便利店门口的积水已经映出晴天。")).toBeInTheDocument();
+    expect(screen.getByText("✓ 旅人选择")).toBeInTheDocument();
+    expect(container.querySelector("canvas.sh-poster-canvas")).toBeNull();
 
-    // 共鸣点赞
-    fireEvent.click(screen.getByRole("button", { name: /共鸣点赞/ }));
-    await waitFor(() => {
-      expect(spyLike).toHaveBeenCalledWith("post-share-1");
-    });
-    expect(await screen.findByText(/已共鸣 ♥ 7/)).toBeTruthy();
+    // 按需展开分享海报
+    fireEvent.click(screen.getByRole("button", { name: /查看\/保存分享海报/ }));
+    expect(container.querySelector("canvas.sh-poster-canvas")).not.toBeNull();
 
-    // 撤回流程测试（确认两次后跳转回社区）
-    fireEvent.click(screen.getByRole("button", { name: "从社区广场撤回此作品" }));
-    fireEvent.click(screen.getByRole("button", { name: "确认撤回" }));
-    await waitFor(() => {
-      expect(spyDelete).toHaveBeenCalledWith("post-share-1");
-    });
-    expect(await screen.findByText("community-list-route")).toBeTruthy();
+    // 切换到沉浸重走模式，锁定只能按旅人当年的选择走到终章
+    fireEvent.click(screen.getByRole("button", { name: /沉浸重走（逐幕演绎）/ }));
+    expect(await screen.findByText(/第 1 \/ 2 幕/)).toBeInTheDocument();
+    const unpickedBtn = screen.getByRole("button", { name: /留在站台原地等/ });
+    expect(unpickedBtn).toBeDisabled();
+    const pickedBtn = screen.getByRole("button", { name: /先去便利店买伞/ });
+    expect(pickedBtn).not.toBeDisabled();
+    fireEvent.click(pickedBtn);
 
-    // 重新挂载测试“以同主题再走一遍”跳转新局
-    cleanup();
-    render(
-      <MemoryRouter initialEntries={["/v2/share/post-share-1"]}>
-        <Routes>
-          <Route path="/v2/share/:postId" element={<SharedStoryPage />} />
-          <Route path="/v2/story/:runId" element={<div>new-story-route</div>} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    const replayBtn = await screen.findByRole("button", { name: /以同主题再走一遍/ });
-    fireEvent.click(replayBtn);
     await waitFor(() => {
-      expect(spyReplay).toHaveBeenCalledWith("post-share-1");
-      expect(spyCreate).toHaveBeenCalledWith({
-        theme: "家庭与选择",
-        genre: "realistic",
-        tone: "克制真实",
-      });
+      expect(screen.getByText("这段人生岔路已重走至终章")).toBeInTheDocument();
     });
-    expect(await screen.findByText("new-story-route")).toBeTruthy();
   });
 });

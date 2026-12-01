@@ -1072,19 +1072,46 @@ async def mark_story_played(run_id: str, actor: Actor = Depends(get_actor)) -> d
     return {"last_played_at": run.last_played_at.isoformat()}
 
 
+def _resolve_author_nickname(raw: str, actor: Actor, request: Request) -> str:
+    nickname = str(raw or "").strip()[:24]
+    if not nickname and actor.user_id:
+        user = IDENTITIES.session_user(request.cookies.get("lks_sid"))
+        if user and user.get("nickname"):
+            nickname = str(user["nickname"]).strip()[:24]
+    return nickname or "看山旅人"
+
+
 @router.get("/stories/{run_id}/share-card")
 async def get_story_share_card(
     run_id: str,
+    request: Request,
     refresh_verdict: bool = False,
     actor: Actor = Depends(get_actor),
 ) -> dict[str, Any]:
-    """返回已完结故事的分享海报元数据（含 DeepSeek 通关判词与抉择足迹）。"""
+    """返回已完结故事的分享海报元数据（含 DeepSeek 通关判词、抉择足迹与扫码分享 ID）。"""
     run = _get_run(run_id, actor)
     try:
         card = await _AGENT.generate_share_card(run, force_refresh_verdict=refresh_verdict)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    published = _COMMUNITY.get_post_by_run(run_id, actor)
+
+    share_post = _COMMUNITY.ensure_share_link(
+        run_id=run.run_id,
+        actor=actor,
+        author_nickname=_resolve_author_nickname("", actor, request),
+        title=str(card.get("title") or run.title or "人生岔路口")[:24],
+        genre=str(card.get("genre") or "realistic"),
+        genre_label=str(card.get("genre_label") or "都市·现实"),
+        tone=str(card.get("tone") or ""),
+        theme=str(card.get("theme") or ""),
+        cover_url=str(card.get("cover_url") or ""),
+        quote=str(card.get("verdict") or "")[:80] or "有些路不是想明白了才走，而是迈出第一步才看见方向。",
+        choice_trail=list(card.get("choice_trail") or []),
+        ending_excerpt=str(card.get("ending_excerpt") or ""),
+        stage_count=int(card.get("stage_count") or 1),
+    )
+    card["share_post_id"] = share_post["post_id"]
+    published = share_post if share_post.get("status") == "published" else _COMMUNITY.get_post_by_run(run_id, actor)
     card["community_post"] = (
         {
             "post_id": published["post_id"],
@@ -1141,13 +1168,7 @@ async def publish_community_post(
     raw_style = str(payload.get("poster_style") or "xuan").strip().lower()
     poster_style = raw_style if raw_style in VALID_POSTER_STYLES else "xuan"
 
-    nickname = str(payload.get("author_nickname") or "").strip()[:24]
-    if not nickname and actor.user_id:
-        user = IDENTITIES.session_user(request.cookies.get("lks_sid"))
-        if user and user.get("nickname"):
-            nickname = str(user["nickname"]).strip()[:24]
-    if not nickname:
-        nickname = "看山旅人"
+    nickname = _resolve_author_nickname(str(payload.get("author_nickname") or ""), actor, request)
 
     post = _COMMUNITY.publish_post(
         run_id=run.run_id,
@@ -1194,11 +1215,27 @@ async def get_community_post(
     post_id: str,
     actor: Actor = Depends(get_actor),
 ) -> dict[str, Any]:
-    """公开获取单个社区分享作品详情。"""
+    """公开获取单个分享作品详情及关联的完整故事历程（序章、全幕正文与岔路选项）。"""
     post = _COMMUNITY.get_post(post_id, actor=actor)
     if post is None:
         raise HTTPException(status_code=404, detail="COMMUNITY_POST_NOT_FOUND")
-    return {"post": post}
+    story_payload: dict[str, Any] | None = None
+    run = _RUNS.get(post["run_id"])
+    if run is not None:
+        chapters = _AGENT.path_history(run)
+        prologue = [
+            p.strip() for p in (run.prologue or [])
+            if isinstance(p, str) and p.strip()
+        ]
+        story_payload = {
+            "run_id": run.run_id,
+            "title": post["title"],
+            "genre": post["genre"],
+            "genre_label": post["genre_label"],
+            "prologue": prologue,
+            "chapters": chapters,
+        }
+    return {"post": post, "story": story_payload}
 
 
 @router.post("/community/posts/{post_id}/like")

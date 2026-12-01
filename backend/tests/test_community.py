@@ -248,3 +248,77 @@ def test_community_publish_browse_like_replay_and_delete(monkeypatch, tmp_path) 
 
     assert client.get(f"/api/v2/community/posts/{post1['post_id']}").status_code == 404
     assert client.get("/api/v2/community/posts").json()["total"] == 1
+
+
+def test_unlisted_qr_share_link_serves_full_story_and_stays_off_square(monkeypatch, tmp_path) -> None:
+    db_path = tmp_path / "share_full_story.db"
+    run_store = StoryRunStore(db_path)
+    community_store = CommunityStore(db_path)
+    agent = MainAgent(enable_prefetch=False, on_run_mutated=run_store.save_async)
+
+    monkeypatch.setattr(api, "_RUNS", run_store)
+    monkeypatch.setattr(api, "_COMMUNITY", community_store)
+    monkeypatch.setattr(api, "_AGENT", agent)
+    monkeypatch.setattr(api, "_OPEN_JOBS", {})
+
+    current_actor = {"actor": Actor(anon_token="author-qr")}
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides[api.get_actor] = lambda: current_actor["actor"]
+    client = TestClient(app)
+
+    run_id = _make_completed_run(
+        agent,
+        run_store,
+        anon_token="author-qr",
+        title="站台折返夜",
+        genre="realistic",
+        theme="离别与决定",
+        tone="克制深情",
+        verdict="雨停之前，你先一步把伞留给了身后的人。",
+    )
+    loaded = run_store.get(run_id)
+    assert loaded is not None
+    loaded.prologue = ["那夜候车大厅的白灯格外刺眼。", "站台广播正报着最后一班车的检票口。"]
+    run_store.save(loaded)
+
+    # 1. 作者仅仅打开分享海报（尚未点「发布到社区广场」），share-card 自动签发 unlisted share_post_id
+    sc_resp = client.get(f"/api/v2/stories/{run_id}/share-card")
+    assert sc_resp.status_code == 200
+    card = sc_resp.json()["share_card"]
+    share_post_id = card.get("share_post_id")
+    assert share_post_id
+    assert card["community_post"] is None
+
+    # 2. unlisted 私密链接绝不出现在社区广场列表中
+    sq_resp = client.get("/api/v2/community/posts")
+    assert sq_resp.status_code == 200
+    assert sq_resp.json()["total"] == 0
+
+    # 3. 陌生访客扫码访问 share_post_id，可直接拿到完整故事正文（序章 + 第1幕 + 终章 + 原选项）
+    current_actor["actor"] = Actor(anon_token="qr-scanner-guest")
+    full_resp = client.get(f"/api/v2/community/posts/{share_post_id}")
+    assert full_resp.status_code == 200
+    body = full_resp.json()
+    assert body["post"]["status"] == "unlisted"
+    story = body["story"]
+    assert story is not None
+    assert story["prologue"] == [
+        "那夜候车大厅的白灯格外刺眼。",
+        "站台广播正报着最后一班车的检票口。",
+    ]
+    assert len(story["chapters"]) == 2
+    assert "推开旧木门" in story["chapters"][0]["narrative"]
+    assert story["chapters"][0]["choices"][0]["label"] == "先听对方说完"
+    assert "新的回声" in story["chapters"][1]["narrative"]
+
+    # 4. 作者随后正式发布到社区广场，沿用同一个 post_id 并转为 published
+    current_actor["actor"] = Actor(anon_token="author-qr")
+    pub_resp = client.post(
+        "/api/v2/community/posts",
+        json={"run_id": run_id, "user_note": "正式投到广场", "poster_style": "cinema"},
+    )
+    assert pub_resp.status_code == 200
+    assert pub_resp.json()["post"]["post_id"] == share_post_id
+    assert pub_resp.json()["post"]["status"] == "published"
+    assert client.get("/api/v2/community/posts").json()["total"] == 1

@@ -659,7 +659,17 @@ export interface ShareCardData {
   verdict_error?: string | null;
   candidate_quotes: string[];
   ending_excerpt: string;
+  share_post_id?: string | null;
   community_post?: CommunityPostSummary | null;
+}
+
+export interface SharedStoryPayload {
+  run_id: string;
+  title: string;
+  genre: string;
+  genre_label: string;
+  prologue: string[];
+  chapters: BranchHistoryItem[];
 }
 
 export interface CommunityPost {
@@ -681,6 +691,7 @@ export interface CommunityPost {
   poster_style: PosterStyleId;
   likes_count: number;
   replays_count: number;
+  status?: "published" | "unlisted";
   created_at: string;
   updated_at: string;
   liked_by_me: boolean;

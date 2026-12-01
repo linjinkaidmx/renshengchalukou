@@ -160,15 +160,33 @@ def _split_pages(
     return pages or [raw]
 
 
+_TAG_BODY_OPEN = re.compile(r"<<<\s*BODY\s*>>>", re.I)
+_TAG_PLAN_OPEN = re.compile(r"<<<\s*PLAN\s*>>>", re.I)
+_TAG_CLOSING_MARKER = re.compile(r"<<<\s*/\s*(?:BODY|PLAN|STORY|END)\s*>>>|<<<\s*END\s*>>>", re.I)
+
+
+def extract_stream_body(raw: str) -> str:
+    """从含 <<<PLAN>>> / <<<BODY>>> 的流式输出中安全提取正文，防止成对或重复闭合标签把正文切空。"""
+    text = _TAG_CLOSING_MARKER.sub("", raw or "")
+    m = _TAG_BODY_OPEN.search(text)
+    if not m:
+        return "" if _TAG_PLAN_OPEN.search(text) else text
+    before = text[:m.start()]
+    after = _TAG_BODY_OPEN.sub("", text[m.end():])
+    if after.strip():
+        return after
+    if before.strip() and not _TAG_PLAN_OPEN.search(before):
+        return before
+    return ""
+
+
 def completed_stream_pages(
     raw: str, pack: GenrePack, max_pages: int, *, final: bool = False,
 ) -> list[str]:
     """Only expose explicit, completed page boundaries; never publish plan/choices.
     Keep published boundaries stable even when the model emits extra pages."""
-    body = (raw or "").replace("**", "")
-    if "<<<BODY>>>" in body:
-        body = body.split("<<<BODY>>>", 1)[1]
-    elif "<<<PLAN>>>" in body:
+    body = extract_stream_body((raw or "").replace("**", ""))
+    if not body.strip():
         return []
     body = body.split("<<<CHOICES>>>", 1)[0].split("<<<FORESHADOW>>>", 1)[0]
     body = _strip_kanshan(_SEP_CHOICES.split(body, maxsplit=1)[0])

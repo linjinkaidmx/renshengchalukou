@@ -174,11 +174,12 @@ export function SharePosterModal({
       typeof window !== "undefined" && window.location?.origin
         ? window.location.origin
         : "https://renshengchalukou.example";
-    if (publishedPostId) {
-      return `${origin}/v2/share/${encodeURIComponent(publishedPostId)}`;
+    const targetPostId = publishedPostId || card.share_post_id;
+    if (targetPostId) {
+      return `${origin}/v2/share/${encodeURIComponent(targetPostId)}`;
     }
     return `${origin}/v2/community?from=poster&genre=${encodeURIComponent(card.genre || "realistic")}`;
-  }, [card.genre, publishedPostId]);
+  }, [card.genre, card.share_post_id, publishedPostId]);
 
   useEffect(() => {
     if (!open || !canvasRef.current) return;

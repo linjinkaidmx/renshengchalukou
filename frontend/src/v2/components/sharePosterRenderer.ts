@@ -532,7 +532,7 @@ function renderXuanPoster(
   ctx.font = `500 18px ${SANS_FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  ctx.fillText("扫码开启你的岔路", qrX + qrSize / 2, qrY + qrSize + 10);
+  ctx.fillText("扫码读完整故事", qrX + qrSize / 2, qrY + qrSize + 10);
   ctx.restore();
 
   drawCinnabarStamp(ctx, qrX - 58, qrY + 120, "#B74331");
@@ -723,7 +723,7 @@ function renderCinemaPoster(
   ctx.font = `500 18px ${SANS_FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  ctx.fillText("扫码入场", qrX + qrSize / 2, footerY + qrSize + 14);
+  ctx.fillText("扫码读全片", qrX + qrSize / 2, footerY + qrSize + 14);
 
   drawCinnabarStamp(ctx, qrX - 58, footerY + 108, "#DFB774", "终幕", "特映");
 
@@ -1401,7 +1401,7 @@ function renderHearthstonePoster(
   ctx.font = `500 17px ${SANS_FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  ctx.fillText("扫码入局", qrX + qrSize / 2, footY + qrSize + 8);
+  ctx.fillText("扫码读全文", qrX + qrSize / 2, footY + qrSize + 8);
   ctx.restore();
 
   drawBrandSealLogo(ctx, 96, footY + 6, 86);

@@ -22,6 +22,7 @@ import type {
   PersonRecord,
   PosterStyleId,
   ShareCardData,
+  SharedStoryPayload,
   StoryBlueprint,
   StoryNode,
   StoryRun,
@@ -466,7 +467,9 @@ export const v2Api = {
   },
 
   getCommunityPost: (postId: string) =>
-    request<{ post: CommunityPost }>(`/community/posts/${encodeURIComponent(postId)}`),
+    request<{ post: CommunityPost; story?: SharedStoryPayload | null }>(
+      `/community/posts/${encodeURIComponent(postId)}`,
+    ),
 
   publishCommunityPost: (payload: {
     run_id: string;
