@@ -152,7 +152,7 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                     f"已有登场人物档案：{existing_summary}\n"
                     f"本步玩家选择：{chosen_label or '开局'}\n"
                     f"本步完整叙事正文：\n{excerpt}\n\n"
-                    "请开启深度思考，仔细核对全文中真正出场并产生对白或直接互动的人物数量、姓名、称谓、性别、年龄、身份、性格特征与本步关键举动（严禁遗漏也严禁编造）：\n"
+                    "请仔细核对全文中真正出场并产生对白或直接互动的人物数量、姓名、称谓、性别、年龄、身份、性格特征与本步关键举动（严禁遗漏也严禁编造）：\n"
                     "【重要筛选规则】\n"
                     "1. 严禁把纯粹背景/环境描写里一笔带过、未与主角交互的路人写进 new_characters（例如“小卖部老板娘在里屋看电视”“隔壁邻居家空调外机滴水”“楼下有人喊孩子回家吃饭”属于环境描写，绝不入表）！\n"
                     "2. 严禁把「你」「我」「我们」「你们」「主角」作为配角写进 new_characters。\n"
@@ -169,18 +169,26 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
                 chat_fn = self.llm.chat_json
                 chat_sig = inspect.signature(chat_fn)
                 supports_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in chat_sig.parameters.values())
+                supports_thinking_flag = supports_varkw or "enable_thinking" in chat_sig.parameters
+                supports_disable_flag = supports_varkw or "disable_thinking" in chat_sig.parameters
                 call_kwargs: dict[str, Any] = {
                     "temperature": 0.1,
-                    "max_tokens": 4096 if (supports_varkw or "enable_thinking" in chat_sig.parameters) else 900,
+                    "max_tokens": (
+                        1500
+                        if (supports_thinking_flag or supports_disable_flag)
+                        else 900
+                    ),
                 }
-                if supports_varkw or "enable_thinking" in chat_sig.parameters:
-                    call_kwargs["enable_thinking"] = True
+                if supports_thinking_flag:
+                    call_kwargs["enable_thinking"] = False
+                if supports_disable_flag:
+                    call_kwargs["disable_thinking"] = True
                 if supports_varkw or "prefer_providers" in chat_sig.parameters:
                     call_kwargs["prefer_providers"] = ("deepseek",)
                 if supports_varkw or "read_timeout" in chat_sig.parameters:
-                    call_kwargs["read_timeout"] = 60.0
+                    call_kwargs["read_timeout"] = 35.0
                 data = await chat_fn(
-                    "你是《人生岔路口》的因果账本与人物档案总监。你必须先深度推理正文中真实出场人物的个数、真实姓名/称谓映射、性别、年龄、性格特征与关键行为，再严谨输出 JSON。",
+                    "你是《人生岔路口》的因果账本与人物档案总监。请严谨核对正文中真实出场人物的个数、真实姓名/称谓映射、性别、年龄、性格特征与关键行为，直接输出严格合法 JSON。",
                     user_prompt,
                     **call_kwargs,
                 )

@@ -1096,7 +1096,7 @@ def test_memory_sequence_reverse_mode_and_story_context_clues():
     assert "股权协议" in child.choices[0].minigame.config["symbols"]
 
 
-def test_minigame_scheduler_plans_one_third_evenly_and_hits_key_beats():
+def test_minigame_scheduler_plans_half_evenly_and_hits_key_beats():
     from app.core.minigame_scheduler import plan_minigame_depths
     from app.core.models import BudgetPlan, _split_stage_quota
 
@@ -1106,10 +1106,12 @@ def test_minigame_scheduler_plans_one_third_evenly_and_hits_key_beats():
     for rounds in range(3, 13):
         budget = BudgetPlan(target_nodes=rounds, stage_quota=_split_stage_quota(rounds))
         depths = plan_minigame_depths(budget)
-        assert len(depths) == max(1, round(rounds / 3))
+        assert len(depths) == max(1, rounds // 2)
         assert list(depths) == sorted(depths)
         assert all(1 <= d < rounds for d in depths)
         assert all(depths[idx + 1] - depths[idx] >= 2 for idx in range(len(depths) - 1))
+        if rounds >= 6:
+            assert depths[0] <= 2
         assert any(
             budget.stage_for_depth(d) in {"turn", "climax"}
             or budget.structure_role_for_depth(d) == "twist"
@@ -1130,7 +1132,7 @@ def test_minigame_scheduler_path_pacing_catchup_and_no_repeat_types():
 
     budget = BudgetPlan(target_nodes=10, stage_quota=_split_stage_quota(10))
     planned = plan_minigame_depths(budget)
-    assert planned == (3, 6, 9)
+    assert planned == (1, 3, 5, 7, 9)
 
     def _simulate(
         *,
@@ -1188,19 +1190,20 @@ def test_minigame_scheduler_path_pacing_catchup_and_no_repeat_types():
     assert disabled_hits == []
 
     normal_run, normal_hits = _simulate(enable_minigames=True)
-    assert [depth for depth, _ in normal_hits] == [3, 6, 9]
-    assert len({gtype for _, gtype in normal_hits}) == 3
+    assert [depth for depth, _ in normal_hits] == [1, 3, 5, 7, 9]
+    assert len({gtype for _, gtype in normal_hits}) == 5
     # 紧邻已触发节点后的回合处于冷却期，绝不连续插入小游戏
-    cooldown_flag, _ = should_attach_minigame(normal_run, "n3", 4)
-    assert cooldown_flag is False
+    for cooled_parent, cooled_next in (("n1", 2), ("n3", 4)):
+        cooldown_flag, _ = should_attach_minigame(normal_run, cooled_parent, cooled_next)
+        assert cooldown_flag is False
 
     # 计划节点(3)缺少 bold 选项时，下一符合条件的节点(4)自动补位，且仍保持 >=2 间距与同局不重样
     _, catchup_hits = _simulate(enable_minigames=True, missing_bold_depths={3})
     catchup_depths = [depth for depth, _ in catchup_hits]
-    assert catchup_depths == [4, 6, 9]
+    assert catchup_depths == [1, 4, 6, 8]
     assert all(catchup_depths[i + 1] - catchup_depths[i] >= 2 for i in range(len(catchup_depths) - 1))
-    assert len({gtype for _, gtype in catchup_hits}) == 3
+    assert len({gtype for _, gtype in catchup_hits}) == len(catchup_hits)
 
     # 在前序已积压未触发额度时，仍遵守 >=2 冷却间距
-    _, deferred_hits = _simulate(enable_minigames=True, missing_bold_depths={6})
-    assert [depth for depth, _ in deferred_hits] == [3, 7, 9]
+    _, deferred_hits = _simulate(enable_minigames=True, missing_bold_depths={5})
+    assert [depth for depth, _ in deferred_hits] == [1, 3, 6, 8]

@@ -2876,6 +2876,30 @@ def _resolve_llm_speaker(
     return f"speaker:{cleaned}", cleaned
 
 
+def _batch_needs_deep_thinking(
+    batch: list[tuple[int, SpeechSegment]],
+    non_protag_count: int,
+) -> bool:
+    """仅对多角色密集交互或存在多人名未知/占位说话人的高复杂度批次启用深度思考。
+
+    线上同批实测：常规 1~2 人场景开启思考耗时 ~13~39s（且高概率思考写爆 max_tokens 触发空返回重试），
+    而关闭思考仅 ~1.7s 且对白归属与类型完全准确；仅在含主角 ≥3 人同场且对白/未知角色密集时才按需开思考。
+    """
+    if non_protag_count < 2:
+        return False
+    dialogue_segs = [seg for _, seg in batch if (seg.beat_type or "") == "dialogue"]
+    if len(dialogue_segs) >= 4:
+        return True
+    ambiguous_cnt = sum(
+        1
+        for seg in dialogue_segs
+        if not (seg.speaker_name or "").strip()
+        or seg.speaker_name == UNKNOWN_SPEAKER_NAME
+        or is_placeholder_character_name(seg.speaker_name or "")
+    )
+    return ambiguous_cnt >= 2
+
+
 async def attribute_speech_segments_with_llm(
     llm: Any,
     *,
@@ -2892,6 +2916,9 @@ async def attribute_speech_segments_with_llm(
         return False
 
     people = _visible_people(ledger, path_id)
+    non_protag_count = sum(
+        1 for p in people if PersonRecord.normalized_role(p.role) != "protagonist"
+    )
     protag = next((p for p in people if PersonRecord.normalized_role(p.role) == "protagonist"), None)
     protag_id = protag.person_id if protag else "__protagonist__"
     protag_name = (protag.name if protag else "") or (ledger.anchor.protagonist_name or "主角")
@@ -2912,8 +2939,7 @@ async def attribute_speech_segments_with_llm(
     for p_idx, p_text in enumerate(pages):
         clean_pages[p_idx] = _INLINE_SCENE_MARK_RE.sub("", _SCENE_MARK_RE.sub("", str(p_text or ""))).strip()
 
-    # 按 page_index 边界聚合小批次（每批 <= 18 张卡；仅当单页超 22 张时再按 18 张切分），
-    # 避免 DeepSeek 深度思考 token + JSON 输出超过 max_tokens 被截断导致整批静音失效
+    # 按 page_index 边界聚合小批次（每批 <= 18 张卡；仅当单页超 22 张时再按 18 张切分）。
     page_groups: list[list[tuple[int, SpeechSegment]]] = []
     cur_page_id: int | None = None
     for idx, seg in enumerate(segments):
@@ -2940,9 +2966,20 @@ async def attribute_speech_segments_with_llm(
     if cur:
         batches.append(cur)
 
+    # 复杂度分级调度：需深度思考的高复杂批次再细拆成 <= 10 张/批，防止思考写爆 6144 token 重试；
+    # 常规批次保持 <= 18 张/批并显式关闭思考直出。
+    dispatch_batches: list[tuple[list[tuple[int, SpeechSegment]], bool]] = []
+    for b in batches:
+        needs_thinking = _batch_needs_deep_thinking(b, non_protag_count)
+        if needs_thinking and len(b) > 10:
+            for start in range(0, len(b), 10):
+                dispatch_batches.append((b[start : start + 10], True))
+        else:
+            dispatch_batches.append((b, needs_thinking))
+
     chat_sig = inspect.signature(llm.chat_json)
     supports_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in chat_sig.parameters.values())
-    sem = asyncio.Semaphore(3)
+    sem = asyncio.Semaphore(6)
 
     all_clean_pages: dict[str, str] = {
         str(p_idx): clean_pages[p_idx]
@@ -2950,7 +2987,10 @@ async def attribute_speech_segments_with_llm(
         if clean_pages.get(p_idx)
     }
 
-    async def _run_batch(batch: list[tuple[int, SpeechSegment]]) -> list[dict[str, Any]]:
+    async def _run_batch(
+        batch: list[tuple[int, SpeechSegment]],
+        needs_thinking: bool,
+    ) -> list[dict[str, Any]]:
         batch_page_indices = sorted({seg.page_index for _, seg in batch})
         payload = {
             "characters": roster,
@@ -2967,16 +3007,28 @@ async def attribute_speech_segments_with_llm(
             ],
         }
         user_prompt = json.dumps(payload, ensure_ascii=False)
+        supports_thinking_flag = supports_varkw or "enable_thinking" in chat_sig.parameters
+        supports_disable_flag = supports_varkw or "disable_thinking" in chat_sig.parameters
         call_kwargs: dict[str, Any] = {
             "temperature": 0.1,
-            "max_tokens": 6144 if (supports_varkw or "enable_thinking" in chat_sig.parameters) else 2000,
+            "max_tokens": (
+                6144 if (needs_thinking and supports_thinking_flag) else 2000
+            ),
         }
-        if supports_varkw or "enable_thinking" in chat_sig.parameters:
-            call_kwargs["enable_thinking"] = True
+        if needs_thinking:
+            if supports_thinking_flag:
+                call_kwargs["enable_thinking"] = True
+            if supports_varkw or "read_timeout" in chat_sig.parameters:
+                call_kwargs["read_timeout"] = 60.0
+        else:
+            if supports_thinking_flag:
+                call_kwargs["enable_thinking"] = False
+            if supports_disable_flag:
+                call_kwargs["disable_thinking"] = True
+            if supports_varkw or "read_timeout" in chat_sig.parameters:
+                call_kwargs["read_timeout"] = 45.0
         if supports_varkw or "prefer_providers" in chat_sig.parameters:
             call_kwargs["prefer_providers"] = ("deepseek",)
-        if supports_varkw or "read_timeout" in chat_sig.parameters:
-            call_kwargs["read_timeout"] = 90.0
         async with sem:
             data = await llm.chat_json(
                 _SEGMENT_ATTR_SYSTEM,
@@ -2989,14 +3041,17 @@ async def attribute_speech_segments_with_llm(
             return [item for item in data if isinstance(item, dict)]
         return []
 
-    batch_results = await asyncio.gather(*(_run_batch(b) for b in batches), return_exceptions=True)
+    batch_results = await asyncio.gather(
+        *(_run_batch(b, needs_thinking) for b, needs_thinking in dispatch_batches),
+        return_exceptions=True,
+    )
     by_idx: dict[int, dict[str, Any]] = {}
     for b_idx, res in enumerate(batch_results):
         if isinstance(res, Exception):
             logger.warning(
                 "attribute_speech_segments_with_llm batch %d/%d failed (%s): %s",
                 b_idx + 1,
-                len(batches),
+                len(dispatch_batches),
                 type(res).__name__,
                 str(res)[:200],
             )

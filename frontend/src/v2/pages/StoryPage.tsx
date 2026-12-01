@@ -607,8 +607,8 @@ export function V2StoryPage() {
 
   // ---------------- 开局序章：逐页大字流式 ----------------
   const gateProloguePages = showOpeningGate ? openingPrologue : [];
-  // 序章本身也是剧情内容：必须等第一幕正文和首屏视觉全部就绪后才允许展示。
-  const showPrologueStage = openingActReady && openingAssetsReady && gateProloguePages.length > 0 && !prologueFinished;
+  // 序章在收到 SSE prologue 事件后即刻开演，用玩家阅读时间并行掩盖第一幕正文、归属与视觉准备。
+  const showPrologueStage = gateProloguePages.length > 0 && !prologueFinished;
   const prologuePageText = gateProloguePages[prologuePageIdx] ?? "";
   const prologuePageDone = prologuePageText.length > 0 && prologueTyped >= prologuePageText.length;
   // 换局 / 序章页数变化（新开局推送或重连重放）时重置阅读进度

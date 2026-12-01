@@ -364,7 +364,7 @@ describe("P0 archived story recovery", () => {
     expect(container.querySelector(".gal")).toBeNull();
   });
 
-  it("shows the prologue only after the first act and its first visual are ready", async () => {
+  it("shows the prologue immediately once received, even before the first act is ready", async () => {
     const OriginalImage = globalThis.Image;
     globalThis.Image = class {
       onload: (() => void) | null = null;
@@ -385,9 +385,23 @@ describe("P0 archived story recovery", () => {
 
       const { container } = openPage();
       await waitFor(() => expect(finishOpening).toBeTypeOf("function"));
-      // 生成尚未完成时，序章也属于剧情内容，必须保持隐藏。
-      expect(container.querySelector(".v2-prologue-text")).toBeNull();
-      expect(screen.getByText("正在为你准备第一幕…")).toBeInTheDocument();
+      // 收到 prologue SSE 后立即展示序章，并用阅读时间掩盖第一幕生成。
+      await waitFor(() =>
+        expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。"),
+        { timeout: 3000 },
+      );
+      expect(container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull();
+      await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
+      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
+      await waitFor(() =>
+        expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第二页停在翻转的瞬间。"),
+        { timeout: 3000 },
+      );
+      // 在第一幕尚未就绪时读完序章：平滑回到等待门继续等待，不进正文。
+      await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
+      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
+      await waitFor(() => expect(screen.getByText("正在为你准备第一幕…")).toBeInTheDocument());
+      expect(container.querySelector(".gal")).toBeNull();
 
       const firstActGalNode: StoryNode = {
         ...root,
@@ -403,20 +417,6 @@ describe("P0 archived story recovery", () => {
         finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
       });
 
-      // 正文与首屏视觉都就绪后才出现序章；仍然逐页阅读，不会自动跳过。
-      await waitFor(() =>
-        expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第一页的序章文字。"),
-        { timeout: 3000 },
-      );
-      expect(container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull();
-      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
-      await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
-      await waitFor(() =>
-        expect(container.querySelector(".v2-prologue-text")?.textContent).toContain("第二页停在翻转的瞬间。"),
-        { timeout: 3000 },
-      );
-      expect(container.querySelector(".gal")).toBeNull();
-      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
       await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
       expect(screen.getByText("林晚")).toBeInTheDocument();
     } finally {
@@ -473,18 +473,6 @@ describe("P0 archived story recovery", () => {
 
       const { container } = openPage();
       await waitFor(() => expect(finishOpening).toBeTypeOf("function"));
-      expect(container.querySelector(".v2-prologue-text")).toBeNull();
-      const readyNode: StoryNode = {
-        ...root,
-        stage_kind: "intro",
-        speech_segments: [{
-          segment_id: "seg-1", page_index: 0, order: 1, speaker_type: "character",
-          character_id: "p_npc", speaker_name: "林晚", beat_type: "dialogue", text: "你好。",
-        }],
-        visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
-      };
-      current = run("running", readyNode);
-      await act(async () => finishOpening({ run: current, node: readyNode, choices: readyNode.choices }));
       await waitFor(() => expect(container.querySelector(".v2-prologue-next")).not.toBeNull(), { timeout: 3000 });
 
       // 点音效开关：只切音效，绝不触发翻页——仍停在第 1 页。
@@ -496,7 +484,7 @@ describe("P0 archived story recovery", () => {
     }
   });
 
-  it("uses the right prologue theme only after the first act is ready", async () => {
+  it("uses the right prologue theme immediately based on run intent genre", async () => {
     const OriginalImage = globalThis.Image;
     globalThis.Image = class {
       onload: (() => void) | null = null;
@@ -512,24 +500,10 @@ describe("P0 archived story recovery", () => {
       }),
     );
 
-    const readyNode = (): StoryNode => ({
-      ...root,
-      stage_kind: "intro",
-      speech_segments: [{
-        segment_id: "seg-1", page_index: 0, order: 1, speaker_type: "character",
-        character_id: "p_npc", speaker_name: "林晚", beat_type: "dialogue", text: "你好。",
-      }],
-      visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
-    });
-
     try {
       current = run("opening");
       const regularView = openPage();
-      expect(regularView.container.querySelector(".v2-prologue-text")).toBeNull();
       await waitFor(() => expect(finishOpening).toBeTypeOf("function"));
-      const regularNode = readyNode();
-      current = run("running", regularNode);
-      await act(async () => finishOpening({ run: current, node: regularNode, choices: regularNode.choices }));
       await waitFor(() => expect(regularView.container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull());
       expect(regularView.container.querySelector(".v2-opening-gate.is-prologue")).not.toHaveClass("is-prologue-dark");
       expect(regularView.container.querySelector(".v2-prologue-head")).not.toBeNull();
@@ -539,11 +513,7 @@ describe("P0 archived story recovery", () => {
       for (const genre of ["horror", "suspense"] as const) {
         current = { ...run("opening"), intent: { genre } } as unknown as StoryRun;
         const darkView = openPage();
-        expect(darkView.container.querySelector(".v2-prologue-text")).toBeNull();
         await waitFor(() => expect(finishOpening).toBeTypeOf("function"));
-        const darkNode = readyNode();
-        current = { ...run("running", darkNode), intent: { genre } } as unknown as StoryRun;
-        await act(async () => finishOpening({ run: current, node: darkNode, choices: darkNode.choices }));
         await waitFor(() => expect(darkView.container.querySelector(".v2-opening-gate.is-prologue.is-prologue-dark")).not.toBeNull());
         expect(darkView.container.querySelector(".v2-prologue-head")).toBeNull();
         expect(darkView.container.querySelector(".v2-prologue-motes")).toBeNull();

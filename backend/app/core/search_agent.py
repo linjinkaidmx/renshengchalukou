@@ -1411,6 +1411,78 @@ def _rule_based_source_digest(post: RawPostItem, *, gap: NarrativeGap | None = N
     )
 
 
+_DIGEST_MEM_CACHE: dict[str, SourceDigest] = {}
+_DEFAULT_DIGEST_CACHE_DB = BACKEND_DIR / "data" / "digest_cache.db"
+
+
+def _digest_cache_key(post: RawPostItem) -> str:
+    content_id = (post.content_id or "").strip()
+    if not content_id:
+        return ""
+    snippet_hash = hashlib.sha256((post.content_text or "")[:8000].encode("utf-8")).hexdigest()[:16]
+    return f"{content_id}:{snippet_hash}"
+
+
+def _read_digest_cache(cache_key: str, *, db_path: Path, use_mem: bool) -> SourceDigest | None:
+    if not cache_key:
+        return None
+    if use_mem:
+        cached = _DIGEST_MEM_CACHE.get(cache_key)
+        if cached is not None:
+            return cached.model_copy(deep=True)
+    if not db_path.is_file():
+        return None
+    import sqlite3
+
+    try:
+        with sqlite3.connect(str(db_path), timeout=2.0) as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM source_digests WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+        if not row:
+            return None
+        digest = SourceDigest.model_validate_json(row[0])
+        if digest.mode != "llm":
+            return None
+        if use_mem:
+            if len(_DIGEST_MEM_CACHE) > 512:
+                _DIGEST_MEM_CACHE.clear()
+            _DIGEST_MEM_CACHE[cache_key] = digest.model_copy(deep=True)
+        return digest
+    except Exception:  # noqa: BLE001 - 缓存读失败直接回退实时拆解
+        return None
+
+
+def _write_digest_cache(cache_key: str, digest: SourceDigest, *, db_path: Path, use_mem: bool) -> None:
+    if not cache_key or digest.mode != "llm":
+        return
+    if use_mem:
+        if len(_DIGEST_MEM_CACHE) > 512:
+            _DIGEST_MEM_CACHE.clear()
+        _DIGEST_MEM_CACHE[cache_key] = digest.model_copy(deep=True)
+    import sqlite3
+
+    try:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(str(db_path), timeout=2.0) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS source_digests ("
+                "cache_key TEXT PRIMARY KEY, "
+                "payload_json TEXT NOT NULL, "
+                "updated_at DATETIME DEFAULT CURRENT_TIMESTAMP"
+                ")"
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO source_digests (cache_key, payload_json, updated_at) "
+                "VALUES (?, ?, CURRENT_TIMESTAMP)",
+                (cache_key, digest.model_dump_json()),
+            )
+            conn.commit()
+    except Exception:  # noqa: BLE001 - 缓存写失败不阻断主流程
+        return
+
+
 async def build_source_digest(
     post: RawPostItem,
     *,
@@ -1418,6 +1490,7 @@ async def build_source_digest(
     gap: NarrativeGap | None = None,
     blueprint_tables: dict[str, Any] | None = None,
     llm: Any | None = None,
+    cache_db_path: Path | None = None,
 ) -> SourceDigest:
     """在搜索 Agent 内对 Top1 原文做一次叙述式拆分；不改写原文、不写故事。"""
     context = _project_blueprint_for_search(intent, gap, blueprint_tables)
@@ -1432,7 +1505,23 @@ async def build_source_digest(
             logger.warning("build_source_digest 无法初始化 LLMGateway: %s", exc)
             llm = None
 
+    use_cache = cache_db_path is not None
+    if not use_cache and llm is not None:
+        try:
+            from .llm_gateway import LLMGateway
+
+            use_cache = isinstance(llm, LLMGateway)
+        except Exception:  # pragma: no cover
+            use_cache = False
+    use_mem = cache_db_path is None
+    eff_cache_db = cache_db_path or _DEFAULT_DIGEST_CACHE_DB
+    cache_key = _digest_cache_key(post) if use_cache else ""
+
     if llm is not None and getattr(llm, "is_live", False) and callable(getattr(llm, "chat_json", None)):
+        if cache_key:
+            cached = _read_digest_cache(cache_key, db_path=eff_cache_db, use_mem=use_mem)
+            if cached is not None:
+                return cached
         system = (
             "你是真实经历素材的拆解助手，不是写手。只输出一个严格合法的 JSON 对象，不要 Markdown，"
             "不要解释。字段要求（保持精炼，控制篇幅）："
@@ -1483,7 +1572,7 @@ async def build_source_digest(
                             quote=quote,
                             why=_digest_value(item.get("why"))[:80],
                         ))
-                return SourceDigest(
+                result = SourceDigest(
                     summary=_digest_value(data.get("summary")) or fallback.summary,
                     outline=_digest_value(data.get("outline")) or fallback.outline,
                     characters=_digest_value(data.get("characters")) or fallback.characters,
@@ -1492,6 +1581,9 @@ async def build_source_digest(
                     quote_anchors=anchors or fallback.quote_anchors,
                     mode="llm",
                 )
+                if cache_key:
+                    _write_digest_cache(cache_key, result, db_path=eff_cache_db, use_mem=use_mem)
+                return result
         except Exception as exc:
             logger.warning("build_source_digest LLM 拆分失败，回退规则拆分: %s", exc)
 

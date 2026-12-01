@@ -1,7 +1,7 @@
 """基于故事体量与叙事重要度的小游戏调度器。
 
 目标：
-1. 在整局约 1/3 的非首幕、非结局回合插入过场小游戏；
+1. 在整局约 1/2 的非首幕、非结局回合插入过场小游戏（约每 2 幕一次，第 2～3 幕即首遇）；
 2. 优先落在转折（turn）、高潮（climax）及全局反转（twist）等重要节点，同时在全局节奏上均匀分布；
 3. 保证相邻两次小游戏至少间隔 2 个回合（绝不连续触发），并在计划节点缺少关键选择时顺延补位。
 """
@@ -29,10 +29,14 @@ def plan_minigame_depths(budget: BudgetPlan) -> tuple[int, ...]:
         return ()
 
     candidates = list(range(1, n))
-    k = max(1, min(len(candidates), round(n / 3)))
-    anchors = [((i + 1) * (n - 1) / k) if k > 1 else ((n - 1) * 0.65) for i in range(k)]
+    k = max(1, min(len(candidates), n // 2))
+    anchors = (
+        [1.0 + i * (n - 2) / (k - 1) for i in range(k)]
+        if k > 1
+        else [(n - 1) * 0.65]
+    )
     min_gap = 2 if (2 * k - 1) <= len(candidates) else 1
-    ideal_gap = (n - 1) / k
+    ideal_gap = (n - 2) / (k - 1) if k > 1 else float(n - 1)
 
     imp = {
         d: _STAGE_WEIGHT.get(budget.stage_for_depth(d), 0.0)

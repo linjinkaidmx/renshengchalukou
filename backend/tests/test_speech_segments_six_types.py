@@ -935,7 +935,8 @@ def test_possessive_voice_attribution_and_deepseek_thinking_gender_backfill() ->
         )
     )
     assert changed is True
-    assert calls_seen[0]["enable_thinking"] is True
+    # 2 人简单场景走非思考极速直出，不浪费思考预算
+    assert calls_seen[0]["enable_thinking"] is False
     assert calls_seen[0]["prefer_providers"] == ("deepseek",)
     assert "0" in calls_seen[0]["payload"]["pages"]
     assert segs2[0].speaker_name == "桑稚"
@@ -1048,7 +1049,7 @@ def test_ledger_deep_thinking_character_extraction_filters_background_and_syncs_
             branch_post=None,
         )
     )
-    assert seen[0]["enable_thinking"] is True
+    assert seen[0]["enable_thinking"] is False
     assert seen[0]["prefer_providers"] == ("deepseek",)
     assert len(llm_delta.new_characters) == 2
     by_name = {c["name"]: c for c in llm_delta.new_characters}
@@ -1403,8 +1404,8 @@ def test_dialogue_ab_swap_prevention_and_batch_splitting() -> None:
         )
     )
     assert changed_batch is True
-    assert len(batches_seen) >= 3
-    assert all(b["count"] <= 22 for b in batches_seen)
+    assert len(batches_seen) >= 5
+    assert all(b["count"] <= 10 for b in batches_seen)
     assert all(b["max_tokens"] >= 6144 for b in batches_seen)
     assert all(b["enable_thinking"] is True for b in batches_seen)
     assert all(b["prefer_providers"] == ("deepseek",) for b in batches_seen)
