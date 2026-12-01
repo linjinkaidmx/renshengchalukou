@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { MiniGameSession } from "../types";
 import { bgmPlayer, popMinigameBgm, pushMinigameBgm } from "../music/bgmPlayer";
 import { BulletDodgeGame } from "./BulletDodgeGame";
@@ -26,7 +26,14 @@ interface MiniGameHostProps {
   backgroundUrl?: string | null;
   genre?: string | null;
   storyContext?: string | null;
+  contextPrefix?: string;
   backLabel?: string;
+  backAlwaysEnabled?: boolean;
+  replayLabel?: string;
+  statusBanner?: ReactNode;
+  resultMessageOverride?: { passed?: string; failed?: string };
+  extraResultAction?: ReactNode;
+  errorAction?: ReactNode;
   onBack?: () => void;
   onReplay?: () => void;
   onSubmit: (answer: Record<string, unknown>) => void;
@@ -120,7 +127,14 @@ export function MiniGameHost({
   backgroundUrl,
   genre,
   storyContext,
+  contextPrefix = "当前抉择：",
   backLabel = "← 返回",
+  backAlwaysEnabled = false,
+  replayLabel = "换一题再试",
+  statusBanner,
+  resultMessageOverride,
+  extraResultAction,
+  errorAction,
   onBack,
   onReplay,
   onSubmit,
@@ -132,7 +146,11 @@ export function MiniGameHost({
   const hasResult = committed || session.status === "passed" || session.status === "failed";
   const isPassed =
     session.result === "passed" || (session.result == null && session.status === "passed");
-  const resultCopy = RESULT_COPY[session.game_type] ?? DEFAULT_RESULT_COPY;
+  const baseResultCopy = RESULT_COPY[session.game_type] ?? DEFAULT_RESULT_COPY;
+  const resultCopy = {
+    passed: resultMessageOverride?.passed ?? baseResultCopy.passed,
+    failed: resultMessageOverride?.failed ?? baseResultCopy.failed,
+  };
 
   const theme = getMinigameTheme(session.game_type);
   const resolvedBgUrl = resolveMinigameBackground({
@@ -212,7 +230,7 @@ export function MiniGameHost({
                 <button
                   type="button"
                   className="mg-back-btn"
-                  disabled={busy}
+                  disabled={!backAlwaysEnabled && busy}
                   onClick={() => {
                     minigameSfx.playBackspace();
                     onBack();
@@ -226,7 +244,7 @@ export function MiniGameHost({
             </div>
             <h2 id="minigame-title">{session.title}</h2>
             {storyContext ? (
-              <p className="mg-hud-context">当前抉择：{storyContext}</p>
+              <p className="mg-hud-context">{contextPrefix}{storyContext}</p>
             ) : null}
           </div>
 
@@ -252,6 +270,8 @@ export function MiniGameHost({
           </div>
         </header>
 
+        {statusBanner ? <div className="mg-host-status-slot">{statusBanner}</div> : null}
+
         <div className="mg-stage-arena">
           {hasResult ? (
             <div className={"minigame-result mg-result-board " + (isPassed ? "is-passed" : "is-failed")}>
@@ -272,9 +292,10 @@ export function MiniGameHost({
                       onReplay();
                     }}
                   >
-                    换一题再试
+                    {replayLabel}
                   </button>
                 ) : null}
+                {extraResultAction}
                 <button
                   className="minigame-primary"
                   type="button"
@@ -313,7 +334,12 @@ export function MiniGameHost({
             </div>
           )}
 
-          {error ? <p className="minigame-error" role="alert">{error}</p> : null}
+          {error ? (
+            <div className="mg-error-box" role="alert">
+              <p className="minigame-error">{error}</p>
+              {errorAction ? <div className="mg-error-actions">{errorAction}</div> : null}
+            </div>
+          ) : null}
         </div>
       </section>
     </div>

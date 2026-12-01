@@ -18,6 +18,7 @@ interface OpeningGateProps {
   draftIndex?: number;
   onDraftIndexChange?: (nextIndex: number) => void;
   onStart: () => void;
+  onOpenMiniGame?: (mode: "picker" | "random") => void;
 }
 
 interface RippleItem {
@@ -85,6 +86,7 @@ export function OpeningGate({
   draftIndex = 0,
   onDraftIndexChange,
   onStart,
+  onOpenMiniGame,
 }: OpeningGateProps) {
   const [ripples, setRipples] = useState<RippleItem[]>([]);
   const rippleTimeoutsRef = useRef<Set<number>>(new Set());
@@ -236,8 +238,29 @@ export function OpeningGate({
         </div>
       )}
 
-      {/* 墨玉牌匾主按钮（复刻封面 btn-primary：内框细线 + 暖金斜光 + 轻移尖角 + 点击涟漪） */}
+      {/* 墨玉牌匾主按钮 + 等待期小游戏入口（不中断后台 AI 生成） */}
       <div className="v2-opening-gate-actions">
+        {onOpenMiniGame && !ready && !exiting ? (
+          <div className="v2-gate-minigame-entry">
+            <button
+              type="button"
+              className="v2-gate-minigame-btn"
+              onClick={() => onOpenMiniGame("picker")}
+            >
+              <span className="v2-gate-minigame-btn__ring" aria-hidden="true" />
+              <span className="v2-gate-minigame-btn__icon" aria-hidden="true">🎮</span>
+              <span className="v2-gate-minigame-btn__label">玩一局小游戏</span>
+            </button>
+            <button
+              type="button"
+              className="v2-gate-minigame-random"
+              onClick={() => onOpenMiniGame("random")}
+            >
+              🎲 随机开玩
+            </button>
+          </div>
+        ) : null}
+
         <button
           type="button"
           className={`v2-primary v2-start-story-btn ${ready ? "is-ready" : "is-waiting"}`}
@@ -273,7 +296,9 @@ export function OpeningGate({
         <p className="v2-opening-gate-hint">
           {ready
             ? "点击后将渐出序章并步入互动故事舞台"
-            : "等待第一幕正文准备完成后即可点击开启"}
+            : onOpenMiniGame
+              ? "等待期间可随时玩一局小游戏，AI 后台持续生成，完成后自动进入第一幕"
+              : "等待第一幕正文准备完成后即可点击开启"}
         </p>
       </div>
     </section>

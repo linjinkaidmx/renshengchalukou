@@ -258,7 +258,7 @@ describe("P0 archived story recovery", () => {
     await expectScene("/assets/scenes/cur.png");
   });
 
-  it("shows live first-act text and waits for an explicit start after the first image loads", async () => {
+  it("shows live first-act text and automatically enters the stage after the first image loads", async () => {
     // jsdom 不会真的下载图片：让 new Image() 同步触发 onload，模拟「首图加载完成」。
     const OriginalImage = globalThis.Image;
     globalThis.Image = class {
@@ -326,9 +326,7 @@ describe("P0 archived story recovery", () => {
       current = run("running", firstActGalNode);
       finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
 
-      await waitFor(() => expect(startButton).toBeEnabled(), { timeout: 2500 });
-      expect(container.querySelector(".gal")).toBeNull();
-      fireEvent.click(startButton);
+      // 生成与首图就绪后自动进入第一幕，无需用户再次点击开始。
       await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
       expect(container.querySelector(".v2-story.gal-stage-enter")).not.toBeNull();
       expect(screen.getByText("林晚")).toBeInTheDocument();
@@ -416,12 +414,8 @@ describe("P0 archived story recovery", () => {
         { timeout: 3000 },
       );
       expect(container.querySelector(".gal")).toBeNull();
-      // 最后一页点击完成后进入启程门禁；素材已就绪，玩家主动点击再进入舞台。
+      // 最后一页点击完成后，素材已就绪即自动步入第一幕舞台，无需再点开始。
       fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
-      const startButton = await screen.findByRole("button", { name: "开始你的故事" });
-      await waitFor(() => expect(startButton).toBeEnabled(), { timeout: 2500 });
-      expect(container.querySelector(".gal")).toBeNull();
-      fireEvent.click(startButton);
       await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
       expect(screen.getByText("林晚")).toBeInTheDocument();
     } finally {

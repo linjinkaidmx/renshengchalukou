@@ -132,7 +132,7 @@ class LedgerUpdaterAgent(DynamicLLMAgent):
             branch_post=branch_post,
         )
 
-        if self.llm.is_live and callable(getattr(self.llm, "chat_json", None)):
+        if getattr(self.llm, "is_live", False) and callable(getattr(self.llm, "chat_json", None)):
             try:
                 existing_summary = [
                     {

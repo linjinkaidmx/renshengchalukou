@@ -14,6 +14,7 @@ import { StoryRecovery } from "../components/StoryRecovery";
 import { OpeningGate } from "../components/OpeningGate";
 import { ClassicalPlaqueBadge, GoldenBrushSwoosh } from "../components/GateDecorations";
 import { XuanAmbientMotes } from "../components/XuanAmbientMotes";
+import { WaitingMiniGameOverlay } from "../minigame/WaitingMiniGameOverlay";
 import { useV2Genres } from "../genres";
 import { v2Api } from "../api";
 import { bgmPlayer, updateBgmFromNode } from "../music/bgmPlayer";
@@ -313,6 +314,15 @@ export function V2StoryPage() {
   const [minigameBusy, setMinigameBusy] = useState(false);
   const [minigameRecovering, setMinigameRecovering] = useState(false);
   const [minigameError, setMinigameError] = useState<string | null>(null);
+  // 等待第一幕生成期间的休闲小游戏覆盖层（不卸载等待页、不中断后台 SSE）
+  const [waitingGame, setWaitingGame] = useState<{ open: boolean; mode: "picker" | "random" }>({
+    open: false,
+    mode: "picker",
+  });
+  const waitingGameOpen = waitingGame.open;
+  const openWaitingMiniGame = useCallback((mode: "picker" | "random" = "picker") => {
+    setWaitingGame({ open: true, mode });
+  }, []);
   const [voiceStopSignal, setVoiceStopSignal] = useState(0);
   const [autoPlayKey, setAutoPlayKey] = useState<string | null>(null);
   const voiceProvider = useMemo(() => createVoiceProvider(), []);
@@ -436,10 +446,10 @@ export function V2StoryPage() {
   }, [currentNodeId, runId, minigameBusy, minigameStorageKey, run?.pending_choice, nav]);
 
   useEffect(() => {
-    if (busy || error) return;
+    if (busy || error || waitingGameOpen) return;
     if (run?.status === "completed") nav("/v2/ending/" + runId, { replace: true });
     else if (openingSelectionRequired) nav("/v2/opening/" + runId, { replace: true });
-  }, [run?.status, runId, nav, busy, error, openingSelectionRequired]);
+  }, [run?.status, runId, nav, busy, error, openingSelectionRequired, waitingGameOpen]);
 
   const displayNarrative = reviewItem ? reviewItem.narrative : node?.narrative;
   const displayPages = reviewItem ? reviewItem.pages : node?.pages;
@@ -630,7 +640,7 @@ export function V2StoryPage() {
     prologueTypedRef.current = prologueTyped;
   }, [prologueTyped]);
   useEffect(() => {
-    if (!showOpeningGate || prologueFinished || prologuePageDone || !prologuePageText) return;
+    if (!showOpeningGate || waitingGameOpen || prologueFinished || prologuePageDone || !prologuePageText) return;
     const timer = window.setInterval(() => {
       if (prologueTypedRef.current >= prologuePageText.length) return;
       prologueTypedRef.current += 1;
@@ -638,7 +648,7 @@ export function V2StoryPage() {
       setPrologueTyped(prologueTypedRef.current);
     }, 65);
     return () => window.clearInterval(timer);
-  }, [showOpeningGate, prologueFinished, prologuePageDone, prologueKey, prologuePageText]);
+  }, [showOpeningGate, waitingGameOpen, prologueFinished, prologuePageDone, prologueKey, prologuePageText]);
   // 浏览器自动播放限制：AudioContext 要等一次用户手势才能出声。
   // 序章开演即尝试唤醒；再挂一次性全局点击兜底（第一次点击翻页后必然解锁）。
   useEffect(() => {
@@ -698,7 +708,7 @@ export function V2StoryPage() {
     syncGalFontScale();
   }, []);
   useEffect(() => {
-    if (showOpeningGate || settingsOpen) return;
+    if (showOpeningGate || settingsOpen || waitingGameOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target;
@@ -726,9 +736,12 @@ export function V2StoryPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showOpeningGate, settingsOpen, galMode, voiceProvider]);
+  }, [showOpeningGate, settingsOpen, waitingGameOpen, galMode, voiceProvider]);
 
-  const handleStartStory = () => {
+  const prologueBlocking = gateProloguePages.length > 0 && !prologueFinished;
+  const openingReadyToEnter = openingActReady && openingAssetsReady;
+
+  const handleStartStory = useCallback(() => {
     if (!openingActReady || !openingAssetsReady || introPhase !== "idle") return;
     setIntroState({ runId, phase: "exiting" });
     if (fadeTimerRef.current !== null) window.clearTimeout(fadeTimerRef.current);
@@ -737,9 +750,39 @@ export function V2StoryPage() {
       setIntroState({ runId, phase: "entered" });
       clearOpeningGate();
     }, 420);
-  };
+  }, [openingActReady, openingAssetsReady, introPhase, runId, clearOpeningGate]);
 
-  // 序章仍由玩家逐页阅读；序章结束后，新的启程门禁等待玩家主动点击进入。
+  // AI 生成完成且首屏视觉加载完成后，自动进入第一幕（无需用户再点开始）；
+  // 若用户正在玩等待小游戏（waitingGameOpen）或仍在逐页读序章（prologueBlocking），
+  // 绝不强行打断，待退出小游戏或读完序章后立即自动步入第一幕。
+  useEffect(() => {
+    if (
+      !showOpeningGate ||
+      !openingReadyToEnter ||
+      prologueBlocking ||
+      waitingGameOpen ||
+      introPhase !== "idle"
+    ) {
+      return;
+    }
+    handleStartStory();
+  }, [
+    showOpeningGate,
+    openingReadyToEnter,
+    prologueBlocking,
+    waitingGameOpen,
+    introPhase,
+    handleStartStory,
+  ]);
+
+  const waitingStoryReady = Boolean(node) && !openingStreaming && (!galMode || openingAssetsReady);
+  const waitingStoryActReady = Boolean(node) && !openingStreaming;
+  const closeWaitingMiniGame = useCallback(() => {
+    if (waitingStoryReady) {
+      setPrologueFinished(true);
+    }
+    setWaitingGame((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, [waitingStoryReady]);
   const activeGenreForBg = (reviewItem ? reviewItem.genre : undefined) || genreId;
   const fallbackGenreBg = `/bg-fallback/${GENRE_BG_IDS.has(activeGenreForBg) ? activeGenreForBg : "realistic"}.webp`;
   const activeVisual = reviewItem ? (reviewItem.visual ?? null) : (liveVisual ?? node?.visual ?? null);
@@ -860,27 +903,42 @@ export function V2StoryPage() {
     ) : null;
 
   // Never render an empty reader or allow another choice while recovery is required.
-  if (error || (!node && !preview) || (!preview && !pages.length)) {
-    return (
-      <main className="v2-page is-xuan-theme is-loading-stage">
-        <StoryRecovery busy={!error && (busy || !run || openingSelectionRequired || run.status === "completed")}
-          error={error || (!busy && run && !openingSelectionRequired && run.status !== "completed" ? "当前剧情尚未生成完成。" : null)}
-          message={progress?.message}
-          busyActionLabel="正在恢复…"
-          retryLabel="继续生成故事"
-          onRetry={() => void resume(runId).catch(() => {})}
-          onBack={() => nav("/v2#story-archives")} />
-      </main>
-    );
-  }
+  // Keeping WaitingMiniGameOverlay in a stable Fragment slot guarantees transitions between
+  // recovery / opening gate / first-act stage never unmount or interrupt an active waiting minigame.
+  const needsRecovery = Boolean(error || (!node && !preview) || (!preview && !pages.length));
 
   const openingProgressPct =
     typeof progress?.progress === "number" && Number.isFinite(progress.progress) && progress.progress > 0
       ? Math.max(8, Math.min(96, progress.progress))
       : null;
 
+  const waitingStoryStatus = {
+    ready: waitingStoryReady,
+    actReady: waitingStoryActReady,
+    stage: progress?.stage ?? null,
+    progressPct: waitingStoryReady ? 100 : openingProgressPct,
+    message: waitingStoryActReady && !waitingStoryReady
+      ? "正文已就绪，正在加载场景与人物…"
+      : progress?.message ?? null,
+    error,
+  };
+
   return (
-    <main className={`v2-page v2-page-with-rail ${showOpeningGate ? "is-xuan-theme is-loading-stage" : ""} ${ambientBgUrl ? "has-ambient" : ""}`}>
+    <>
+      {needsRecovery ? (
+        <main className="v2-page is-xuan-theme is-loading-stage">
+          <StoryRecovery
+            busy={!error && (busy || !run || openingSelectionRequired || run.status === "completed")}
+            error={error || (!busy && run && !openingSelectionRequired && run.status !== "completed" ? "当前剧情尚未生成完成。" : null)}
+            message={progress?.message}
+            busyActionLabel="正在恢复…"
+            retryLabel="继续生成故事"
+            onRetry={() => void resume(runId).catch(() => {})}
+            onBack={() => nav("/v2#story-archives")}
+          />
+        </main>
+      ) : (
+        <main className={`v2-page v2-page-with-rail ${showOpeningGate ? "is-xuan-theme is-loading-stage" : ""} ${ambientBgUrl ? "has-ambient" : ""}`}>
       {showOpeningGate && !showPrologueStage && <XuanAmbientMotes />}
       {ambientBgUrl && (
         <div
@@ -967,6 +1025,16 @@ export function V2StoryPage() {
               </div>
               <button
                 type="button"
+                className="v2-prologue-minigame"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openWaitingMiniGame("picker");
+                }}
+              >
+                🎮 玩一局小游戏
+              </button>
+              <button
+                type="button"
                 className="v2-prologue-mute"
                 aria-label={prologueMuted ? "开启打字音效" : "关闭打字音效"}
                 onClick={(e) => { e.stopPropagation(); setPrologueMuted((m) => !m); }}
@@ -992,6 +1060,7 @@ export function V2StoryPage() {
               if (preview) setDraftPage({ key: preview.key, index: nextIndex });
             }}
             onStart={handleStartStory}
+            onOpenMiniGame={openWaitingMiniGame}
           />
         )
       )}
@@ -1357,6 +1426,18 @@ export function V2StoryPage() {
         </div>
       </div>
 
-    </main>
+        </main>
+      )}
+
+      <WaitingMiniGameOverlay
+        open={waitingGameOpen}
+        initialMode={waitingGame.mode}
+        genre={genreId}
+        storyTitle={run?.title || run?.intent?.theme || null}
+        storyStatus={waitingStoryStatus}
+        onClose={closeWaitingMiniGame}
+        onEnterStoryNow={closeWaitingMiniGame}
+      />
+    </>
   );
 }
