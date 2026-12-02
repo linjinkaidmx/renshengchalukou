@@ -1,111 +1,65 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { v2Api } from "../../shared/api";
-import { FALLBACK_GENRES, getGenreLabel } from "../../shared/genres";
 import type { BranchHistoryItem, ShareCardData, StoryRun } from "../../shared/types";
+import { buildFallbackShareCard, readTravelerNickname, resolvePosterShareUrl } from "./shareCardUtils";
 import {
   canvasToPngBlob,
   POSTER_HEIGHT,
   POSTER_THEMES,
   POSTER_WIDTH,
   type PosterThemeId,
-  renderSharePoster,
+  type SharePosterRenderInput,
 } from "./sharePosterRenderer";
+import { useSharePosterCanvas } from "./useSharePosterCanvas";
 import "./SharePosterModal.css";
 
 interface SharePosterModalProps {
   open: boolean;
   runId: string;
   initialRun?: StoryRun | null;
+  initialCard?: ShareCardData | null;
+  initialThemeId?: PosterThemeId;
   history?: BranchHistoryItem[];
   authorName?: string;
   onClose: () => void;
-}
-
-function buildFallbackCard(
-  runId: string,
-  run?: StoryRun | null,
-  history?: BranchHistoryItem[],
-): ShareCardData {
-  const root = run?.tree?.root_id ? run.tree.nodes?.[run.tree.root_id] : undefined;
-  const current = run?.tree?.current_node_id ? run.tree.nodes?.[run.tree.current_node_id] : undefined;
-  const genre = root?.genre || current?.genre || run?.intent?.genre || "realistic";
-  const genreLabel = run?.story_type || getGenreLabel(FALLBACK_GENRES, genre);
-  const bgUrl = current?.visual?.background?.url || root?.visual?.background?.url;
-  const coverUrl =
-    bgUrl && !bgUrl.startsWith("/bg-fallback/")
-      ? bgUrl
-      : `/life-crossroads/covers/${genre}.webp`;
-  const choiceTrail = (history || [])
-    .filter((item) => item.depth >= 1 && item.chosen_from_label)
-    .map((item) => item.chosen_from_label)
-    .slice(0, 4);
-  const rawEnding = (run?.ending_text || current?.narrative || run?.opening_preview || "").replace(/\s+/g, " ").trim();
-  const sentences = rawEnding
-    .split(/[。！？\n]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 12 && s.length <= 48)
-    .slice(0, 3)
-    .map((s) => `${s}。`);
-  const verdict =
-    run?.share_verdict?.trim() ||
-    sentences[0] ||
-    "有些路不是想明白了才走，而是迈出第一步才看见方向。";
-  const candidateQuotes = Array.from(new Set([verdict, ...sentences])).slice(0, 4);
-
-  return {
-    run_id: runId,
-    title: run?.share_title?.trim() || run?.title || `${genreLabel} · 终章`,
-    genre,
-    genre_label: genreLabel,
-    tone: run?.intent?.tone || "",
-    theme: run?.intent?.theme || "",
-    cover_url: coverUrl,
-    completed_at: run?.last_played_at || run?.updated_at || new Date().toISOString(),
-    stage_count: Math.max((history || []).length, (run?.current_stage || 0) + 1),
-    choice_trail: choiceTrail,
-    verdict,
-    candidate_quotes: candidateQuotes,
-    ending_excerpt: rawEnding.slice(0, 140),
-  };
 }
 
 export function SharePosterModal({
   open,
   runId,
   initialRun,
+  initialCard,
+  initialThemeId,
   history,
   authorName,
   onClose,
 }: SharePosterModalProps) {
   const fallbackCard = useMemo(
-    () => buildFallbackCard(runId, initialRun, history),
-    [runId, initialRun, history],
+    () => initialCard ?? buildFallbackShareCard(runId, initialRun, history),
+    [initialCard, runId, initialRun, history],
   );
   const [card, setCard] = useState<ShareCardData>(fallbackCard);
-  const [themeId, setThemeId] = useState<PosterThemeId>("xuan");
+  const [themeId, setThemeId] = useState<PosterThemeId>(initialThemeId ?? "xuan");
   const [posterTitle, setPosterTitle] = useState<string>(fallbackCard.title);
   const [quote, setQuote] = useState<string>(fallbackCard.verdict);
   const [quoteIdx, setQuoteIdx] = useState(0);
-  const [traveler, setTraveler] = useState<string>(() => {
-    if (authorName?.trim()) return authorName.trim();
-    try {
-      return localStorage.getItem("lks-v2-mock-nickname") || "看山旅人";
-    } catch {
-      return "看山旅人";
-    }
-  });
+  const [traveler, setTraveler] = useState<string>(() => readTravelerNickname(authorName));
   const [loadingVerdict, setLoadingVerdict] = useState(false);
-  const [rendering, setRendering] = useState(false);
+  const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [userNote, setUserNote] = useState("");
   const [publishedPostId, setPublishedPostId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fallbackRef = useRef(fallbackCard);
+  const initialThemeRef = useRef(initialThemeId);
 
   useEffect(() => {
     fallbackRef.current = fallbackCard;
   }, [fallbackCard]);
+
+  useEffect(() => {
+    initialThemeRef.current = initialThemeId;
+  }, [initialThemeId]);
 
   useEffect(() => {
     if (!open || !authorName?.trim()) return;
@@ -119,6 +73,9 @@ export function SharePosterModal({
     setPosterTitle(base.title);
     setQuote(base.verdict);
     setQuoteIdx(0);
+    if (initialThemeRef.current) {
+      setThemeId(initialThemeRef.current);
+    }
     setUserNote("");
     setPublishedPostId(null);
     setNotice("");
@@ -169,47 +126,25 @@ export function SharePosterModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
-  const shareUrl = useMemo(() => {
-    const origin =
-      typeof window !== "undefined" && window.location?.origin
-        ? window.location.origin
-        : "https://renshengchalukou.example";
-    const targetPostId = publishedPostId || card.share_post_id;
-    if (targetPostId) {
-      return `${origin}/v2/share/${encodeURIComponent(targetPostId)}`;
-    }
-    return `${origin}/v2/community?from=poster&genre=${encodeURIComponent(card.genre || "realistic")}`;
-  }, [card.genre, card.share_post_id, publishedPostId]);
+  const shareUrl = resolvePosterShareUrl(card, publishedPostId);
 
-  useEffect(() => {
-    if (!open || !canvasRef.current) return;
-    let cancelled = false;
-    setRendering(true);
-    void renderSharePoster(canvasRef.current, {
-      runId: card.run_id,
-      title: posterTitle.trim() || card.title,
-      genre: card.genre,
-      genreLabel: card.genre_label,
-      tone: card.tone,
-      coverUrl: card.cover_url,
-      completedAt: card.completed_at,
-      stageCount: card.stage_count,
-      choiceTrail: card.choice_trail,
-      quote,
-      authorName: traveler,
-      shareUrl,
-      themeId,
-    })
-      .catch(() => {
-        // Canvas 异常静默兜底
-      })
-      .finally(() => {
-        if (!cancelled) setRendering(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, card, posterTitle, quote, traveler, shareUrl, themeId]);
+  const posterInput = useMemo<SharePosterRenderInput>(() => ({
+    runId: card.run_id,
+    title: posterTitle.trim() || card.title,
+    genre: card.genre,
+    genreLabel: card.genre_label,
+    tone: card.tone,
+    coverUrl: card.cover_url,
+    completedAt: card.completed_at,
+    stageCount: card.stage_count,
+    choiceTrail: card.choice_trail,
+    quote,
+    authorName: traveler,
+    shareUrl,
+    themeId,
+  }), [card, posterTitle, quote, traveler, shareUrl, themeId]);
+  const { ready: posterReady, painted: posterPainted } = useSharePosterCanvas(open ? canvas : null, posterInput);
+  const canExport = posterReady && posterPainted;
 
   if (!open) return null;
 
@@ -248,10 +183,10 @@ export function SharePosterModal({
   const activeTitle = posterTitle.trim() || card.title || "人生岔路口";
 
   const handleDownload = async () => {
-    if (!canvasRef.current) return;
+    if (!canvas || !canExport) return;
     setNotice("");
     try {
-      const blob = await canvasToPngBlob(canvasRef.current);
+      const blob = await canvasToPngBlob(canvas);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       const safeTitle = activeTitle.replace(/[\\/:*?"<>|]/g, "_").slice(0, 24);
@@ -268,7 +203,7 @@ export function SharePosterModal({
   };
 
   const handleCopyImage = async () => {
-    if (!canvasRef.current) return;
+    if (!canvas || !canExport) return;
     setNotice("");
     try {
       const ClipboardItemCtor = (window as unknown as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem;
@@ -276,7 +211,7 @@ export function SharePosterModal({
         setNotice("当前浏览器不支持直接复制图片，请点击「保存高清海报」");
         return;
       }
-      const blob = await canvasToPngBlob(canvasRef.current);
+      const blob = await canvasToPngBlob(canvas);
       await navigator.clipboard.write([new ClipboardItemCtor({ "image/png": blob })]);
       setNotice("高清海报已复制到剪贴板，可直接粘贴发送");
     } catch {
@@ -287,10 +222,10 @@ export function SharePosterModal({
   const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
 
   const handleNativeShare = async () => {
-    if (!canvasRef.current || !canNativeShare) return;
+    if (!canvas || !canExport || !canNativeShare) return;
     setNotice("");
     try {
-      const blob = await canvasToPngBlob(canvasRef.current);
+      const blob = await canvasToPngBlob(canvas);
       const file = new File([blob], `人生岔路口-${activeTitle}.png`, { type: "image/png" });
       await navigator.share({
         title: `《${activeTitle}》· 人生岔路口`,
@@ -354,16 +289,19 @@ export function SharePosterModal({
           <div className="share-poster-preview-pane">
             <div className="share-poster-frame">
               <canvas
-                ref={canvasRef}
+                ref={setCanvas}
                 width={POSTER_WIDTH}
                 height={POSTER_HEIGHT}
                 className="share-poster-canvas"
                 aria-label="通关分享海报预览图"
               />
-              {(loadingVerdict || rendering) && (
+              {(loadingVerdict || !posterReady) && (
                 <div className="share-poster-mask" role="status">
                   {loadingVerdict ? "正在提炼诗意故事名与通关判词…" : "正在绘制高清海报…"}
                 </div>
+              )}
+              {posterReady && !posterPainted && (
+                <div className="share-poster-mask" role="status">海报暂时无法导出，可尝试切换版式。</div>
               )}
             </div>
           </div>
@@ -485,7 +423,7 @@ export function SharePosterModal({
             )}
 
             <div className="share-poster-actions">
-              <button type="button" className="share-poster-primary" onClick={() => void handleDownload()}>
+              <button type="button" className="share-poster-primary" disabled={!canExport} onClick={() => void handleDownload()}>
                 保存高清海报
               </button>
               <button
@@ -496,11 +434,11 @@ export function SharePosterModal({
               >
                 {publishing ? "发布中…" : publishedPostId ? "更新社区海报" : "发布到社区广场"}
               </button>
-              <button type="button" className="share-poster-secondary" onClick={() => void handleCopyImage()}>
+              <button type="button" className="share-poster-secondary" disabled={!canExport} onClick={() => void handleCopyImage()}>
                 复制图片
               </button>
               {canNativeShare && (
-                <button type="button" className="share-poster-secondary" onClick={() => void handleNativeShare()}>
+                <button type="button" className="share-poster-secondary" disabled={!canExport} onClick={() => void handleNativeShare()}>
                   系统分享
                 </button>
               )}

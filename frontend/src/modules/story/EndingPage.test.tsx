@@ -1,11 +1,26 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../../shared/api";
-import type { BranchHistoryItem, StoryRun } from "../../shared/types";
+import * as posterRenderer from "../community/sharePosterRenderer";
+import type { BranchHistoryItem, ShareCardData, StoryRun } from "../../shared/types";
 import { V2EndingPage } from "./EndingPage";
 
+beforeEach(() => {
+  vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+});
+
+async function finishPosterReveal() {
+  await act(async () => {
+    vi.advanceTimersByTime(560);
+  });
+  await act(async () => {
+    vi.advanceTimersByTime(1450);
+  });
+}
+
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.restoreAllMocks();
 });
@@ -48,8 +63,19 @@ const historyItems: BranchHistoryItem[] = [
 const completedRun = {
   run_id: "run-end-1",
   status: "completed",
+  title: "监控室门后",
+  story_type: "悬疑·烧脑",
+  intent: { genre: "suspense", tone: "烧脑", theme: "旧案真相" },
   ending_text: "两人一起推开监控室的门。",
-  sources: [],
+  sources: [
+    {
+      source_id: "src-1",
+      title: "雨夜无人证 - 知乎",
+      author_name: "Sr斯蕊",
+      url: "https://www.zhihu.com/question/1",
+      origin_kind: "zhihu_post",
+    },
+  ],
   ledger: { persons: [] },
   tree: {
     run_id: "run-end-1",
@@ -66,14 +92,135 @@ const completedRun = {
   },
 } as unknown as StoryRun;
 
+const multiPageRun = {
+  ...completedRun,
+  ending_text: "去年九月，你跟许知意领了证。\n\n新家门口的地垫是浅灰的。",
+  tree: {
+    run_id: "run-end-1",
+    root_id: "node-1",
+    current_node_id: "node-2",
+    nodes: {
+      "node-2": {
+        node_id: "node-2",
+        is_ending: true,
+        narrative: "去年九月，你跟许知意领了证。\n\n新家门口的地垫是浅灰的。",
+        pages: ["去年九月，你跟许知意领了证。", "新家门口的地垫是浅灰的。"],
+      },
+    },
+  },
+} as unknown as StoryRun;
+
+const mockShareCard: ShareCardData = {
+  run_id: "run-end-1",
+  title: "监控室门后",
+  genre: "suspense",
+  genre_label: "悬疑·烧脑",
+  tone: "烧脑",
+  theme: "旧案真相",
+  cover_url: "/life-crossroads/covers/suspense.webp",
+  completed_at: "2026-11-30T12:00:00Z",
+  stage_count: 2,
+  choice_trail: ["走向那扇门"],
+  verdict: "有些门一旦推开，余生都会站在光影分界线上。",
+  candidate_quotes: ["有些门一旦推开，余生都会站在光影分界线上。"],
+  ending_excerpt: "两人一起推开监控室的门。",
+};
+
 describe("V2EndingPage", () => {
-  it("将分支圆点历程轨放在中间主体右侧而非顶栏内，并在底部提供返回首页选项", async () => {
+  it("慢封面绘制完并完成淡入后，才显示结局操作和回看轨", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let finishDrawing: (painted: boolean) => void = () => {};
+    const renderPoster = vi.mocked(posterRenderer.renderSharePoster).mockImplementationOnce(
+      () => new Promise((resolve) => { finishDrawing = resolve; }),
+    );
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: multiPageRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-end-1",
+      current_node_id: "node-2",
+      history: historyItems,
+    });
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockShareCard });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={["/v2/ending/run-end-1"]}>
+        <Routes>
+          <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    // 阶段 1：黑屏流式「后来」
+    const curtain = await screen.findByLabelText("后来");
+    expect(container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("epilogue");
+    expect(screen.getByText("后 来")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "编辑并分享" })).toBeNull();
+    expect(screen.queryByLabelText("分支回看与回退导航")).toBeNull();
+
+    // 推进流式输出（第 1 页）
+    await act(async () => {
+      vi.advanceTimersByTime(240);
+    });
+    // 点击补全第 1 页全文
+    fireEvent.click(curtain);
+    expect(screen.getByText("去年九月，你跟许知意领了证。")).toBeTruthy();
+    expect(screen.getByText("▼ 点击继续")).toBeTruthy();
+
+    // 点击进入第 2 页，再点击补全第 2 页
+    fireEvent.click(curtain);
+    fireEvent.click(curtain);
+    expect(screen.getByText("新家门口的地垫是浅灰的。")).toBeTruthy();
+    expect(screen.getByText("✦ 点击展开终局海报")).toBeTruthy();
+
+    await act(async () => {
+      vi.advanceTimersByTime(2500);
+    });
+    expect(container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("epilogue");
+
+    // 在慢封面绘制完成之前保持海报阶段。
+    fireEvent.click(curtain);
+    expect(container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("epilogue-out");
+    await act(async () => {
+      vi.advanceTimersByTime(560);
+    });
+
+    expect(container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("poster");
+    expect(screen.getByLabelText("《监控室门后》终局海报")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "编辑并分享" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "返回首页" })).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("poster");
+    expect(screen.queryByRole("button", { name: "返回首页" })).toBeNull();
+
+    await act(async () => {
+      finishDrawing(true);
+    });
+    const frame = container.querySelector(".v2-ending-poster-frame")!;
+    expect(frame.classList.contains("is-ready")).toBe(true);
+    expect(screen.queryByRole("button", { name: "返回首页" })).toBeNull();
+
+    const animationEnd = new Event("animationend", { bubbles: true });
+    Object.defineProperty(animationEnd, "animationName", { value: "v2-ending-poster-emerge" });
+    fireEvent(frame, animationEnd);
+
+    expect(container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("revealed");
+    expect(renderPoster).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "编辑并分享" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "返回首页" })).toBeTruthy();
+    expect(screen.getByLabelText("分支回看与回退导航")).toBeTruthy();
+  });
+
+  it("展开后将分支圆点历程轨放在主体右侧而非顶栏内，支持切版式、看素材、分享弹窗与返回首页", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
     vi.spyOn(v2Api, "getHistory").mockResolvedValue({
       run_id: "run-end-1",
       current_node_id: "node-2",
       history: historyItems,
     });
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockShareCard });
 
     const { container } = render(
       <MemoryRouter initialEntries={["/v2/ending/run-end-1"]}>
@@ -84,9 +231,9 @@ describe("V2EndingPage", () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText("两人一起推开监控室的门。")).toBeTruthy();
-    });
+    const skipBtn = await screen.findByRole("button", { name: "跳过直达终局 →" });
+    fireEvent.click(skipBtn);
+    await finishPosterReveal();
 
     const railAside = await screen.findByLabelText("分支回看与回退导航");
     expect(railAside.closest(".v2-topbar")).toBeNull();
@@ -96,39 +243,41 @@ describe("V2EndingPage", () => {
     const homeBtn = screen.getByRole("button", { name: "返回首页" });
     expect(homeBtn.closest(".v2-ending-actions")).toBeTruthy();
 
-    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({
-      share_card: {
-        run_id: "run-end-1",
-        title: "监控室门后",
-        genre: "suspense",
-        genre_label: "悬疑·烧脑",
-        tone: "烧脑",
-        theme: "旧案真相",
-        cover_url: "/life-crossroads/covers/suspense.webp",
-        completed_at: "2026-11-30T12:00:00Z",
-        stage_count: 2,
-        choice_trail: ["走向那扇门"],
-        verdict: "有些门一旦推开，余生都会站在光影分界线上。",
-        candidate_quotes: ["有些门一旦推开，余生都会站在光影分界线上。"],
-        ending_excerpt: "两人一起推开监控室的门。",
-      },
-    });
-    const shareBtn = screen.getByRole("button", { name: "生成分享海报" });
+    // 切换终局海报版式
+    const xuanStyleBtn = screen.getByRole("button", { name: "宣纸书卷" });
+    fireEvent.click(xuanStyleBtn);
+    expect(xuanStyleBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // 切换卷宗查看素材出处
+    fireEvent.click(screen.getByRole("tab", { name: /素材出处与续写/ }));
+    expect(screen.getByRole("link", { name: "雨夜无人证 - 知乎" })).toBeTruthy();
+
+    // 打开与关闭分享海报编辑弹窗
+    const shareBtn = screen.getByRole("button", { name: "编辑并分享" });
     fireEvent.click(shareBtn);
     expect(await screen.findByRole("dialog", { name: "生成你的通关分享海报" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "关闭分享海报弹窗" }));
 
-    fireEvent.click(homeBtn);
+    // 重播黑屏「后来」
+    fireEvent.click(screen.getByRole("button", { name: "重看「后来」" }));
+    expect(container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("epilogue");
+
+    // 再次跳过并验证返回首页
+    fireEvent.click(screen.getByRole("button", { name: "跳过直达终局 →" }));
+    await finishPosterReveal();
+    fireEvent.click(screen.getByRole("button", { name: "返回首页" }));
     expect(screen.getByText("已回到首页")).toBeTruthy();
   });
 
   it("提供重走一遍来时路入口并跳转到 /v2/replay/:runId", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
     vi.spyOn(v2Api, "getHistory").mockResolvedValue({
       run_id: "run-end-1",
       current_node_id: "node-2",
       history: historyItems,
     });
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockShareCard });
 
     render(
       <MemoryRouter initialEntries={["/v2/ending/run-end-1"]}>
@@ -139,8 +288,39 @@ describe("V2EndingPage", () => {
       </MemoryRouter>,
     );
 
+    const skipBtn = await screen.findByRole("button", { name: "跳过直达终局 →" });
+    fireEvent.click(skipBtn);
+    await finishPosterReveal();
+
     const replayBtn = await screen.findByRole("button", { name: "重走一遍来时路" });
     fireEvent.click(replayBtn);
     expect(await screen.findByText("replay-route-ok")).toBeTruthy();
+  });
+
+  it("携带 review 参数进入历史回看时跳过黑屏序幕，回到结局后直接落到已展开态", async () => {
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-end-1",
+      current_node_id: "node-2",
+      history: historyItems,
+    });
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockShareCard });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={["/v2/ending/run-end-1?review=node-1"]}>
+        <Routes>
+          <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/正在回看第 1 幕/)).toBeTruthy();
+    });
+    expect(screen.queryByLabelText("后来")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "回到结局 →" }));
+    expect(container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("revealed");
+    expect(screen.getByRole("button", { name: "编辑并分享" })).toBeTruthy();
   });
 });

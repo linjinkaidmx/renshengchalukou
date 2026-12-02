@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../../shared/api";
 import { SharePosterModal } from "./SharePosterModal";
+import * as posterRenderer from "./sharePosterRenderer";
 import type { CommunityPost, ShareCardData, StoryRun } from "../../shared/types";
 
 const mockCard: ShareCardData = {
@@ -42,6 +43,7 @@ afterEach(() => {
 describe("SharePosterModal", () => {
   it("拉取通关判词后渲染海报预览，支持切换版式、换一句与下载 PNG", async () => {
     const spyGet = vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockCard });
+    const drawPoster = vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
 
     const origCreateElement = document.createElement.bind(document);
     const clickSpy = vi.fn();
@@ -93,11 +95,18 @@ describe("SharePosterModal", () => {
       expect(brutalistBtn.getAttribute("aria-pressed")).toBe("true");
 
       const hsBtn = screen.getByRole("button", { name: /暗黑传说/ });
+      let finishDrawing: (painted: boolean) => void = () => {};
+      drawPoster.mockImplementationOnce(() => new Promise((resolve) => { finishDrawing = resolve; }));
       fireEvent.click(hsBtn);
       expect(hsBtn.getAttribute("aria-pressed")).toBe("true");
 
-      // 保存高清海报
-      fireEvent.click(screen.getByRole("button", { name: "保存高清海报" }));
+      const saveBtn = screen.getByRole("button", { name: "保存高清海报" });
+      expect(saveBtn).toBeDisabled();
+      await act(async () => {
+        finishDrawing(true);
+      });
+      expect(saveBtn).toBeEnabled();
+      fireEvent.click(saveBtn);
       await waitFor(() => {
         expect(clickSpy).toHaveBeenCalledTimes(1);
       });

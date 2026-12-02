@@ -182,9 +182,6 @@
     align-items: stretch;
   }
   .mg-lab-card { padding: clamp(22px, 2.2vw, 38px); }
-  .v2-page .v2-tree-cols { gap: clamp(12px, 1.5vw, 28px); }
-  .v2-page .v2-tree-col { flex: 1 0 clamp(145px, 13vw, 245px); min-width: 0; }
-  .v2-tree-node { min-height: 64px; align-items: start; }
   .v2-ledger-page {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -194,14 +191,6 @@
   }
   .v2-ledger-page > :not(.v2-card) { grid-column: 1 / -1; }
   .v2-ledger-page > .v2-card { min-width: 0; margin: 0; overflow-wrap: anywhere; }
-  .v2-ending-page .v2-story-main {
-    display: grid;
-    grid-template-columns: minmax(0, 1.6fr) minmax(275px, .8fr);
-    align-items: start;
-    gap: 20px;
-  }
-  .v2-ending-page .v2-story-main > .v2-card { margin: 0; }
-  .v2-ending-page .v2-review-banner, .v2-ending-page .v2-ending-actions { grid-column: 1 / -1; }
   .v2-page .v2-narrative { max-width: 42em; }
 
   .lg-page { min-height: 100dvh; overflow-x: clip; }

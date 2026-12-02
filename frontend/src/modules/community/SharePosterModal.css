@@ -1,7 +1,7 @@
 .share-poster-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 120;
+  z-index: 1250;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -1,0 +1,973 @@
+/* ==========================================================================
+   分支地图（TreePage）：宣纸青绿 · 墨玉鎏金 命运山路舆图
+   主从双栏布局：左侧交互式 SVG 分岔画布 + 右侧节点详情卷宗面板
+   ========================================================================== */
+
+.v2-page.is-xuan-theme.v2-tree-page {
+  max-width: 1360px;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: clamp(16px, 2.2vh, 26px) clamp(16px, 3vw, 40px) 28px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 顶部悬浮玉匾栏 */
+.v2-tree-topbar {
+  margin-bottom: 0;
+  padding: 10px 18px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  flex-wrap: wrap;
+}
+
+.v2-tree-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.v2-tree-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(33, 83, 77, 0.24);
+  background: rgba(255, 252, 246, 0.9);
+  color: #143530;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+
+.v2-tree-back-btn:hover {
+  border-color: #1f5651;
+  background: #ffffff;
+  transform: translateX(-1px);
+}
+
+.v2-tree-heading-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.v2-tree-page-title {
+  margin: 0;
+  font-family: var(--v2-serif);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #0f2824;
+}
+
+.v2-tree-story-name {
+  font-family: var(--v2-serif);
+  font-size: 13.5px;
+  color: #465750;
+}
+
+.v2-tree-stat-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.v2-tree-stat-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #1a4741;
+  background: rgba(33, 86, 82, 0.09);
+  border: 1px solid rgba(33, 86, 82, 0.18);
+}
+
+.v2-tree-stat-pill.is-gold {
+  color: #6c4a1b;
+  background: rgba(201, 166, 118, 0.2);
+  border-color: rgba(185, 147, 95, 0.4);
+}
+
+.v2-tree-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.v2-tree-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(33, 83, 77, 0.24);
+  background: rgba(255, 251, 245, 0.86);
+  color: #263832;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.v2-tree-toggle-btn.is-on {
+  border-color: rgba(29, 78, 74, 0.52);
+  background: rgba(33, 86, 82, 0.13);
+  color: #0f2e29;
+  font-weight: 600;
+}
+
+.v2-tree-toggle-btn:hover {
+  border-color: #1f5651;
+}
+
+/* ==========================================================================
+   主从双栏工作区（铺满视口高度，杜绝大面积留白）
+   ========================================================================== */
+
+.v2-tree-workspace {
+  flex: 1 1 auto;
+  min-height: 540px;
+  height: calc(100dvh - 116px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(326px, 30vw, 404px);
+  gap: 16px;
+  align-items: stretch;
+}
+
+/* 左侧：宣纸舆图画布卡 */
+.v2-tree-stage-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 20px;
+  border: 1px solid rgba(33, 83, 77, 0.22);
+  background:
+    radial-gradient(rgba(33, 83, 77, 0.12) 1px, transparent 1px),
+    linear-gradient(166deg, rgba(253, 249, 241, 0.94) 0%, rgba(244, 236, 222, 0.91) 100%);
+  background-size: 22px 22px, 100% 100%;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    0 22px 54px rgba(17, 42, 39, 0.14),
+    0 4px 14px rgba(17, 42, 39, 0.06),
+    inset 0 1px 0 rgba(255, 253, 248, 0.95);
+  overflow: hidden;
+}
+
+/* 画布内顶栏：图例 + 缩放定位控制 */
+.v2-tree-stage-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(33, 83, 77, 0.13);
+  background: rgba(252, 247, 238, 0.88);
+  backdrop-filter: blur(8px);
+}
+
+.v2-tree-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #32433c;
+}
+
+.v2-tree-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v2-tree-legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.v2-tree-legend-dot.is-main {
+  background: #1f5651;
+}
+
+.v2-tree-legend-dot.is-current {
+  background: #c99648;
+  box-shadow: 0 0 0 3px rgba(201, 150, 72, 0.28);
+}
+
+.v2-tree-legend-dot.is-abandoned {
+  background: transparent;
+  border: 1.6px dashed #8a7c66;
+}
+
+.v2-tree-legend-dot.is-ghost {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  border: 1.4px dashed #9b886b;
+  background: rgba(255, 251, 243, 0.9);
+}
+
+.v2-tree-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.v2-tree-tool-btn {
+  border: 1px solid rgba(33, 83, 77, 0.22);
+  background: rgba(255, 253, 248, 0.9);
+  color: #173d37;
+  border-radius: 8px;
+  padding: 4px 9px;
+  min-height: 28px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.v2-tree-tool-btn:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: #1f5651;
+  color: #0d2521;
+}
+
+.v2-tree-tool-btn.is-accent {
+  background: rgba(33, 86, 82, 0.11);
+  border-color: rgba(33, 86, 82, 0.34);
+  font-weight: 600;
+}
+
+.v2-tree-zoom-pct {
+  min-width: 42px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #3a4c45;
+  font-weight: 600;
+}
+
+/* 可滚动舆图视口 */
+.v2-tree-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(33, 83, 77, 0.28) transparent;
+}
+
+.v2-tree-viewport::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.v2-tree-viewport::-webkit-scrollbar-thumb {
+  background: rgba(33, 83, 77, 0.26);
+  border-radius: 999px;
+}
+
+.v2-tree-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.v2-tree-scale-box {
+  margin: 0 auto;
+  position: relative;
+}
+
+.v2-tree-canvas {
+  position: relative;
+  transform-origin: top left;
+}
+
+/* SVG 贝塞尔分支连线层 */
+.v2-tree-edges-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.v2-tree-edge {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke 0.22s ease, stroke-width 0.22s ease, opacity 0.22s ease;
+}
+
+.v2-tree-edge.is-main {
+  stroke: url(#v2TreeMainGrad);
+  stroke-width: 2.6;
+  opacity: 0.92;
+}
+
+.v2-tree-edge.is-abandoned {
+  stroke: #8e7e67;
+  stroke-width: 1.9;
+  stroke-dasharray: 6 4;
+  opacity: 0.68;
+}
+
+.v2-tree-edge.is-prefetched {
+  stroke: #3d7d74;
+  stroke-width: 1.8;
+  stroke-dasharray: 4 4;
+  opacity: 0.72;
+}
+
+.v2-tree-edge.is-ghost {
+  stroke: rgba(138, 118, 88, 0.44);
+  stroke-width: 1.4;
+  stroke-dasharray: 4 4;
+}
+
+.v2-tree-edge.is-highlighted {
+  stroke: #b57c2e;
+  stroke-width: 3.2;
+  stroke-dasharray: none;
+  opacity: 1;
+}
+
+.v2-tree-edge.is-ghost.is-highlighted {
+  stroke: #b57c2e;
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+}
+
+.v2-tree-edge-dot {
+  fill: #1f5651;
+}
+
+.v2-tree-edge-dot.is-abandoned {
+  fill: #8e7e67;
+}
+
+.v2-tree-edge-dot.is-highlighted {
+  fill: #b57c2e;
+}
+
+/* ==========================================================================
+   节点卡片（清晰高对比，彻底告别十六进制 ID 与灰白模糊）
+   ========================================================================== */
+
+.v2-tree-map-node {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 10px 13px 10px 15px;
+  border-radius: 14px;
+  border: 1px solid rgba(33, 83, 77, 0.22);
+  background: rgba(255, 253, 248, 0.96);
+  color: #16221e;
+  text-align: left;
+  cursor: pointer;
+  box-shadow:
+    0 6px 18px rgba(17, 42, 39, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  transition:
+    transform 0.2s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)),
+    border-color 0.18s ease,
+    box-shadow 0.2s ease,
+    background 0.18s ease;
+  overflow: hidden;
+}
+
+.v2-tree-map-node::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 4px;
+  background: #1f5651;
+  transition: background 0.2s ease;
+}
+
+.v2-tree-map-node:hover {
+  transform: translateY(-2px);
+  border-color: rgba(31, 86, 81, 0.52);
+  box-shadow: 0 12px 26px rgba(17, 42, 39, 0.14);
+}
+
+.v2-tree-map-node.is-current {
+  border-color: #b88946;
+  background: linear-gradient(155deg, rgba(255, 252, 243, 0.99) 0%, rgba(246, 236, 214, 0.97) 100%);
+  box-shadow:
+    0 12px 28px rgba(173, 128, 56, 0.18),
+    0 0 0 1px rgba(184, 137, 70, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.v2-tree-map-node.is-current::before {
+  background: linear-gradient(180deg, #c99648 0%, #1f5651 100%);
+}
+
+.v2-tree-map-node.is-abandoned {
+  border-style: dashed;
+  border-color: rgba(138, 118, 88, 0.45);
+  background: rgba(245, 239, 229, 0.9);
+  color: #3b423d;
+}
+
+.v2-tree-map-node.is-abandoned::before {
+  background: #a5947c;
+}
+
+.v2-tree-map-node.is-prefetched {
+  border-style: dashed;
+  border-color: rgba(45, 114, 106, 0.42);
+  background: rgba(245, 251, 249, 0.92);
+}
+
+.v2-tree-map-node.is-prefetched::before {
+  background: #3d7d74;
+}
+
+.v2-tree-map-node.is-selected {
+  border-style: solid;
+  border-color: #184a45;
+  box-shadow:
+    0 0 0 2.5px rgba(31, 86, 81, 0.24),
+    0 14px 30px rgba(17, 42, 39, 0.16);
+}
+
+.v2-tree-map-node.is-current.is-selected {
+  border-color: #aa7932;
+  box-shadow:
+    0 0 0 2.5px rgba(201, 150, 72, 0.34),
+    0 14px 30px rgba(154, 112, 46, 0.2);
+}
+
+.v2-tree-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.v2-tree-act-label {
+  font-family: var(--v2-serif);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #1d514b;
+}
+
+.v2-tree-map-node.is-abandoned .v2-tree-act-label {
+  color: #6b5e4c;
+}
+
+.v2-tree-node-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.v2-tree-status-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.v2-tree-status-tag.is-current {
+  background: linear-gradient(180deg, #215652 0%, #19443e 100%);
+  color: #f7f0e2;
+}
+
+.v2-tree-status-tag.is-main {
+  background: rgba(33, 86, 82, 0.1);
+  color: #194741;
+}
+
+.v2-tree-status-tag.is-abandoned {
+  background: rgba(142, 126, 103, 0.15);
+  color: #685946;
+}
+
+.v2-tree-status-tag.is-prefetched {
+  background: rgba(54, 134, 122, 0.14);
+  color: #1d5a51;
+}
+
+.v2-tree-status-tag.is-ending {
+  background: rgba(186, 86, 56, 0.14);
+  color: #8f351e;
+}
+
+.v2-tree-status-tag.is-custom {
+  background: rgba(201, 166, 118, 0.24);
+  color: #6c4a1b;
+}
+
+.v2-tree-node-title {
+  margin: 0;
+  font-family: var(--v2-serif);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: #102420;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.v2-tree-map-node.is-abandoned .v2-tree-node-title {
+  color: #363e39;
+}
+
+.v2-tree-node-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #5b6b64;
+}
+
+.v2-tree-node-snippet {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v2-tree-node-fork-count {
+  flex: 0 0 auto;
+  color: #7c6239;
+  font-weight: 500;
+}
+
+/* 未走岔路幽灵胶囊 */
+.v2-tree-ghost-chip {
+  position: absolute;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px dashed rgba(138, 118, 88, 0.42);
+  background: rgba(255, 252, 245, 0.78);
+  color: #5b5245;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.18s ease;
+}
+
+.v2-tree-ghost-chip:hover,
+.v2-tree-ghost-chip.is-highlighted {
+  border-style: solid;
+  border-color: #b57c2e;
+  background: rgba(255, 250, 238, 0.98);
+  color: #4a3110;
+  box-shadow: 0 6px 16px rgba(148, 108, 46, 0.14);
+}
+
+.v2-tree-ghost-diamond {
+  color: #b5894b;
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+
+.v2-tree-ghost-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   右侧：节点卷宗详情面板（看剧情、看分岔、一键回看/回退）
+   ========================================================================== */
+
+.v2-tree-inspector {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 20px;
+  border: 1px solid rgba(33, 83, 77, 0.22);
+  background: linear-gradient(166deg, rgba(253, 249, 241, 0.96) 0%, rgba(244, 236, 223, 0.94) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    0 22px 54px rgba(17, 42, 39, 0.14),
+    0 4px 14px rgba(17, 42, 39, 0.06),
+    inset 0 1px 0 rgba(255, 253, 248, 0.95);
+  overflow: hidden;
+}
+
+.v2-tree-inspector-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(33, 83, 77, 0.24) transparent;
+}
+
+/* 场景缩略封面 */
+.v2-tree-inspector-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 13px;
+  overflow: hidden;
+  background: linear-gradient(145deg, #1b433d 0%, #0f2622 100%);
+  border: 1px solid rgba(33, 83, 77, 0.18);
+  flex: 0 0 auto;
+}
+
+.v2-tree-inspector-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.v2-tree-inspector-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(12, 26, 23, 0.08) 0%, rgba(12, 26, 23, 0.62) 100%);
+  pointer-events: none;
+}
+
+.v2-tree-inspector-cover-badges {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v2-tree-cover-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(15, 36, 33, 0.86);
+  border: 1px solid rgba(246, 239, 225, 0.22);
+  color: #f6efe1;
+  font-family: var(--v2-serif);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  backdrop-filter: blur(6px);
+}
+
+.v2-tree-inspector-cover-badges .v2-tree-status-tag {
+  background: rgba(253, 249, 241, 0.92);
+  color: #143530;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+}
+
+.v2-tree-inspector-cover-badges .v2-tree-status-tag.is-current {
+  background: linear-gradient(180deg, #d19f52 0%, #b37e32 100%);
+  border-color: rgba(255, 244, 218, 0.55);
+  color: #fffdf7;
+}
+
+.v2-tree-inspector-cover-badges .v2-tree-status-tag.is-abandoned {
+  background: rgba(244, 236, 223, 0.9);
+  color: #5a4b37;
+}
+
+.v2-tree-inspector-head {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.v2-tree-inspector-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #4d6058;
+}
+
+.v2-tree-inspector-title {
+  margin: 0;
+  font-family: var(--v2-serif);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #0f2824;
+}
+
+.v2-tree-inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v2-tree-inspector-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #2c524b;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v2-tree-inspector-label::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: #c9a676;
+  transform: rotate(45deg);
+}
+
+.v2-tree-inspector-excerpt {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 253, 248, 0.84);
+  border: 1px solid rgba(33, 83, 77, 0.14);
+  font-family: var(--v2-serif);
+  font-size: 13.5px;
+  line-height: 1.82;
+  color: #202c28;
+}
+
+/* 点击未走岔路时的柔和引导条 */
+.v2-tree-ghost-callout {
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(185, 147, 95, 0.48);
+  background: rgba(201, 166, 118, 0.15);
+  color: #5b3e14;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.v2-tree-ghost-callout strong {
+  color: #3f290a;
+}
+
+/* 本节点岔路选项列表 */
+.v2-tree-choice-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.v2-tree-choice-row {
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(33, 83, 77, 0.16);
+  background: rgba(255, 252, 246, 0.85);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  color: #1a2723;
+}
+
+.v2-tree-choice-row.is-taken-main {
+  border-color: rgba(31, 86, 81, 0.42);
+  background: linear-gradient(155deg, rgba(33, 86, 82, 0.08) 0%, rgba(255, 253, 248, 0.94) 100%);
+}
+
+.v2-tree-choice-row.is-taken-branch {
+  border-style: dashed;
+  border-color: rgba(142, 126, 103, 0.45);
+  background: rgba(247, 241, 232, 0.86);
+}
+
+.v2-tree-choice-row.is-focused-ghost {
+  border-color: #b88437;
+  background: rgba(201, 166, 118, 0.18);
+  box-shadow: 0 0 0 1px rgba(184, 132, 55, 0.25);
+}
+
+.v2-tree-choice-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v2-tree-choice-row-text {
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.v2-tree-choice-row-hint {
+  font-size: 11.5px;
+  color: #5b6962;
+  line-height: 1.45;
+}
+
+.v2-tree-choice-jump {
+  align-self: flex-start;
+  margin-top: 3px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: #1f5651;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.v2-tree-choice-jump:hover {
+  color: #0e2e2a;
+}
+
+/* 底部操作栏 */
+.v2-tree-inspector-actions {
+  flex: 0 0 auto;
+  padding: 14px 20px 18px;
+  border-top: 1px solid rgba(33, 83, 77, 0.14);
+  background: rgba(251, 246, 236, 0.92);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v2-tree-action-primary {
+  width: 100%;
+  min-height: 43px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(19, 54, 50, 0.92);
+  background: linear-gradient(180deg, #215652 0%, #1c4c48 56%, #18423e 100%);
+  color: #faf4e6;
+  font-family: var(--v2-serif);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  box-shadow:
+    0 8px 20px rgba(20, 48, 45, 0.26),
+    inset 0 1px 0 rgba(215, 242, 234, 0.22);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.18s ease;
+}
+
+.v2-tree-action-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+  box-shadow: 0 12px 24px rgba(20, 48, 45, 0.34);
+}
+
+.v2-tree-action-primary:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.v2-tree-action-secondary {
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(33, 83, 77, 0.28);
+  background: rgba(255, 252, 246, 0.92);
+  color: #163b35;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.v2-tree-action-secondary:hover:not(:disabled) {
+  border-color: #1f5651;
+  background: #ffffff;
+}
+
+.v2-tree-action-error {
+  margin: 0;
+  font-size: 12px;
+  color: #8f2d22;
+}
+
+/* ==========================================================================
+   响应式适配（平板 / 移动端单列）
+   ========================================================================== */
+
+@media (max-width: 959px) {
+  .v2-tree-workspace {
+    height: auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .v2-tree-stage-card {
+    height: min(58vh, 520px);
+    min-height: 340px;
+  }
+
+  .v2-tree-inspector {
+    max-height: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .v2-page.is-xuan-theme.v2-tree-page {
+    padding: 12px 12px 24px;
+  }
+
+  .v2-tree-topbar {
+    padding: 10px 12px;
+  }
+
+  .v2-tree-stage-toolbar {
+    padding: 9px 12px;
+  }
+
+  .v2-tree-inspector-scroll {
+    padding: 14px 15px;
+  }
+
+  .v2-tree-inspector-actions {
+    padding: 12px 15px 15px;
+  }
+}

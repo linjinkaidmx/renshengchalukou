@@ -1,0 +1,1359 @@
+/* ==========================================================================
+   结局页（EndingPage）：三幕电影感终局编排
+   1. 黑屏流式「后来」（纯粹黑幕聚焦文字）
+   2. 宣纸青绿山水背景 + 飘浮微尘 + 终局海报同步从暗幕中渐显
+   3. 终局海报稳落左侧，宣纸墨玉鎏金题跋、操作键群、卷宗与回看轨错峰渐显
+   ========================================================================== */
+
+.v2-page.is-xuan-theme.v2-page-with-rail.v2-ending-page,
+.v2-page.is-xuan-theme.v2-ending-page {
+  --end-ink-strong: #0f2824;
+  --end-ink: #171f1c;
+  --end-muted: #465750;
+  --end-soft: #61716a;
+  --end-jade: #215652;
+  --end-jade-deep: #18423e;
+  --end-gold: #b88946;
+  --end-gold-soft: rgba(201, 166, 118, 0.2);
+  --end-border: rgba(33, 83, 77, 0.22);
+  --end-border-strong: rgba(33, 83, 77, 0.44);
+  --end-poster-w: clamp(290px, 28vw, 376px);
+  --end-panel-w: clamp(380px, 40vw, 536px);
+  --end-gap: clamp(28px, 3.8vw, 54px);
+
+  max-width: none;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  padding: clamp(18px, 2.6vh, 30px) clamp(16px, 3.6vw, 48px) 64px;
+  box-sizing: border-box;
+  color: var(--end-ink);
+  background: #050506;
+  transition: background-color 1.2s ease;
+  overflow-x: clip;
+}
+
+.v2-page.is-xuan-theme.v2-ending-page[data-ending-phase="revealed"],
+.v2-page.is-xuan-theme.v2-ending-page.is-reviewing {
+  background-color: #ece1cf;
+}
+
+/* 底层纯黑托底：保证黑屏流式阶段与向宣纸山水渐显过渡零闪烁 */
+.v2-page.is-xuan-theme.v2-ending-page::before {
+  background: #050506;
+  background-color: #050506;
+}
+
+.v2-page.is-xuan-theme.v2-ending-page::after {
+  display: none;
+}
+
+/* 最终宣纸青绿山水背景层（与封面、序章门禁、分支地图 1:1 同源）：随海报渐显缓缓破暗而出 */
+.v2-ending-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 22%, rgba(255, 250, 240, 0.56) 0%, rgba(250, 243, 232, 0.26) 56%, transparent 80%),
+    linear-gradient(
+      180deg,
+      rgba(247, 240, 229, 0.84) 0%,
+      rgba(244, 236, 223, 0.58) 50%,
+      rgba(238, 229, 214, 0.34) 100%
+    ),
+    url("/life-crossroads/assets/bg-desktop.jpg") center bottom / cover no-repeat;
+  background-color: #f2e8dc;
+  opacity: 0;
+  transform: scale(1.035);
+  will-change: opacity, transform;
+}
+
+@media (max-width: 768px) and (orientation: portrait), (max-aspect-ratio: 4 / 5) {
+  .v2-ending-backdrop {
+    background:
+      radial-gradient(ellipse at 50% 22%, rgba(255, 250, 240, 0.56) 0%, rgba(250, 243, 232, 0.28) 56%, transparent 80%),
+      linear-gradient(
+        180deg,
+        rgba(247, 240, 229, 0.84) 0%,
+        rgba(244, 236, 223, 0.58) 50%,
+        rgba(238, 229, 214, 0.36) 100%
+      ),
+      url("/life-crossroads/assets/bg-mobile.jpg") center bottom / cover no-repeat;
+    background-color: #f2e8dc;
+  }
+}
+
+.v2-ending-page[data-ending-phase="poster"] .v2-ending-backdrop,
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-backdrop {
+  animation: v2-ending-bg-emerge 1.35s var(--ease-drift, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.v2-ending-page.is-reviewing .v2-ending-backdrop {
+  animation: none;
+  opacity: 1;
+  transform: scale(1);
+}
+
+@keyframes v2-ending-bg-emerge {
+  0% {
+    opacity: 0;
+    transform: scale(1.035);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 宣纸微尘光斑层：随山水画卷一同柔光浮现 */
+.v2-ending-motes {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 1.4s ease 0.2s;
+}
+
+.v2-ending-page[data-ending-phase="poster"] .v2-ending-motes,
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-motes,
+.v2-ending-page.is-reviewing .v2-ending-motes {
+  opacity: 1;
+}
+
+/* 黑屏流式期间让左下角桌面全屏键自动适配暗幕，进入海报渐显后再自然回归宣纸玉扣 */
+body:has(.v2-page.is-xuan-theme.v2-ending-page[data-ending-phase="epilogue"]) .desktop-fullscreen:not(.on-cover),
+body:has(.v2-page.is-xuan-theme.v2-ending-page[data-ending-phase="epilogue-out"]) .desktop-fullscreen:not(.on-cover) {
+  color: #e6d9b0;
+}
+
+body:has(.v2-page.is-xuan-theme.v2-ending-page[data-ending-phase="epilogue"]) .desktop-fullscreen:not(.on-cover) button,
+body:has(.v2-page.is-xuan-theme.v2-ending-page[data-ending-phase="epilogue-out"]) .desktop-fullscreen:not(.on-cover) button {
+  background: rgba(14, 16, 18, 0.72);
+  border-color: rgba(201, 185, 138, 0.28);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+body:has(.v2-page.is-xuan-theme.v2-ending-page[data-ending-phase="epilogue"]) .desktop-fullscreen:not(.on-cover) button svg,
+body:has(.v2-page.is-xuan-theme.v2-ending-page[data-ending-phase="epilogue-out"]) .desktop-fullscreen:not(.on-cover) button svg {
+  color: #c9b98a;
+}
+
+/* ==========================================================================
+   阶段 1：黑屏流式「后来」（致敬暗幕序章 is-prologue-dark）
+   ========================================================================== */
+
+.v2-epilogue-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(68px, 8vh, 96px) clamp(20px, 5vw, 48px) clamp(40px, 6vh, 64px);
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(201, 185, 138, 0.055) 0%, rgba(5, 5, 6, 0.98) 64%),
+    #050506;
+  overflow: hidden auto;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+  transition: opacity 0.52s ease;
+}
+
+.v2-epilogue-curtain.is-exiting {
+  cursor: default;
+  pointer-events: none;
+}
+
+.v2-epilogue-controls {
+  position: fixed;
+  top: 18px;
+  right: 22px;
+  z-index: 1102;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  transition: opacity 0.4s ease;
+}
+
+.v2-epilogue-curtain.is-exiting .v2-epilogue-controls {
+  opacity: 0;
+}
+
+.v2-epilogue-ctrl-btn {
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(201, 185, 138, 0.26);
+  background: rgba(12, 13, 15, 0.68);
+  color: #c9b98a;
+  font-family: var(--v2-sans);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+.v2-epilogue-ctrl-btn:hover {
+  border-color: rgba(201, 185, 138, 0.62);
+  color: #f0e3bd;
+  background: rgba(201, 185, 138, 0.1);
+}
+
+.v2-epilogue-ctrl-btn.is-active {
+  border-color: rgba(226, 202, 162, 0.58);
+  background: rgba(201, 185, 138, 0.16);
+  color: #f5ebd1;
+}
+
+.v2-epilogue-column {
+  position: relative;
+  margin: auto;
+  width: min(600px, calc(100vw - 44px));
+  min-height: min(60vh, 520px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  transition:
+    opacity 0.5s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform 0.5s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)),
+    filter 0.5s ease;
+}
+
+.v2-epilogue-curtain.is-exiting .v2-epilogue-column {
+  opacity: 0;
+  transform: translateY(-14px);
+  filter: blur(4px);
+}
+
+.v2-epilogue-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  font-family: var(--v2-serif);
+  font-size: 14px;
+  letter-spacing: 0.65em;
+  text-indent: 0.65em;
+  color: #c9b98a;
+  animation: v2-ending-fade-up 0.7s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.v2-epilogue-marker::before,
+.v2-epilogue-marker::after {
+  content: "";
+  width: 34px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(201, 185, 138, 0.55));
+}
+
+.v2-epilogue-marker::after {
+  background: linear-gradient(90deg, rgba(201, 185, 138, 0.55), transparent);
+}
+
+.v2-epilogue-body {
+  margin: clamp(28px, 4.8vh, 48px) 0 0;
+  min-height: 5.2em;
+  font-family: var(--v2-serif);
+  font-size: clamp(22px, 2.75vw, 33px);
+  line-height: 2.04;
+  letter-spacing: 0.03em;
+  color: #f5f3ec;
+  text-align: left;
+  text-shadow: 0 0 28px rgba(245, 243, 236, 0.08);
+}
+
+.v2-epilogue-body p {
+  margin: 0 0 0.9em;
+  white-space: pre-wrap;
+}
+
+.v2-epilogue-body p:last-child {
+  margin-bottom: 0;
+}
+
+.v2-epilogue-caret {
+  display: inline-block;
+  width: 2px;
+  height: 0.92em;
+  margin-left: 6px;
+  background: #c9b98a;
+  vertical-align: -0.12em;
+  animation: v2-prologue-caret 1.05s steps(2, start) infinite;
+}
+
+.v2-epilogue-footer {
+  position: relative;
+  margin-top: auto;
+  padding-top: 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: #7c7d82;
+}
+
+.v2-epilogue-footer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(201, 185, 138, 0.22) 25%,
+    rgba(201, 185, 138, 0.22) 75%,
+    transparent 100%
+  );
+}
+
+.v2-epilogue-footer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.v2-epilogue-prev-btn {
+  border: none;
+  background: transparent;
+  color: #9e9680;
+  font-size: 12.5px;
+  padding: 2px 6px;
+  cursor: pointer;
+  transition: color 0.18s ease;
+}
+
+.v2-epilogue-prev-btn:hover {
+  color: #e6d9b0;
+}
+
+.v2-epilogue-cue {
+  color: #c9b98a;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  animation: v2-prologue-next-pulse 1.7s ease-in-out infinite;
+}
+
+.v2-epilogue-cue.is-streaming {
+  color: #5d5e64;
+  animation: none;
+  font-size: 12px;
+}
+
+.v2-epilogue-countdown {
+  position: relative;
+  margin-top: 14px;
+  width: 100%;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(201, 185, 138, 0.14);
+  overflow: hidden;
+}
+
+.v2-epilogue-countdown-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, rgba(201, 185, 138, 0.45), #ebd2a4);
+  animation: v2-epilogue-bar-fill var(--epilogue-auto-ms, 2200ms) linear forwards;
+}
+
+@keyframes v2-epilogue-bar-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* ==========================================================================
+   顶部宣纸玉匾导航栏（海报渐显完成后浮现）
+   ========================================================================== */
+
+.v2-page.is-xuan-theme.v2-ending-page .v2-ending-topbar {
+  position: relative;
+  z-index: 2;
+  max-width: 1120px;
+  margin: 0 auto clamp(20px, 3vh, 30px);
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(33, 83, 77, 0.2);
+  background: rgba(252, 248, 240, 0.9);
+  backdrop-filter: blur(16px) saturate(132%);
+  -webkit-backdrop-filter: blur(16px) saturate(132%);
+  box-shadow:
+    0 12px 30px rgba(17, 42, 39, 0.1),
+    inset 0 1px 0 rgba(255, 253, 249, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  transition:
+    opacity 0.65s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform 0.65s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.v2-ending-page[data-ending-phase="epilogue"] .v2-ending-topbar,
+.v2-ending-page[data-ending-phase="epilogue-out"] .v2-ending-topbar,
+.v2-ending-page[data-ending-phase="poster"] .v2-ending-topbar {
+  opacity: 0;
+  transform: translateY(-10px);
+  pointer-events: none;
+}
+
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-topbar,
+.v2-ending-page.is-reviewing .v2-ending-topbar {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.v2-ending-topbar .v2-link {
+  color: #163a34;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 999px;
+  transition: color 0.18s ease, background 0.18s ease;
+}
+
+.v2-ending-topbar .v2-link:hover:not(:disabled) {
+  color: #0b221e;
+  background: rgba(33, 83, 77, 0.08);
+}
+
+.v2-ending-topbar .v2-rewind-link {
+  color: #8b5e1d;
+}
+
+.v2-ending-topbar .v2-reader-progress {
+  color: #3a4c45;
+  font-family: var(--v2-serif);
+  font-size: 12.5px;
+  letter-spacing: 0.05em;
+}
+
+/* ==========================================================================
+   主容器与右侧回看轨布局
+   ========================================================================== */
+
+.v2-ending-page .v2-story-shell {
+  position: relative;
+  z-index: 1;
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+.v2-ending-page .v2-story-main {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* 阶段 2 & 3：双栏终局展厅（海报居中渐显 → 平滑落位左侧，卷宗与操作右展） */
+.v2-ending-stage {
+  display: grid;
+  grid-template-columns: var(--end-poster-w) var(--end-panel-w);
+  gap: var(--end-gap);
+  justify-content: center;
+  align-items: start;
+  min-height: calc(100dvh - 150px);
+  padding-top: clamp(4px, 1.5vh, 18px);
+}
+
+/* 左侧：终局海报主视觉 */
+.v2-ending-poster-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  transform: translateX(0) scale(1);
+  transition:
+    transform 0.9s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity 0.6s ease;
+  will-change: transform;
+}
+
+.v2-ending-page[data-ending-phase="poster"] .v2-ending-poster-col {
+  transform: translateX(calc((var(--end-panel-w) + var(--end-gap)) / 2)) scale(1.03);
+}
+
+.v2-ending-poster-frame {
+  position: relative;
+  width: 100%;
+  max-width: var(--end-poster-w);
+  aspect-ratio: 3 / 4;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid rgba(184, 137, 70, 0.42);
+  background: #ede3cf;
+  box-shadow:
+    0 30px 72px rgba(17, 42, 39, 0.24),
+    0 8px 22px rgba(17, 42, 39, 0.12),
+    0 0 0 1px rgba(255, 253, 248, 0.72);
+  cursor: default;
+  opacity: 0;
+  transform: scale(0.93) translateY(18px);
+  filter: blur(8px);
+  transition:
+    box-shadow 0.32s ease,
+    border-color 0.32s ease;
+}
+
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-poster-frame {
+  cursor: pointer;
+}
+
+.v2-ending-page[data-ending-phase="poster"] .v2-ending-poster-frame.is-ready,
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-poster-frame.is-ready {
+  animation: v2-ending-poster-emerge 1.2s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) 0.12s both;
+}
+
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-poster-frame:hover {
+  border-color: rgba(31, 86, 81, 0.56);
+  box-shadow:
+    0 34px 80px rgba(17, 42, 39, 0.28),
+    0 10px 26px rgba(184, 137, 70, 0.18),
+    0 0 0 1px rgba(255, 253, 248, 0.85);
+}
+
+@keyframes v2-ending-poster-emerge {
+  0% {
+    opacity: 0;
+    transform: scale(0.93) translateY(18px);
+    filter: blur(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    filter: blur(0);
+  }
+}
+
+/* 海报加载兜底底幕 */
+.v2-ending-poster-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 26px 22px;
+  background-size: cover;
+  background-position: center;
+  background-color: #162a27;
+  color: #faf4e6;
+}
+
+.v2-ending-poster-fallback::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(12, 24, 21, 0.26) 0%,
+    rgba(12, 24, 21, 0.14) 38%,
+    rgba(12, 24, 21, 0.84) 78%,
+    rgba(12, 24, 21, 0.94) 100%
+  );
+}
+
+.v2-ending-poster-fallback-inner {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v2-ending-poster-fallback-genre {
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: #ebd2a4;
+}
+
+.v2-ending-poster-fallback-title {
+  margin: 0;
+  font-family: var(--v2-serif);
+  font-size: 22px;
+  line-height: 1.35;
+  color: #faf3e4;
+}
+
+.v2-ending-poster-fallback-verdict {
+  margin: 0;
+  font-family: var(--v2-serif);
+  font-size: 13px;
+  line-height: 1.65;
+  color: #e4d8c0;
+}
+
+.v2-ending-poster-canvas {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+
+.v2-ending-poster-canvas.is-painted {
+  opacity: 1;
+}
+
+.v2-ending-poster-hover-badge {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 3;
+  transform: translate(-50%, 6px);
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 250, 238, 0.42);
+  background: rgba(16, 42, 38, 0.88);
+  color: #faf3e4;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  transition: opacity 0.24s ease, transform 0.24s ease;
+}
+
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-poster-frame:hover .v2-ending-poster-hover-badge {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* 海报单独渐显期间底部的轻盈宣纸题记 */
+.v2-ending-poster-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(33, 83, 77, 0.18);
+  background: rgba(252, 248, 240, 0.78);
+  backdrop-filter: blur(10px);
+  font-family: var(--v2-serif);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  text-indent: 0.28em;
+  color: #19443e;
+  opacity: 0;
+  animation: v2-ending-fade-up 0.8s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) 0.35s both;
+}
+
+/* 海报下方版式切换与快速保存条（阶段 3 才渐显） */
+.v2-ending-poster-toolbar {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition:
+    opacity 0.65s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) 0.26s,
+    transform 0.65s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) 0.26s;
+}
+
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-poster-toolbar {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.v2-ending-theme-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(33, 83, 77, 0.2);
+  background: rgba(252, 248, 240, 0.9);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 18px rgba(17, 42, 39, 0.08);
+}
+
+.v2-ending-theme-pill {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #3c4e47;
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+
+.v2-ending-theme-pill:hover {
+  color: #0f2824;
+  background: rgba(33, 83, 77, 0.06);
+}
+
+.v2-ending-theme-pill.is-active {
+  background: linear-gradient(180deg, #215652 0%, #1a4743 100%);
+  border-color: rgba(19, 54, 50, 0.9);
+  color: #faf4e6;
+  font-weight: 600;
+  box-shadow: 0 3px 8px rgba(17, 42, 39, 0.18);
+}
+
+.v2-ending-quick-save-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.v2-ending-ghost-link {
+  border: 1px solid rgba(33, 83, 77, 0.24);
+  background: rgba(255, 252, 246, 0.88);
+  color: #163b35;
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 12px rgba(17, 42, 39, 0.06);
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease, transform 0.18s ease;
+}
+
+.v2-ending-ghost-link:hover {
+  border-color: #1f5651;
+  background: #ffffff;
+  color: #0b221e;
+  transform: translateY(-1px);
+}
+
+.v2-ending-save-toast {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1a5448;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(252, 248, 240, 0.92);
+  border: 1px solid rgba(33, 86, 82, 0.24);
+}
+
+/* ==========================================================================
+   右侧：宣纸墨玉题跋 + 分层行动按钮 + 卷宗卡（严格在海报显示完后错峰渐显）
+   ========================================================================== */
+
+.v2-ending-panel-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.v2-ending-reveal-block {
+  opacity: 0;
+  transform: translateY(16px);
+  pointer-events: none;
+  transition:
+    opacity 0.72s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform 0.72s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-reveal-block {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-reveal-block--1 {
+  transition-delay: 0.12s;
+}
+
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-reveal-block--2 {
+  transition-delay: 0.28s;
+}
+
+.v2-ending-page[data-ending-phase="revealed"] .v2-ending-reveal-block--3 {
+  transition-delay: 0.44s;
+}
+
+/* 1) 诗意题名与通关判词宣纸卡 */
+.v2-ending-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 22px;
+  border-radius: 18px;
+  border: 1px solid var(--end-border);
+  background: linear-gradient(
+    166deg,
+    rgba(253, 249, 241, 0.95) 0%,
+    rgba(244, 236, 222, 0.92) 100%
+  );
+  backdrop-filter: blur(18px) saturate(132%);
+  -webkit-backdrop-filter: blur(18px) saturate(132%);
+  box-shadow:
+    0 20px 48px rgba(17, 42, 39, 0.13),
+    0 4px 12px rgba(17, 42, 39, 0.06),
+    inset 0 1px 0 rgba(255, 253, 248, 0.96);
+}
+
+.v2-ending-hero::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 12px;
+  border: 1px solid rgba(33, 83, 77, 0.1);
+  pointer-events: none;
+}
+
+.v2-ending-eyebrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--end-muted);
+}
+
+.v2-ending-eyebrow-pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #245c57 0%, #1b4a46 100%);
+  border: 1px solid rgba(19, 54, 50, 0.88);
+  color: #faf4e6;
+  font-family: var(--v2-serif);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.v2-ending-title {
+  margin: 0;
+  font-family: var(--v2-serif);
+  font-size: clamp(24px, 2.5vw, 31px);
+  font-weight: 700;
+  line-height: 1.32;
+  letter-spacing: 0.04em;
+  color: var(--end-ink-strong);
+}
+
+.v2-ending-verdict {
+  margin: 0;
+  padding: 12px 15px;
+  border-left: 3px solid #ba4f3a;
+  border-radius: 0 12px 12px 0;
+  background: rgba(23, 58, 50, 0.055);
+  font-family: var(--v2-serif);
+  font-size: 15.5px;
+  line-height: 1.75;
+  color: #21302b;
+}
+
+.v2-ending-trail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--end-muted);
+}
+
+.v2-ending-trail-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v2-ending-trail-chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 252, 246, 0.88);
+  border: 1px solid rgba(33, 83, 77, 0.18);
+  color: #243630;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v2-ending-trail-chip.is-end {
+  border-color: rgba(184, 137, 70, 0.48);
+  background: rgba(201, 166, 118, 0.22);
+  color: #5b3d12;
+  font-weight: 600;
+}
+
+.v2-ending-trail-sep {
+  color: rgba(154, 118, 66, 0.72);
+  font-size: 11px;
+}
+
+/* 2) 分层行动按钮区（墨玉主牌匾 + 鎏金副键 + 2x2 素宣次键） */
+.v2-ending-page .v2-ending-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 0;
+}
+
+.v2-ending-actions-primary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.v2-ending-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.v2-ending-btn-hero {
+  position: relative;
+  overflow: hidden;
+  min-height: 46px;
+  padding: 11px 16px;
+  border-radius: 13px;
+  border: 1px solid rgba(19, 54, 50, 0.92);
+  background: linear-gradient(180deg, #215652 0%, #1c4c48 56%, #18423e 100%);
+  color: #faf5ea;
+  font-family: var(--v2-serif);
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  box-shadow:
+    0 10px 24px -4px rgba(18, 48, 45, 0.36),
+    0 3px 8px rgba(18, 48, 45, 0.18),
+    inset 0 1px 0 rgba(232, 245, 240, 0.24);
+  transition: transform 0.22s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)), box-shadow 0.22s ease, filter 0.2s ease;
+}
+
+.v2-ending-btn-hero:hover:not(:disabled) {
+  transform: translateY(-1.5px);
+  filter: brightness(1.07);
+  box-shadow:
+    0 14px 28px -4px rgba(18, 48, 45, 0.44),
+    inset 0 1px 0 rgba(242, 232, 208, 0.3);
+}
+
+.v2-ending-btn-replay {
+  min-height: 46px;
+  padding: 11px 16px;
+  border-radius: 13px;
+  border: 1px solid rgba(184, 137, 70, 0.5);
+  background: linear-gradient(165deg, rgba(252, 245, 231, 0.96) 0%, rgba(242, 229, 204, 0.94) 100%);
+  color: #5a3c12;
+  font-family: var(--v2-serif);
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  box-shadow:
+    0 8px 20px rgba(140, 102, 46, 0.14),
+    inset 0 1px 0 rgba(255, 253, 248, 0.9);
+  transition: transform 0.22s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)), border-color 0.2s ease, background 0.2s ease;
+}
+
+.v2-ending-btn-replay:hover:not(:disabled) {
+  transform: translateY(-1.5px);
+  border-color: #a67834;
+  background: linear-gradient(165deg, #fffaf0 0%, #f5e6c8 100%);
+}
+
+.v2-ending-btn-sub {
+  min-height: 41px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(33, 83, 77, 0.22);
+  background: rgba(253, 249, 241, 0.9);
+  color: #163b35;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  backdrop-filter: blur(12px);
+  box-shadow:
+    0 5px 14px rgba(17, 42, 39, 0.07),
+    inset 0 1px 0 rgba(255, 253, 248, 0.9);
+  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.v2-ending-btn-sub:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: #1f5651;
+  background: #ffffff;
+  color: #0b221e;
+}
+
+.v2-ending-btn-sub.is-rewind {
+  border-color: rgba(184, 137, 70, 0.42);
+  background: rgba(252, 246, 234, 0.92);
+  color: #6c4a1b;
+}
+
+.v2-ending-btn-sub.is-rewind:hover:not(:disabled) {
+  border-color: #a67834;
+  background: #fffaf0;
+  color: #4f340e;
+}
+
+.v2-ending-btn-sub:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 3) 宣纸终局卷宗切页卡：后来全文 & 素材出处 */
+.v2-ending-dossier {
+  border-radius: 18px;
+  border: 1px solid var(--end-border);
+  background: linear-gradient(
+    166deg,
+    rgba(253, 249, 241, 0.95) 0%,
+    rgba(244, 236, 222, 0.92) 100%
+  );
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    0 18px 42px rgba(17, 42, 39, 0.12),
+    inset 0 1px 0 rgba(255, 253, 248, 0.94);
+  overflow: hidden;
+}
+
+.v2-ending-dossier-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(33, 83, 77, 0.13);
+  background: rgba(248, 241, 229, 0.72);
+  flex-wrap: wrap;
+}
+
+.v2-ending-tab-group {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.v2-ending-tab-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #42544d;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+
+.v2-ending-tab-btn:hover {
+  color: #0f2824;
+  background: rgba(33, 83, 77, 0.06);
+}
+
+.v2-ending-tab-btn.is-active {
+  background: rgba(33, 86, 82, 0.12);
+  border-color: rgba(33, 86, 82, 0.34);
+  color: #0f2e29;
+  font-weight: 600;
+}
+
+.v2-ending-replay-epilogue-btn {
+  border: 1px solid rgba(184, 137, 70, 0.42);
+  background: rgba(255, 251, 243, 0.9);
+  color: #6c4a1b;
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.v2-ending-replay-epilogue-btn:hover {
+  border-color: #a67834;
+  background: #fffdf8;
+  color: #4a310d;
+}
+
+.v2-ending-dossier-body {
+  padding: 16px 18px 18px;
+}
+
+.v2-ending-page .v2-ending-dossier .v2-narrative {
+  max-width: none;
+  font-size: 15.5px;
+  line-height: 1.92;
+  color: #18211e;
+  max-height: 230px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.v2-ending-dossier .v2-narrative p {
+  margin: 0 0 11px;
+}
+
+.v2-ending-dossier .voice-player {
+  gap: 6px 10px;
+  margin: 14px 0 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(255, 252, 246, 0.85);
+  border-color: rgba(33, 83, 77, 0.18);
+  color: #2c3c36;
+  font-size: 12px;
+}
+
+.v2-ending-dossier .voice-player[data-playback-status="idle"] .voice-player-hint {
+  display: none;
+}
+
+.v2-ending-dossier .voice-player-actions button {
+  padding: 4px 9px;
+  min-height: 30px;
+  white-space: nowrap;
+}
+
+.v2-ending-dossier .v2-pager {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top-color: rgba(33, 83, 77, 0.14);
+}
+
+.v2-ending-dossier .v2-pager-btn {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+/* 素材列表 */
+.v2-ending-source-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.v2-ending-source-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #202c27;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(255, 253, 248, 0.84);
+  border: 1px solid rgba(33, 83, 77, 0.13);
+}
+
+.v2-ending-source-item .v2-badge {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+}
+
+.v2-ending-source-item a {
+  color: #16443d;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.v2-ending-source-item a:hover {
+  color: #0b2622;
+}
+
+.v2-ending-source-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--end-soft);
+  text-align: center;
+  padding: 18px 8px;
+}
+
+/* ==========================================================================
+   历史回看模式（点击右侧圆点回看前几幕）
+   ========================================================================== */
+
+.v2-ending-review-wrap {
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.v2-ending-page .v2-review-banner {
+  margin: 0;
+}
+
+.v2-ending-page .v2-story.is-review-mode {
+  margin: 0;
+}
+
+/* 右侧圆点历程轨（继承宣纸青绿主题，海报展示完后柔和滑入） */
+.v2-ending-page .v2-rail-wrap {
+  margin-top: clamp(32px, 10vh, 96px);
+  animation: v2-ending-rail-in 0.65s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) 0.25s both;
+}
+
+@keyframes v2-ending-rail-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes v2-ending-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ==========================================================================
+   响应式适配（平板 / 移动端单列居中）
+   ========================================================================== */
+
+@media (max-width: 959px) {
+  .v2-ending-stage {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    min-height: auto;
+    padding-top: 4px;
+  }
+
+  .v2-ending-page[data-ending-phase="poster"] .v2-ending-poster-col {
+    transform: scale(1.02);
+  }
+
+  .v2-ending-poster-frame {
+    max-width: min(350px, 84vw);
+  }
+
+  .v2-ending-panel-col {
+    width: min(560px, 100%);
+    margin: 0 auto;
+  }
+}
+
+@media (max-width: 600px) {
+  .v2-page.is-xuan-theme.v2-page-with-rail.v2-ending-page,
+  .v2-page.is-xuan-theme.v2-ending-page {
+    padding: 14px 14px 56px;
+  }
+
+  .v2-ending-topbar {
+    border-radius: 16px;
+    padding: 10px 12px;
+  }
+
+  .v2-ending-actions-primary,
+  .v2-ending-actions-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .v2-ending-btn-hero,
+  .v2-ending-btn-replay {
+    font-size: 13.5px;
+    padding: 10px 10px;
+    letter-spacing: 0.03em;
+  }
+
+  .v2-ending-btn-sub {
+    font-size: 12px;
+    padding: 8px 8px;
+  }
+
+  .v2-epilogue-controls {
+    top: 12px;
+    right: 12px;
+    gap: 6px;
+  }
+
+  .v2-epilogue-ctrl-btn {
+    padding: 5px 10px;
+    font-size: 11.5px;
+  }
+
+  .v2-epilogue-body {
+    font-size: clamp(20px, 5.4vw, 26px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-ending-backdrop,
+  .v2-ending-motes,
+  .v2-epilogue-curtain,
+  .v2-epilogue-column,
+  .v2-ending-topbar,
+  .v2-ending-poster-col,
+  .v2-ending-poster-frame,
+  .v2-ending-poster-caption,
+  .v2-ending-poster-toolbar,
+  .v2-ending-reveal-block,
+  .v2-ending-page .v2-rail-wrap {
+    animation: none !important;
+    transition: none !important;
+    filter: none !important;
+  }
+
+  .v2-ending-page[data-ending-phase="poster"] .v2-ending-backdrop,
+  .v2-ending-page[data-ending-phase="revealed"] .v2-ending-backdrop,
+  .v2-ending-page[data-ending-phase="poster"] .v2-ending-poster-frame.is-ready,
+  .v2-ending-page[data-ending-phase="revealed"] .v2-ending-poster-frame.is-ready {
+    opacity: 1;
+    transform: none;
+  }
+}

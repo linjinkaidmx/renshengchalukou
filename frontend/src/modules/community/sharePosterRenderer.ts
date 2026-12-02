@@ -1422,14 +1422,19 @@ function renderHearthstonePoster(
   ctx.restore();
 }
 
+const latestRenderByCanvas = new WeakMap<HTMLCanvasElement, symbol>();
+
 export async function renderSharePoster(
   canvas: HTMLCanvasElement,
   input: SharePosterRenderInput,
-): Promise<void> {
-  canvas.width = POSTER_WIDTH;
-  canvas.height = POSTER_HEIGHT;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const target = canvas.getContext("2d");
+  if (!target || signal?.aborted) return false;
+
+  const renderId = Symbol();
+  latestRenderByCanvas.set(canvas, renderId);
+  const isCurrent = () => latestRenderByCanvas.get(canvas) === renderId && !signal?.aborted;
 
   try {
     if (typeof document !== "undefined" && document.fonts?.ready) {
@@ -1442,7 +1447,15 @@ export async function renderSharePoster(
     // 字体未就绪时使用系统字体回退
   }
 
+  if (!isCurrent()) return false;
   const img = await resolveCoverImage(input.coverUrl, input.genre);
+  if (!isCurrent()) return false;
+
+  const frame = canvas.ownerDocument.createElement("canvas");
+  frame.width = POSTER_WIDTH;
+  frame.height = POSTER_HEIGHT;
+  const ctx = frame.getContext("2d");
+  if (!ctx) return false;
 
   if (input.themeId === "brutalist") {
     renderBrutalistPoster(ctx, input, img);
@@ -1453,6 +1466,11 @@ export async function renderSharePoster(
   } else {
     renderXuanPoster(ctx, input, img);
   }
+
+  canvas.width = POSTER_WIDTH;
+  canvas.height = POSTER_HEIGHT;
+  target.drawImage(frame, 0, 0);
+  return true;
 }
 
 export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
