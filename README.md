@@ -175,3 +175,7 @@ git push -u origin feature/你的名字-功能名
 - 前端详情：[frontend/README.md](frontend/README.md)
 - 知一 2.0（存量作品）仓库：https://cnb.cool/buchiyali/heikesong
 - 黑客松官网：知乎搜索「知乎黑客松 S3」
+
+## 开源许可
+
+本项目采用 [MIT License](LICENSE)，可用于学习、二次开发与演示。
