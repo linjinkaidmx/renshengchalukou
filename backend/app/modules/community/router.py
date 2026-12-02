@@ -78,7 +78,11 @@ async def publish_community_post(
     if not quote:
         quote = "有些路不是想明白了才走，而是迈出第一步才看见方向。"
 
-    user_note = str(payload.get("user_note") or "").replace("\r", " ").replace("\n", " ").strip()[:140]
+    user_note = (
+        str(payload["user_note"] or "").replace("\r", " ").replace("\n", " ").strip()[:140]
+        if "user_note" in payload
+        else None
+    )
     raw_style = str(payload.get("poster_style") or "xuan").strip().lower()
     poster_style = raw_style if raw_style in VALID_POSTER_STYLES else "xuan"
 

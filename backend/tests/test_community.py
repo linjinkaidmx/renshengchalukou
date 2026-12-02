@@ -263,6 +263,30 @@ def test_community_publish_browse_like_replay_and_delete(community_api) -> None:
     assert client.get("/api/v2/community/posts").json()["total"] == 1
 
 
+def test_republishing_keeps_omitted_note_and_accepts_explicit_clear(community_api) -> None:
+    client, run_store, agent, _ = community_api
+    run_id = _make_completed_run(
+        agent, run_store, anon_token="author-a", title="两封信", genre="realistic",
+        theme="重逢", tone="克制", verdict="这封信终于送到了。",
+    )
+    url = "/api/v2/community/posts"
+    original_note = "原来保存的感想"
+    created = client.post(url, json={"run_id": run_id, "user_note": original_note})
+    assert created.status_code == 200
+    post_id = created.json()["post"]["post_id"]
+
+    updated = client.post(url, json={"run_id": run_id, "title": "重新拟的题名"})
+    assert updated.status_code == 200
+    assert updated.json()["post"]["post_id"] == post_id
+    assert updated.json()["post"]["user_note"] == original_note
+
+    cleared = client.post(url, json={"run_id": run_id, "user_note": ""})
+    assert cleared.status_code == 200
+    assert cleared.json()["post"]["post_id"] == post_id
+    assert cleared.json()["post"]["user_note"] == ""
+    assert client.get(f"{url}/{post_id}").json()["post"]["user_note"] == ""
+
+
 def test_withdrawn_share_stays_inaccessible_after_reopening_and_republishing(community_api) -> None:
     client, run_store, agent, current_actor = community_api
     author = Actor(anon_token="author-a")

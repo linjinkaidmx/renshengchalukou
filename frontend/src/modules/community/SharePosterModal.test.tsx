@@ -216,6 +216,39 @@ describe("SharePosterModal", () => {
     expect(screen.getByRole("button", { name: "更新社区海报" })).toBeTruthy();
   });
 
+  it.each([
+    { action: "未编辑", clear: false },
+    { action: "主动清空", clear: true },
+  ])("旧资料加载中发布时按用户意图处理感想（$action）", async ({ clear }) => {
+    const initial = deferred<{ share_card: ShareCardData }>();
+    const previous = savedCard.community_post!;
+    const persistedNote = clear ? "" : previous.user_note;
+    vi.spyOn(v2Api, "getShareCard").mockReturnValue(initial.promise);
+    const publish = vi.spyOn(v2Api, "publishCommunityPost").mockResolvedValue({
+      post: { ...mockPublishedPost, post_id: previous.post_id, user_note: persistedNote },
+    });
+    vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+    render(<SharePosterModal open runId={mockRun.run_id} initialRun={mockRun}
+      initialCard={savedCard} initialThemeId={previous.poster_style} onClose={() => {}} />);
+
+    const noteInput = screen.getByLabelText(/一句话感想/);
+    if (clear) {
+      fireEvent.change(noteInput, { target: { value: "准备清空的文字" } });
+      fireEvent.change(noteInput, { target: { value: "" } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "发布到社区广场" }));
+    await screen.findByText("已发布到岔路口社区广场");
+
+    const payload = publish.mock.lastCall?.[0];
+    expect(payload).toBeDefined();
+    if (clear) expect(payload).toHaveProperty("user_note", "");
+    else expect(payload).not.toHaveProperty("user_note");
+    expect(noteInput).toHaveValue(persistedNote);
+
+    await act(async () => initial.resolve({ share_card: savedCard }));
+    expect(noteInput).toHaveValue(persistedNote);
+  });
+
   it.each(["空 ID", "旧 ID", "报错"] as const)("先发布成功，初始查询晚返回%s时二维码和公开页仍使用发布结果", async (outcome) => {
     const initial = deferred<{ share_card: ShareCardData }>();
     vi.spyOn(v2Api, "getShareCard").mockReturnValue(initial.promise);

@@ -239,13 +239,14 @@ function SharePosterDialog({
         ending_node_id: endingNodeId,
         title: activeTitle,
         quote: quote.trim() || card.verdict,
-        user_note: userNote.trim(),
+        ...(fieldEdits.current.userNote ? { user_note: userNote.trim() } : {}),
         poster_style: themeId,
         author_nickname: traveler.trim() || "看山旅人",
       });
       publicationRevision.current += 1;
       const url = resolvePosterShareUrl(post.post_id);
       setShareLink(url ? { url, published: true } : null);
+      if (!fieldEdits.current.userNote) setUserNote(post.user_note ?? "");
       setNotice("已发布到岔路口社区广场");
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "发布到社区广场失败，请稍后重试");

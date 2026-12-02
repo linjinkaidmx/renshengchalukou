@@ -365,7 +365,7 @@ class CommunityStore:
         cover_url: str,
         quote: str,
         status: Literal["published", "unlisted"] = "unlisted",
-        user_note: str = "",
+        user_note: str | None = None,
         poster_style: str = "xuan",
     ) -> dict[str, Any] | None:
         """Save the completed version, retaining withdrawn links as tombstones."""
@@ -414,7 +414,8 @@ class CommunityStore:
                     theme = excluded.theme,
                     cover_url = excluded.cover_url,
                     quote = excluded.quote,
-                    user_note = CASE WHEN excluded.status = 'published' THEN excluded.user_note
+                    user_note = CASE WHEN excluded.status = 'published'
+                        THEN COALESCE(?, community_posts.user_note)
                         ELSE community_posts.user_note END,
                     poster_style = CASE WHEN excluded.status = 'published' THEN excluded.poster_style
                         ELSE community_posts.poster_style END,
@@ -425,8 +426,9 @@ class CommunityStore:
                 (
                     uuid.uuid4().hex[:12], snapshot.run_id, actor.user_id, actor.anon_token,
                     author_nickname, title, genre, genre_label, tone, theme, cover_url,
-                    quote, user_note, trail_json, snapshot.ending_excerpt, snapshot.stage_count,
+                    quote, user_note or "", trail_json, snapshot.ending_excerpt, snapshot.stage_count,
                     clean_style, status, now_iso, now_iso, snapshot.key, snapshot.story_json,
+                    user_note,
                 ),
             )
             row = conn.execute(
