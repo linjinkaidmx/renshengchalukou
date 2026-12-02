@@ -118,6 +118,7 @@ def test_share_card_endpoint_generates_and_caches_verdict(monkeypatch, tmp_path)
     first = client.get(f"/api/v2/stories/{done_run.run_id}/share-card")
     assert first.status_code == 200
     card = first.json()["share_card"]
+    assert card["share_post_id"]
     assert card["title"] == "秋夜茶馆铃声"
     assert card["genre"] == "healing"
     assert card["choice_trail"] == ["先坐下来喝一口热茶", "把那封旧信递给她"]
@@ -139,6 +140,7 @@ def test_share_card_endpoint_generates_and_caches_verdict(monkeypatch, tmp_path)
     assert second.json()["share_card"]["title"] == "秋夜茶馆铃声"
     assert second.json()["share_card"]["verdict"] == card["verdict"]
     assert second.json()["share_card"]["verdict_source"] == "cached"
+    assert second.json()["share_card"]["share_post_id"] == card["share_post_id"]
     assert len(llm_calls) == 1
 
     # 4. refresh_verdict=true 强制重新提炼诗意书名与通关判词
@@ -147,6 +149,7 @@ def test_share_card_endpoint_generates_and_caches_verdict(monkeypatch, tmp_path)
     assert refreshed.json()["share_card"]["title"] == "旧信归位时"
     assert refreshed.json()["share_card"]["verdict"] == "有些转身看着迟缓，其实早在多年前就已经决定好了方向。"
     assert refreshed.json()["share_card"]["verdict_source"] == "llm"
+    assert refreshed.json()["share_card"]["share_post_id"] == card["share_post_id"]
     assert len(llm_calls) == 2
 
 

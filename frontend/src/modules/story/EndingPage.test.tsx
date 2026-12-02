@@ -23,6 +23,7 @@ afterEach(() => {
   vi.useRealTimers();
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const historyItems: BranchHistoryItem[] = [
@@ -127,6 +128,101 @@ const mockShareCard: ShareCardData = {
 };
 
 describe("V2EndingPage", () => {
+  it.each(["已返回 ID", "未返回 ID", "接口失败"] as const)(
+    "结局页和分享弹窗都能保存当前海报（%s）",
+    async (result) => {
+      vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+      vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+        run_id: completedRun.run_id,
+        current_node_id: "node-2",
+        history: historyItems,
+      });
+      const shareRequests: Array<{
+        resolve: (value: { share_card: ShareCardData }) => void;
+        reject: (error: Error) => void;
+      }> = [];
+      const getShareCard = vi.spyOn(v2Api, "getShareCard").mockImplementation(
+        () => new Promise((resolve, reject) => { shareRequests.push({ resolve, reject }); }),
+      );
+
+      const finishLinkedFrames: Array<() => void> = [];
+      const paintedUrls = new WeakMap<HTMLCanvasElement, string | null>();
+      vi.mocked(posterRenderer.renderSharePoster).mockImplementation(async (canvas, input, signal) => {
+        if (input.shareUrl) {
+          await new Promise<void>((resolve) => { finishLinkedFrames.push(resolve); });
+        }
+        if (signal?.aborted) return false;
+        paintedUrls.set(canvas, input.shareUrl);
+        return true;
+      });
+      const exportedUrls: Array<string | null | undefined> = [];
+      vi.spyOn(posterRenderer, "canvasToPngBlob").mockImplementation(async (canvas) => {
+        exportedUrls.push(paintedUrls.get(canvas));
+        return new Blob(["poster"], { type: "image/png" });
+      });
+      const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      vi.stubGlobal("URL", class extends URL {
+        static createObjectURL = () => "blob:poster";
+        static revokeObjectURL = () => {};
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/v2/ending/run-end-1?review=node-2"]}>
+          <Routes>
+            <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      const quickSave = await screen.findByRole("button", { name: "↓ 保存高清海报" });
+      await waitFor(() => expect(quickSave).toBeEnabled());
+      fireEvent.click(quickSave);
+      fireEvent.click(screen.getByRole("button", { name: "编辑并分享" }));
+      const modalSave = await screen.findByRole("button", { name: "保存高清海报" });
+      await waitFor(() => expect(modalSave).toBeEnabled());
+      expect(screen.getByLabelText("通关分享海报预览图")).toBeVisible();
+      fireEvent.click(modalSave);
+      expect(shareRequests).toHaveLength(2);
+      expect(getShareCard).toHaveBeenLastCalledWith(completedRun.run_id, false, "node-2");
+      await waitFor(() => expect(download).toHaveBeenCalledTimes(2));
+      expect(exportedUrls).toEqual([null, null]);
+
+      const postId = result === "已返回 ID" ? "current-ending" : undefined;
+      await act(async () => {
+        for (const request of shareRequests) {
+          if (result === "接口失败") {
+            request.reject(new Error("HTTP 503"));
+          } else {
+            request.resolve({ share_card: {
+              ...mockShareCard,
+              share_post_id: postId,
+              community_post: {
+                post_id: "earlier-ending",
+                user_note: "",
+                poster_style: "xuan",
+                likes_count: 0,
+                replays_count: 0,
+              },
+            } });
+          }
+        }
+      });
+
+      if (postId) {
+        expect(finishLinkedFrames).toHaveLength(2);
+        expect(quickSave).toBeDisabled();
+        expect(modalSave).toBeDisabled();
+        await act(async () => { finishLinkedFrames.forEach((finish) => finish()); });
+      }
+      expect(quickSave).toBeEnabled();
+      expect(modalSave).toBeEnabled();
+      fireEvent.click(quickSave);
+      fireEvent.click(modalSave);
+      await waitFor(() => expect(download).toHaveBeenCalledTimes(4));
+      const expectedUrl = postId ? `${window.location.origin}/v2/share/${postId}` : null;
+      expect(exportedUrls).toEqual([null, null, expectedUrl, expectedUrl]);
+    },
+  );
+
   it("慢封面绘制完并完成淡入后，才显示结局操作和回看轨", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let finishDrawing: (painted: boolean) => void = () => {};

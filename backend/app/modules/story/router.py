@@ -14,7 +14,7 @@ from app.common import deps
 from app.core.config import get_settings
 from app.core.exceptions import LLMCallError
 from app.modules.auth.service import Actor, get_actor
-from app.modules.community.router import resolve_author_nickname
+from app.modules.community.router import prepare_story_share, resolve_author_nickname
 from app.modules.guide.service import derive_initial_gap
 from app.modules.story.agents.schemas import CandidateChoiceSpec, ContinuityContext, NarrativeGap
 from app.modules.story.agents.validator import StoryValidatorAgent
@@ -539,17 +539,17 @@ async def get_story_share_card(
     run_id: str,
     request: Request,
     refresh_verdict: bool = False,
+    ending_node_id: str | None = None,
     actor: Actor = Depends(get_actor),
 ) -> dict[str, Any]:
     """返回已完结故事的分享海报元数据（含 DeepSeek 通关判词、抉择足迹与扫码分享 ID）。"""
     run = deps._get_run(run_id, actor)
-    try:
-        card = await deps._AGENT.generate_share_card(run, force_refresh_verdict=refresh_verdict)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    card, snapshot = await prepare_story_share(
+        run, refresh_verdict=refresh_verdict, expected_ending_node_id=ending_node_id,
+    )
 
-    share_post = deps._COMMUNITY.ensure_share_link(
-        run_id=run.run_id,
+    share_post = deps._COMMUNITY.save_share_post(
+        snapshot=snapshot,
         actor=actor,
         author_nickname=resolve_author_nickname("", actor, request),
         title=str(card.get("title") or run.title or "人生岔路口")[:24],
@@ -559,21 +559,17 @@ async def get_story_share_card(
         theme=str(card.get("theme") or ""),
         cover_url=str(card.get("cover_url") or ""),
         quote=str(card.get("verdict") or "")[:80] or "有些路不是想明白了才走，而是迈出第一步才看见方向。",
-        choice_trail=list(card.get("choice_trail") or []),
-        ending_excerpt=str(card.get("ending_excerpt") or ""),
-        stage_count=int(card.get("stage_count") or 1),
     )
-    card["share_post_id"] = share_post["post_id"]
-    published = share_post if share_post.get("status") == "published" else deps._COMMUNITY.get_post_by_run(run_id, actor)
+    card["share_post_id"] = share_post["post_id"] if share_post is not None else None
     card["community_post"] = (
         {
-            "post_id": published["post_id"],
-            "user_note": published["user_note"],
-            "poster_style": published["poster_style"],
-            "likes_count": published["likes_count"],
-            "replays_count": published["replays_count"],
+            "post_id": share_post["post_id"],
+            "user_note": share_post["user_note"],
+            "poster_style": share_post["poster_style"],
+            "likes_count": share_post["likes_count"],
+            "replays_count": share_post["replays_count"],
         }
-        if published is not None
+        if share_post is not None and share_post["status"] == "published"
         else None
     )
     return {"share_card": card}

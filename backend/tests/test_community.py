@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import json
+import sqlite3
+from contextlib import closing
+from datetime import timedelta
+
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -8,7 +14,7 @@ from app.modules import api_v2_router
 from app.modules.community.repository import CommunityStore
 from app.modules.auth.service import Actor, get_actor
 from app.modules.story.service import MainAgent
-from app.modules.story.models import Choice, Intent, StoryNode, VisualAsset
+from app.modules.story.models import Choice, Intent, StoryNode, VisualAsset, utc_now
 from app.modules.story.repository import StoryRunStore
 
 
@@ -68,7 +74,8 @@ def _make_completed_run(
     return run.run_id
 
 
-def test_community_publish_browse_like_replay_and_delete(monkeypatch, tmp_path) -> None:
+@pytest.fixture
+def community_api(monkeypatch, tmp_path):
     db_path = tmp_path / "community.db"
     run_store = StoryRunStore(db_path)
     community_store = CommunityStore(db_path)
@@ -83,7 +90,12 @@ def test_community_publish_browse_like_replay_and_delete(monkeypatch, tmp_path) 
     app = FastAPI()
     app.include_router(api_v2_router)
     app.dependency_overrides[get_actor] = lambda: current_actor["actor"]
-    client = TestClient(app)
+    with TestClient(app) as client:
+        yield client, run_store, agent, current_actor
+
+
+def test_community_publish_browse_like_replay_and_delete(community_api) -> None:
+    client, run_store, agent, current_actor = community_api
 
     # 1. 未完结故事不允许发布
     draft_run = agent.create_run(Intent(theme="未完待续", genre="realistic"), anon_token="author-a")
@@ -129,7 +141,7 @@ def test_community_publish_browse_like_replay_and_delete(monkeypatch, tmp_path) 
     assert card_resp.status_code == 200
     assert card_resp.json()["share_card"]["community_post"]["post_id"] == post1["post_id"]
 
-    # 3. 同一 run_id 重复发布幂等覆盖，不重复建帖
+    # 3. 同一结局重复发布沿用原分享 ID
     repub_resp = client.post(
         "/api/v2/community/posts",
         json={
@@ -251,22 +263,49 @@ def test_community_publish_browse_like_replay_and_delete(monkeypatch, tmp_path) 
     assert client.get("/api/v2/community/posts").json()["total"] == 1
 
 
-def test_unlisted_qr_share_link_serves_full_story_and_stays_off_square(monkeypatch, tmp_path) -> None:
-    db_path = tmp_path / "share_full_story.db"
-    run_store = StoryRunStore(db_path)
-    community_store = CommunityStore(db_path)
-    agent = MainAgent(enable_prefetch=False, on_run_mutated=run_store.save_async)
+def test_withdrawn_share_stays_inaccessible_after_reopening_and_republishing(community_api) -> None:
+    client, run_store, agent, current_actor = community_api
+    author = Actor(anon_token="author-a")
+    visitor = Actor(anon_token="visitor")
+    current_actor["actor"] = author
+    run_id = _make_completed_run(
+        agent, run_store, anon_token="author-a", title="旧海报", genre="realistic",
+        theme="重逢", tone="克制", verdict="灯影落在桌上。",
+    )
+    publish_url = "/api/v2/community/posts"
+    card_url = f"/api/v2/stories/{run_id}/share-card"
+    original = client.post(publish_url, json={"run_id": run_id})
+    assert original.status_code == 200
+    old_id = original.json()["post"]["post_id"]
+    old_url = f"{publish_url}/{old_id}"
 
-    monkeypatch.setattr(api, "_RUNS", run_store)
-    monkeypatch.setattr(api, "_COMMUNITY", community_store)
-    monkeypatch.setattr(api, "_AGENT", agent)
-    monkeypatch.setattr(api, "_OPEN_JOBS", {})
+    assert client.delete(old_url).status_code == 200
+    for params in ({}, {"refresh_verdict": True}):
+        reopened = client.get(card_url, params=params)
+        assert reopened.status_code == 200
+        card = reopened.json()["share_card"]
+        assert card["share_post_id"] is None
+        assert card["community_post"] is None
 
-    current_actor = {"actor": Actor(anon_token="author-qr")}
-    app = FastAPI()
-    app.include_router(api_v2_router)
-    app.dependency_overrides[get_actor] = lambda: current_actor["actor"]
-    client = TestClient(app)
+    current_actor["actor"] = visitor
+    assert client.get(old_url).status_code == 404
+    assert client.get(publish_url).json()["total"] == 0
+
+    current_actor["actor"] = author
+    republished = client.post(publish_url, json={"run_id": run_id})
+    assert republished.status_code == 200
+    new_id = republished.json()["post"]["post_id"]
+    assert new_id != old_id
+    assert client.get(card_url).json()["share_card"]["share_post_id"] == new_id
+
+    current_actor["actor"] = visitor
+    assert client.get(old_url).status_code == 404
+    assert client.get(f"{publish_url}/{new_id}").json()["story"]["chapters"][-1]["is_ending"] is True
+
+
+def test_unlisted_qr_share_keeps_full_story_after_rewind(community_api, monkeypatch) -> None:
+    client, run_store, agent, current_actor = community_api
+    current_actor["actor"] = Actor(anon_token="author-qr")
 
     run_id = _make_completed_run(
         agent,
@@ -296,7 +335,14 @@ def test_unlisted_qr_share_link_serves_full_story_and_stays_off_square(monkeypat
     assert sq_resp.status_code == 200
     assert sq_resp.json()["total"] == 0
 
-    # 3. 陌生访客扫码访问 share_post_id，可直接拿到完整故事正文（序章 + 第1幕 + 终章 + 原选项）
+    original_history = client.get(f"/api/v2/stories/{run_id}/history").json()["history"]
+    rewind = client.post(f"/api/v2/stories/{run_id}/rewind")
+    assert rewind.status_code == 200
+    assert rewind.json()["status"] == "running"
+    assert len(rewind.json()["history"]) == 1
+    monkeypatch.setattr(api, "_COMMUNITY", CommunityStore(run_store.db_path))
+
+    # 3. 作者回退后，访客仍能从 SQLite 读到完整故事
     current_actor["actor"] = Actor(anon_token="qr-scanner-guest")
     full_resp = client.get(f"/api/v2/community/posts/{share_post_id}")
     assert full_resp.status_code == 200
@@ -308,13 +354,17 @@ def test_unlisted_qr_share_link_serves_full_story_and_stays_off_square(monkeypat
         "那夜候车大厅的白灯格外刺眼。",
         "站台广播正报着最后一班车的检票口。",
     ]
+    assert story["chapters"] == original_history
     assert len(story["chapters"]) == 2
     assert "推开旧木门" in story["chapters"][0]["narrative"]
     assert story["chapters"][0]["choices"][0]["label"] == "先听对方说完"
     assert "新的回声" in story["chapters"][1]["narrative"]
 
-    # 4. 作者随后正式发布到社区广场，沿用同一个 post_id 并转为 published
+    # 4. 作者返回原结局后发布到社区广场，沿用同一个 post_id
     current_actor["actor"] = Actor(anon_token="author-qr")
+    restore = client.post(f"/api/v2/stories/{run_id}/rewind", json={"target_node_id": "n-end"})
+    assert restore.status_code == 200
+    assert restore.json()["status"] == "completed"
     pub_resp = client.post(
         "/api/v2/community/posts",
         json={"run_id": run_id, "user_note": "正式投到广场", "poster_style": "cinema"},
@@ -323,3 +373,121 @@ def test_unlisted_qr_share_link_serves_full_story_and_stays_off_square(monkeypat
     assert pub_resp.json()["post"]["post_id"] == share_post_id
     assert pub_resp.json()["post"]["status"] == "published"
     assert client.get("/api/v2/community/posts").json()["total"] == 1
+
+
+def test_different_endings_of_a_run_get_distinct_share_links(community_api) -> None:
+    client, run_store, agent, current_actor = community_api
+    run_id = _make_completed_run(
+        agent, run_store, anon_token="author-a", title="两封信", genre="realistic",
+        theme="重逢", tone="克制", verdict="灯影下有人重新坐回原来的位置。",
+    )
+    run = run_store[run_id]
+    alternative_pages = ["你没有回头，把信交还给了门口的邮差。", "天亮后，你登上了第一班列车。"]
+    run.tree.nodes["n-root"].choices.append(Choice(choice_id="c2", label="把信交给邮差"))
+    run.tree.add(StoryNode(
+        node_id="n-other-ending", run_id=run_id, parent_id="n-root", depth=1, path_id="root/c2",
+        chosen_from_label="把信交给邮差", choice_id_from="c2", stage_kind="ending", is_ending=True,
+        narrative="\n\n".join(alternative_pages), pages=alternative_pages,
+    ))
+    run_store.save(run)
+    card_url = f"/api/v2/stories/{run_id}/share-card"
+    initial = client.get(card_url).json()["share_card"]
+    old_id = initial["share_post_id"]
+    assert client.post("/api/v2/community/posts", json={"run_id": run_id}).json()["post"]["post_id"] == old_id
+
+    assert client.post(f"/api/v2/stories/{run_id}/rewind").status_code == 200
+    chosen = client.post(f"/api/v2/stories/{run_id}/nodes/n-root/choose", json={"choice_id": "c2"})
+    assert chosen.status_code == 200
+    assert chosen.json()["completed"] is True
+    assert client.get(card_url, params={"ending_node_id": "n-end"}).status_code == 409
+    assert client.post(
+        "/api/v2/community/posts", json={"run_id": run_id, "ending_node_id": "n-end"},
+    ).status_code == 409
+
+    new_card = client.get(card_url, params={"ending_node_id": "n-other-ending"}).json()["share_card"]
+    new_id = new_card["share_post_id"]
+    assert new_id != old_id
+    assert new_card["community_post"] is None
+    assert client.get(card_url).json()["share_card"]["share_post_id"] == new_id
+    assert client.get(card_url, params={"refresh_verdict": True}).json()["share_card"]["share_post_id"] == new_id
+    new_post = client.post("/api/v2/community/posts", json={"run_id": run_id}).json()["post"]
+    assert new_post["post_id"] == new_id
+
+    current_actor["actor"] = Actor(anon_token="visitor")
+    old_story = client.get(f"/api/v2/community/posts/{old_id}").json()["story"]
+    new_story = client.get(f"/api/v2/community/posts/{new_id}").json()["story"]
+    assert old_story["chapters"][0]["next_choice_id"] == "c1"
+    assert old_story["chapters"][-1]["pages"] == ["灯影落在旧桌上，一切都有了新的回声。"]
+    assert new_story["chapters"][0]["next_choice_id"] == "c2"
+    assert new_story["chapters"][-1]["pages"] == alternative_pages
+
+
+@pytest.mark.parametrize("changed_since_share", [False, True], ids=["verified", "ambiguous"])
+def test_legacy_share_migrates_and_only_backfills_a_verified_story(community_api, changed_since_share) -> None:
+    client, run_store, agent, current_actor = community_api
+    run_id = _make_completed_run(
+        agent, run_store, anon_token="author-a", title="旧海报", genre="realistic",
+        theme="重逢", tone="克制", verdict="灯影落在桌上。",
+    )
+    run = run_store[run_id]
+    shared_at = utc_now()
+    if changed_since_share:
+        # A matching excerpt and choice trail alone cannot prove it was the original branch.
+        run.updated_at = shared_at + timedelta(seconds=1)
+        run_store.save(run)
+
+    excerpt = run.ending_text
+    with closing(sqlite3.connect(run_store.db_path)) as conn, conn:
+        conn.executescript("""
+            CREATE TABLE community_posts (
+                post_id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE,
+                author_user_id TEXT, author_anon_token TEXT, author_nickname TEXT NOT NULL,
+                title TEXT NOT NULL, genre TEXT NOT NULL, genre_label TEXT NOT NULL,
+                tone TEXT DEFAULT '', theme TEXT DEFAULT '', cover_url TEXT DEFAULT '', quote TEXT NOT NULL,
+                user_note TEXT DEFAULT '', choice_trail_json TEXT DEFAULT '[]', ending_excerpt TEXT DEFAULT '',
+                stage_count INTEGER DEFAULT 1, poster_style TEXT DEFAULT 'xuan',
+                likes_count INTEGER DEFAULT 0, replays_count INTEGER DEFAULT 0,
+                status TEXT DEFAULT 'published', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE INDEX idx_community_posts_status_created ON community_posts(status, created_at DESC);
+            CREATE TABLE community_likes (
+                post_id TEXT NOT NULL, actor_key TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY (post_id, actor_key)
+            );
+        """)
+        conn.execute(
+            """
+            INSERT INTO community_posts (
+                post_id, run_id, author_anon_token, author_nickname, title, genre, genre_label, quote,
+                choice_trail_json, ending_excerpt, stage_count, likes_count, created_at, updated_at
+            ) VALUES ('legacy-post', ?, 'author-a', '老旅人', '旧海报', 'realistic', '都市·现实', '旧判词',
+                ?, ?, 2, 1, ?, ?)
+            """,
+            (
+                run_id, json.dumps(["先听对方说完"]), excerpt, shared_at.isoformat(),
+                max(shared_at, run.updated_at).isoformat(),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO community_likes VALUES ('legacy-post', 'a:visitor', ?)", (shared_at.isoformat(),),
+        )
+
+    current_actor["actor"] = Actor(anon_token="visitor")
+    detail = client.get("/api/v2/community/posts/legacy-post")
+    assert detail.status_code == 200
+    post, story = detail.json()["post"], detail.json()["story"]
+    assert post["quote"] == "旧判词"
+    assert post["ending_excerpt"] == excerpt
+    assert post["liked_by_me"] is True
+    if changed_since_share:
+        assert story is None
+    else:
+        assert story["chapters"][-1]["narrative"] == excerpt
+
+    current_actor["actor"] = Actor(anon_token="author-a")
+    card = client.get(f"/api/v2/stories/{run_id}/share-card").json()["share_card"]
+    if changed_since_share:
+        assert card["share_post_id"] != "legacy-post"
+    else:
+        assert card["share_post_id"] == "legacy-post"
+    assert client.get("/api/v2/community/posts/legacy-post").json()["story"] == story

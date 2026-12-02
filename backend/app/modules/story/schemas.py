@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.modules.guide.prompts import select_genre
 from app.common.text_utils import clean_markdown_title, looks_like_planning_outline, sanitize_story_prose
@@ -53,6 +53,18 @@ def clean_opening(text: str) -> str:
     text = _SCENE_MARK_RE.sub(" ", text)
     text = _INLINE_SCENE_MARK_RE.sub(" ", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def share_path_summary(
+    chapters: list[dict[str, Any]], clean_ending: str, current_stage: int,
+) -> tuple[list[str], str, int]:
+    choice_trail = [
+        chapter["chosen_from_label"].strip()
+        for chapter in chapters
+        if chapter["depth"] >= 1 and chapter["chosen_from_label"].strip()
+    ][:4]
+    ending_excerpt = clean_ending[:160] + ("…" if len(clean_ending) > 160 else "")
+    return choice_trail, ending_excerpt, max(len(chapters), current_stage + 1)
 
 
 def committed_opening(run: StoryRun) -> str:

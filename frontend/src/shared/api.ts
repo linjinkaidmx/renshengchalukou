@@ -438,10 +438,16 @@ export const v2Api = {
     `/stories/${encodeURIComponent(runId)}/played`, { method: "POST", keepalive: true },
   ),
 
-  getShareCard: (runId: string, refreshVerdict = false) =>
-    request<{ share_card: ShareCardData }>(
-      `/stories/${encodeURIComponent(runId)}/share-card${refreshVerdict ? "?refresh_verdict=true" : ""}`,
-    ),
+  getShareCard: (runId: string, refreshVerdict = false, endingNodeId?: string) => {
+    const query = new URLSearchParams();
+    if (refreshVerdict) query.set("refresh_verdict", "true");
+    if (endingNodeId) query.set("ending_node_id", endingNodeId);
+    const qs = query.toString();
+    return request<{ share_card: ShareCardData }>(
+      `/stories/${encodeURIComponent(runId)}/share-card${qs ? `?${qs}` : ""}`,
+      { cache: "no-store" },
+    );
+  },
 
   createRunFromSeed: (seed: { theme: string; genre: string; tone?: string }) =>
     request<{ run: StoryRun }>(`/stories`, {
@@ -473,6 +479,7 @@ export const v2Api = {
 
   publishCommunityPost: (payload: {
     run_id: string;
+    ending_node_id?: string;
     title?: string;
     quote: string;
     user_note?: string;

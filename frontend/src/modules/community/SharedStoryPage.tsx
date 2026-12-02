@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { formatReadingParagraphs, paginateNarrative } from "../../shared/paginateNarrative";
 import { v2Api } from "../../shared/api";
 import { resolveDialogThemeForRun } from "../story/dialogThemes";
 import { GalStage } from "../story/GalStage";
 import { hideBrokenImg } from "../../shared/imgFallback";
+import { resolvePosterShareUrl } from "./shareCardUtils";
 import {
   canvasToPngBlob,
   POSTER_HEIGHT,
@@ -93,13 +94,10 @@ export function SharedStoryPage() {
     };
   }, [postId]);
 
-  const shareUrl = useMemo(() => {
-    const origin =
-      typeof window !== "undefined" && window.location?.origin
-        ? window.location.origin
-        : "https://renshengchalukou.example";
-    return `${origin}/v2/share/${encodeURIComponent(postId)}`;
-  }, [postId]);
+  const chapters = story?.chapters ?? [];
+  const hasFullStory = chapters.length > 0;
+  const shareUrl = post?.post_id === postId ? resolvePosterShareUrl(postId) : null;
+  const posterShareUrl = hasFullStory ? shareUrl : null;
 
   useEffect(() => {
     if (!posterOpen || !post || !canvasRef.current) return;
@@ -117,7 +115,7 @@ export function SharedStoryPage() {
       choiceTrail: post.choice_trail,
       quote: post.quote,
       authorName: post.author_nickname,
-      shareUrl,
+      shareUrl: posterShareUrl,
       themeId: post.poster_style,
     })
       .catch(() => {
@@ -129,10 +127,8 @@ export function SharedStoryPage() {
     return () => {
       cancelled = true;
     };
-  }, [posterOpen, post, shareUrl]);
+  }, [posterOpen, post, posterShareUrl]);
 
-  const chapters = story?.chapters ?? [];
-  const hasFullStory = chapters.length > 0;
   const safeStepIdx = Math.min(stepIdx, Math.max(0, chapters.length - 1));
   const currentChapter = chapters[safeStepIdx];
   const stageKey = currentChapter
@@ -204,6 +200,7 @@ export function SharedStoryPage() {
   };
 
   const handleCopyLink = async () => {
+    if (!shareUrl) return;
     setNotice("");
     try {
       if (!navigator.clipboard?.writeText) {
@@ -211,7 +208,7 @@ export function SharedStoryPage() {
         return;
       }
       await navigator.clipboard.writeText(shareUrl);
-      setNotice("完整故事分享链接已复制到剪贴板");
+      setNotice("分享链接已复制到剪贴板");
     } catch {
       setNotice(`请复制此分享链接：${shareUrl}`);
     }
@@ -714,6 +711,7 @@ export function SharedStoryPage() {
             </article>
           ) : (
             <section className="sh-detail-col">
+              <p className="sh-section">这份分享的故事全文暂不可用。你仍可以查看原来的海报摘要。</p>
               {post.choice_trail.length > 0 && (
                 <section className="sh-section">
                   <h2>TA 的岔路足迹</h2>

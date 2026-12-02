@@ -68,10 +68,8 @@ export function buildFallbackShareCard(
   };
 }
 
-export function resolvePosterShareUrl(card: ShareCardData, publishedPostId?: string | null): string {
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://renshengchalukou.example";
-  const postId = publishedPostId || card.community_post?.post_id || card.share_post_id;
-  return postId
-    ? `${origin}/v2/share/${encodeURIComponent(postId)}`
-    : `${origin}/v2/community?from=poster&genre=${encodeURIComponent(card.genre || "realistic")}`;
+export function resolvePosterShareUrl(sharePostId?: string | null): string | null {
+  const postId = typeof sharePostId === "string" ? sharePostId.trim() : "";
+  if (!/^[a-zA-Z0-9_-]+$/.test(postId) || typeof window === "undefined") return null;
+  return `${window.location.origin}/v2/share/${encodeURIComponent(postId)}`;
 }

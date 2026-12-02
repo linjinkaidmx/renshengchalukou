@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import QRCode from "qrcode";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../../shared/api";
 import { SharePosterModal } from "./SharePosterModal";
+import { resolvePosterShareUrl } from "./shareCardUtils";
 import * as posterRenderer from "./sharePosterRenderer";
 import type { CommunityPost, ShareCardData, StoryRun } from "../../shared/types";
 
@@ -31,6 +33,7 @@ const mockRun = {
   ending_text: "便利店的暖光落在肩上，你们终于不用再找顺路的借口。",
   sources: [],
   ledger: { persons: [] },
+  tree: { current_node_id: "ending-poster" },
   created_at: "2026-11-30T11:00:00Z",
   updated_at: "2026-11-30T12:00:00Z",
 } as unknown as StoryRun;
@@ -38,6 +41,7 @@ const mockRun = {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("SharePosterModal", () => {
@@ -75,7 +79,7 @@ describe("SharePosterModal", () => {
       );
 
       await waitFor(() => {
-        expect(spyGet).toHaveBeenCalledWith("run-poster-1");
+        expect(spyGet).toHaveBeenCalledWith("run-poster-1", false, "ending-poster");
       });
 
       const titleBox = screen.getByLabelText("2. 故事名（诗意题名）") as HTMLInputElement;
@@ -170,6 +174,7 @@ describe("SharePosterModal", () => {
     await waitFor(() => {
       expect(spyPublish).toHaveBeenCalledWith({
         run_id: "run-poster-1",
+        ending_node_id: "ending-poster",
         title: "雨落站台前",
         quote: mockCard.verdict,
         user_note: "雨夜递伞这步选对了",
@@ -181,6 +186,33 @@ describe("SharePosterModal", () => {
     const viewLink = await screen.findByRole("link", { name: "查看公开页 →" });
     expect(viewLink.getAttribute("href")).toBe("/v2/share/post-demo-99");
     expect(screen.getByRole("button", { name: "更新社区海报" })).toBeTruthy();
+  });
+
+  it("保留分享卡加载中及重新提炼期间手动编辑的标题和判词", async () => {
+    let resolveInitial!: (value: { share_card: ShareCardData }) => void;
+    let resolveRefresh!: (value: { share_card: ShareCardData }) => void;
+    vi.spyOn(v2Api, "getShareCard")
+      .mockReturnValueOnce(new Promise((resolve) => { resolveInitial = resolve; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveRefresh = resolve; }));
+    vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+    render(<SharePosterModal open runId={mockRun.run_id} initialRun={mockRun} onClose={() => {}} />);
+
+    const title = screen.getByLabelText("2. 故事名（诗意题名）") as HTMLInputElement;
+    const quote = screen.getByLabelText("3. 通关判词 / 海报金句") as HTMLTextAreaElement;
+    fireEvent.change(title, { target: { value: "自己写的故事名" } });
+    fireEvent.change(quote, { target: { value: "自己写的判词" } });
+    await act(async () => resolveInitial({ share_card: mockCard }));
+    expect(title.value).toBe("自己写的故事名");
+    expect(quote.value).toBe("自己写的判词");
+
+    fireEvent.click(screen.getByRole("button", { name: "重新提炼" }));
+    fireEvent.change(title, { target: { value: "提炼期间改的题名" } });
+    fireEvent.change(quote, { target: { value: "提炼期间改的判词" } });
+    await act(async () => resolveRefresh({
+      share_card: { ...mockCard, title: "后台新题名", verdict: "后台新判词", verdict_source: "llm" },
+    }));
+    expect(title.value).toBe("提炼期间改的题名");
+    expect(quote.value).toBe("提炼期间改的判词");
   });
 
   it("重新提炼时按 verdict_source 给出准确提示，且 history 刷新不会覆盖服务端判词", async () => {
@@ -239,7 +271,7 @@ describe("SharePosterModal", () => {
     // 第一次点击“重新提炼”：verdict_source === "llm"
     fireEvent.click(screen.getByRole("button", { name: "重新提炼" }));
     await waitFor(() => {
-      expect(spyGet).toHaveBeenCalledWith("run-poster-1", true);
+      expect(spyGet).toHaveBeenCalledWith("run-poster-1", true, "ending-poster");
       expect(titleBox.value).toBe("屋檐与黄昏");
       expect(quoteBox.value).toBe("檐下避雨的十五分钟，成了后来整段青春的注脚。");
     });
@@ -250,5 +282,54 @@ describe("SharePosterModal", () => {
     await waitFor(() => {
       expect(screen.getByText("本次大模型提炼失败，暂以结局原句兜底，可重试或手动编辑")).toBeTruthy();
     });
+  });
+
+  it.each(posterRenderer.POSTER_THEMES)("$label 只在有故事链接时绘制二维码和扫码文案", async ({ id }) => {
+    const fillText = vi.fn<CanvasRenderingContext2D["fillText"]>();
+    const noOp = () => {};
+    const gradient = () => ({ addColorStop: noOp });
+    const context = {
+      fillText,
+      measureText: (text: string) => ({ width: text.length * 20 }),
+      createLinearGradient: gradient,
+      createRadialGradient: gradient,
+      save: noOp, restore: noOp, translate: noOp, rotate: noOp, scale: noOp,
+      beginPath: noOp, closePath: noOp, moveTo: noOp, lineTo: noOp, rect: noOp,
+      quadraticCurveTo: noOp, bezierCurveTo: noOp, arc: noOp, ellipse: noOp,
+      fill: noOp, fillRect: noOp, stroke: noOp, strokeRect: noOp, clip: noOp, drawImage: noOp,
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context);
+    vi.stubGlobal("Image", class UnavailableImage {
+      onerror?: () => void;
+      set src(_url: string) { queueMicrotask(() => this.onerror?.()); }
+    });
+    const createQr = vi.spyOn(QRCode, "create");
+    const canvas = document.createElement("canvas");
+    const input: posterRenderer.SharePosterRenderInput = {
+      runId: mockCard.run_id,
+      title: mockCard.title,
+      genre: mockCard.genre,
+      genreLabel: mockCard.genre_label,
+      tone: mockCard.tone,
+      coverUrl: mockCard.cover_url,
+      completedAt: mockCard.completed_at,
+      stageCount: mockCard.stage_count,
+      choiceTrail: mockCard.choice_trail,
+      quote: mockCard.verdict,
+      authorName: "看山旅人",
+      themeId: id,
+      shareUrl: resolvePosterShareUrl("  "),
+    };
+
+    await expect(posterRenderer.renderSharePoster(canvas, input)).resolves.toBe(true);
+    expect(createQr).not.toHaveBeenCalled();
+    expect(fillText.mock.calls.some(([text]) => text.includes("扫码"))).toBe(false);
+
+    const shareUrl = resolvePosterShareUrl("this-ending");
+    await expect(posterRenderer.renderSharePoster(canvas, { ...input, shareUrl })).resolves.toBe(true);
+    expect(createQr).toHaveBeenCalledExactlyOnceWith(
+      `${window.location.origin}/v2/share/this-ending`,
+      { errorCorrectionLevel: "M" },
+    );
   });
 });
