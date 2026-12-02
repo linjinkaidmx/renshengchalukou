@@ -87,6 +87,22 @@ const mockStory: SharedStoryPayload = {
 };
 
 describe("SharedStoryPage", () => {
+  it("旧分享缺少可确认的全文时保留原海报摘要并提示访客", async () => {
+    vi.spyOn(v2Api, "getCommunityPost").mockResolvedValue({ post: mockPost, story: null });
+    render(
+      <MemoryRouter initialEntries={["/v2/share/shareqr123"]}>
+        <Routes>
+          <Route path="/v2/share/:postId" element={<SharedStoryPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/故事全文暂不可用/)).toBeInTheDocument();
+    expect(screen.getByText(mockPost.ending_excerpt)).toBeInTheDocument();
+    expect(screen.getByText(mockPost.choice_trail[0])).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /沉浸重走/ })).not.toBeInTheDocument();
+  });
+
   it("renders the full story (prologue, all chapters, and choices) by default and supports poster toggle + immersive replay", async () => {
     vi.spyOn(v2Api, "getCommunityPost").mockResolvedValue({
       post: mockPost,

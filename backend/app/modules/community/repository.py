@@ -10,14 +10,124 @@ import json
 import sqlite3
 import threading
 import uuid
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from app.core.config import get_settings
 from app.modules.auth.service import Actor
-from app.modules.story.models import utc_now
+from app.modules.story.models import StoryRun, utc_now
+from app.modules.story.schemas import archive_fields, clean_opening, share_path_summary
 
 VALID_POSTER_STYLES = frozenset({"xuan", "cinema", "brutalist", "hearthstone"})
+
+_POST_COLUMNS = (
+    "post_id, run_id, author_user_id, author_anon_token, author_nickname, "
+    "title, genre, genre_label, tone, theme, cover_url, quote, user_note, "
+    "choice_trail_json, ending_excerpt, stage_count, poster_style, likes_count, "
+    "replays_count, status, created_at, updated_at"
+)
+_CREATE_POSTS_TABLE = """
+CREATE TABLE IF NOT EXISTS community_posts (
+    post_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    author_user_id TEXT,
+    author_anon_token TEXT,
+    author_nickname TEXT NOT NULL,
+    title TEXT NOT NULL,
+    genre TEXT NOT NULL,
+    genre_label TEXT NOT NULL,
+    tone TEXT NOT NULL DEFAULT '',
+    theme TEXT NOT NULL DEFAULT '',
+    cover_url TEXT NOT NULL DEFAULT '',
+    quote TEXT NOT NULL,
+    user_note TEXT NOT NULL DEFAULT '',
+    choice_trail_json TEXT NOT NULL DEFAULT '[]',
+    ending_excerpt TEXT NOT NULL DEFAULT '',
+    stage_count INTEGER NOT NULL DEFAULT 1,
+    poster_style TEXT NOT NULL DEFAULT 'xuan',
+    likes_count INTEGER NOT NULL DEFAULT 0,
+    replays_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'published',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    story_key TEXT,
+    story_json TEXT,
+    UNIQUE (run_id, story_key)
+)
+"""
+
+
+@dataclass(frozen=True)
+class StoryShareSnapshot:
+    run_id: str
+    key: str
+    story_json: str
+    updated_at: datetime
+    choice_trail: list[str]
+    ending_excerpt: str
+    stage_count: int
+
+    @classmethod
+    def capture(cls, run: StoryRun, chapters: list[dict[str, Any]]) -> StoryShareSnapshot | None:
+        if (
+            run.status != "completed"
+            or not chapters
+            or chapters[0]["node_id"] != run.tree.root_id
+            or not chapters[-1]["is_ending"]
+        ):
+            return None
+        if any(
+            not chapter["narrative"].strip() and not any(page.strip() for page in chapter["pages"])
+            for chapter in chapters
+        ):
+            return None
+
+        prologue = [line.strip() for line in run.prologue if line.strip()]
+        # Media, replay counters and poster copy can change without changing the story.
+        version_fields = (
+            "node_id", "narrative", "pages", "choices", "next_choice_id",
+            "next_chosen_label", "next_is_custom_choice",
+        )
+        story_version = json.dumps(
+            [prologue, [{field: chapter[field] for field in version_fields} for chapter in chapters]],
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        clean_ending = clean_opening(run.ending_text or chapters[-1]["narrative"])
+        choice_trail, ending_excerpt, stage_count = share_path_summary(
+            chapters, clean_ending, archive_fields(run)["current_stage"],
+        )
+        return cls(
+            run_id=run.run_id,
+            key=sha256(story_version.encode("utf-8")).hexdigest(),
+            story_json=json.dumps({"prologue": prologue, "chapters": chapters}, ensure_ascii=False),
+            updated_at=run.updated_at,
+            choice_trail=choice_trail,
+            ending_excerpt=ending_excerpt,
+            stage_count=stage_count,
+        )
+
+    def matches_legacy_post(self, row: sqlite3.Row) -> bool:
+        # Old IDs survived rewinds and reposts. The original creation time is
+        # the cutoff, since the last update may describe a different branch.
+        try:
+            shared_at = datetime.fromisoformat(row["created_at"])
+            run_unchanged = self.updated_at <= shared_at
+            saved_trail = json.loads(row["choice_trail_json"])
+        except (TypeError, ValueError):
+            return False
+        return (
+            self.run_id == row["run_id"]
+            and run_unchanged
+            and bool(self.ending_excerpt)
+            and self.ending_excerpt == row["ending_excerpt"]
+            and self.choice_trail == saved_trail
+            and self.stage_count == row["stage_count"]
+        )
 
 
 def _actor_key(actor: Actor) -> str:
@@ -103,36 +213,29 @@ class CommunityStore:
         conn.execute("PRAGMA temp_store=MEMORY;")
         key = str(path.resolve())
         if key not in self._ready_paths:
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute("PRAGMA synchronous=NORMAL;")
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS community_posts (
-                    post_id TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL UNIQUE,
-                    author_user_id TEXT,
-                    author_anon_token TEXT,
-                    author_nickname TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    genre TEXT NOT NULL,
-                    genre_label TEXT NOT NULL,
-                    tone TEXT NOT NULL DEFAULT '',
-                    theme TEXT NOT NULL DEFAULT '',
-                    cover_url TEXT NOT NULL DEFAULT '',
-                    quote TEXT NOT NULL,
-                    user_note TEXT NOT NULL DEFAULT '',
-                    choice_trail_json TEXT NOT NULL DEFAULT '[]',
-                    ending_excerpt TEXT NOT NULL DEFAULT '',
-                    stage_count INTEGER NOT NULL DEFAULT 1,
-                    poster_style TEXT NOT NULL DEFAULT 'xuan',
-                    likes_count INTEGER NOT NULL DEFAULT 0,
-                    replays_count INTEGER NOT NULL DEFAULT 0,
-                    status TEXT NOT NULL DEFAULT 'published',
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+            try:
+                self._initialize(conn)
+            except BaseException:
+                conn.close()
+                raise
+            self._ready_paths.add(key)
+        return conn
+
+    def _initialize(self, conn: sqlite3.Connection) -> None:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(_CREATE_POSTS_TABLE)
+            if "story_key" not in {row["name"] for row in conn.execute("PRAGMA table_info(community_posts)")}:
+                # Rebuild to remove the old UNIQUE(run_id) constraint while retaining post IDs.
+                conn.execute("ALTER TABLE community_posts RENAME TO community_posts_legacy")
+                conn.execute(_CREATE_POSTS_TABLE)
+                conn.execute(
+                    f"INSERT INTO community_posts ({_POST_COLUMNS}) "
+                    f"SELECT {_POST_COLUMNS} FROM community_posts_legacy"
                 )
-                """
-            )
+                conn.execute("DROP TABLE community_posts_legacy")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_community_posts_status_created "
                 "ON community_posts(status, created_at DESC)"
@@ -151,9 +254,6 @@ class CommunityStore:
                 )
                 """
             )
-            conn.commit()
-            self._ready_paths.add(key)
-        return conn
 
     def _liked_set(self, conn: sqlite3.Connection, actor: Actor | None, post_ids: list[str]) -> set[str]:
         if actor is None or not post_ids:
@@ -166,10 +266,21 @@ class CommunityStore:
         ).fetchall()
         return {str(r["post_id"]) for r in rows}
 
-    def ensure_share_link(
+    @staticmethod
+    def _backfill_snapshot(
+        conn: sqlite3.Connection, row: sqlite3.Row, snapshot: StoryShareSnapshot,
+    ) -> bool:
+        if row["story_key"] is not None or not snapshot.matches_legacy_post(row):
+            return False
+        return conn.execute(
+            "UPDATE OR IGNORE community_posts SET story_key = ?, story_json = ? WHERE post_id = ?",
+            (snapshot.key, snapshot.story_json, row["post_id"]),
+        ).rowcount == 1
+
+    def save_share_post(
         self,
         *,
-        run_id: str,
+        snapshot: StoryShareSnapshot,
         actor: Actor,
         author_nickname: str,
         title: str,
@@ -179,268 +290,107 @@ class CommunityStore:
         theme: str,
         cover_url: str,
         quote: str,
-        choice_trail: list[str],
-        ending_excerpt: str,
-        stage_count: int,
+        status: Literal["published", "unlisted"] = "unlisted",
+        user_note: str = "",
         poster_style: str = "xuan",
-    ) -> dict[str, Any]:
-        """确保已完结故事拥有可用于扫码/链接直达的专属分享 ID。
-
-        若已公开发布到社区广场（published），原样保留已发布内容；否则创建或刷新 unlisted 私密分享记录，
-        不出现在社区广场列表中，但扫码可阅读完整故事。
-        """
+    ) -> dict[str, Any] | None:
+        """Save the completed version, retaining withdrawn links as tombstones."""
         now_iso = utc_now().isoformat()
         clean_style = poster_style if poster_style in VALID_POSTER_STYLES else "xuan"
-        trail_json = json.dumps(list(choice_trail), ensure_ascii=False)
-        with self._lock:
-            conn = self._connect()
-            try:
-                existing = conn.execute(
-                    "SELECT * FROM community_posts WHERE run_id = ?",
-                    (run_id,),
-                ).fetchone()
-                if existing is not None and str(existing["status"]) == "published":
-                    post_id = str(existing["post_id"])
-                    liked = self._liked_set(conn, actor, [post_id])
-                    return _row_to_post(existing, actor=actor, liked_ids=liked)
+        trail_json = json.dumps(snapshot.choice_trail, ensure_ascii=False)
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            legacy = conn.execute(
+                "SELECT * FROM community_posts WHERE run_id = ? AND story_key IS NULL AND story_json IS NULL",
+                (snapshot.run_id,),
+            ).fetchone()
+            if legacy is not None:
+                self._backfill_snapshot(conn, legacy, snapshot)
 
-                if existing is not None:
-                    post_id = str(existing["post_id"])
-                    keep_nick = str(existing["author_nickname"] or "").strip() or author_nickname
-                    keep_style = str(existing["poster_style"] or "").strip() or clean_style
-                    conn.execute(
-                        """
-                        UPDATE community_posts
-                        SET author_user_id = COALESCE(?, author_user_id),
-                            author_anon_token = COALESCE(?, author_anon_token),
-                            author_nickname = ?,
-                            title = ?,
-                            genre = ?,
-                            genre_label = ?,
-                            tone = ?,
-                            theme = ?,
-                            cover_url = ?,
-                            quote = ?,
-                            choice_trail_json = ?,
-                            ending_excerpt = ?,
-                            stage_count = ?,
-                            poster_style = ?,
-                            status = 'unlisted',
-                            updated_at = ?
-                        WHERE post_id = ?
-                        """,
-                        (
-                            actor.user_id,
-                            actor.anon_token,
-                            keep_nick,
-                            title,
-                            genre,
-                            genre_label,
-                            tone,
-                            theme,
-                            cover_url,
-                            quote,
-                            trail_json,
-                            ending_excerpt,
-                            max(1, int(stage_count)),
-                            keep_style if keep_style in VALID_POSTER_STYLES else clean_style,
-                            now_iso,
-                            post_id,
-                        ),
-                    )
-                else:
-                    post_id = uuid.uuid4().hex[:12]
-                    conn.execute(
-                        """
-                        INSERT INTO community_posts (
-                            post_id, run_id, author_user_id, author_anon_token, author_nickname,
-                            title, genre, genre_label, tone, theme, cover_url,
-                            quote, user_note, choice_trail_json, ending_excerpt,
-                            stage_count, poster_style, likes_count, replays_count,
-                            status, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, 0, 'unlisted', ?, ?)
-                        """,
-                        (
-                            post_id,
-                            run_id,
-                            actor.user_id,
-                            actor.anon_token,
-                            author_nickname,
-                            title,
-                            genre,
-                            genre_label,
-                            tone,
-                            theme,
-                            cover_url,
-                            quote,
-                            trail_json,
-                            ending_excerpt,
-                            max(1, int(stage_count)),
-                            clean_style,
-                            now_iso,
-                            now_iso,
-                        ),
-                    )
-                conn.commit()
-                row = conn.execute(
-                    "SELECT * FROM community_posts WHERE post_id = ?",
-                    (post_id,),
-                ).fetchone()
-                assert row is not None
-                liked = self._liked_set(conn, actor, [post_id])
-                return _row_to_post(row, actor=actor, liked_ids=liked)
-            finally:
-                conn.close()
-
-    def publish_post(
-        self,
-        *,
-        run_id: str,
-        actor: Actor,
-        author_nickname: str,
-        title: str,
-        genre: str,
-        genre_label: str,
-        tone: str,
-        theme: str,
-        cover_url: str,
-        quote: str,
-        user_note: str,
-        choice_trail: list[str],
-        ending_excerpt: str,
-        stage_count: int,
-        poster_style: str,
-    ) -> dict[str, Any]:
-        """发布或更新一局通关故事到社区广场（同一 run_id 幂等覆盖）。"""
-        now_iso = utc_now().isoformat()
-        clean_style = poster_style if poster_style in VALID_POSTER_STYLES else "xuan"
-        trail_json = json.dumps(list(choice_trail), ensure_ascii=False)
-        with self._lock:
-            conn = self._connect()
-            try:
-                existing = conn.execute(
-                    "SELECT post_id FROM community_posts WHERE run_id = ?",
-                    (run_id,),
-                ).fetchone()
-                if existing:
-                    post_id = str(existing["post_id"])
-                    conn.execute(
-                        """
-                        UPDATE community_posts
-                        SET author_user_id = COALESCE(?, author_user_id),
-                            author_anon_token = COALESCE(?, author_anon_token),
-                            author_nickname = ?,
-                            title = ?,
-                            genre = ?,
-                            genre_label = ?,
-                            tone = ?,
-                            theme = ?,
-                            cover_url = ?,
-                            quote = ?,
-                            user_note = ?,
-                            choice_trail_json = ?,
-                            ending_excerpt = ?,
-                            stage_count = ?,
-                            poster_style = ?,
-                            status = 'published',
-                            updated_at = ?
-                        WHERE post_id = ?
-                        """,
-                        (
-                            actor.user_id,
-                            actor.anon_token,
-                            author_nickname,
-                            title,
-                            genre,
-                            genre_label,
-                            tone,
-                            theme,
-                            cover_url,
-                            quote,
-                            user_note,
-                            trail_json,
-                            ending_excerpt,
-                            max(1, int(stage_count)),
-                            clean_style,
-                            now_iso,
-                            post_id,
-                        ),
-                    )
-                else:
-                    post_id = uuid.uuid4().hex[:12]
-                    conn.execute(
-                        """
-                        INSERT INTO community_posts (
-                            post_id, run_id, author_user_id, author_anon_token, author_nickname,
-                            title, genre, genre_label, tone, theme, cover_url,
-                            quote, user_note, choice_trail_json, ending_excerpt,
-                            stage_count, poster_style, likes_count, replays_count,
-                            status, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'published', ?, ?)
-                        """,
-                        (
-                            post_id,
-                            run_id,
-                            actor.user_id,
-                            actor.anon_token,
-                            author_nickname,
-                            title,
-                            genre,
-                            genre_label,
-                            tone,
-                            theme,
-                            cover_url,
-                            quote,
-                            user_note,
-                            trail_json,
-                            ending_excerpt,
-                            max(1, int(stage_count)),
-                            clean_style,
-                            now_iso,
-                            now_iso,
-                        ),
-                    )
-                conn.commit()
-                row = conn.execute(
-                    "SELECT * FROM community_posts WHERE post_id = ?",
-                    (post_id,),
-                ).fetchone()
-                assert row is not None
-                liked = self._liked_set(conn, actor, [post_id])
-                return _row_to_post(row, actor=actor, liked_ids=liked)
-            finally:
-                conn.close()
-
-    def get_post(self, post_id: str, actor: Actor | None = None) -> dict[str, Any] | None:
-        with self._lock:
-            conn = self._connect()
-            try:
-                row = conn.execute(
-                    "SELECT * FROM community_posts WHERE post_id = ? AND status IN ('published', 'unlisted')",
-                    (post_id,),
-                ).fetchone()
-                if row is None:
+            existing = conn.execute(
+                "SELECT post_id, status FROM community_posts WHERE run_id = ? AND story_key = ?",
+                (snapshot.run_id, snapshot.key),
+            ).fetchone()
+            if existing is not None and existing["status"] == "deleted":
+                if status == "unlisted":
                     return None
-                liked = self._liked_set(conn, actor, [post_id])
-                return _row_to_post(row, actor=actor, liked_ids=liked)
-            finally:
-                conn.close()
+                # Explicit publication can issue a new link while the withdrawn ID stays invalid.
+                conn.execute(
+                    "UPDATE community_posts SET story_key = NULL WHERE post_id = ?",
+                    (existing["post_id"],),
+                )
 
-    def get_post_by_run(self, run_id: str, actor: Actor | None = None) -> dict[str, Any] | None:
-        with self._lock:
-            conn = self._connect()
-            try:
-                row = conn.execute(
-                    "SELECT * FROM community_posts WHERE run_id = ? AND status = 'published'",
-                    (run_id,),
-                ).fetchone()
-                if row is None:
-                    return None
-                post_id = str(row["post_id"])
-                liked = self._liked_set(conn, actor, [post_id])
-                return _row_to_post(row, actor=actor, liked_ids=liked)
-            finally:
-                conn.close()
+            conn.execute(
+                """
+                INSERT INTO community_posts (
+                    post_id, run_id, author_user_id, author_anon_token, author_nickname,
+                    title, genre, genre_label, tone, theme, cover_url, quote, user_note,
+                    choice_trail_json, ending_excerpt, stage_count, poster_style,
+                    status, created_at, updated_at, story_key, story_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (run_id, story_key) DO UPDATE SET
+                    author_user_id = COALESCE(excluded.author_user_id, community_posts.author_user_id),
+                    author_anon_token = COALESCE(excluded.author_anon_token, community_posts.author_anon_token),
+                    author_nickname = CASE WHEN excluded.status = 'published' THEN excluded.author_nickname
+                        ELSE COALESCE(NULLIF(TRIM(community_posts.author_nickname), ''), excluded.author_nickname) END,
+                    title = excluded.title,
+                    genre = excluded.genre,
+                    genre_label = excluded.genre_label,
+                    tone = excluded.tone,
+                    theme = excluded.theme,
+                    cover_url = excluded.cover_url,
+                    quote = excluded.quote,
+                    user_note = CASE WHEN excluded.status = 'published' THEN excluded.user_note
+                        ELSE community_posts.user_note END,
+                    poster_style = CASE WHEN excluded.status = 'published' THEN excluded.poster_style
+                        ELSE community_posts.poster_style END,
+                    status = excluded.status,
+                    updated_at = excluded.updated_at
+                WHERE excluded.status = 'published' OR community_posts.status = 'unlisted'
+                """,
+                (
+                    uuid.uuid4().hex[:12], snapshot.run_id, actor.user_id, actor.anon_token,
+                    author_nickname, title, genre, genre_label, tone, theme, cover_url,
+                    quote, user_note, trail_json, snapshot.ending_excerpt, snapshot.stage_count,
+                    clean_style, status, now_iso, now_iso, snapshot.key, snapshot.story_json,
+                ),
+            )
+            row = conn.execute(
+                f"SELECT {_POST_COLUMNS} FROM community_posts WHERE run_id = ? AND story_key = ?",
+                (snapshot.run_id, snapshot.key),
+            ).fetchone()
+            assert row is not None
+            liked = self._liked_set(conn, actor, [row["post_id"]])
+            return _row_to_post(row, actor=actor, liked_ids=liked)
+
+    def get_post_detail(
+        self, post_id: str, actor: Actor | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT * FROM community_posts WHERE post_id = ? AND status IN ('published', 'unlisted')",
+                (post_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            liked = self._liked_set(conn, actor, [post_id])
+            snapshot = json.loads(row["story_json"]) if row["story_json"] else None
+            return _row_to_post(row, actor=actor, liked_ids=liked), snapshot
+
+    def backfill_story_snapshot(self, post_id: str, snapshot: StoryShareSnapshot) -> dict[str, Any] | None:
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT * FROM community_posts WHERE post_id = ? AND status IN ('published', 'unlisted')",
+                (post_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            if row["story_json"]:
+                return json.loads(row["story_json"])
+            if self._backfill_snapshot(conn, row, snapshot):
+                return json.loads(snapshot.story_json)
+            return None
 
     def list_posts(
         self,
@@ -475,7 +425,7 @@ class CommunityStore:
                 ).fetchone()
                 total = int(total_row["cnt"] or 0) if total_row else 0
                 rows = conn.execute(
-                    f"SELECT * FROM community_posts {where} ORDER BY {order_by} LIMIT ? OFFSET ?",
+                    f"SELECT {_POST_COLUMNS} FROM community_posts {where} ORDER BY {order_by} LIMIT ? OFFSET ?",
                     [*params, safe_limit, safe_offset],
                 ).fetchall()
                 post_ids = [str(r["post_id"]) for r in rows]

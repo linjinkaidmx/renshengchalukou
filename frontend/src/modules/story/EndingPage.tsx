@@ -95,7 +95,7 @@ export function V2EndingPage() {
   const [typingMuted, setTypingMutedState] = useState(() => isTypingMuted());
 
   // 终局海报状态
-  const [remoteShareCard, setRemoteShareCard] = useState<ShareCardData | null>(null);
+  const [loadedShareCard, setLoadedShareCard] = useState<{ run: StoryRun; card: ShareCardData } | null>(null);
   const [manualTheme, setManualTheme] = useState<PosterThemeId | null>(null);
   const [posterCanvas, setPosterCanvas] = useState<HTMLCanvasElement | null>(null);
   const [saveToast, setSaveToast] = useState("");
@@ -152,13 +152,13 @@ export function V2EndingPage() {
 
   // 后台静默拉取诗意故事名与通关判词，在黑屏「后来」流式期间就准备好终局海报元数据
   useEffect(() => {
-    if (!run || !runId) return;
+    if (!run || run.run_id !== runId) return;
     let active = true;
     void v2Api
-      .getShareCard(runId)
+      .getShareCard(runId, false, run.tree?.current_node_id)
       .then(({ share_card }) => {
         if (active && share_card) {
-          setRemoteShareCard(share_card);
+          setLoadedShareCard({ run, card: share_card });
         }
       })
       .catch(() => {
@@ -232,6 +232,7 @@ export function V2EndingPage() {
     () => buildFallbackShareCard(runId, run, history),
     [runId, run, history],
   );
+  const remoteShareCard = loadedShareCard?.run === run && run?.run_id === runId ? loadedShareCard.card : null;
   const activeCard = remoteShareCard ?? fallbackCard;
   const traveler = useMemo(() => readTravelerNickname(), []);
 
@@ -242,7 +243,7 @@ export function V2EndingPage() {
       ? communityStyle
       : resolveDefaultEndingPosterTheme(activeCard.genre, run?.story_type));
 
-  const shareUrl = resolvePosterShareUrl(activeCard);
+  const shareUrl = resolvePosterShareUrl(remoteShareCard?.share_post_id);
 
   // 预加载封面图，确保终局海报渐显时无需等待图片解码
   useEffect(() => {

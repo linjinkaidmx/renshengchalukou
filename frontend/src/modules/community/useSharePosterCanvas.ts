@@ -26,9 +26,12 @@ export function useSharePosterCanvas(
   }, [canvas, input]);
 
   const displayed = frame?.canvas === canvas ? frame : null;
+  const visible = displayed && (!displayed.input.shareUrl || displayed.input.shareUrl === input.shareUrl)
+    ? displayed
+    : null;
   return {
-    presentable: displayed !== null,
-    painted: displayed?.painted === true,
+    presentable: visible !== null,
+    painted: visible?.painted === true,
     ready: displayed?.input === input,
   };
 }

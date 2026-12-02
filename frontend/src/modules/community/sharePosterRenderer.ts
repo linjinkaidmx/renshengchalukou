@@ -30,7 +30,7 @@ export interface SharePosterRenderInput {
   choiceTrail: string[];
   quote: string;
   authorName: string;
-  shareUrl: string;
+  shareUrl: string | null;
   themeId: PosterThemeId;
 }
 
@@ -298,7 +298,7 @@ function drawQrBadge(
   borderColor = "rgba(28, 38, 34, 0.16)",
   borderWidth = 1.5,
 ): void {
-  const qr = QRCode.create(shareUrl || "https://renshengchalukou.example", {
+  const qr = QRCode.create(shareUrl, {
     errorCorrectionLevel: "M",
   });
   const count = qr.modules.size;
@@ -525,15 +525,16 @@ function renderXuanPoster(
   const qrSize = 186;
   const qrX = POSTER_WIDTH - contentX - qrSize;
   const qrY = footerTop + 12;
-  drawQrBadge(ctx, input.shareUrl, qrX, qrY, qrSize, "#FFFFFF", "#142722");
-
-  ctx.save();
-  ctx.fillStyle = "#635E52";
-  ctx.font = `500 18px ${SANS_FONT}`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  ctx.fillText("扫码读完整故事", qrX + qrSize / 2, qrY + qrSize + 10);
-  ctx.restore();
+  if (input.shareUrl) {
+    drawQrBadge(ctx, input.shareUrl, qrX, qrY, qrSize, "#FFFFFF", "#142722");
+    ctx.save();
+    ctx.fillStyle = "#635E52";
+    ctx.font = `500 18px ${SANS_FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText("扫码读完整故事", qrX + qrSize / 2, qrY + qrSize + 10);
+    ctx.restore();
+  }
 
   drawCinnabarStamp(ctx, qrX - 58, qrY + 120, "#B74331");
 
@@ -718,12 +719,14 @@ function renderCinemaPoster(
 
   const qrSize = 176;
   const qrX = POSTER_WIDTH - 70 - qrSize;
-  drawQrBadge(ctx, input.shareUrl, qrX, footerY + 6, qrSize, "#FAF3E4", "#0E181A", 12, "#DFB774", 2);
-  ctx.fillStyle = "#A5B0AA";
-  ctx.font = `500 18px ${SANS_FONT}`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  ctx.fillText("扫码读全片", qrX + qrSize / 2, footerY + qrSize + 14);
+  if (input.shareUrl) {
+    drawQrBadge(ctx, input.shareUrl, qrX, footerY + 6, qrSize, "#FAF3E4", "#0E181A", 12, "#DFB774", 2);
+    ctx.fillStyle = "#A5B0AA";
+    ctx.font = `500 18px ${SANS_FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText("扫码读全片", qrX + qrSize / 2, footerY + qrSize + 14);
+  }
 
   drawCinnabarStamp(ctx, qrX - 58, footerY + 108, "#DFB774", "终幕", "特映");
 
@@ -957,9 +960,11 @@ function renderBrutalistPoster(
   const qrSize = 172;
   const qrX = px + pw - 36 - qrSize;
   const qrY = footY + 22;
-  ctx.fillStyle = INK;
-  ctx.fillRect(qrX + 6, qrY + 6, qrSize, qrSize);
-  drawQrBadge(ctx, input.shareUrl, qrX, qrY, qrSize, "#FFFFFF", INK, 0, INK, 4);
+  if (input.shareUrl) {
+    ctx.fillStyle = INK;
+    ctx.fillRect(qrX + 6, qrY + 6, qrSize, qrSize);
+    drawQrBadge(ctx, input.shareUrl, qrX, qrY, qrSize, "#FFFFFF", INK, 0, INK, 4);
+  }
 
   // 朱红斜切 CLEAR 标签章
   ctx.save();
@@ -1394,15 +1399,16 @@ function renderHearthstonePoster(
   const footY = 1166;
   const qrSize = 164;
   const qrX = POSTER_WIDTH - 96 - qrSize;
-  drawQrBadge(ctx, input.shareUrl, qrX, footY, qrSize, "#F5E9CE", "#1A1214", 14, "#C99B54", 3);
-
-  ctx.save();
-  ctx.fillStyle = "#C6B69C";
-  ctx.font = `500 17px ${SANS_FONT}`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  ctx.fillText("扫码读全文", qrX + qrSize / 2, footY + qrSize + 8);
-  ctx.restore();
+  if (input.shareUrl) {
+    drawQrBadge(ctx, input.shareUrl, qrX, footY, qrSize, "#F5E9CE", "#1A1214", 14, "#C99B54", 3);
+    ctx.save();
+    ctx.fillStyle = "#C6B69C";
+    ctx.font = `500 17px ${SANS_FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText("扫码读全文", qrX + qrSize / 2, footY + qrSize + 8);
+    ctx.restore();
+  }
 
   drawBrandSealLogo(ctx, 96, footY + 6, 86);
   ctx.save();

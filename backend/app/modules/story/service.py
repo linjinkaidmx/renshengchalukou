@@ -2097,6 +2097,8 @@ class MainAgent(VisualCoordinatorMixin):
             run.last_played_at = utc_now()
             run.navigation_epoch += 1
             run.pending_choice = None
+            run.share_title = ""
+            run.share_verdict = ""
             run.narrative_gap = target_node.narrative_gap or run.tree.nodes[run.tree.root_id].narrative_gap
 
             abandoned_subtree = (
@@ -2881,7 +2883,7 @@ class MainAgent(VisualCoordinatorMixin):
         if run.status != "completed":
             raise ValueError("故事尚未完结，通关后即可生成分享海报")
 
-        from app.modules.story.schemas import archive_fields, clean_opening, genre_label
+        from app.modules.story.schemas import archive_fields, clean_opening, genre_label, share_path_summary
         from app.modules.story.agents.compose import _prefer_deepseek_kwargs
 
         meta = archive_fields(run)
@@ -2895,12 +2897,7 @@ class MainAgent(VisualCoordinatorMixin):
         theme = str((run.intent.theme if run.intent else "") or "")
 
         history = self.path_history(run)
-        choice_trail = [
-            str(item.get("chosen_from_label") or "").strip()
-            for item in history
-            if int(item.get("depth") or 0) >= 1 and str(item.get("chosen_from_label") or "").strip()
-        ][:4]
-
+        ending_version = (run.tree.current_node_id, run.navigation_epoch)
         ending_node = run.tree.nodes.get(run.tree.current_node_id or "")
         root_node = run.tree.nodes.get(run.tree.root_id or "")
         fallback_prefix = f"/bg-fallback/{genre_id}.webp"
@@ -2915,6 +2912,9 @@ class MainAgent(VisualCoordinatorMixin):
 
         raw_ending = run.ending_text or (ending_node.narrative if ending_node else "")
         clean_end = clean_opening(raw_ending)
+        choice_trail, ending_excerpt, stage_count = share_path_summary(
+            history, clean_end, int(meta["current_stage"]),
+        )
         ending_quotes = self._extract_ending_quotes(raw_ending, limit=3)
 
         verdict = str(run.share_verdict or "").strip()
@@ -2967,14 +2967,16 @@ class MainAgent(VisualCoordinatorMixin):
                 valid_verdict = 8 <= len(cand_verdict) <= 64
                 if valid_title or valid_verdict:
                     async with self.run_lock(run.run_id):
-                        if valid_title:
-                            run.share_title = cand_title
-                            title = cand_title
-                        if valid_verdict:
-                            run.share_verdict = cand_verdict
-                            verdict = cand_verdict
-                    await self._persist_run(run)
-                    verdict_source = "llm" if valid_verdict else verdict_source
+                        active_version = (run.tree.current_node_id, run.navigation_epoch)
+                        if run.status == "completed" and ending_version == active_version:
+                            if valid_title:
+                                run.share_title = cand_title
+                                title = cand_title
+                            if valid_verdict:
+                                run.share_verdict = cand_verdict
+                                verdict = cand_verdict
+                                verdict_source = "llm"
+                            await self._persist_run(run)
                 else:
                     verdict_source = "fallback"
                     verdict_error = f"大模型返回判词长度异常（{len(cand_verdict)} 字）"
@@ -3005,11 +3007,11 @@ class MainAgent(VisualCoordinatorMixin):
             "theme": theme,
             "cover_url": cover_url,
             "completed_at": (run.last_played_at or run.updated_at).isoformat(),
-            "stage_count": max(len(history), int(meta.get("current_stage") or 0) + 1),
+            "stage_count": stage_count,
             "choice_trail": choice_trail,
             "verdict": verdict,
             "verdict_source": verdict_source,
             "verdict_error": verdict_error,
             "candidate_quotes": candidate_quotes,
-            "ending_excerpt": clean_end[:160] + ("…" if len(clean_end) > 160 else ""),
+            "ending_excerpt": ending_excerpt,
         }
