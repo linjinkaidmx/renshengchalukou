@@ -29,6 +29,46 @@ const OPENING_MILESTONES = [
   { key: "ready", label: "完成检查" },
 ] as const;
 
+// 等待期间轮换的氛围文案：只描述产品与等待本身，绝不泄露未完成的剧情内容。
+const WAITING_AMBIENT_LINES = [
+  "每一次选择，都在悄悄改写人生的岔路。",
+  "这些故事，都取材于知乎上真实的人生。",
+  "人生没有标准答案，只有不同的方向。",
+  "慢一点，好的故事值得等待。",
+  "你此刻的等待，也是故事的一部分。",
+  "每一个结局背后，都藏着千万个真实的选择。",
+] as const;
+
+function formatElapsed(seconds: number): string {
+  if (seconds < 1) return "刚刚开始";
+  if (seconds < 60) return `已等待 ${seconds} 秒`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `已等待 ${m} 分 ${String(s).padStart(2, "0")} 秒`;
+}
+
+// 等待态“呼吸感”：轮换氛围文案 + 累计等待时长，让门禁页不再死寂。
+function useWaitingPulse(active: boolean) {
+  const [ambientIdx, setAmbientIdx] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    setElapsed(0);
+    const start = Date.now();
+    const ambientTimer = window.setInterval(() => {
+      setAmbientIdx((i) => (i + 1) % WAITING_AMBIENT_LINES.length);
+    }, 4600);
+    const elapsedTimer = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => {
+      window.clearInterval(ambientTimer);
+      window.clearInterval(elapsedTimer);
+    };
+  }, [active]);
+  return { ambientLine: WAITING_AMBIENT_LINES[ambientIdx], elapsed };
+}
+
 function resolveMilestoneIndex(
   stage: string | null | undefined,
   ready: boolean,
@@ -79,6 +119,8 @@ export function OpeningGate({
   const filamentScale = ready ? 1 : effectivePct !== null ? Math.max(0.14, effectivePct / 100) : 0.34;
   const milestoneProgress = ready ? 1 : activeStepIdx / (OPENING_MILESTONES.length - 1);
   const displayedStatus = getSafeOpeningStatusMessage(stage, ready);
+  const waitingActive = !ready && !exiting;
+  const { ambientLine, elapsed } = useWaitingPulse(waitingActive);
 
   useEffect(() => () => {
     rippleTimeoutsRef.current.forEach((timeoutId) => window.clearTimeout(timeoutId));
@@ -175,6 +217,14 @@ export function OpeningGate({
             style={effectivePct !== null ? { width: `${effectivePct}%` } : undefined}
           />
         </div>
+
+        {waitingActive && (
+          <div className="v2-gate-waiting-meta" aria-hidden="true">
+            <span className="v2-gate-waiting-line" key={ambientLine}>{ambientLine}</span>
+            <span className="v2-gate-waiting-sep">·</span>
+            <span className="v2-gate-waiting-elapsed">{formatElapsed(elapsed)}</span>
+          </div>
+        )}
       </div>
 
       {/* 墨玉牌匾主按钮 + 等待期小游戏入口（不中断后台 AI 生成） */}

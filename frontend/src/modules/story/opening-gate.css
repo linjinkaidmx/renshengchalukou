@@ -513,6 +513,37 @@ body:has(.v2-story-controls) .v2-page.is-xuan-theme.is-loading-stage:not(:has(.g
   box-shadow: 0 0 10px rgba(201, 166, 118, 0.45);
 }
 
+/* 等待期呼吸感：轮换氛围文案 + 累计等待时长（中性，不泄露剧情） */
+.v2-gate-waiting-meta {
+  margin: 11px 0 0;
+  min-height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: var(--font-serif);
+  font-size: 12px;
+  line-height: 1.6;
+  letter-spacing: 0.05em;
+  color: #6b766e;
+}
+
+.v2-gate-waiting-line {
+  color: #3f5047;
+  animation: v2-gate-status-swap 0.42s var(--ease-silk, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.v2-gate-waiting-sep {
+  color: rgba(185, 147, 95, 0.72);
+}
+
+.v2-gate-waiting-elapsed {
+  color: #8b958d;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* 流式正文预览内嵌卷页 */
 .v2-gate-preview {
   margin-top: 20px;
