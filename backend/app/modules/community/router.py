@@ -132,15 +132,16 @@ async def get_community_post(
     if detail is None:
         raise HTTPException(status_code=404, detail="COMMUNITY_POST_NOT_FOUND")
     post, saved_story = detail
-    if saved_story is None:
-        run = deps._RUNS.get(post["run_id"])
-        if run is not None and run.status == "completed":
-            candidate = StoryShareSnapshot.capture(run, deps._AGENT.path_history(run))
-            if candidate is not None:
-                saved_story = deps._COMMUNITY.backfill_story_snapshot(post_id, candidate)
+    run = deps._RUNS.get(post["run_id"])
+    if saved_story is None and run is not None and run.status == "completed":
+        candidate = StoryShareSnapshot.capture(run, deps._AGENT.path_history(run))
+        if candidate is not None:
+            saved_story = deps._COMMUNITY.backfill_story_snapshot(post_id, candidate)
 
     story_payload: dict[str, Any] | None = None
     if saved_story is not None:
+        if run is not None:
+            StoryShareSnapshot.fill_missing_images(saved_story, run)
         story_payload = {
             "run_id": post["run_id"],
             "title": post["title"],

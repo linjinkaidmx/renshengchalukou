@@ -9,12 +9,12 @@ interface PosterFrame {
 
 export function useSharePosterCanvas(
   canvas: HTMLCanvasElement | null,
-  input: SharePosterRenderInput,
+  input: SharePosterRenderInput | null,
 ) {
   const [frame, setFrame] = useState<PosterFrame | null>(null);
 
   useEffect(() => {
-    if (!canvas) return;
+    if (!canvas || !input) return;
     const controller = new AbortController();
     const finish = (painted: boolean) => {
       if (!controller.signal.aborted) {
@@ -26,7 +26,7 @@ export function useSharePosterCanvas(
   }, [canvas, input]);
 
   const displayed = frame?.canvas === canvas ? frame : null;
-  const visible = displayed && (!displayed.input.shareUrl || displayed.input.shareUrl === input.shareUrl)
+  const visible = displayed && input && (!displayed.input.shareUrl || displayed.input.shareUrl === input.shareUrl)
     ? displayed
     : null;
   return {

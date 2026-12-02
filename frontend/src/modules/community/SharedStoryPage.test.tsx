@@ -1,13 +1,15 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../../shared/api";
 import type { BranchHistoryItem, CommunityPost, SharedStoryPayload } from "../../shared/types";
 import { SharedStoryPage } from "./SharedStoryPage";
+import * as posterRenderer from "./sharePosterRenderer";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const chapters: BranchHistoryItem[] = [
@@ -86,16 +88,20 @@ const mockStory: SharedStoryPayload = {
   chapters,
 };
 
+function renderSharedStory() {
+  return render(
+    <MemoryRouter initialEntries={["/v2/share/shareqr123"]}>
+      <Routes>
+        <Route path="/v2/share/:postId" element={<SharedStoryPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 describe("SharedStoryPage", () => {
   it("旧分享缺少可确认的全文时保留原海报摘要并提示访客", async () => {
     vi.spyOn(v2Api, "getCommunityPost").mockResolvedValue({ post: mockPost, story: null });
-    render(
-      <MemoryRouter initialEntries={["/v2/share/shareqr123"]}>
-        <Routes>
-          <Route path="/v2/share/:postId" element={<SharedStoryPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    renderSharedStory();
 
     expect(await screen.findByText(/故事全文暂不可用/)).toBeInTheDocument();
     expect(screen.getByText(mockPost.ending_excerpt)).toBeInTheDocument();
@@ -109,13 +115,7 @@ describe("SharedStoryPage", () => {
       story: mockStory,
     });
 
-    const { container } = render(
-      <MemoryRouter initialEntries={["/v2/share/shareqr123"]}>
-        <Routes>
-          <Route path="/v2/share/:postId" element={<SharedStoryPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    const { container } = renderSharedStory();
 
     // 默认直接展示完整故事而非只展示一张海报图片
     expect(await screen.findByText("《雨停前的一把透明伞》")).toBeInTheDocument();
@@ -142,5 +142,65 @@ describe("SharedStoryPage", () => {
     await waitFor(() => {
       expect(screen.getByText("这段人生岔路已重走至终章")).toBeInTheDocument();
     });
+  });
+
+  it.each(["绘制失败", "绘制报错"] as const)("等当前海报画完才可保存，%s后重新打开可以重试", async (failure) => {
+    vi.spyOn(v2Api, "getCommunityPost").mockResolvedValue({ post: mockPost, story: mockStory });
+    vi.spyOn(v2Api, "toggleCommunityLike")
+      .mockResolvedValueOnce({ post_id: mockPost.post_id, liked: true, likes_count: 4 })
+      .mockResolvedValueOnce({ post_id: mockPost.post_id, liked: false, likes_count: 3 });
+    const draws: Array<{ resolve: (painted: boolean) => void; reject: (error: Error) => void }> = [];
+    const paint = vi.spyOn(posterRenderer, "renderSharePoster").mockImplementation(
+      () => new Promise((resolve, reject) => { draws.push({ resolve, reject }); }),
+    );
+    const encodePng = vi.spyOn(posterRenderer, "canvasToPngBlob")
+      .mockResolvedValue(new Blob(["poster"], { type: "image/png" }));
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:shared-story-poster";
+      static revokeObjectURL = () => {};
+    });
+
+    renderSharedStory();
+    fireEvent.click(await screen.findByRole("button", { name: /查看\/保存分享海报/ }));
+    const saveButton = () => screen.getByRole("button", { name: "保存高清海报 PNG" });
+    expect(screen.getByText("正在绘制海报…")).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+    fireEvent.click(saveButton());
+    expect(encodePng).not.toHaveBeenCalled();
+
+    await act(async () => {
+      if (failure === "绘制报错") draws[0].reject(new Error("绘制中断"));
+      else draws[0].resolve(false);
+    });
+    expect(screen.getByText("海报绘制失败，请收起后重新打开重试。")).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+    fireEvent.click(saveButton());
+    expect(encodePng).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "收起分享海报" }));
+    fireEvent.click(screen.getByRole("button", { name: /查看\/保存分享海报/ }));
+    expect(saveButton()).toBeDisabled();
+    await act(async () => { draws[1].resolve(true); });
+    expect(saveButton()).toBeEnabled();
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+    expect(encodePng).toHaveBeenCalledExactlyOnceWith(paint.mock.calls[1][0]);
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /共鸣点赞/ })); });
+    expect(paint).toHaveBeenCalledTimes(3);
+    expect(saveButton()).toBeDisabled();
+    fireEvent.click(saveButton());
+    expect(encodePng).toHaveBeenCalledTimes(1);
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /已共鸣/ })); });
+    expect(paint).toHaveBeenCalledTimes(4);
+    await act(async () => { draws[2].resolve(true); });
+    expect(saveButton()).toBeDisabled();
+    await act(async () => { draws[3].resolve(true); });
+    expect(saveButton()).toBeEnabled();
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(download).toHaveBeenCalledTimes(2));
+    expect(encodePng).toHaveBeenLastCalledWith(paint.mock.calls[3][0]);
   });
 });
