@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 from app.core.config import get_settings
 from app.modules.auth.service import Actor
-from app.modules.story.models import StoryRun, utc_now
+from app.modules.story.models import StoryRun, VisualAsset, utc_now
 from app.modules.story.schemas import archive_fields, clean_opening, share_path_summary
 
 VALID_POSTER_STYLES = frozenset({"xuan", "cinema", "brutalist", "hearthstone"})
@@ -128,6 +128,80 @@ class StoryShareSnapshot:
             and self.choice_trail == saved_trail
             and self.stage_count == row["stage_count"]
         )
+
+    @staticmethod
+    def fill_missing_images(story: dict[str, Any], run: StoryRun) -> None:
+        """Fill images on the decoded response, leaving the stored snapshot alone."""
+        for chapter in story["chapters"]:
+            node = run.tree.nodes.get(chapter["node_id"])
+            if node is None or node.run_id != run.run_id or node.visual is None:
+                continue
+            if node.narrative != chapter["narrative"] or node.pages != chapter["pages"]:
+                continue
+            if node.visual.status not in ("ready", "partial"):
+                continue
+            visual = _merge_ready_visual(chapter.get("visual"), node.visual)
+            if visual is not None:
+                chapter["visual"] = visual
+
+
+def _is_ready_image(image: dict[str, Any]) -> bool:
+    url = image.get("url")
+    if not isinstance(url, str):
+        return False
+    url = url.strip()
+    if not url or url.startswith("placeholder://") or image.get("status") not in (None, "ready"):
+        return False
+    # Genre covers are placeholders; named scenes in the same directory are usable art.
+    return not url.startswith("/bg-fallback/") or url.startswith("/bg-fallback/scenes/")
+
+
+def _merge_ready_visual(saved: dict[str, Any] | None, live: VisualAsset) -> dict[str, Any] | None:
+    saved = saved or {}
+    latest = live.model_dump(mode="json")
+    saved_background = saved.get("background") or {}
+    background = saved_background
+    if not _is_ready_image(background) and _is_ready_image(latest["background"]):
+        background = latest["background"]
+
+    saved_extras = saved.get("extra_backgrounds") or []
+    extras = list(saved_extras)
+    for index, image in enumerate(latest["extra_backgrounds"]):
+        if not _is_ready_image(image):
+            continue
+        if index >= len(extras):
+            extras.extend({} for _ in range(index + 1 - len(extras)))
+        if not _is_ready_image(extras[index]):
+            extras[index] = image
+
+    saved_portraits = saved.get("portraits") or []
+    portraits = list(saved_portraits)
+    portrait_slots = {
+        (portrait.get("character_id"), portrait.get("state", "idle")): index
+        for index, portrait in enumerate(portraits)
+    }
+    for image in latest["portraits"]:
+        character_id = image.get("character_id")
+        if not character_id or not _is_ready_image(image):
+            continue
+        slot = (character_id, image.get("state", "idle"))
+        index = portrait_slots.get(slot)
+        if index is None:
+            portrait_slots[slot] = len(portraits)
+            portraits.append(image)
+        elif not _is_ready_image(portraits[index]):
+            portraits[index] = image
+
+    if background == saved_background and extras == saved_extras and portraits == saved_portraits:
+        return None
+    return {
+        **saved,
+        "background": background,
+        "extra_backgrounds": extras,
+        "portraits": portraits,
+        "status": "ready" if saved.get("status") == "ready" else live.status,
+        "retry_count": saved.get("retry_count", live.retry_count),
+    }
 
 
 def _actor_key(actor: Actor) -> str:
@@ -291,7 +365,7 @@ class CommunityStore:
         cover_url: str,
         quote: str,
         status: Literal["published", "unlisted"] = "unlisted",
-        user_note: str = "",
+        user_note: str | None = None,
         poster_style: str = "xuan",
     ) -> dict[str, Any] | None:
         """Save the completed version, retaining withdrawn links as tombstones."""
@@ -340,7 +414,8 @@ class CommunityStore:
                     theme = excluded.theme,
                     cover_url = excluded.cover_url,
                     quote = excluded.quote,
-                    user_note = CASE WHEN excluded.status = 'published' THEN excluded.user_note
+                    user_note = CASE WHEN excluded.status = 'published'
+                        THEN COALESCE(?, community_posts.user_note)
                         ELSE community_posts.user_note END,
                     poster_style = CASE WHEN excluded.status = 'published' THEN excluded.poster_style
                         ELSE community_posts.poster_style END,
@@ -351,8 +426,9 @@ class CommunityStore:
                 (
                     uuid.uuid4().hex[:12], snapshot.run_id, actor.user_id, actor.anon_token,
                     author_nickname, title, genre, genre_label, tone, theme, cover_url,
-                    quote, user_note, trail_json, snapshot.ending_excerpt, snapshot.stage_count,
+                    quote, user_note or "", trail_json, snapshot.ending_excerpt, snapshot.stage_count,
                     clean_style, status, now_iso, now_iso, snapshot.key, snapshot.story_json,
+                    user_note,
                 ),
             )
             row = conn.execute(

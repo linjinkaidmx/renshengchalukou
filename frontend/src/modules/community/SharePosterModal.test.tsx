@@ -26,6 +26,8 @@ const mockCard: ShareCardData = {
   ending_excerpt: "便利店的暖光落在肩上。",
 };
 
+const mockTree = { root_id: "opening-poster", current_node_id: "ending-poster", nodes: {} };
+
 const mockRun = {
   run_id: "run-poster-1",
   status: "completed",
@@ -33,10 +35,58 @@ const mockRun = {
   ending_text: "便利店的暖光落在肩上，你们终于不用再找顺路的借口。",
   sources: [],
   ledger: { persons: [] },
-  tree: { current_node_id: "ending-poster" },
+  tree: mockTree,
   created_at: "2026-11-30T11:00:00Z",
   updated_at: "2026-11-30T12:00:00Z",
 } as unknown as StoryRun;
+
+const mockPublishedPost: CommunityPost = {
+  post_id: "post-demo-99",
+  run_id: mockRun.run_id,
+  author_nickname: "旅人阿泽",
+  title: mockCard.title,
+  genre: mockCard.genre,
+  genre_label: mockCard.genre_label,
+  tone: mockCard.tone,
+  theme: mockCard.theme,
+  cover_url: mockCard.cover_url,
+  quote: mockCard.verdict,
+  user_note: "雨夜递伞这步选对了",
+  choice_trail: mockCard.choice_trail,
+  ending_excerpt: mockCard.ending_excerpt,
+  stage_count: mockCard.stage_count,
+  poster_style: "brutalist",
+  likes_count: 0,
+  replays_count: 0,
+  created_at: mockCard.completed_at,
+  updated_at: mockCard.completed_at,
+  liked_by_me: false,
+  is_mine: true,
+};
+
+const savedCard: ShareCardData = {
+  ...mockCard,
+  title: "后台存过的故事名",
+  verdict: "后台存过的判词。",
+  share_post_id: "earlier-post",
+  community_post: {
+    post_id: "earlier-post",
+    user_note: "后台存过的感想",
+    poster_style: "cinema",
+    likes_count: 0,
+    replays_count: 0,
+  },
+};
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
 
 afterEach(() => {
   cleanup();
@@ -125,29 +175,7 @@ describe("SharePosterModal", () => {
   it("支持填写一句话感想并一键发布到社区广场", async () => {
     vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockCard });
     const spyPublish = vi.spyOn(v2Api, "publishCommunityPost").mockResolvedValue({
-      post: {
-        post_id: "post-demo-99",
-        run_id: "run-poster-1",
-        author_nickname: "旅人阿泽",
-        title: mockCard.title,
-        genre: mockCard.genre,
-        genre_label: mockCard.genre_label,
-        tone: mockCard.tone,
-        theme: mockCard.theme,
-        cover_url: mockCard.cover_url,
-        quote: mockCard.verdict,
-        user_note: "雨夜递伞这步选对了",
-        choice_trail: mockCard.choice_trail,
-        ending_excerpt: mockCard.ending_excerpt,
-        stage_count: mockCard.stage_count,
-        poster_style: "brutalist",
-        likes_count: 0,
-        replays_count: 0,
-        created_at: "2026-11-30T12:00:00Z",
-        updated_at: "2026-11-30T12:00:00Z",
-        liked_by_me: false,
-        is_mine: true,
-      } satisfies CommunityPost,
+      post: mockPublishedPost,
     });
 
     render(
@@ -184,8 +212,165 @@ describe("SharePosterModal", () => {
     });
 
     const viewLink = await screen.findByRole("link", { name: "查看公开页 →" });
-    expect(viewLink.getAttribute("href")).toBe("/v2/share/post-demo-99");
+    expect(viewLink).toHaveProperty("href", resolvePosterShareUrl(mockPublishedPost.post_id));
     expect(screen.getByRole("button", { name: "更新社区海报" })).toBeTruthy();
+  });
+
+  it.each([
+    { action: "未编辑", clear: false },
+    { action: "主动清空", clear: true },
+  ])("旧资料加载中发布时按用户意图处理感想（$action）", async ({ clear }) => {
+    const initial = deferred<{ share_card: ShareCardData }>();
+    const previous = savedCard.community_post!;
+    const persistedNote = clear ? "" : previous.user_note;
+    vi.spyOn(v2Api, "getShareCard").mockReturnValue(initial.promise);
+    const publish = vi.spyOn(v2Api, "publishCommunityPost").mockResolvedValue({
+      post: { ...mockPublishedPost, post_id: previous.post_id, user_note: persistedNote },
+    });
+    vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+    render(<SharePosterModal open runId={mockRun.run_id} initialRun={mockRun}
+      initialCard={savedCard} initialThemeId={previous.poster_style} onClose={() => {}} />);
+
+    const noteInput = screen.getByLabelText(/一句话感想/);
+    if (clear) {
+      fireEvent.change(noteInput, { target: { value: "准备清空的文字" } });
+      fireEvent.change(noteInput, { target: { value: "" } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "发布到社区广场" }));
+    await screen.findByText("已发布到岔路口社区广场");
+
+    const payload = publish.mock.lastCall?.[0];
+    expect(payload).toBeDefined();
+    if (clear) expect(payload).toHaveProperty("user_note", "");
+    else expect(payload).not.toHaveProperty("user_note");
+    expect(noteInput).toHaveValue(persistedNote);
+
+    await act(async () => initial.resolve({ share_card: savedCard }));
+    expect(noteInput).toHaveValue(persistedNote);
+  });
+
+  it.each(["空 ID", "旧 ID", "报错"] as const)("先发布成功，初始查询晚返回%s时二维码和公开页仍使用发布结果", async (outcome) => {
+    const initial = deferred<{ share_card: ShareCardData }>();
+    vi.spyOn(v2Api, "getShareCard").mockReturnValue(initial.promise);
+    vi.spyOn(v2Api, "publishCommunityPost").mockResolvedValue({ post: mockPublishedPost });
+    const drawPoster = vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+    render(<SharePosterModal open runId={mockRun.run_id} initialRun={mockRun} onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "发布到社区广场" }));
+    await screen.findByText("已发布到岔路口社区广场");
+    const qrUrlWhenPublished = drawPoster.mock.lastCall?.[1].shareUrl;
+
+    await act(async () => {
+      if (outcome === "报错") initial.reject(new Error("HTTP 503"));
+      else initial.resolve({ share_card: outcome === "旧 ID" ? savedCard : { ...mockCard, share_post_id: null } });
+    });
+
+    const expectedUrl = resolvePosterShareUrl(mockPublishedPost.post_id);
+    expect(screen.getByRole("link", { name: "查看公开页 →" })).toHaveProperty("href", expectedUrl);
+    expect(drawPoster.mock.lastCall?.[1].shareUrl).toBe(expectedUrl);
+    expect(qrUrlWhenPublished).toBe(expectedUrl);
+    expect(screen.getByText("已发布到岔路口社区广场")).toBeInTheDocument();
+  });
+
+  it.each([
+    { name: "手填感想和新选版式", note: "我自己写的感想", theme: /粗野画报/ },
+    { name: "手动清空的感想和确认保留的默认版式", note: "", theme: /宣纸书卷/ },
+    { name: "未编辑时回填感想和版式", note: null, theme: null },
+  ])("初次查询迟到时正确处理$name", async ({ note, theme }) => {
+    const initial = deferred<{ share_card: ShareCardData }>();
+    vi.spyOn(v2Api, "getShareCard").mockReturnValue(initial.promise);
+    vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+    render(<SharePosterModal open runId={mockRun.run_id} initialRun={mockRun} onClose={() => {}} />);
+
+    const noteInput = screen.getByLabelText(/一句话感想/);
+    if (note !== null) {
+      fireEvent.change(noteInput, { target: { value: "准备提交的感想" } });
+      fireEvent.change(noteInput, { target: { value: note } });
+    }
+    if (theme) fireEvent.click(screen.getByRole("button", { name: theme }));
+    await act(async () => { initial.resolve({ share_card: savedCard }); });
+
+    expect(noteInput).toHaveValue(note ?? savedCard.community_post?.user_note);
+    expect(screen.getByRole("button", { name: theme ?? /暗夜电影/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText(/故事名/)).toHaveValue(savedCard.title);
+    expect(screen.getByLabelText(/通关判词/)).toHaveValue(savedCard.verdict);
+  });
+
+  it.each(["对局", "结局"] as const)("切换%s后丢弃上一份查卡和发布结果", async (changed) => {
+    const previousCard = deferred<{ share_card: ShareCardData }>();
+    const previousPublish = deferred<{ post: CommunityPost }>();
+    const endingNodeId = changed === "结局" ? "next-ending" : mockTree.current_node_id;
+    const run: StoryRun = {
+      ...mockRun,
+      run_id: changed === "对局" ? "next-run" : mockRun.run_id,
+      tree: { ...mockTree, current_node_id: endingNodeId },
+    };
+    const getCard = vi.spyOn(v2Api, "getShareCard")
+      .mockReturnValueOnce(previousCard.promise)
+      .mockResolvedValueOnce({ share_card: { ...mockCard, run_id: run.run_id, share_post_id: "current-share" } });
+    vi.spyOn(v2Api, "publishCommunityPost").mockReturnValue(previousPublish.promise);
+    const drawPoster = vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+
+    const { rerender } = render(<SharePosterModal open runId={mockRun.run_id} initialRun={mockRun} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "发布到社区广场" }));
+    rerender(<SharePosterModal open runId={run.run_id} initialRun={run} onClose={() => {}} />);
+    await screen.findByRole("button", { name: "重新提炼" });
+
+    await act(async () => {
+      previousPublish.resolve({ post: mockPublishedPost });
+      previousCard.resolve({ share_card: savedCard });
+    });
+
+    expect(getCard).toHaveBeenLastCalledWith(run.run_id, false, endingNodeId);
+    expect(drawPoster.mock.lastCall?.[1].shareUrl).toBe(resolvePosterShareUrl("current-share"));
+    expect(screen.queryByRole("link", { name: "查看公开页 →" })).not.toBeInTheDocument();
+  });
+
+  it("撤回后重新打开海报时丢弃缓存里的分享链接，仍能保存", async () => {
+    vi.spyOn(v2Api, "getShareCard")
+      .mockResolvedValueOnce({ share_card: savedCard })
+      .mockResolvedValueOnce({ share_card: { ...mockCard, share_post_id: null, community_post: null } });
+    const drawPoster = vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+    const dialog = (open: boolean) => (
+      <SharePosterModal open={open} runId={mockRun.run_id} initialRun={mockRun} initialCard={savedCard} onClose={() => {}} />
+    );
+    const { rerender } = render(dialog(true));
+    expect(await screen.findByRole("link", { name: "查看公开页 →" })).toHaveProperty(
+      "href", resolvePosterShareUrl(savedCard.share_post_id),
+    );
+
+    drawPoster.mockClear();
+    rerender(dialog(false));
+    rerender(dialog(true));
+    await screen.findByRole("button", { name: "重新提炼" });
+    expect(screen.queryByRole("link", { name: "查看公开页 →" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "保存高清海报" })).toBeEnabled());
+    expect(drawPoster).toHaveBeenCalled();
+    expect(drawPoster.mock.calls.every(([, input]) => input.shareUrl === null)).toBe(true);
+  });
+
+  it("重新提炼期间发布成功后忽略旧结果，新发出的查询仍能确认链接失效", async () => {
+    const refresh = deferred<{ share_card: ShareCardData }>();
+    const unlinkedCard = { ...mockCard, share_post_id: null, community_post: null };
+    vi.spyOn(v2Api, "getShareCard")
+      .mockResolvedValueOnce({ share_card: mockCard })
+      .mockReturnValueOnce(refresh.promise)
+      .mockResolvedValueOnce({ share_card: unlinkedCard });
+    vi.spyOn(v2Api, "publishCommunityPost").mockResolvedValue({ post: mockPublishedPost });
+    const drawPoster = vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+    render(<SharePosterModal open runId={mockRun.run_id} initialRun={mockRun} onClose={() => {}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "重新提炼" }));
+    fireEvent.click(screen.getByRole("button", { name: "发布到社区广场" }));
+    await screen.findByRole("link", { name: "查看公开页 →" });
+    await act(async () => { refresh.resolve({ share_card: unlinkedCard }); });
+    expect(drawPoster.mock.lastCall?.[1].shareUrl).toBe(resolvePosterShareUrl(mockPublishedPost.post_id));
+    expect(screen.getByRole("link", { name: "查看公开页 →" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "重新提炼" }));
+    await screen.findByText("已为你更新海报文案");
+    expect(drawPoster.mock.lastCall?.[1].shareUrl).toBeNull();
+    expect(screen.queryByRole("link", { name: "查看公开页 →" })).not.toBeInTheDocument();
   });
 
   it("保留分享卡加载中及重新提炼期间手动编辑的标题和判词", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { formatReadingParagraphs, paginateNarrative } from "../../shared/paginateNarrative";
 import { v2Api } from "../../shared/api";
@@ -11,8 +11,9 @@ import {
   POSTER_HEIGHT,
   POSTER_THEMES,
   POSTER_WIDTH,
-  renderSharePoster,
+  type SharePosterRenderInput,
 } from "./sharePosterRenderer";
+import { useSharePosterCanvas } from "./useSharePosterCanvas";
 import { updateBgmFromNode } from "../music/bgmPlayer";
 import type { BranchHistoryItem, Choice, CommunityPost, SharedStoryPayload } from "../../shared/types";
 import { resolveSceneBgUrls } from "../story/StoryPage";
@@ -47,13 +48,12 @@ export function SharedStoryPage() {
 
   const [viewMode, setViewMode] = useState<"read" | "immerse">("read");
   const [posterOpen, setPosterOpen] = useState(false);
-  const [rendering, setRendering] = useState(false);
   const [liking, setLiking] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState("");
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [posterCanvas, setPosterCanvas] = useState<HTMLCanvasElement | null>(null);
 
   // 沉浸逐幕重走状态
   const [stepIdx, setStepIdx] = useState(0);
@@ -99,11 +99,9 @@ export function SharedStoryPage() {
   const shareUrl = post?.post_id === postId ? resolvePosterShareUrl(postId) : null;
   const posterShareUrl = hasFullStory ? shareUrl : null;
 
-  useEffect(() => {
-    if (!posterOpen || !post || !canvasRef.current) return;
-    let cancelled = false;
-    setRendering(true);
-    void renderSharePoster(canvasRef.current, {
+  const posterInput = useMemo<SharePosterRenderInput | null>(() => {
+    if (!post || post.post_id !== postId) return null;
+    return {
       runId: post.run_id,
       title: post.title,
       genre: post.genre,
@@ -117,17 +115,10 @@ export function SharedStoryPage() {
       authorName: post.author_nickname,
       shareUrl: posterShareUrl,
       themeId: post.poster_style,
-    })
-      .catch(() => {
-        // Canvas 异常静默降级
-      })
-      .finally(() => {
-        if (!cancelled) setRendering(false);
-      });
-    return () => {
-      cancelled = true;
     };
-  }, [posterOpen, post, posterShareUrl]);
+  }, [post, postId, posterShareUrl]);
+  const { ready: posterReady, painted: posterPainted } = useSharePosterCanvas(posterCanvas, posterInput);
+  const canExportPoster = posterOpen && posterReady && posterPainted;
 
   const safeStepIdx = Math.min(stepIdx, Math.max(0, chapters.length - 1));
   const currentChapter = chapters[safeStepIdx];
@@ -180,10 +171,10 @@ export function SharedStoryPage() {
   };
 
   const handleDownloadPoster = async () => {
-    if (!canvasRef.current || !post) return;
+    if (!posterCanvas || !post || !canExportPoster) return;
     setNotice("");
     try {
-      const blob = await canvasToPngBlob(canvasRef.current);
+      const blob = await canvasToPngBlob(posterCanvas);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       const safeTitle = (post.title || "人生岔路口").replace(/[\\/:*?"<>|]/g, "_").slice(0, 24);
@@ -609,19 +600,24 @@ export function SharedStoryPage() {
             <section className="sh-poster-drawer" aria-label="分享海报预览">
               <div className="sh-poster-frame">
                 <canvas
-                  ref={canvasRef}
+                  ref={setPosterCanvas}
                   width={POSTER_WIDTH}
                   height={POSTER_HEIGHT}
                   className="sh-poster-canvas"
+                  style={{ visibility: canExportPoster ? undefined : "hidden" }}
                   aria-label={`《${post.title}》分享海报`}
                 />
-                {rendering && (
+                {!posterReady && (
                   <div className="sh-poster-mask" role="status">正在绘制海报…</div>
+                )}
+                {posterReady && !posterPainted && (
+                  <div className="sh-poster-mask" role="status">海报绘制失败，请收起后重新打开重试。</div>
                 )}
               </div>
               <button
                 type="button"
                 className="sh-btn-secondary sh-save-btn"
+                disabled={!canExportPoster}
                 onClick={() => void handleDownloadPoster()}
               >
                 保存高清海报 PNG

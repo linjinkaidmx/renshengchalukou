@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { v2Api } from "../../shared/api";
 import type { BranchHistoryItem, ShareCardData, StoryRun } from "../../shared/types";
 import { buildFallbackShareCard, readTravelerNickname, resolvePosterShareUrl } from "./shareCardUtils";
@@ -52,10 +52,30 @@ function SharePosterDialog({
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [userNote, setUserNote] = useState("");
-  const [sharePostId, setSharePostId] = useState<string | null>(null);
-  const [publishedPostId, setPublishedPostId] = useState<string | null>(null);
+  const [shareLink, setShareLink] = useState<{ url: string; published: boolean } | null>(null);
   const [notice, setNotice] = useState("");
-  const copyEdits = useRef({ title: 0, quote: 0 });
+  const fieldEdits = useRef({ title: 0, quote: 0, userNote: false, theme: false });
+  const publicationRevision = useRef(0);
+
+  const applyShareCard = useCallback((next: ShareCardData, editsAtStart = { title: 0, quote: 0 }) => {
+    setCard(next);
+    if (fieldEdits.current.title === editsAtStart.title) setPosterTitle(next.title);
+    if (fieldEdits.current.quote === editsAtStart.quote) {
+      setQuote(next.verdict);
+      setQuoteIdx(0);
+    }
+
+    const url = resolvePosterShareUrl(next.share_post_id);
+    const published = next.community_post;
+    const matchingPost = url && published?.post_id === next.share_post_id ? published : null;
+    setShareLink(url ? { url, published: Boolean(matchingPost) } : null);
+    if (!matchingPost) return;
+
+    if (!fieldEdits.current.userNote) setUserNote(matchingPost.user_note || "");
+    if (!fieldEdits.current.theme && POSTER_THEMES.some((theme) => theme.id === matchingPost.poster_style)) {
+      setThemeId(matchingPost.poster_style);
+    }
+  }, []);
 
   useEffect(() => {
     if (authorName?.trim()) setTraveler(authorName.trim());
@@ -64,30 +84,19 @@ function SharePosterDialog({
   useEffect(() => {
     if (!runId) return;
     let active = true;
+    const revisionAtStart = publicationRevision.current;
+    const isCurrent = () => active && revisionAtStart === publicationRevision.current;
     void v2Api
       .getShareCard(runId, false, endingNodeId)
       .then(({ share_card }) => {
-        if (!active || !share_card) return;
-        setCard(share_card);
-        setSharePostId(share_card.share_post_id ?? null);
-        if (copyEdits.current.title === 0) setPosterTitle(share_card.title);
-        if (copyEdits.current.quote === 0) {
-          setQuote(share_card.verdict);
-          setQuoteIdx(0);
-        }
+        if (!isCurrent() || !share_card) return;
+        applyShareCard(share_card);
         if (share_card.verdict_source === "fallback") {
           setNotice("暂未连上大模型提炼判词，当前展示结局摘句（可点「重新提炼」或手动编辑）");
         }
-        if (share_card.community_post && share_card.community_post.post_id === share_card.share_post_id) {
-          setPublishedPostId(share_card.community_post.post_id);
-          setUserNote(share_card.community_post.user_note || "");
-          if (POSTER_THEMES.some((t) => t.id === share_card.community_post?.poster_style)) {
-            setThemeId(share_card.community_post.poster_style);
-          }
-        }
       })
       .catch(() => {
-        if (active) {
+        if (isCurrent()) {
           setNotice("暂未连上判词服务，当前展示本地摘句");
         }
       })
@@ -97,7 +106,7 @@ function SharePosterDialog({
     return () => {
       active = false;
     };
-  }, [runId, endingNodeId]);
+  }, [runId, endingNodeId, applyShareCard]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -107,7 +116,8 @@ function SharePosterDialog({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const shareUrl = resolvePosterShareUrl(loadingVerdict ? null : sharePostId);
+  const shareUrl = shareLink?.url ?? null;
+  const publishedShareUrl = shareLink?.published ? shareUrl : null;
 
   const posterInput = useMemo<SharePosterRenderInput>(() => ({
     runId: card.run_id,
@@ -130,7 +140,7 @@ function SharePosterDialog({
   const handleCycleQuote = () => {
     const list = card.candidate_quotes?.length ? card.candidate_quotes : [card.verdict];
     const nextIdx = (quoteIdx + 1) % list.length;
-    copyEdits.current.quote += 1;
+    fieldEdits.current.quote += 1;
     setQuoteIdx(nextIdx);
     setQuote(list[nextIdx]);
     setNotice("");
@@ -138,19 +148,14 @@ function SharePosterDialog({
 
   const handleRefreshVerdict = async () => {
     if (loadingVerdict) return;
-    const editsAtStart = { ...copyEdits.current };
+    const editsAtStart = { ...fieldEdits.current };
+    const revisionAtStart = publicationRevision.current;
     setLoadingVerdict(true);
-    setSharePostId(null);
     setNotice("");
     try {
       const { share_card } = await v2Api.getShareCard(runId, true, endingNodeId);
-      setCard(share_card);
-      setSharePostId(share_card.share_post_id ?? null);
-      if (copyEdits.current.title === editsAtStart.title) setPosterTitle(share_card.title);
-      if (copyEdits.current.quote === editsAtStart.quote) {
-        setQuote(share_card.verdict);
-        setQuoteIdx(0);
-      }
+      if (revisionAtStart !== publicationRevision.current) return;
+      applyShareCard(share_card, editsAtStart);
       if (share_card.verdict_source === "llm") {
         setNotice("已由 DeepSeek 重新提炼诗意故事名与通关判词");
       } else if (share_card.verdict_source === "fallback") {
@@ -159,7 +164,9 @@ function SharePosterDialog({
         setNotice("已为你更新海报文案");
       }
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : "暂无法刷新判词，可先手动编辑文案");
+      if (revisionAtStart === publicationRevision.current) {
+        setNotice(e instanceof Error ? e.message : "暂无法刷新判词，可先手动编辑文案");
+      }
     } finally {
       setLoadingVerdict(false);
     }
@@ -232,12 +239,14 @@ function SharePosterDialog({
         ending_node_id: endingNodeId,
         title: activeTitle,
         quote: quote.trim() || card.verdict,
-        user_note: userNote.trim(),
+        ...(fieldEdits.current.userNote ? { user_note: userNote.trim() } : {}),
         poster_style: themeId,
         author_nickname: traveler.trim() || "看山旅人",
       });
-      setPublishedPostId(post.post_id);
-      setSharePostId(post.post_id);
+      publicationRevision.current += 1;
+      const url = resolvePosterShareUrl(post.post_id);
+      setShareLink(url ? { url, published: true } : null);
+      if (!fieldEdits.current.userNote) setUserNote(post.user_note ?? "");
       setNotice("已发布到岔路口社区广场");
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "发布到社区广场失败，请稍后重试");
@@ -302,7 +311,10 @@ function SharePosterDialog({
                     type="button"
                     className="share-poster-theme-btn"
                     aria-pressed={themeId === item.id}
-                    onClick={() => setThemeId(item.id)}
+                    onClick={() => {
+                      fieldEdits.current.theme = true;
+                      setThemeId(item.id);
+                    }}
                   >
                     <strong>{item.label}</strong>
                     <span>{item.desc}</span>
@@ -334,7 +346,7 @@ function SharePosterDialog({
                 maxLength={24}
                 value={posterTitle}
                 onChange={(e) => {
-                  copyEdits.current.title += 1;
+                  fieldEdits.current.title += 1;
                   setPosterTitle(e.target.value);
                 }}
                 placeholder="为这段人生拟一个诗意名字"
@@ -361,7 +373,7 @@ function SharePosterDialog({
                 maxLength={64}
                 value={quote}
                 onChange={(e) => {
-                  copyEdits.current.quote += 1;
+                  fieldEdits.current.quote += 1;
                   setQuote(e.target.value);
                 }}
                 placeholder="输入你最想印在海报上的那句话"
@@ -393,7 +405,10 @@ function SharePosterDialog({
                 type="text"
                 maxLength={120}
                 value={userNote}
-                onChange={(e) => setUserNote(e.target.value)}
+                onChange={(e) => {
+                  fieldEdits.current.userNote = true;
+                  setUserNote(e.target.value);
+                }}
                 placeholder="写下此刻心情，与走过同一路口的旅人共鸣"
               />
             </div>
@@ -404,11 +419,11 @@ function SharePosterDialog({
               </p>
             )}
 
-            {publishedPostId && (
+            {publishedShareUrl && (
               <div className="share-poster-published-bar" role="status">
                 <span>已同步至社区广场</span>
                 <div className="share-poster-published-links">
-                  <a href={`/v2/share/${encodeURIComponent(publishedPostId)}`}>查看公开页 →</a>
+                  <a href={publishedShareUrl}>查看公开页 →</a>
                   <a href="/v2/community">逛逛广场</a>
                 </div>
               </div>
@@ -424,7 +439,7 @@ function SharePosterDialog({
                 disabled={publishing}
                 onClick={() => void handlePublishCommunity()}
               >
-                {publishing ? "发布中…" : publishedPostId ? "更新社区海报" : "发布到社区广场"}
+                {publishing ? "发布中…" : publishedShareUrl ? "更新社区海报" : "发布到社区广场"}
               </button>
               <button type="button" className="share-poster-secondary" disabled={!canExport} onClick={() => void handleCopyImage()}>
                 复制图片

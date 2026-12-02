@@ -263,6 +263,30 @@ def test_community_publish_browse_like_replay_and_delete(community_api) -> None:
     assert client.get("/api/v2/community/posts").json()["total"] == 1
 
 
+def test_republishing_keeps_omitted_note_and_accepts_explicit_clear(community_api) -> None:
+    client, run_store, agent, _ = community_api
+    run_id = _make_completed_run(
+        agent, run_store, anon_token="author-a", title="两封信", genre="realistic",
+        theme="重逢", tone="克制", verdict="这封信终于送到了。",
+    )
+    url = "/api/v2/community/posts"
+    original_note = "原来保存的感想"
+    created = client.post(url, json={"run_id": run_id, "user_note": original_note})
+    assert created.status_code == 200
+    post_id = created.json()["post"]["post_id"]
+
+    updated = client.post(url, json={"run_id": run_id, "title": "重新拟的题名"})
+    assert updated.status_code == 200
+    assert updated.json()["post"]["post_id"] == post_id
+    assert updated.json()["post"]["user_note"] == original_note
+
+    cleared = client.post(url, json={"run_id": run_id, "user_note": ""})
+    assert cleared.status_code == 200
+    assert cleared.json()["post"]["post_id"] == post_id
+    assert cleared.json()["post"]["user_note"] == ""
+    assert client.get(f"{url}/{post_id}").json()["post"]["user_note"] == ""
+
+
 def test_withdrawn_share_stays_inaccessible_after_reopening_and_republishing(community_api) -> None:
     client, run_store, agent, current_actor = community_api
     author = Actor(anon_token="author-a")
@@ -375,25 +399,40 @@ def test_unlisted_qr_share_keeps_full_story_after_rewind(community_api, monkeypa
     assert client.get("/api/v2/community/posts").json()["total"] == 1
 
 
-def test_different_endings_of_a_run_get_distinct_share_links(community_api) -> None:
+def test_different_endings_of_a_run_get_distinct_share_links(community_api, monkeypatch) -> None:
     client, run_store, agent, current_actor = community_api
     run_id = _make_completed_run(
         agent, run_store, anon_token="author-a", title="两封信", genre="realistic",
         theme="重逢", tone="克制", verdict="灯影下有人重新坐回原来的位置。",
     )
     run = run_store[run_id]
+    fallback_image = "/bg-fallback/realistic.webp"
+    run.tree.nodes["n-end"].visual = VisualAsset(background={"url": fallback_image}, status="ready")
     alternative_pages = ["你没有回头，把信交还给了门口的邮差。", "天亮后，你登上了第一班列车。"]
     run.tree.nodes["n-root"].choices.append(Choice(choice_id="c2", label="把信交给邮差"))
     run.tree.add(StoryNode(
         node_id="n-other-ending", run_id=run_id, parent_id="n-root", depth=1, path_id="root/c2",
         chosen_from_label="把信交给邮差", choice_id_from="c2", stage_kind="ending", is_ending=True,
         narrative="\n\n".join(alternative_pages), pages=alternative_pages,
+        visual=VisualAsset(background={"url": "/assets/other-ending.webp"}, status="ready"),
     ))
     run_store.save(run)
     card_url = f"/api/v2/stories/{run_id}/share-card"
     initial = client.get(card_url).json()["share_card"]
     old_id = initial["share_post_id"]
     assert client.post("/api/v2/community/posts", json={"run_id": run_id}).json()["post"]["post_id"] == old_id
+    detail_url = f"/api/v2/community/posts/{old_id}"
+    original_story = client.get(detail_url).json()["story"]
+    assert original_story["chapters"][0]["visual"] is None
+    assert original_story["chapters"][-1]["visual"]["background"]["url"] == fallback_image
+
+    late_root_visual = VisualAsset(background={"url": "/assets/late-opening.webp"}, status="ready")
+    run.tree.nodes["n-root"].visual = late_root_visual
+    run_store.save(run)
+    updated = client.get(detail_url).json()
+    assert updated["post"]["post_id"] == old_id
+    original_story["chapters"][0]["visual"] = late_root_visual.model_dump(mode="json")
+    assert updated["story"] == original_story
 
     assert client.post(f"/api/v2/stories/{run_id}/rewind").status_code == 200
     chosen = client.post(f"/api/v2/stories/{run_id}/nodes/n-root/choose", json={"choice_id": "c2"})
@@ -413,13 +452,103 @@ def test_different_endings_of_a_run_get_distinct_share_links(community_api) -> N
     new_post = client.post("/api/v2/community/posts", json={"run_id": run_id}).json()["post"]
     assert new_post["post_id"] == new_id
 
+    # The first ending's image can arrive while the author's active path points elsewhere.
+    late_ending_visual = VisualAsset(background={"url": "/assets/late-original-ending.webp"}, status="ready")
+    run.tree.nodes["n-end"].visual = late_ending_visual
+    run_store.save(run)
+    monkeypatch.setattr(api, "_RUNS", StoryRunStore(run_store.db_path))
+
     current_actor["actor"] = Actor(anon_token="visitor")
-    old_story = client.get(f"/api/v2/community/posts/{old_id}").json()["story"]
+    old_story = client.get(detail_url).json()["story"]
     new_story = client.get(f"/api/v2/community/posts/{new_id}").json()["story"]
+    original_story["chapters"][-1]["visual"] = late_ending_visual.model_dump(mode="json")
+    assert old_story == original_story
     assert old_story["chapters"][0]["next_choice_id"] == "c1"
     assert old_story["chapters"][-1]["pages"] == ["灯影落在旧桌上，一切都有了新的回声。"]
     assert new_story["chapters"][0]["next_choice_id"] == "c2"
     assert new_story["chapters"][-1]["pages"] == alternative_pages
+    assert new_story["chapters"][-1]["visual"]["background"]["url"] == "/assets/other-ending.webp"
+
+
+@pytest.mark.parametrize("source_change", ["missing_node", "narrative", "pages", "pending", "pending_image", "placeholder"])
+def test_share_preserves_snapshot_when_source_cannot_supply_ready_images(community_api, source_change) -> None:
+    client, run_store, agent, current_actor = community_api
+    run_id = _make_completed_run(
+        agent, run_store, anon_token="author-a", title="站台折返夜", genre="realistic",
+        theme="重逢", tone="克制", verdict="灯影下有人重新坐回原来的位置。",
+    )
+    run = run_store[run_id]
+    root = run.tree.nodes["n-root"]
+    root.visual = VisualAsset(background={"url": "placeholder://first-scene"}, status="pending")
+    run_store.save(run)
+    post_id = client.post("/api/v2/community/posts", json={"run_id": run_id}).json()["post"]["post_id"]
+    detail_url = f"/api/v2/community/posts/{post_id}"
+    original = client.get(detail_url).json()["story"]
+
+    root.visual = VisualAsset(background={"url": "/assets/late-opening.webp"}, status="ready")
+    if source_change == "missing_node":
+        del run.tree.nodes[root.node_id]
+    elif source_change == "narrative":
+        root.narrative += "这段正文后来改过。"
+    elif source_change == "pages":
+        root.pages.append("后来新增的一页。")
+    elif source_change == "pending":
+        root.visual.status = "pending"
+    elif source_change == "pending_image":
+        root.visual.background["status"] = "pending"
+    elif source_change == "placeholder":
+        root.visual.background["url"] = "placeholder://second-scene"
+    run_store.save(run)
+
+    current_actor["actor"] = Actor(anon_token="visitor")
+    assert client.get(detail_url).json()["story"] == original
+
+
+def test_share_fills_only_missing_media_slots(community_api) -> None:
+    client, run_store, agent, current_actor = community_api
+    run_id = _make_completed_run(
+        agent, run_store, anon_token="author-a", title="夜站台", genre="realistic",
+        theme="重逢", tone="克制", verdict="灯影下有人重新坐回原来的位置。",
+    )
+    run = run_store[run_id]
+    root = run.tree.nodes["n-root"]
+    original_visual = VisualAsset(
+        background={"url": "/bg-fallback/scenes/realistic/station.webp"},
+        extra_backgrounds=[{"url": "", "status": "pending"}],
+        portraits=[
+            {"character_id": "traveler", "state": "idle", "url": "/assets/traveler.webp"},
+            {"character_id": "traveler", "state": "speaking", "url": "placeholder://speaking"},
+        ],
+        status="partial",
+    )
+    root.visual = original_visual
+    run_store.save(run)
+    post_id = client.post("/api/v2/community/posts", json={"run_id": run_id}).json()["post"]["post_id"]
+    detail_url = f"/api/v2/community/posts/{post_id}"
+    before = client.get(detail_url).json()["story"]
+    assert before["chapters"][0]["visual"] == original_visual.model_dump(mode="json")
+
+    new_scene = {"url": "/assets/late-scene.webp"}
+    speaking_portrait = {"character_id": "traveler", "state": "speaking", "url": "/assets/speaking.webp", "status": "ready"}
+    root.visual = VisualAsset(
+        background={"url": "/assets/different-opening.webp"},
+        extra_backgrounds=[new_scene],
+        portraits=[
+            speaking_portrait,
+            {"character_id": "traveler", "state": "idle", "url": "/assets/different-traveler.webp"},
+        ],
+        status="ready",
+    )
+    run_store.save(run)
+
+    current_actor["actor"] = Actor(anon_token="visitor")
+    updated_visual = client.get(detail_url).json()["story"]["chapters"][0]["visual"]
+    assert updated_visual["background"] == original_visual.background
+    assert updated_visual["extra_backgrounds"] == [new_scene]
+    assert updated_visual["portraits"] == [original_visual.portraits[0], speaking_portrait]
+    with closing(sqlite3.connect(run_store.db_path)) as conn:
+        saved_json = conn.execute("SELECT story_json FROM community_posts WHERE post_id = ?", (post_id,)).fetchone()[0]
+    assert json.loads(saved_json)["chapters"] == before["chapters"]
 
 
 @pytest.mark.parametrize("changed_since_share", [False, True], ids=["verified", "ambiguous"])

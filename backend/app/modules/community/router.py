@@ -78,7 +78,11 @@ async def publish_community_post(
     if not quote:
         quote = "有些路不是想明白了才走，而是迈出第一步才看见方向。"
 
-    user_note = str(payload.get("user_note") or "").replace("\r", " ").replace("\n", " ").strip()[:140]
+    user_note = (
+        str(payload["user_note"] or "").replace("\r", " ").replace("\n", " ").strip()[:140]
+        if "user_note" in payload
+        else None
+    )
     raw_style = str(payload.get("poster_style") or "xuan").strip().lower()
     poster_style = raw_style if raw_style in VALID_POSTER_STYLES else "xuan"
 
@@ -132,15 +136,16 @@ async def get_community_post(
     if detail is None:
         raise HTTPException(status_code=404, detail="COMMUNITY_POST_NOT_FOUND")
     post, saved_story = detail
-    if saved_story is None:
-        run = deps._RUNS.get(post["run_id"])
-        if run is not None and run.status == "completed":
-            candidate = StoryShareSnapshot.capture(run, deps._AGENT.path_history(run))
-            if candidate is not None:
-                saved_story = deps._COMMUNITY.backfill_story_snapshot(post_id, candidate)
+    run = deps._RUNS.get(post["run_id"])
+    if saved_story is None and run is not None and run.status == "completed":
+        candidate = StoryShareSnapshot.capture(run, deps._AGENT.path_history(run))
+        if candidate is not None:
+            saved_story = deps._COMMUNITY.backfill_story_snapshot(post_id, candidate)
 
     story_payload: dict[str, Any] | None = None
     if saved_story is not None:
+        if run is not None:
+            StoryShareSnapshot.fill_missing_images(saved_story, run)
         story_payload = {
             "run_id": post["run_id"],
             "title": post["title"],
