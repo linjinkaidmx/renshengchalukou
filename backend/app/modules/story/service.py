@@ -76,7 +76,7 @@ from app.common.text_utils import (
     is_placeholder_character_name,
     pick_protagonist_name,
 )
-from app.common.text_utils import source_card, unverified_source
+from app.common.text_utils import compact_borrowed_detail, source_card, unverified_source
 from app.modules.story.agents.gap import TopicInferAgent
 from app.modules.story.agents.visual import VisualBibleAgent
 from app.modules.story.agents.visual import (
@@ -141,6 +141,7 @@ class MainAgent(VisualCoordinatorMixin):
         llm: LLMGateway | None = None,
         max_sequel_rounds: int = DEFAULT_MAX_SEQUEL_ROUNDS,
         enable_prefetch: bool | None = None,
+        enable_retrieval_prefetch: bool | None = None,
         on_run_mutated: Callable[[StoryRun], Any] | None = None,
         image_gen=None,
         music_service=None,
@@ -150,14 +151,20 @@ class MainAgent(VisualCoordinatorMixin):
         self.max_sequel_rounds = max(1, max_sequel_rounds)
         self._on_run_mutated = on_run_mutated
         if enable_prefetch is None:
-            # 2026-11-25 成本决策：默认关闭分支预取——此前每个玩家步把 3 个
-            # 选项分支的整章正文+配套调用全部预生成，玩家只走 1 条，2/3 纯浪费
-            # （运行期 token ~66%）。玩家选定后走 _build_child_node 按需现场生成，
-            # 代价是点击后等待十几秒。要恢复秒开设 V2_ENABLE_PREFETCH=true。
+            # 2026-11-25 成本决策：默认关闭整章分支预取，避免 2/3 写手 Token 浪费。
             env_flag = os.getenv("V2_ENABLE_PREFETCH", "false").strip().lower()
             self.enable_prefetch = env_flag in ("1", "true", "yes")
         else:
             self.enable_prefetch = bool(enable_prefetch)
+        if enable_retrieval_prefetch is None:
+            # 轻量检索+摘要预热：默认仅在 live LLM 模式开启，玩家读当前幕时后台检索知乎并拆分，
+            # 零额外写手 Token 消耗，点击选项后立省 12~20 秒等待。
+            ret_flag = os.getenv("V2_ENABLE_RETRIEVAL_PREFETCH", "true").strip().lower()
+            self.enable_retrieval_prefetch = bool(
+                getattr(resolved_llm, "is_live", False) and ret_flag in ("1", "true", "yes")
+            )
+        else:
+            self.enable_retrieval_prefetch = bool(enable_retrieval_prefetch)
 
         self.opening_selector = OpeningSelectorAgent(resolved_llm)
         self.turning_point_agent = TurningPointCatcherAgent(resolved_llm)
@@ -185,6 +192,10 @@ class MainAgent(VisualCoordinatorMixin):
 
         # (run_id, parent_node_id, choice_id) -> 后台 N=1 预生成任务
         self._prefetch_tasks: dict[tuple[str, str, str], asyncio.Task[StoryNode]] = {}
+        # (run_id, parent_node_id, choice_id) -> 轻量后台检索+摘要预热任务
+        self._retrieval_prefetch_tasks: dict[tuple[str, str, str], asyncio.Task[None]] = {}
+        # run_id -> 异步后置账本/角色提取任务，下一幕/回退/终局前 flush
+        self._post_commit_tasks: dict[str, asyncio.Task[None]] = {}
         # 缺口派生协调任务：先读故事派生每选项缺口，再创建各分支预生成 worker
         self._prefetch_orchestrators: list[asyncio.Task[None]] = []
         self._prefetch_semaphore = asyncio.Semaphore(_PREFETCH_CONCURRENCY)
@@ -591,6 +602,11 @@ class MainAgent(VisualCoordinatorMixin):
             )
             for c in parsed_choices
         ]
+        opening_source_ids, opening_source_refs = self._build_opening_sources(
+            source_posts=source_posts,
+            digest=package.digest,
+            node_seed=_new_id("op"),
+        )
         node = StoryNode(
             node_id=_new_id("node"),
             run_id=run.run_id,
@@ -601,9 +617,13 @@ class MainAgent(VisualCoordinatorMixin):
             pages=pages,
             genre=pack.genre_id,
             choices=choices,
-            source_ids=[p.content_id for p in source_posts if p.content_id],
-            source_refs=[source_card(p) for p in source_posts if p.content_id],
-            narrative_source_post_id=(source_posts[0].content_id if source_posts and source_posts[0].content_id else None),
+            source_ids=opening_source_ids,
+            source_refs=opening_source_refs,
+            narrative_source_post_id=(
+                opening_source_ids[0]
+                if opening_source_ids
+                else (source_posts[0].content_id if source_posts and source_posts[0].content_id else None)
+            ),
             stage_kind="intro",
             phase_score=run.budget.phase_for_depth(0),
             is_ending=False,
@@ -1093,6 +1113,97 @@ class MainAgent(VisualCoordinatorMixin):
 
     # ---------------- 阶段 5：N=1 后台预生成 + 用户选择(预设/自由分支) + 动态知乎检索/续写回退 ----------------
 
+    @staticmethod
+    def _extract_opening_borrowed_detail(post: Any, digest: SourceDigest | None) -> str:
+        if digest is not None:
+            for pool in (
+                getattr(digest, "turning_points", None) or [],
+                getattr(digest, "key_events", None) or [],
+            ):
+                for item in pool:
+                    text = compact_borrowed_detail(str(item or ""), limit=72)
+                    if len(text) >= 8:
+                        return text
+        raw = re.sub(r"\s+", " ", str(getattr(post, "content_text", "") or "")).strip()
+        for seg in re.split(r"[。！？\n]+", raw):
+            cand = compact_borrowed_detail(seg, limit=72)
+            if len(cand) >= 12:
+                return cand
+        return compact_borrowed_detail(getattr(post, "title", ""), limit=72)
+
+    @classmethod
+    def _build_opening_sources(
+        cls,
+        *,
+        source_posts: list[Any],
+        digest: SourceDigest | None,
+        node_seed: str,
+    ) -> tuple[list[str], list[dict[str, Any]]]:
+        """为第一幕提炼真正用到的可靠来源：优先知乎直达原帖，不把杂项凑数ID标成来源待核实。"""
+        candidates = [p for p in source_posts if getattr(p, "content_id", "")]
+        zhihu_posts = [p for p in candidates if source_card(p)["origin_kind"] == "zhihu_post"]
+        if zhihu_posts:
+            picked = zhihu_posts[:2]
+            ids = [p.content_id for p in picked]
+            refs = [
+                source_card(
+                    p,
+                    borrowed_detail=cls._extract_opening_borrowed_detail(
+                        p, digest if idx == 0 else None
+                    ),
+                )
+                for idx, p in enumerate(picked)
+            ]
+            return ids, refs
+
+        non_ai = [
+            p
+            for p in candidates
+            if source_card(p)["origin_kind"] != "ai_prediction"
+            and (getattr(p, "retrieval_source", "") in {"local_corpus", "live_web", "web_fallback", "web_search"})
+        ]
+        if non_ai:
+            p = non_ai[0]
+            return [p.content_id], [
+                source_card(
+                    p,
+                    borrowed_detail=cls._extract_opening_borrowed_detail(p, digest),
+                    material_type="background_info",
+                )
+            ]
+
+        return [], [cls._ai_fallback_card(1, "", node_seed, is_ending=False)]
+
+    @staticmethod
+    def _ai_fallback_card(
+        act_index: int,
+        chosen_label: str,
+        node_id: str,
+        *,
+        is_ending: bool = False,
+    ) -> dict[str, Any]:
+        suffix = (node_id or "node")[-6:]
+        label_brief = compact_borrowed_detail(chosen_label, limit=18)
+        if is_ending:
+            title = f"第 {act_index} 幕（终章）· 基于前文因果线的 AI 推演收束"
+            detail = "终章未引入外部新帖，由 AI 严格承接整条游玩路径与因果账本完成命运收束。"
+        elif act_index <= 1:
+            title = "第 1 幕 · 基于主题语境的 AI 推演开篇"
+            detail = "开局未命中高契合度知乎直达原帖，由 AI 结合故事主题与角色设定推演展开。"
+        else:
+            title = f"第 {act_index} 幕 · 围绕「{label_brief or '剧情推进'}」的 AI 推演续写"
+            detail = "本幕未命中高契合度知乎亲历原帖，由 AI 严格沿前文因果账本推演展开。"
+        return {
+            "source_id": f"ai-act-{act_index}-{suffix}",
+            "title": title,
+            "author_name": "AI 因果推演",
+            "url": "",
+            "retrieval_source": "llm_generated",
+            "origin_kind": "ai_prediction",
+            "material_type": "ai_extrapolation",
+            "borrowed_detail": detail,
+        }
+
     def _path_source_ids(self, run: StoryRun, node: StoryNode) -> set[str]:
         ids = set(self._collected_source_ids(run))
         if run.blueprint:
@@ -1199,7 +1310,15 @@ class MainAgent(VisualCoordinatorMixin):
                 pages=pages,
                 genre=pack.genre_id,
                 choices=[],
-                source_ids=list(parent_node.source_ids),
+                source_ids=[],
+                source_refs=[
+                    self._ai_fallback_card(
+                        next_depth + 1,
+                        chosen_label,
+                        child_id,
+                        is_ending=True,
+                    )
+                ],
                 narrative_source_post_id=ending_source_post_id,
                 character_cards=ending_cards,
                 stage_kind="ending",
@@ -1215,8 +1334,18 @@ class MainAgent(VisualCoordinatorMixin):
             draft["stage"] = "ready"
             return child, None
 
-        # 非终局分支：先基于“上文梗概 + 分支梗概”动态检索知乎/素材库并评估适配度
+        # 非终局分支：先检查后台轻量检索预热任务/缓存，命中则直接跳过串行检索等待
         decision = draft.get("decision")
+        if decision is None and not is_custom:
+            rtask = self._retrieval_prefetch_tasks.get((run.run_id, parent_node.node_id, choice_id))
+            if rtask is not None:
+                try:
+                    await asyncio.shield(rtask)
+                except asyncio.CancelledError:
+                    pass
+                except Exception:  # noqa: BLE001
+                    pass
+                decision = draft.get("decision")
         if decision is None:
             draft["stage"] = "searching"
             retrieval_started = time.perf_counter()
@@ -1301,27 +1430,55 @@ class MainAgent(VisualCoordinatorMixin):
             if (decision.matched and decision.post and decision.post.content_id)
             else None
         )
+        defer_post_commit = bool(getattr(self.llm, "is_live", False) and not prefetched)
         draft["stage"] = "ledger"
         ledger_started = time.perf_counter()
-        step_delta, child_cards = await asyncio.gather(
-            self.ledger_updater.extract_delta(
-            chosen_label=chosen_label,
-            narrative=narrative,
-            prototype=prototype,
-            existing_persons=list(run.ledger.persons),
-            step_index=next_depth,
-            prior_active_tags=ctx.active_tags,
-            branch_post=decision.post if decision.matched else None,
-        ),
-            self.appearance_agent.extract_character_cards(
-            narrative,
-            known_people=run.ledger.person_identity_index(child_path),
-            source_node_id=child_id,
-            path_id=child_path,
-            source_post_id=child_source_post_id,
-            source_slice_id=None,
-        ),
-        )
+        if defer_post_commit:
+            step_delta_dict: dict[str, Any] | None = None
+            child_cards: list[Any] = []
+            draft["post_commit_payload"] = {
+                "chosen_label": chosen_label,
+                "narrative": narrative,
+                "prototype": prototype,
+                "existing_persons": [p.model_copy(deep=True) for p in run.ledger.persons],
+                "step_index": next_depth,
+                "prior_active_tags": set(ctx.active_tags),
+                "branch_post": decision.post if decision.matched else None,
+                "known_people": [dict(item) for item in run.ledger.person_identity_index(child_path)],
+                "child_path": child_path,
+                "child_source_post_id": child_source_post_id,
+            }
+        else:
+            step_delta, child_cards = await asyncio.gather(
+                self.ledger_updater.extract_delta(
+                    chosen_label=chosen_label,
+                    narrative=narrative,
+                    prototype=prototype,
+                    existing_persons=list(run.ledger.persons),
+                    step_index=next_depth,
+                    prior_active_tags=ctx.active_tags,
+                    branch_post=decision.post if decision.matched else None,
+                ),
+                self.appearance_agent.extract_character_cards(
+                    narrative,
+                    known_people=run.ledger.person_identity_index(child_path),
+                    source_node_id=child_id,
+                    path_id=child_path,
+                    source_post_id=child_source_post_id,
+                    source_slice_id=None,
+                ),
+            )
+            step_delta_dict = step_delta.model_dump(mode="json")
+
+        if decision.matched and decision.post is not None:
+            detail_hint = decision.borrowed_detail or compact_borrowed_detail(decision.reason)
+            if not detail_hint and decision.digest is not None:
+                detail_hint = self._extract_opening_borrowed_detail(decision.post, decision.digest)
+            child_source_refs = [source_card(decision.post, borrowed_detail=detail_hint)]
+        else:
+            child_source_refs = [
+                self._ai_fallback_card(next_depth + 1, chosen_label, child_id, is_ending=False)
+            ]
 
         child = StoryNode(
             node_id=child_id,
@@ -1334,7 +1491,7 @@ class MainAgent(VisualCoordinatorMixin):
             genre=pack.genre_id,
             choices=next_choices,
             source_ids=node_sources,
-            source_refs=[source_card(decision.post)] if decision.matched and decision.post else [],
+            source_refs=child_source_refs,
             narrative_source_post_id=child_source_post_id,
             character_cards=child_cards,
             stage_kind=run.budget.stage_for_depth(next_depth),
@@ -1348,7 +1505,7 @@ class MainAgent(VisualCoordinatorMixin):
             branch_retrieval=retrieval_summary,
             narrative_gap=local_gap,
             prefetched=prefetched,
-            ledger_delta=step_delta.model_dump(mode="json"),
+            ledger_delta=step_delta_dict,
         )
         should_attach, used_minigame_types = should_attach_minigame(
             run, parent_node.node_id, next_depth
@@ -1449,9 +1606,91 @@ class MainAgent(VisualCoordinatorMixin):
                 return node
         return None
 
+    def _schedule_retrieval_lookahead(self, run: StoryRun, parent_node: StoryNode) -> None:
+        """轻量预热：在玩家阅读当前幕期间，仅后台检索并拆分下一幕候选（不调续写写手，零浪费 Token）。"""
+        if (
+            not self.enable_retrieval_prefetch
+            or parent_node.is_ending
+            or not parent_node.choices
+            or run.intent is None
+            or parent_node.depth + 1 >= run.budget.target_nodes
+        ):
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        pending = [
+            ch
+            for ch in parent_node.choices
+            if self._find_cached_child(run, parent_node.node_id, ch.choice_id) is None
+            and not self._branch_draft(run.run_id, parent_node.node_id, ch.choice_id).get("decision")
+            and not (
+                (task := self._retrieval_prefetch_tasks.get((run.run_id, parent_node.node_id, ch.choice_id)))
+                and not task.done()
+            )
+        ]
+        if not pending:
+            return
+
+        snapshot = run.model_copy(deep=True)
+        snap_parent = snapshot.tree.nodes.get(parent_node.node_id)
+        if snap_parent is None or snapshot.intent is None:
+            return
+        pack = select_genre(snapshot.intent)
+        prototype = self._resolve_prototype(snapshot)
+        ctx = self._build_continuity_context(snapshot, snap_parent, prototype, pack.genre_id)
+        exclude_ids = self._path_source_ids(snapshot, snap_parent)
+
+        for choice in pending:
+            key = (run.run_id, parent_node.node_id, choice.choice_id)
+
+            async def worker(ch: Choice = choice, k: tuple[str, str, str] = key) -> None:
+                async with self._prefetch_semaphore:
+                    draft = self._branch_draft(k[0], k[1], k[2])
+                    if draft.get("decision") is not None:
+                        return
+                    decision = await self.branch_retrieval_agent.retrieve_suitable_post(
+                        ch.label,
+                        ctx,
+                        prototype,
+                        snapshot.intent,  # type: ignore[arg-type]
+                        exclude_content_ids=set(exclude_ids),
+                        is_custom=False,
+                        gap_override=None,
+                        topic_hint=snapshot.resolved_topic,
+                    )
+                    # 先落 draft["decision"]，即使玩家在 digesting 阶段点击，也不会重复搜索
+                    draft["decision"] = decision
+                    if decision.matched and decision.post is not None and decision.digest is None:
+                        local_gap = decision.gap or snapshot.narrative_gap
+                        decision.digest = await build_source_digest(
+                            decision.post,
+                            intent=snapshot.intent,
+                            gap=local_gap,
+                            blueprint_tables=snapshot.blueprint_tables,
+                            llm=self.llm,
+                        )
+
+            task = asyncio.create_task(worker())
+            self._retrieval_prefetch_tasks[key] = task
+
+            def cleanup(t: asyncio.Task[None], k: tuple[str, str, str] = key) -> None:
+                if self._retrieval_prefetch_tasks.get(k) is t:
+                    self._retrieval_prefetch_tasks.pop(k, None)
+                if not t.cancelled():
+                    exc = t.exception()
+                    if exc is not None:
+                        logger.debug("轻量检索预热失败 choice=%s: %s", k[2], exc)
+
+            task.add_done_callback(cleanup)
+
     def schedule_lookahead(self, run: StoryRun, parent_node: StoryNode) -> None:
         """Register N=1 workers before yielding; each builds from an isolated snapshot."""
-        if not self.enable_prefetch or parent_node.is_ending or not parent_node.choices:
+        if parent_node.is_ending or not parent_node.choices:
+            return
+        if not self.enable_prefetch:
+            self._schedule_retrieval_lookahead(run, parent_node)
             return
         try:
             asyncio.get_running_loop()
@@ -1556,9 +1795,9 @@ class MainAgent(VisualCoordinatorMixin):
         keep_choice_id: str | None = None,
         await_cancelled: bool = True,
     ) -> None:
-        """取消未选兄弟或终局剩余的后台预生成任务，确保无悬空任务残留。"""
+        """取消未选兄弟或终局剩余的后台预生成与轻量检索预热任务，确保无悬空任务残留。"""
         to_cancel: list[asyncio.Task[Any]] = []
-        for task_dict in (self._prefetch_tasks, self._branch_bg_tasks):
+        for task_dict in (self._prefetch_tasks, self._retrieval_prefetch_tasks, self._branch_bg_tasks):
             for key, task in list(task_dict.items()):
                 r_id, p_id, c_id = key
                 if r_id != run_id:
@@ -1572,6 +1811,80 @@ class MainAgent(VisualCoordinatorMixin):
                     to_cancel.append(task)
         if await_cancelled and to_cancel:
             await asyncio.gather(*to_cancel, return_exceptions=True)
+
+    async def _flush_post_commit(self, run_id: str, *, cancel: bool = False) -> None:
+        task = self._post_commit_tasks.get(run_id)
+        if task is None:
+            return
+        if cancel and not task.done():
+            task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("后台账本补齐任务异常 run=%s: %s", run_id, exc)
+        finally:
+            if self._post_commit_tasks.get(run_id) is task:
+                self._post_commit_tasks.pop(run_id, None)
+
+    def _schedule_post_commit(
+        self,
+        run: StoryRun,
+        child: StoryNode,
+        payload: dict[str, Any],
+    ) -> None:
+        """在主请求已落盘返回后，异步提取结构化账本增量与人物外观卡片，下轮选择前 flush。"""
+        run_id = run.run_id
+        child_id = child.node_id
+
+        async def _job() -> None:
+            step_delta, child_cards = await asyncio.gather(
+                self.ledger_updater.extract_delta(
+                    chosen_label=str(payload.get("chosen_label") or ""),
+                    narrative=str(payload.get("narrative") or ""),
+                    prototype=payload["prototype"],
+                    existing_persons=list(payload.get("existing_persons") or []),
+                    step_index=int(payload.get("step_index") or child.depth),
+                    prior_active_tags=set(payload.get("prior_active_tags") or set()),
+                    branch_post=payload.get("branch_post"),
+                ),
+                self.appearance_agent.extract_character_cards(
+                    str(payload.get("narrative") or ""),
+                    known_people=list(payload.get("known_people") or []),
+                    source_node_id=child_id,
+                    path_id=str(payload.get("child_path") or child.path_id),
+                    source_post_id=payload.get("child_source_post_id"),
+                    source_slice_id=None,
+                ),
+            )
+            async with self.run_lock(run_id):
+                live_node = run.tree.nodes.get(child_id)
+                if live_node is None or run.tree.frozen.get(child_id) == "frozen":
+                    return
+                run.ledger.timeline = [t for t in run.ledger.timeline if t.node_id != child_id]
+                run.ledger.events = [e for e in run.ledger.events if e.node_id != child_id]
+                live_node.ledger_delta = step_delta.model_dump(mode="json")
+                live_node.character_cards = list(child_cards)
+                self._apply_ledger_delta_only(run, live_node)
+                run.updated_at = utc_now()
+                await self._persist_run(run)
+
+        prev = self._post_commit_tasks.get(run_id)
+        if prev is not None and not prev.done():
+            prev.cancel()
+        task = asyncio.create_task(_job())
+        self._post_commit_tasks[run_id] = task
+
+        def cleanup(t: asyncio.Task[None], r_id: str = run_id) -> None:
+            if self._post_commit_tasks.get(r_id) is t:
+                self._post_commit_tasks.pop(r_id, None)
+            if not t.cancelled():
+                exc = t.exception()
+                if exc is not None:
+                    logger.warning("后台账本补齐失败 run=%s: %s", r_id, exc)
+
+        task.add_done_callback(cleanup)
 
     async def choose(
         self,
@@ -1712,7 +2025,8 @@ class MainAgent(VisualCoordinatorMixin):
                             recovered.digest = SourceDigest.model_validate(recovered.digest)
                         draft["decision"] = recovered
 
-        # 先取消未选中的兄弟在途预生成任务（自定义分支取消当前节点下全部预生成）
+        # 先取消未选中的兄弟在途预生成任务，并 flush 上一幕可能还在后台跑的账本抽取，确保因果账本 100% 完整
+        await self._flush_post_commit(run.run_id)
         await self.cancel_prefetch(
             run.run_id,
             parent_node_id=node_id,
@@ -1831,8 +2145,13 @@ class MainAgent(VisualCoordinatorMixin):
                 run.updated_at = utc_now()
                 await self._persist_run(run)
 
+        post_commit_payload = self._branch_draft(
+            run.run_id, node_id, effective_choice_id
+        ).pop("post_commit_payload", None)
         self._branch_drafts.pop((run.run_id, node_id, effective_choice_id), None)
         await self._enrich_node_speech_segments(run, child)
+        if not child.is_ending and post_commit_payload is not None:
+            self._schedule_post_commit(run, child, post_commit_payload)
         self._schedule_image(run, child)
         logger.info("choice_latency run=%s node=%s prefetch_hit=%s ms=%.1f",
                     run.run_id, node_id, child.prefetched, (time.perf_counter()-started)*1000)
@@ -2061,6 +2380,7 @@ class MainAgent(VisualCoordinatorMixin):
         if cur_node is None:
             raise KeyError(f"当前节点不存在: {cur_id}")
 
+        await self._flush_post_commit(run.run_id, cancel=True)
         await self.cancel_prefetch(run.run_id, await_cancelled=True)
 
         if not target_node_id:
@@ -2278,8 +2598,8 @@ class MainAgent(VisualCoordinatorMixin):
 
     # ---------------- 账本写回 ----------------
 
-    def _commit_ledger_delta(self, run: StoryRun, node: StoryNode) -> None:
-        """将当前已进入节点的账本增量与配角卡片写回三表（时间线与人物写回幂等解耦）。"""
+    def _apply_ledger_delta_only(self, run: StoryRun, node: StoryNode) -> None:
+        """只把节点的结构化账本增量与人物卡片写入三表（不重算分镜或覆写 speech_segments）。"""
         already_written = any(t.node_id == node.node_id for t in run.ledger.timeline)
         path = node.path_id
         # 伏笔落账：拼接/续写 Agent 回传的新埋与回收，只在首次写回时处理，保证幂等
@@ -2477,6 +2797,11 @@ class MainAgent(VisualCoordinatorMixin):
                 if p is not None and p.name:
                     card.name = p.name
 
+    def _commit_ledger_delta(self, run: StoryRun, node: StoryNode) -> None:
+        """将当前已进入节点的账本增量、配角卡片、对白切分与分镜写回节点。"""
+        self._apply_ledger_delta_only(run, node)
+        path = node.path_id
+
         node.speech_segments = build_speech_segments(
             node_id=node.node_id,
             pages=node.pages,
@@ -2611,7 +2936,7 @@ class MainAgent(VisualCoordinatorMixin):
             snapshot = [seg.model_copy(deep=True) for seg in node.speech_segments]
             path = node.path_id or "root"
             changed = False
-            if llm is not None and getattr(llm, "is_live", False):
+            if llm is not None and getattr(llm, "is_live", False) and self._needs_segment_upgrade(snapshot):
                 changed = await attribute_speech_segments_with_llm(
                     llm,
                     pages=node.pages,
@@ -2679,6 +3004,7 @@ class MainAgent(VisualCoordinatorMixin):
 
     async def finish(self, run: StoryRun) -> str:
         assert run.intent is not None
+        await self._flush_post_commit(run.run_id)
         await self.cancel_prefetch(run.run_id, await_cancelled=True)
         cur_id = run.tree.current_node_id
         cur_node = run.tree.nodes.get(cur_id)
@@ -2727,6 +3053,14 @@ class MainAgent(VisualCoordinatorMixin):
             genre=pack.genre_id,
             choices=[],
             source_ids=self._collected_source_ids(run),
+            source_refs=[
+                self._ai_fallback_card(
+                    depth + 1,
+                    "顺着当前的局面迈向收束",
+                    ending_id,
+                    is_ending=True,
+                )
+            ],
             narrative_source_post_id=ending_source_post_id,
             character_cards=ending_cards,
             stage_kind="ending",
@@ -2752,31 +3086,86 @@ class MainAgent(VisualCoordinatorMixin):
             for nid in run.tree.path_to(run.tree.current_node_id)
             if nid in run.tree.nodes
         ]
+        node_by_id = {n.node_id: n for n in active_path}
+        node_ref_by_key: dict[tuple[str, str], dict[str, Any]] = {
+            (n.node_id, str(ref.get("source_id") or "")): ref
+            for n in active_path
+            for ref in n.source_refs
+            if ref.get("source_id")
+        }
 
         def add(card: dict[str, Any], node_id: str, role: str) -> None:
             sid = str(card.get("source_id") or "")
             if not sid or sid in seen:
                 return
             seen.add(sid)
-            out.append({**card, "node_id": node_id, "role": role})
+            node_obj = node_by_id.get(node_id)
+            enriched = dict(card)
+            if "material_type" not in enriched or not enriched.get("material_type"):
+                origin = str(enriched.get("origin_kind") or "unverified")
+                rsrc = str(enriched.get("retrieval_source") or "")
+                if origin == "ai_prediction":
+                    enriched["material_type"] = "ai_extrapolation"
+                elif origin == "zhihu_post":
+                    enriched["material_type"] = (
+                        "background_info"
+                        if rsrc in {"live_web", "web_fallback", "web_search"}
+                        else "zhihu_experience"
+                    )
+                elif rsrc in {"live_web", "web_fallback", "web_search", "local_corpus"}:
+                    enriched["material_type"] = "background_info"
+                else:
+                    enriched["material_type"] = "unverified"
+            if node_obj is not None:
+                enriched.setdefault("act_index", node_obj.depth + 1)
+                if node_obj.chosen_from_label:
+                    enriched.setdefault("chosen_from_label", node_obj.chosen_from_label)
+            out.append({**enriched, "node_id": node_id, "role": role})
 
         if run.blueprint:
             base_id = run.blueprint.base_post.content_id if run.blueprint.base_post else ""
+            root_id = run.tree.root_id or "blueprint"
+            root_node = node_by_id.get(root_id)
+            root_allowed = (
+                set(root_node.source_ids)
+                if (root_node is not None and root_node.source_ids)
+                else None
+            )
             for idx, post in enumerate(run.blueprint.collected_posts):
-                card = source_card(post)
+                if root_allowed is not None and post.content_id not in root_allowed:
+                    continue
+                ref_override = node_ref_by_key.get((root_id, post.content_id))
+                card = source_card(
+                    post,
+                    borrowed_detail=str((ref_override or {}).get("borrowed_detail") or ""),
+                    material_type=str((ref_override or {}).get("material_type") or ""),
+                )
                 role = (
                     "AI 预测开篇"
                     if card["origin_kind"] == "ai_prediction"
                     else ("定基文" if post.content_id == base_id or idx == 0 else f"续集 {idx}")
                 )
-                add(card, run.tree.root_id or "blueprint", role)
+                add(card, root_id, role)
+
+            branch_posts_by_id: dict[str, Any] = {}
             for post in run.blueprint.branch_fetched_posts:
+                if post.content_id:
+                    branch_posts_by_id[post.content_id] = post
+            for post in run.blueprint.pending_branch_posts.values():
+                if post.content_id and post.content_id not in branch_posts_by_id:
+                    branch_posts_by_id[post.content_id] = post
+            for post in branch_posts_by_id.values():
                 matched = next(
                     (n for n in active_path if post.content_id in n.source_ids),
                     None,
                 )
                 if matched is not None:
-                    card = source_card(post)
+                    ref_override = node_ref_by_key.get((matched.node_id, post.content_id))
+                    card = source_card(
+                        post,
+                        borrowed_detail=str((ref_override or {}).get("borrowed_detail") or ""),
+                        material_type=str((ref_override or {}).get("material_type") or ""),
+                    )
                     add(card, matched.node_id, "分支补搜")
 
         for node in active_path:

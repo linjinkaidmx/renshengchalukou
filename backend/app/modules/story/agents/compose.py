@@ -935,7 +935,7 @@ class StoryComposeAgent(DynamicLLMAgent):
         decision: ComposeDecision | None = None,
         gap: Any | None = None,
     ) -> list[str]:
-        """生成开局序章：6~8 页、每页 2~3 个短句，最后一页停在翻转瞬间。
+        """生成开局序章：3~4 页、每页 2~3 个短句，最后一页停在翻转瞬间。
 
         为什么在 decision 之后单独调一次 LLM：序章要与首幕承接，必须拿到
         写前决策（素材取舍/情节安排/缺口方向）才能落笔；同一张蓝图长出来的
@@ -975,12 +975,11 @@ class StoryComposeAgent(DynamicLLMAgent):
         parts.append(f"真实素材拆分稿（参考，不是剧本）：\n{_digest_text(digest, posts or [])}")
         parts.append(
             "请按以下要求写「序章」，它将以逐页大字的形式呈现给玩家：\n"
-            "1. 共 6~8 页，每页只写 2~3 个短句（每页 30~70 字；句子短、字少、画面感强）。\n"
-            "2. 页与页之间情绪递进，四步走：\n"
+            "1. 共 3~4 页（精炼有力，不超过 4 页），每页只写 2~3 个短句（每页 26~65 字；句子短、字少、画面感强）。\n"
+            "2. 页与页之间情绪递进，四步收紧在 3~4 页内：\n"
             "   - 第 1 页（进行时）：直接演一场正在发生的事（一场婚礼/一顿年夜饭/"
             "一次搬家/一趟夜路），不要旁白式介绍背景设定。\n"
-            "   - 中间几页（沉浸）：用真实细节（器物、规矩、人情、对话）把场景泡出质感，情绪慢慢爬坡。\n"
-            "   - 倒数第二页（顶点）：把情绪推到最满——最喜/最暖/最期待/最平静。\n"
+            "   - 中间 1 页（沉浸）：用真实细节（器物、规矩、人情、对话）把场景泡出质感，情绪直接推到顶点。\n"
             "   - 最后一页（翻转）：就在这个顶点上按翻转方向当场翻转，戛然而止。\n"
             "3. 序章里出现的人物、地点、物件必须与第一章正文一致；最后一页停在翻转发生的瞬间，"
             "不要写翻转之后的事，也不要收尾总结。\n"
@@ -992,7 +991,7 @@ class StoryComposeAgent(DynamicLLMAgent):
         try:
             data = await self.llm.chat_json(
                 _PROLOGUE_SYSTEM, "\n".join(parts),
-                temperature=0.9, max_tokens=1600, required_keys=("pages",),
+                temperature=0.9, max_tokens=1100, required_keys=("pages",),
                 **_prefer_deepseek_kwargs(self.llm.chat_json),
             )
         except Exception as exc:  # noqa: BLE001 - 序章失败绝不挡开局
@@ -1009,9 +1008,9 @@ class StoryComposeAgent(DynamicLLMAgent):
             if 6 <= len(text) <= 140:
                 pages.append(text)
         # 页数太少不成戏，宁缺毋滥：走无序章兜底
-        if len(pages) < 4:
+        if len(pages) < 3:
             return []
-        return pages[:10]
+        return pages[:6]
 
     # ---- 提示词构造：完整题材规范 + 账本喂料 + 衔接禁令 ----------------------
 

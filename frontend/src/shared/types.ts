@@ -465,6 +465,10 @@ export interface StorySourceRef {
   url?: string;
   retrieval_source?: string;
   origin_kind?: "zhihu_post" | "ai_prediction" | "unverified";
+  material_type?: "zhihu_experience" | "background_info" | "ai_extrapolation" | "unverified";
+  borrowed_detail?: string;
+  act_index?: number;
+  chosen_from_label?: string;
   node_id?: string;
   role?: string;
 }

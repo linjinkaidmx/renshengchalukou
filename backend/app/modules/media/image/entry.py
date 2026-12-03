@@ -70,6 +70,7 @@ _FACE_POOLS = {
     "发质": ("黑直发", "微卷发", "蓬松发", "服帖短发", "粗硬发丝"),
     "年龄纹理": ("光滑紧致", "眼角细纹", "法令纹明显", "轻微松弛", "皮肤细腻"),
 }
+_YOUNG_AGE_TEXTURES = ("光滑紧致", "皮肤细腻", "肤质清透")
 # 题材内调色：让悬疑/治愈/恐怖即使同为写实族也能一眼分辨，不破坏画风族统一。
 _GENRE_LIGHTING = {
     "suspense": "冷蓝灰色调，硬光，面部半明半暗",
@@ -83,19 +84,32 @@ _GENRE_LIGHTING = {
 }
 
 
-def face_variation(character_id: str, genre: str = "", art_family: str = "") -> str:
+def face_variation(
+    character_id: str,
+    genre: str = "",
+    art_family: str = "",
+    *,
+    allow_older: bool = False,
+) -> str:
     """按 character_id 确定性派生五官描述 + 题材调色，打破「一张脸换衣服」。
 
     同一 id 每次得到同一组值（跨章换脸会破坏定妆），不同 id 哈希不同必然分叉。
-    水墨族保留写意感，只派生脸型/眉眼，不叠加写实类的肤色/年龄纹理。
+    水墨族保留写意感，只派生脸型/眉眼，不叠加写实类的肤色/年龄纹理；
+    非明确要求中老年时不注入法令纹/细纹/松弛等显老纹理。
     """
     h = hashlib.sha256((character_id or "anonymous").encode("utf-8")).digest()
-    pools = _FACE_POOLS if art_family != "ink-wash" else {
-        "脸型": _FACE_POOLS["脸型"], "眉眼": _FACE_POOLS["眉眼"],
-        "鼻唇": ("鼻梁挺直", "鼻头圆润", "唇形清淡"),
-    }
+    if art_family == "ink-wash":
+        pools = {
+            "脸型": _FACE_POOLS["脸型"],
+            "眉眼": _FACE_POOLS["眉眼"],
+            "鼻唇": ("鼻梁挺直", "鼻头圆润", "唇形清淡"),
+        }
+    elif allow_older:
+        pools = _FACE_POOLS
+    else:
+        pools = {**_FACE_POOLS, "年龄纹理": _YOUNG_AGE_TEXTURES}
     parts = []
-    for i, (key, values) in enumerate(pools.items()):
+    for i, (_key, values) in enumerate(pools.items()):
         parts.append(values[h[i] % len(values)])
     if art_family != "ink-wash":
         # 朝向/光线也按角色分叉，避免清一色正面正面光
@@ -204,7 +218,13 @@ class StoryAssetGenerator:
             from .portrait_library import resolve_allowed_portrait_by_filename
 
             entry = resolve_allowed_portrait_by_filename(
-                self.portrait_library, profile.library_file, profile.genre
+                self.portrait_library,
+                profile.library_file,
+                profile.genre,
+                enforce_age=True,
+                age=profile.age,
+                appearance=profile.appearance,
+                personality=profile.personality,
             )
             if entry is None:
                 profile.library_file = ""
@@ -236,14 +256,32 @@ class StoryAssetGenerator:
                 state=expr,
             )
 
+        from .portrait_library import PortraitLibrary
+
+        allow_older = PortraitLibrary.wants_older(
+            age=profile.age,
+            appearance=profile.appearance,
+            personality=profile.personality,
+        )
+        allow_child = PortraitLibrary.wants_child(
+            age=profile.age,
+            appearance=profile.appearance,
+            personality=profile.personality,
+        )
+        young_anchor = ""
+        if not allow_older and not allow_child:
+            app_text = profile.appearance or ""
+            if not any(tok in app_text for tok in ("年轻", "青年", "少年", "少女", "十多岁", "二十", "20", "1")):
+                young_anchor = "年轻面容，二十多岁青年形象"
+
         if expr == "idle":
             # 库里没有合适的（或画风族不匹配）：走文生图定制，注入画风锚点
             key = self._portrait_key(profile.character_id)
             anchor = STYLE_ANCHORS.get(profile.art_family, "")
             variation = face_variation(
-                profile.character_id, profile.genre, profile.art_family
+                profile.character_id, profile.genre, profile.art_family, allow_older=allow_older
             )
-            prompt_parts = [anchor, PORTRAIT_STYLE, variation, profile.appearance]
+            prompt_parts = [anchor, PORTRAIT_STYLE, variation, young_anchor, profile.appearance]
             req = GenRequest(
                 prompt="，".join(p for p in prompt_parts if p),
                 aspect="3:4", transparent=True, key=key,
@@ -269,13 +307,14 @@ class StoryAssetGenerator:
             # 构图规范，并把"保持长相不变"放在前面（负向语义避免语义漂移）。
             expr_anchor = STYLE_ANCHORS.get(profile.art_family, "")
             variation = face_variation(
-                profile.character_id, profile.genre, profile.art_family
+                profile.character_id, profile.genre, profile.art_family, allow_older=allow_older
             )
             req = GenRequest(
                 prompt="，".join(p for p in (
                     expr_anchor,
                     PORTRAIT_STYLE,
                     variation,
+                    young_anchor,
                     f"同一个角色，保持长相、发型、服装完全不变，{profile.appearance}，"
                     f"表情改为{EXPRESSIONS[expr]}",
                 ) if p),

@@ -9,9 +9,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any, Literal
+
+from app.common.text_utils import compact_borrowed_detail, zhihu_post_url
 
 from app.modules.guide.prompts import select_genre
 from app.modules.story.models import Intent
@@ -93,6 +96,32 @@ class BranchRetrievalAgent(DynamicLLMAgent):
     """游玩期基于「上文 + 分支梗概」的动态知乎二次检索与适配判定 Agent。"""
 
     role_name = "BranchRetrievalAgent"
+
+    @staticmethod
+    def _fallback_borrowed_detail(post: RawPostItem) -> str:
+        raw = re.sub(r"\s+", " ", str(getattr(post, "content_text", "") or "")).strip()
+        for seg in re.split(r"[。！？\n]+", raw):
+            s = seg.strip()
+            if len(s) >= 12:
+                return compact_borrowed_detail(s, limit=48)
+        return compact_borrowed_detail(raw or getattr(post, "title", ""), limit=48)
+
+    def _record_suitability_detail(self, content_id: str, detail: str) -> None:
+        store = getattr(self, "_suitability_details", None)
+        if not isinstance(store, dict):
+            store = {}
+            self._suitability_details = store
+        cleaned = compact_borrowed_detail(detail, limit=72)
+        if content_id and cleaned:
+            store[content_id] = cleaned
+
+    def _get_suitability_detail(self, post: RawPostItem) -> str:
+        store = getattr(self, "_suitability_details", None)
+        if isinstance(store, dict):
+            val = store.get(post.content_id)
+            if val:
+                return val
+        return self._fallback_borrowed_detail(post)
 
     @staticmethod
     def _sanitize_query_tokens(tokens: list[str], prototype: ProtagonistPrototype | None) -> list[str]:
@@ -299,13 +328,13 @@ class BranchRetrievalAgent(DynamicLLMAgent):
                     "请从「事件节拍与关系转折嫁接」角度评估：\n"
                     "1. 原帖无需出现当前故事的具体物件名或地名；只要里面的关系变化、心理挣扎或现实阻力能自然嫁接到主角上述选择之后（不推翻已发生事实与人设），即可判 suitable: true；\n"
                     f"2. 若原帖明显与题材「{pack.label}」背道而驰（如恐怖悬疑/说教攻略混入言情局），或彻底无关无法嫁接，则判 suitable: false。\n"
-                    '严格输出 JSON：{"suitable": true, "score": 0.78, "reason": "简短说明"}'
+                    '严格输出 JSON：{"suitable": true, "score": 0.78, "reason": "简短说明", "borrowed_detail": "一句话说明可借用的原帖具体经历细节（15-40字，写清具体场景、动作或冲突）"}'
                 )
                 llm_res = await self.llm.chat_json(
                     "你是严谨的互动叙事编辑，负责判定补充检索到的真实原帖是否适合作为事件节拍嫁接到当前剧情分叉。",
                     user_prompt,
                     temperature=0.1,
-                    max_tokens=220,
+                    max_tokens=260,
                 )
                 if isinstance(llm_res, dict) and "suitable" in llm_res:
                     llm_ok = bool(llm_res.get("suitable"))
@@ -313,15 +342,65 @@ class BranchRetrievalAgent(DynamicLLMAgent):
                     llm_reason = str(llm_res.get("reason") or "").strip() or (
                         "原帖情绪/事件节拍可自然嫁接" if llm_ok else "原帖与当前题材或语境存在偏差"
                     )
+                    llm_detail = str(llm_res.get("borrowed_detail") or "").strip()
+                    if llm_ok:
+                        self._record_suitability_detail(
+                            post.content_id,
+                            llm_detail or self._fallback_borrowed_detail(post),
+                        )
                     return llm_ok, round(max(0.0, min(1.0, llm_score)), 3), llm_reason
             except Exception as exc:  # noqa: BLE001
                 logger.debug("BranchRetrievalAgent LLM 适配复核回退确定性判定: %s", exc)
 
+        self._record_suitability_detail(post.content_id, self._fallback_borrowed_detail(post))
         return (
             True,
             score,
             f"命中适配原帖《{post.title[:22] or post.content_id}》（适配分 {score}），融合真实经历续写",
         )
+
+    async def _evaluate_candidates(
+        self,
+        candidates: list[RawPostItem],
+        chosen_label: str,
+        context_before: ContinuityContext,
+        prototype: ProtagonistPrototype,
+        intent: Intent,
+        *,
+        is_custom: bool,
+        topic_hint: str | None,
+    ) -> list[tuple[RawPostItem, bool, float, str]]:
+        if not candidates:
+            return []
+        tasks = [
+            self.evaluate_suitability(
+                cand,
+                chosen_label,
+                context_before,
+                prototype,
+                intent,
+                is_custom=is_custom,
+                topic_hint=topic_hint,
+            )
+            for cand in candidates
+        ]
+        results = await asyncio.gather(*tasks)
+        return [
+            (cand, ok, score, reason)
+            for cand, (ok, score, reason) in zip(candidates, results)
+        ]
+
+    @staticmethod
+    def _prioritize_zhihu_candidates(candidates: list[RawPostItem]) -> list[RawPostItem]:
+        """同一检索结果中，优先把带有效知乎直达链接的帖子排在前面评估。"""
+        with_url: list[RawPostItem] = []
+        without_url: list[RawPostItem] = []
+        for item in candidates:
+            if zhihu_post_url(getattr(item, "url", "")):
+                with_url.append(item)
+            else:
+                without_url.append(item)
+        return with_url + without_url
 
     async def retrieve_suitable_post(
         self,
@@ -335,7 +414,7 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         gap_override: Any | None = None,
         topic_hint: str | None = None,
     ) -> BranchRetrievalDecision:
-        """执行「上文+分支梗概抽象造词 -> 站内/素材库搜 Top2 -> 节拍嫁接评估 -> 决策」。
+        """执行「上文+分支梗概抽象造词 -> 站内/素材库搜 Top3 -> 节拍嫁接评估 -> 宽泛回捞」。
 
         `topic_hint` 是开局锁定的主题，检索与适配两处都用它，保证整局一把尺子。
         """
@@ -356,44 +435,84 @@ class BranchRetrievalAgent(DynamicLLMAgent):
         gap = gap_override if gap_override is not None else derive_branch_gap(chosen_label, context_before, queries)
         if gap is not None and not getattr(gap, "retrieval_hints", None):
             gap.retrieval_hints = [q.strip() for q in queries if q and q.strip()][:5]
-        # 一次检索取回 2 篇（原来只取 1 篇），fetch_count 交给配置控制；
-        # 两篇都过同一套适配评估，不适配的一律不喂给写手。
+
         posts, _meta = await search_sequel_posts(
             intent,
             queries,
             exclude_content_ids=exclude_content_ids,
             gap=gap,
             topic_hint=topic_hint,
-            top_n=2,
+            top_n=3,
         )
-        if not posts:
-            return BranchRetrievalDecision(
-                queries=queries,
-                matched=False,
-                source="none",
-                post=None,
-                suitability_score=0.0,
-                reason="未在知乎或素材库检索到不重复的适配原帖，启用续写 Agent 直推下段",
-                mode="llm_continuation_fallback",
-                gap=gap,
-            )
+        prioritized = self._prioritize_zhihu_candidates(list(posts or []))[:3]
+        assessed = await self._evaluate_candidates(
+            prioritized,
+            chosen_label,
+            context_before,
+            prototype,
+            intent,
+            is_custom=is_custom,
+            topic_hint=topic_hint,
+        )
+        evaluated_ids = set(exclude_content_ids) | {cand.content_id for cand, *_ in assessed if cand.content_id}
+        suitable: list[tuple[RawPostItem, float, str]] = [
+            (cand, score, reason) for cand, ok, score, reason in assessed if ok
+        ]
+        has_verified_zhihu = any(bool(zhihu_post_url(cand.url)) for cand, _, _ in suitable)
 
-        suitable: list[tuple[RawPostItem, float, str]] = []
-        assessed: list[tuple[RawPostItem, bool, float, str]] = []
-        for candidate in posts:
-            ok, score, reason = await self.evaluate_suitability(
-                candidate,
-                chosen_label,
-                context_before,
-                prototype,
-                intent,
-                is_custom=is_custom,
-                topic_hint=topic_hint,
-            )
-            assessed.append((candidate, ok, score, reason))
-            if ok:
-                suitable.append((candidate, score, reason))
+        # 第一轮未命中带有效知乎直达链接的原帖时，追加 1 轮宽泛亲历词回捞，提高分支知乎命中率。
+        if not has_verified_zhihu:
+            pack = select_genre(intent)
+            theme_core = re.sub(r"\s+", " ", str(intent.theme or pack.label)).strip()[:16]
+            branch_tokens = self._sanitize_query_tokens(_extract_tokens(chosen_label), prototype)
+            branch_brief = " ".join(branch_tokens[:2]).strip()
+            broad_queries = [
+                q
+                for q in dict.fromkeys([
+                    f"{theme_core} 真实经历 后来怎么样".strip(),
+                    f"{pack.label} {branch_brief} 亲身经历".strip() if branch_brief else f"{pack.label} 亲身经历",
+                ])
+                if q and q not in queries
+            ]
+            if broad_queries:
+                extra_raw, _extra_meta = await search_sequel_posts(
+                    intent,
+                    broad_queries,
+                    exclude_content_ids=evaluated_ids,
+                    gap=gap,
+                    topic_hint=topic_hint,
+                    top_n=3,
+                )
+                extra_candidates = self._prioritize_zhihu_candidates(
+                    [p for p in (extra_raw or []) if p.content_id and p.content_id not in evaluated_ids]
+                )[:2]
+                if extra_candidates:
+                    extra_assessed = await self._evaluate_candidates(
+                        extra_candidates,
+                        chosen_label,
+                        context_before,
+                        prototype,
+                        intent,
+                        is_custom=is_custom,
+                        topic_hint=topic_hint,
+                    )
+                    assessed.extend(extra_assessed)
+                    suitable.extend(
+                        (cand, score, reason) for cand, ok, score, reason in extra_assessed if ok
+                    )
+
         if not suitable:
+            if not assessed:
+                return BranchRetrievalDecision(
+                    queries=queries,
+                    matched=False,
+                    source="none",
+                    post=None,
+                    suitability_score=0.0,
+                    reason="未在知乎或素材库检索到不重复的适配原帖，启用续写 Agent 直推下段",
+                    mode="llm_continuation_fallback",
+                    gap=gap,
+                )
             _, _, score, reason = assessed[0]
             return BranchRetrievalDecision(
                 queries=queries,
@@ -406,10 +525,15 @@ class BranchRetrievalAgent(DynamicLLMAgent):
                 gap=gap,
             )
 
+        suitable.sort(
+            key=lambda item: (1 if zhihu_post_url(item[0].url) else 0, item[1]),
+            reverse=True,
+        )
         post, score, reason = suitable[0]
         extra_posts = [p for p, _, _ in suitable[1:]]
         raw_src = post.retrieval_source if post.retrieval_source in _VALID_SOURCES else "local_corpus"
         src: Literal["live_cli", "live_api", "live_web", "local_corpus", "none"] = raw_src  # type: ignore[assignment]
+        borrowed_detail = self._get_suitability_detail(post)
         return BranchRetrievalDecision(
             queries=queries,
             matched=True,
@@ -418,6 +542,7 @@ class BranchRetrievalAgent(DynamicLLMAgent):
             extra_posts=extra_posts,
             suitability_score=score,
             reason=reason,
+            borrowed_detail=borrowed_detail,
             mode="zhihu_matched_blend",
             gap=gap,
         )

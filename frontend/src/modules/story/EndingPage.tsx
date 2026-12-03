@@ -1079,32 +1079,76 @@ export function V2EndingPage() {
                           )}
                         </>
                       ) : run.sources.length > 0 ? (
-                        <ul className="v2-ending-source-list">
-                          {run.sources.map((source, i) => {
-                            const isOriginal = source.origin_kind === "zhihu_post" && Boolean(source.url);
-                            const badgeText =
-                              source.origin_kind === "ai_prediction"
-                                ? "AI 预测续写"
-                                : isOriginal
-                                  ? "知乎原帖链接"
-                                  : "来源待核实";
-                            return (
-                              <li key={source.source_id || i} className="v2-ending-source-item">
-                                <span className="v2-badge">{badgeText}</span>
-                                <span>
-                                  {isOriginal ? (
-                                    <a href={source.url} target="_blank" rel="noopener noreferrer">
-                                      {source.title || "查看知乎原帖"}
-                                    </a>
-                                  ) : (
-                                    <span>{source.title || source.source_id}</span>
-                                  )}
-                                  {source.author_name ? ` · ${source.author_name}` : ""}
-                                </span>
-                              </li>
-                            );
-                          })}
-                        </ul>
+                        (() => {
+                          const zhihuVerifiedCount = run.sources.filter(
+                            (s) =>
+                              s.origin_kind === "zhihu_post" &&
+                              Boolean(s.url) &&
+                              s.material_type !== "background_info",
+                          ).length;
+                          const bgCount = run.sources.filter((s) => s.material_type === "background_info").length;
+                          const aiCount = run.sources.filter(
+                            (s) => s.material_type === "ai_extrapolation" || s.origin_kind === "ai_prediction",
+                          ).length;
+                          return (
+                            <>
+                              <p className="v2-ending-source-summary">
+                                本局共关联 {zhihuVerifiedCount} 篇可核验知乎真实亲历
+                                {bgCount > 0 ? ` · ${bgCount} 项背景参考资料` : ""}
+                                {aiCount > 0 ? ` · ${aiCount} 幕 AI 推演续写` : ""}
+                              </p>
+                              <ul className="v2-ending-source-list">
+                                {run.sources.map((source, i) => {
+                                  const isOriginal = source.origin_kind === "zhihu_post" && Boolean(source.url);
+                                  const mtype = source.material_type;
+                                  const isAi = mtype === "ai_extrapolation" || source.origin_kind === "ai_prediction";
+                                  const isBg = mtype === "background_info";
+                                  const badgeText = isAi
+                                    ? "AI 推演续写"
+                                    : isBg
+                                      ? "背景参考资料"
+                                      : isOriginal || mtype === "zhihu_experience"
+                                        ? "知乎真实亲历"
+                                        : "来源待核实";
+                                  const badgeVariant = isAi
+                                    ? "is-ai"
+                                    : isBg
+                                      ? "is-bg"
+                                      : isOriginal
+                                        ? "is-zhihu"
+                                        : "";
+                                  const actLabel =
+                                    typeof source.act_index === "number"
+                                      ? `第 ${source.act_index} 幕${source.chosen_from_label ? ` · 选「${source.chosen_from_label}」` : ""}`
+                                      : source.role || "";
+                                  return (
+                                    <li key={source.source_id || i} className="v2-ending-source-item">
+                                      <div className="v2-ending-source-top">
+                                        <span className={`v2-badge ${badgeVariant}`}>{badgeText}</span>
+                                        {actLabel && <span className="v2-ending-source-act">{actLabel}</span>}
+                                      </div>
+                                      <div className="v2-ending-source-title">
+                                        {isOriginal ? (
+                                          <a href={source.url} target="_blank" rel="noopener noreferrer">
+                                            {source.title || "查看知乎原帖"}
+                                          </a>
+                                        ) : (
+                                          <span>{source.title || source.source_id}</span>
+                                        )}
+                                        {source.author_name ? ` · ${source.author_name}` : ""}
+                                      </div>
+                                      {source.borrowed_detail && (
+                                        <div className="v2-ending-source-detail">
+                                          借鉴细节：{source.borrowed_detail}
+                                        </div>
+                                      )}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            </>
+                          );
+                        })()
                       ) : (
                         <p className="v2-ending-source-empty">本局故事为原创或 AI 推演收束，暂无外部素材记录。</p>
                       )}

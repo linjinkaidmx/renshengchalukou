@@ -64,6 +64,94 @@ def normalize_gender(g: str) -> str:
 
 
 EXCLUSIVE_GENRES: frozenset[str] = frozenset({"horror"})
+OLDER_AGE_GROUPS: frozenset[str] = frozenset({"中年", "中老年", "老年"})
+OLDER_AGE_MIN: int = 38
+CHILD_AGE_GROUPS: frozenset[str] = frozenset({"幼儿", "儿童"})
+CHILD_AGE_MAX: int = 12
+
+_CN_TENS = {
+    "十": 10, "二十": 20, "三十": 30, "四十": 40,
+    "五十": 50, "六十": 60, "七十": 70, "八十": 80, "九十": 90,
+}
+_CN_DIGITS = {
+    "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+}
+_CN_AGE_DECADE_RE = re.compile(
+    r"(二十|三十|四十|五十|六十|七十|八十|九十)\s*(?:多|余|来|几)?\s*岁"
+    r"|(十|[二三四五六七八九]?十[一二两三四五六七八九]?)\s*岁"
+    r"|([三四五六七八九])旬"
+)
+_NUM_AGE_RANGE_RE = re.compile(r"(\d{1,3})\s*[-~～到至]\s*(\d{1,3})\s*岁?")
+_NUM_AGE_RE = re.compile(r"(\d{1,3})\s*(?:多|余|来|几)?\s*岁")
+_NUM_RAW_RE = re.compile(r"^\s*(\d{1,3})\s*$")
+
+
+def parse_age_hint(text: Any) -> int | None:
+    """将数字、年龄区间或中文年龄描述解析为代表岁数；无法解析时返回 None。"""
+    if text is None or isinstance(text, bool):
+        return None
+    if isinstance(text, (int, float)):
+        val = int(text)
+        return val if 0 <= val <= 120 else None
+    raw = str(text).strip()
+    if not raw:
+        return None
+
+    m_raw = _NUM_RAW_RE.match(raw)
+    if m_raw:
+        val = int(m_raw.group(1))
+        return val if 0 <= val <= 120 else None
+
+    m_range = _NUM_AGE_RANGE_RE.search(raw)
+    if m_range:
+        lo, hi = int(m_range.group(1)), int(m_range.group(2))
+        if 0 <= lo <= 120 and 0 <= hi <= 120:
+            return (lo + hi) // 2
+
+    m_num = _NUM_AGE_RE.search(raw)
+    if m_num:
+        val = int(m_num.group(1))
+        if 0 <= val <= 120:
+            # 处理如 "40多岁"、"50多岁"
+            if "多岁" in m_num.group(0) or "余岁" in m_num.group(0) or "来岁" in m_num.group(0):
+                val = min(120, val + 4)
+            return val
+
+    for m_cn in _CN_AGE_DECADE_RE.finditer(raw):
+        decade_word, exact_cn, xun_digit = m_cn.groups()
+        if xun_digit:
+            return _CN_DIGITS[xun_digit] * 10 + 5
+        if decade_word and ("多" in m_cn.group(0) or "余" in m_cn.group(0) or "来" in m_cn.group(0) or "几" in m_cn.group(0)):
+            base = _CN_TENS[decade_word]
+            offset = 4 if base == 20 else (3 if base == 30 else 5)
+            return base + offset
+        token = exact_cn or decade_word or ""
+        if token:
+            if token in _CN_TENS:
+                return _CN_TENS[token]
+            if token.startswith("十"):
+                return 10 + _CN_DIGITS.get(token[1:], 0)
+            for ten_word, ten_val in _CN_TENS.items():
+                if token.startswith(ten_word):
+                    return ten_val + _CN_DIGITS.get(token[len(ten_word):], 0)
+
+    for kw, default_age in (
+        ("中老年", 56),
+        ("老年", 70),
+        ("老人", 70),
+        ("年迈", 70),
+        ("中年", 45),
+        ("壮年", 30),
+        ("青年", 23),
+        ("少年", 16),
+        ("少女", 16),
+        ("儿童", 9),
+        ("幼儿", 5),
+    ):
+        if kw in raw:
+            return default_age
+    return None
 
 _HORROR_GENRE_ALIASES: frozenset[str] = frozenset(
     {"horror", "恐怖", "惊悚", "恐怖惊悚", "灵异", "规则怪谈", "怪谈"}
@@ -177,9 +265,100 @@ class PortraitLibrary:
         "欧美", "外国", "西方", "金发", "蓝眼", "碧眼", "白人", "欧洲", "美国", "英国",
         "混血", "洋人",
     )
+    _OLDER_QUERY_HINTS: tuple[str, ...] = (
+        "中年", "中老年", "老年", "老人", "年迈", "年老", "年过半百", "花甲", "古稀",
+        "退休", "大爷", "大妈", "大叔", "阿姨", "老伯", "阿伯", "老太太", "老奶奶",
+        "老爷爷", "奶奶", "爷爷", "外公", "外婆", "姥姥", "姥爷", "祖父", "祖母",
+        "老先生", "老夫人", "老妇", "老翁", "渔翁", "老丈", "老头", "长老",
+        "白发苍苍", "满头白发", "两鬓斑白", "满脸皱纹",
+    )
+    _CHILD_QUERY_HINTS: tuple[str, ...] = (
+        "幼儿", "幼童", "儿童", "小孩", "小朋友", "小学生", "幼儿园", "学童", "稚童",
+    )
     # 阶段二（2026-11-29 启用）：补图 100 张已入库并打标（写实 68 + 水墨 32），
     # 逐题材男女覆盖验证充足，异族立绘直接不进候选池，画风与背景真正锁死。
     ART_FAMILY_STRICT = True
+
+    @classmethod
+    def is_older_portrait(cls, entry: PortraitEntry) -> bool:
+        """判断立绘是否属于中老年（中年/中老年/老年，或标注年龄 >= OLDER_AGE_MIN）。"""
+        return entry.age_group in OLDER_AGE_GROUPS or (
+            entry.age is not None and entry.age >= OLDER_AGE_MIN
+        )
+
+    @classmethod
+    def is_child_portrait(cls, entry: PortraitEntry) -> bool:
+        """判断立绘是否属于幼儿/儿童（年龄 <= CHILD_AGE_MAX）。"""
+        return entry.age_group in CHILD_AGE_GROUPS or (
+            entry.age is not None and entry.age <= CHILD_AGE_MAX
+        )
+
+    @classmethod
+    def wants_older(
+        cls,
+        age: int | None = None,
+        appearance: str = "",
+        personality: str = "",
+    ) -> bool:
+        """仅在明确要求人物年龄/身份属于中老年时返回 True，否则默认只选年轻人。"""
+        if age is not None and age >= OLDER_AGE_MIN:
+            return True
+        text = f"{appearance or ''} {personality or ''}"
+        if any(hint in text for hint in cls._OLDER_QUERY_HINTS):
+            return True
+        for m in _NUM_AGE_RE.finditer(text):
+            val = int(m.group(1))
+            if "多岁" in m.group(0) or "余岁" in m.group(0) or "来岁" in m.group(0):
+                val = min(120, val + 4)
+            if OLDER_AGE_MIN <= val <= 120:
+                return True
+        for m_range in _NUM_AGE_RANGE_RE.finditer(text):
+            lo, hi = int(m_range.group(1)), int(m_range.group(2))
+            if hi <= 120 and (lo + hi) // 2 >= OLDER_AGE_MIN:
+                return True
+        for m_cn in _CN_AGE_DECADE_RE.finditer(text):
+            parsed = parse_age_hint(m_cn.group(0))
+            if parsed is not None and parsed >= OLDER_AGE_MIN:
+                return True
+        return False
+
+    @classmethod
+    def wants_child(
+        cls,
+        age: int | None = None,
+        appearance: str = "",
+        personality: str = "",
+    ) -> bool:
+        """判断是否明确要求幼儿/儿童人物。"""
+        if age is not None and 0 <= age <= CHILD_AGE_MAX:
+            return True
+        text = f"{appearance or ''} {personality or ''}"
+        if any(hint in text for hint in cls._CHILD_QUERY_HINTS):
+            return True
+        for m in _NUM_AGE_RE.finditer(text):
+            if 0 <= int(m.group(1)) <= CHILD_AGE_MAX:
+                return True
+        for m_cn in _CN_AGE_DECADE_RE.finditer(text):
+            parsed = parse_age_hint(m_cn.group(0))
+            if parsed is not None and parsed <= CHILD_AGE_MAX:
+                return True
+        return False
+
+    @classmethod
+    def is_allowed_for_age(
+        cls,
+        entry: PortraitEntry,
+        *,
+        age: int | None = None,
+        appearance: str = "",
+        personality: str = "",
+    ) -> bool:
+        """校验立绘是否符合年龄限定：未明确要求中老年时严禁选中老年立绘。"""
+        if cls.is_older_portrait(entry) and not cls.wants_older(
+            age=age, appearance=appearance, personality=personality
+        ):
+            return False
+        return True
 
     @classmethod
     def is_western(cls, entry: PortraitEntry) -> bool:
@@ -366,6 +545,22 @@ class PortraitLibrary:
         if not candidates:
             return None
 
+        # 1.7 年龄段硬隔离：除非明确要求人物年龄/身份为中老年，否则严禁选用中老年立绘，默认只选年轻人。
+        allow_older = self.wants_older(age=age, appearance=appearance, personality=personality)
+        allow_child = self.wants_child(age=age, appearance=appearance, personality=personality)
+        if not allow_older:
+            candidates = [e for e in candidates if not self.is_older_portrait(e)]
+            if not candidates:
+                return None
+            if not allow_child:
+                young = [e for e in candidates if not self.is_child_portrait(e)]
+                if young:
+                    candidates = young
+        elif age is None:
+            older_pool = [e for e in candidates if self.is_older_portrait(e)]
+            if older_pool:
+                candidates = older_pool
+
         norm_genre = normalize_genre(genre)
         prefer_asian = norm_genre != "horror" and not self.wants_western(appearance, personality)
 
@@ -471,14 +666,27 @@ class PortraitLibrary:
         broad_pool = self._prefer_asian_if_needed(broad_pool, prefer_asian=prefer_asian)
         return chooser.choice(broad_pool)
 
-    def get_by_filename(self, filename: str, *, genre: str | None = None) -> PortraitEntry | None:
-        """按文件名取回立绘条目，供已定妆角色跨章复用同一张图；传入 genre 时校验专属题材硬隔离。"""
+    def get_by_filename(
+        self,
+        filename: str,
+        *,
+        genre: str | None = None,
+        enforce_age: bool = False,
+        age: int | None = None,
+        appearance: str = "",
+        personality: str = "",
+    ) -> PortraitEntry | None:
+        """按文件名取回立绘条目，供已定妆角色跨章复用同一张图；传入 genre / enforce_age 时校验硬隔离。"""
         if not filename:
             return None
         entry = next((e for e in self.entries if e.filename == filename), None)
         if entry is None:
             return None
         if genre is not None and not self.is_allowed_for_genre(entry, genre):
+            return None
+        if enforce_age and not self.is_allowed_for_age(
+            entry, age=age, appearance=appearance, personality=personality
+        ):
             return None
         return entry
 
@@ -490,16 +698,37 @@ def resolve_allowed_portrait_by_filename(
     portrait_library: Any,
     filename: str,
     genre: str | None = "",
+    *,
+    enforce_age: bool = False,
+    age: int | None = None,
+    appearance: str = "",
+    personality: str = "",
 ) -> PortraitEntry | None:
     """按文件名复用立绘时的统一硬隔离校验（兼容测试桩对象）。"""
     if portrait_library is None or not filename:
         return None
     target_genre = genre or ""
     try:
-        return portrait_library.get_by_filename(filename, genre=target_genre)
+        return portrait_library.get_by_filename(
+            filename,
+            genre=target_genre,
+            enforce_age=enforce_age,
+            age=age,
+            appearance=appearance,
+            personality=personality,
+        )
     except TypeError:
-        entry = portrait_library.get_by_filename(filename)
-        is_allowed = getattr(portrait_library, "is_allowed_for_genre", None)
-        if entry is not None and callable(is_allowed) and not is_allowed(entry, target_genre):
-            return None
+        try:
+            entry = portrait_library.get_by_filename(filename, genre=target_genre)
+        except TypeError:
+            entry = portrait_library.get_by_filename(filename)
+            is_allowed = getattr(portrait_library, "is_allowed_for_genre", None)
+            if entry is not None and callable(is_allowed) and not is_allowed(entry, target_genre):
+                return None
+        if enforce_age and entry is not None:
+            is_age_allowed = getattr(portrait_library, "is_allowed_for_age", None)
+            if callable(is_age_allowed) and not is_age_allowed(
+                entry, age=age, appearance=appearance, personality=personality
+            ):
+                return None
         return entry

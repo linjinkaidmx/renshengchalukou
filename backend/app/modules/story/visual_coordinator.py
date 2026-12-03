@@ -353,14 +353,8 @@ class VisualCoordinatorMixin:
     def _collect_portrait_profiles(self, run: StoryRun, node: StoryNode) -> list:
         """收集出场角色：主角（账本 protagonist 的 AppearanceProfile）+ 配角（CharacterCard 的 appearance_hints）。"""
         from app.modules.media.image.entry import CharacterProfile
+        from app.modules.media.image.portrait_library import parse_age_hint
         import hashlib
-        import re
-
-        def _age_of(text) -> int | None:
-            if not text:
-                return None
-            m = re.search(r"(\d+)", str(text))
-            return int(m.group(1)) if m else None
 
         def _stable_seed(cid: str) -> int:
             """所有角色（含 character_cards 配角）都要确定性 seed，避免库耗尽走定制图时撞脸。"""
@@ -383,12 +377,16 @@ class VisualCoordinatorMixin:
                 personality = "，".join(
                     [*(p.traits or []), p.identity or "", p.background or ""]
                 )
+                age = (
+                    parse_age_hint(getattr(p.appearance, "age_range", None))
+                    or parse_age_hint(getattr(p, "age", None))
+                )
                 profiles.append(CharacterProfile(
                     character_id=p.person_id,
                     name=p.name or "主角",
                     gender=p.gender or "不指定",
                     appearance=self._appearance_to_text(p.appearance),
-                    age=_age_of(getattr(p.appearance, "age_range", None)),
+                    age=age,
                     genre=genre, style=visual_style, personality=personality,
                     art_family=art_family, seed=_stable_seed(p.person_id),
                 ))
@@ -396,7 +394,12 @@ class VisualCoordinatorMixin:
                 break
         for card in (node.character_cards or []):
             cid = card.character_id or f"char-{card.name}"
-            appearance = "，".join(card.appearance_hints) if card.appearance_hints else "普通外貌"
+            appearance = "，".join(
+                part for part in (
+                    card.age_hint or "",
+                    *(card.appearance_hints or []),
+                ) if str(part).strip()
+            ) or "普通外貌"
             personality = "，".join([*(getattr(card, "behavior_hints", None) or []),
                                      getattr(card, "identity_hint", "") or ""])
             profiles.append(CharacterProfile(
@@ -404,7 +407,7 @@ class VisualCoordinatorMixin:
                 name=card.name,
                 gender=getattr(card, "gender", "") or "不指定",
                 appearance=appearance,
-                age=_age_of(card.age_hint),
+                age=parse_age_hint(card.age_hint),
                 genre=genre, style=visual_style, personality=personality,
                 art_family=art_family, seed=_stable_seed(cid),
             ))
@@ -422,12 +425,16 @@ class VisualCoordinatorMixin:
             person = persons_by_id.get(cid)
             if person is None:
                 continue
+            age = (
+                parse_age_hint(getattr(person.appearance, "age_range", None))
+                or parse_age_hint(getattr(person, "age", None))
+            )
             profiles.append(CharacterProfile(
                 character_id=cid,
                 name=person.name or "配角",
                 gender=person.gender or "不指定",
                 appearance=self._appearance_to_text(person.appearance),
-                age=_age_of(getattr(person.appearance, "age_range", None)),
+                age=age,
                 genre=genre, style=visual_style,
                 personality="，".join([*(person.traits or []), person.identity or ""]),
                 art_family=art_family, seed=_stable_seed(cid),
@@ -493,7 +500,15 @@ class VisualCoordinatorMixin:
         if assigned and lib is not None:
             from app.modules.media.image.portrait_library import resolve_allowed_portrait_by_filename
 
-            if resolve_allowed_portrait_by_filename(lib, assigned, profile.genre) is None:
+            if resolve_allowed_portrait_by_filename(
+                lib,
+                assigned,
+                profile.genre,
+                enforce_age=True,
+                age=profile.age,
+                appearance=profile.appearance,
+                personality=profile.personality,
+            ) is None:
                 run.portrait_assignments.pop(cid, None)
                 assigned = None
         if assigned:

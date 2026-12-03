@@ -643,7 +643,13 @@ export function V2StoryPage() {
     return () => window.removeEventListener("pointerdown", unlock);
   }, [showOpeningGate]);
   const handlePrologueNext = useCallback(() => {
-    if (prologueFinished || !prologuePageDone) return;  // 流式中点击无效：不可加速
+    if (prologueFinished) return;
+    if (!prologuePageDone) {
+      // 第一次点击立刻补全当前页，第二次点击再翻页，不再卡死阅读节奏
+      prologueTypedRef.current = prologuePageText.length;
+      setPrologueTyped(prologuePageText.length);
+      return;
+    }
     playProloguePageTurn();
     if (prologuePageIdx < gateProloguePages.length - 1) {
       setProloguePageIdx((i) => i + 1);
@@ -651,7 +657,7 @@ export function V2StoryPage() {
     } else {
       setPrologueFinished(true);
     }
-  }, [prologueFinished, prologuePageDone, prologuePageIdx, gateProloguePages.length]);
+  }, [prologueFinished, prologuePageDone, prologuePageText.length, prologuePageIdx, gateProloguePages.length]);
 
   // 总超时兜底：后台出图偶发长时间不落定（>liveVisual 的 4 分钟轮询上限），
   // 正文就绪 4.5 分钟后强制放行，用题材默认图进游戏，绝不卡死。
@@ -1001,9 +1007,26 @@ export function V2StoryPage() {
                 </p>
                 <div className="v2-prologue-footer">
                   <span className="v2-prologue-page">第 {prologuePageIdx + 1} / {gateProloguePages.length} 页</span>
-                  {prologuePageDone && <span className="v2-prologue-next">▼ 点击继续</span>}
+                  {prologuePageDone ? (
+                    <span className="v2-prologue-next">▼ 点击继续</span>
+                  ) : (
+                    <span className="v2-prologue-fast-hint">点击显示整页</span>
+                  )}
                 </div>
               </div>
+              {openingActReady && openingAssetsReady && (
+                <button
+                  type="button"
+                  className="v2-prologue-skip"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    playProloguePageTurn();
+                    setPrologueFinished(true);
+                  }}
+                >
+                  跳过序章 →
+                </button>
+              )}
               <button
                 type="button"
                 className="v2-prologue-mute"
@@ -1175,7 +1198,7 @@ export function V2StoryPage() {
 
           {(galMode ? galDone : atLastPage || reviewItem) && (
             <>
-              {!reviewItem && (
+              {!reviewItem && !galMode && (
                 <div className="v2-sources">
                   {(node.source_refs ?? []).some((ref) => ref.origin_kind === "zhihu_post" && ref.url) ? (
                     <>
@@ -1183,14 +1206,17 @@ export function V2StoryPage() {
                       {(node.source_refs ?? [])
                         .filter((ref) => ref.origin_kind === "zhihu_post" && ref.url)
                         .map((ref) => (
-                          <a key={ref.source_id} href={ref.url} target="_blank" rel="noopener noreferrer">
-                            {ref.title || "查看原帖"}
-                          </a>
+                          <span key={ref.source_id} className="v2-source-inline">
+                            <a href={ref.url} target="_blank" rel="noopener noreferrer">
+                              {ref.title || "查看原帖"}
+                            </a>
+                            {ref.borrowed_detail ? `（借鉴：${ref.borrowed_detail}）` : ""}
+                          </span>
                         ))}
-                      <span>（剧情经 AI 改编，后续情节可能为预测续写）</span>
+                      <span>（剧情经 AI 改编与因果推演展开）</span>
                     </>
                   ) : (
-                    <span>本段为 AI 改编或预测续写，暂无可对应的知乎原帖链接。</span>
+                    <span>本段为 AI 依据因果账本推演续写，完整素材出处将在终局统一展示。</span>
                   )}
                 </div>
               )}

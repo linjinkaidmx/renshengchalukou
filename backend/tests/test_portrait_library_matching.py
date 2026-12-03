@@ -431,3 +431,172 @@ def test_non_horror_prefers_asian_portraits_over_western() -> None:
         rng=rng,
     )
     assert horror_hit is not None and PortraitLibrary.exclusive_genre_of(horror_hit) == "horror"
+
+
+def test_parse_age_hint_supports_chinese_and_numeric_formats() -> None:
+    """支持阿拉伯数字、区间及常见中文岁数/年龄段词的准确解析。"""
+    from app.modules.media.image.portrait_library import parse_age_hint
+
+    assert parse_age_hint(24) == 24
+    assert parse_age_hint("24岁") == 24
+    assert parse_age_hint("20-26岁") == 23
+    assert parse_age_hint("二十多岁") == 24
+    assert parse_age_hint("三十五岁") == 35
+    assert parse_age_hint("四十多岁") == 45
+    assert parse_age_hint("五十岁") == 50
+    assert parse_age_hint("六十多岁") == 65
+    assert parse_age_hint("七旬老人") == 75
+    assert parse_age_hint("青年") == 23
+    assert parse_age_hint("中老年") == 56
+    assert parse_age_hint("") is None
+    assert parse_age_hint("普通外貌") is None
+
+
+def test_strict_young_default_rejects_older_unless_explicitly_requested(tmp_path: Path) -> None:
+    """严格年龄限定：未明确要求中老年时必须选年轻人，严禁命中中老年立绘。"""
+    import asyncio
+    import json
+    import random
+
+    from app.modules.media.image.entry import CharacterProfile, StoryAssetGenerator
+    from app.modules.media.image.portrait_library import CHILD_AGE_GROUPS, OLDER_AGE_GROUPS
+    from app.modules.media.image.provider import LibraryOnlyProvider
+    from app.modules.media.image.service import AssetService
+
+    lib = PortraitLibrary(str(SHIPPED))
+    rng = random.Random(202612)
+
+    # 1. 未传年龄时，所有题材 + 无题材连续抽样：绝不命中中老年，也默认不命中幼儿/儿童
+    for genre in ("", "realistic", "romance", "healing", "angst", "uplift", "suspense", "horror", "fantasy"):
+        art_fam = "ink-wash" if genre == "fantasy" else ("photo-cinematic" if genre else "")
+        for gender in ("男", "女"):
+            for _ in range(40):
+                hit = lib.match(gender=gender, genre=genre, art_family=art_fam, rng=rng)
+                assert hit is not None, f"genre={genre} gender={gender} 不应无年轻立绘"
+                assert not PortraitLibrary.is_older_portrait(hit), (
+                    f"未要求中老年却抽中中老年立绘: genre={genre}, {hit.filename}"
+                )
+                assert hit.age_group not in OLDER_AGE_GROUPS
+                assert hit.age_group not in CHILD_AGE_GROUPS
+
+    # 2. 即使传了容易蹭中老年职业词的描述（如保安/出租车司机/道长/校长），但人物年轻或未要求中老年，绝不选中老年立绘
+    young_traps = [
+        dict(gender="男", age=28, genre="realistic", art_family="photo-cinematic", appearance="出租车司机", personality="健谈 踏实"),
+        dict(gender="男", age=26, genre="realistic", art_family="photo-cinematic", appearance="小区保安", personality="负责"),
+        dict(gender="男", age=25, genre="fantasy", art_family="ink-wash", appearance="道长 道袍", personality="沉稳"),
+        dict(gender="女", age=29, genre="realistic", art_family="anime-cel", appearance="校长", personality="干练"),
+        dict(gender="男", age=None, genre="suspense", art_family="photo-cinematic", appearance="侦探 锁匠", personality="机敏"),
+        dict(gender="女", age=None, genre="realistic", art_family="photo-cinematic", appearance="心理咨询师", personality="温和"),
+    ]
+    for kwargs in young_traps:
+        for _ in range(20):
+            hit = lib.match(**kwargs, rng=rng)
+            assert hit is not None
+            assert not PortraitLibrary.is_older_portrait(hit), f"{kwargs} 违规命中中老年立绘: {hit.filename}"
+
+    # 3. 明确要求中老年（数字年龄 >= 38、中文岁数或中老年称谓）时，正常允许匹配中老年立绘
+    older_explicit_cases = [
+        dict(gender="男", age=50, genre="realistic", art_family="photo-cinematic", appearance="出租车司机"),
+        dict(gender="女", age=68, genre="realistic", art_family="photo-cinematic", appearance="裁缝奶奶"),
+        dict(gender="男", age=None, genre="realistic", art_family="photo-cinematic", appearance="五十多岁退休大爷"),
+        dict(gender="女", age=None, genre="healing", art_family="anime-cel", appearance="慈祥奶奶，银发"),
+        dict(gender="男", age=58, genre="fantasy", art_family="ink-wash", appearance="宗门长老"),
+    ]
+    for kwargs in older_explicit_cases:
+        hit = lib.match(**kwargs, rng=rng)
+        assert hit is not None and PortraitLibrary.is_older_portrait(hit), (
+            f"明确中老年要求 {kwargs} 应命中中老年立绘，实际={getattr(hit, 'filename', None)}"
+        )
+
+    # 4. 库里仅剩中老年立绘时，未明确要求中老年必须返回 None（绝不退而求其次拿中老年顶替）
+    older_only_dir = tmp_path / "older_only_lib"
+    older_only_dir.mkdir()
+    older_stem = "910_中老年_男58岁_门卫大爷"
+    (older_only_dir / f"{older_stem}.webp").write_bytes(b"o")
+    (older_only_dir / "tags.json").write_text(
+        json.dumps({
+            "tags": {
+                older_stem: {
+                    "genres": ["realistic"],
+                    "styles": ["modern"],
+                    "art_family": "photo-cinematic",
+                    "vibe": ["稳重"],
+                    "traits": ["认真"],
+                    "roles": ["配角"],
+                    "keywords": ["大爷"],
+                }
+            }
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    older_only_lib = PortraitLibrary(str(older_only_dir))
+    assert older_only_lib.match(gender="男", genre="realistic", art_family="photo-cinematic") is None
+    assert older_only_lib.match(gender="男", age=25, genre="realistic", art_family="photo-cinematic") is None
+    assert older_only_lib.match(gender="男", age=58, genre="realistic", art_family="photo-cinematic") is not None
+
+    # 5. 旧存档复用防护：角色未要求中老年但带着旧的中老年 library_file，ensure_portrait 必须拦截并改配年轻立绘
+    assert lib.get_by_filename("64_中年_男50岁_出租车司机.webp", genre="realistic", enforce_age=True, age=25) is None
+    assert lib.get_by_filename("64_中年_男50岁_出租车司机.webp", genre="realistic", enforce_age=True, age=50) is not None
+
+    assets_dir = tmp_path / "assets_young_guard"
+    gen = StoryAssetGenerator(AssetService(LibraryOnlyProvider(assets_dir=str(assets_dir))), portrait_library=lib)
+    stale_profile = CharacterProfile(
+        character_id="p_young",
+        name="年轻司机",
+        gender="男",
+        age=26,
+        appearance="年轻男性，外套",
+        genre="realistic",
+        art_family="photo-cinematic",
+        library_file="64_中年_男50岁_出租车司机.webp",
+    )
+    res = asyncio.run(gen.ensure_portrait(stale_profile, "idle"))
+    assert "64_中年_男50岁_出租车司机" not in res.url
+    picked = lib.get_by_filename(stale_profile.library_file)
+    assert picked is not None and not PortraitLibrary.is_older_portrait(picked)
+
+
+def test_custom_generation_prompt_avoids_aging_tokens_when_young(tmp_path: Path) -> None:
+    """走定制生图兜底时，未明确中老年的角色 prompt 不得出现法令纹/细纹等显老词。"""
+    import asyncio
+    from app.modules.media.image.entry import CharacterProfile, StoryAssetGenerator
+
+    class _MemStore:
+        def get(self, _k):
+            return None
+        def set(self, _k, _v):
+            pass
+
+    class _FakeSvc:
+        def __init__(self, assets_dir):
+            self.provider = type("P", (), {"assets_dir": str(assets_dir)})()
+            self.store = _MemStore()
+            self.prompts = []
+
+        async def ensure(self, _key, req):
+            self.prompts.append(req.prompt)
+            return type("R", (), {"image_url": "placeholder://custom"})(), None
+
+    lib = PortraitLibrary(str(SHIPPED))
+    svc = _FakeSvc(tmp_path)
+    gen = StoryAssetGenerator(svc, style_version=1, portrait_library=lib)
+    all_male = {e.filename for e in lib.entries if e.gender == "男"}
+    for idx in range(12):
+        profile = CharacterProfile(
+            character_id=f"young_custom_{idx}",
+            name="主角",
+            gender="男",
+            age=None,
+            appearance="黑短发，白色衬衫",
+            genre="realistic",
+            art_family="photo-cinematic",
+            exclude_files=all_male,
+        )
+        asyncio.run(gen.ensure_portrait(profile, "idle"))
+
+    assert len(svc.prompts) == 12
+    for prompt in svc.prompts:
+        assert "法令纹明显" not in prompt
+        assert "眼角细纹" not in prompt
+        assert "轻微松弛" not in prompt
+        assert "年轻面容" in prompt

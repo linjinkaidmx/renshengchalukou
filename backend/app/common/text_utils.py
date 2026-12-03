@@ -444,13 +444,60 @@ def zhihu_post_url(value: str) -> str:
     return ""
 
 
-def source_card(post: Any) -> dict[str, Any]:
+_BACKGROUND_SOURCES = {"live_web", "web_fallback", "web_search", "local_corpus"}
+
+
+def infer_material_type(
+    post: Any,
+    origin_kind: str,
+    *,
+    material_type: str = "",
+) -> str:
+    """区分素材层级：知乎真实亲历 / 背景参考资料 / AI 推演续写 / 未核实。"""
+    explicit = str(material_type or "").strip()
+    if explicit in {"zhihu_experience", "background_info", "ai_extrapolation", "unverified"}:
+        return explicit
+    if origin_kind == "ai_prediction":
+        return "ai_extrapolation"
+    retrieval_source = str(getattr(post, "retrieval_source", "") or "").strip()
+    try:
+        story_signal = float(getattr(post, "story_signal", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        story_signal = 0.0
+    if origin_kind == "zhihu_post":
+        if retrieval_source in {"live_web", "web_fallback", "web_search"} or story_signal < 0.35:
+            return "background_info"
+        return "zhihu_experience"
+    if retrieval_source in _BACKGROUND_SOURCES:
+        return "background_info"
+    return "unverified"
+
+
+def compact_borrowed_detail(value: str, *, limit: int = 80) -> str:
+    cleaned = re.sub(r"\s+", " ", str(value or "")).strip(" \t\r\n—-·；;。")
+    if not cleaned:
+        return ""
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: max(1, limit - 1)].rstrip("，、；： ") + "…"
+
+
+def source_card(
+    post: Any,
+    *,
+    borrowed_detail: str = "",
+    material_type: str = "",
+) -> dict[str, Any]:
     """Convert existing RawPostItem / MaterialPack to a safe public citation."""
     sid = str(getattr(post, "content_id", "") or "")
     retrieval_source = str(getattr(post, "retrieval_source", "") or "")
     is_ai = retrieval_source in _AI_KINDS or sid.startswith("llm-")
     url = "" if is_ai else zhihu_post_url(str(getattr(post, "url", "") or ""))
     kind = "ai_prediction" if is_ai else ("zhihu_post" if url else "unverified")
+    resolved_type = infer_material_type(post, kind, material_type=material_type)
+    detail = compact_borrowed_detail(
+        borrowed_detail or getattr(post, "borrowed_detail", "") or ""
+    )
     return {
         "source_id": sid,
         "title": str(getattr(post, "title", "") or ""),
@@ -458,6 +505,8 @@ def source_card(post: Any) -> dict[str, Any]:
         "url": url,
         "retrieval_source": retrieval_source,
         "origin_kind": kind,
+        "material_type": resolved_type,
+        "borrowed_detail": detail,
     }
 
 
@@ -469,4 +518,6 @@ def unverified_source(sid: str) -> dict[str, Any]:
         "url": "",
         "retrieval_source": "",
         "origin_kind": "unverified",
+        "material_type": "unverified",
+        "borrowed_detail": "",
     }

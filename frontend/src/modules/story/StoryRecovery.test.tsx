@@ -538,4 +538,88 @@ describe("P0 archived story recovery", () => {
     expect(await screen.findByRole("heading", { name: "暂时无法读取结局" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重新读取结局" })).toBeInTheDocument();
   });
+
+  it("clicking prologue during typing reveals full page immediately, and skip button jumps to Gal Act 1 with inline source strip", async () => {
+    const OriginalImage = globalThis.Image;
+    globalThis.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+    } as unknown as typeof Image;
+
+    try {
+      current = run("opening");
+      let finishOpening!: (val: { run: StoryRun; node: StoryNode; choices: StoryNode["choices"] }) => void;
+      vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+        (_id, onEvent) =>
+          new Promise((resolve) => {
+            onEvent?.({
+              event: "prologue",
+              data: { pages: ["第一页是很长的开场画面描写，点击后应当立刻出完。", "第二页继续展开剧情。"] },
+            });
+            finishOpening = resolve;
+          }),
+      );
+
+      const { container } = openPage();
+      await waitFor(() => expect(finishOpening).toBeTypeOf("function"));
+      await waitFor(() => expect(container.querySelector(".v2-opening-gate.is-prologue")).not.toBeNull());
+
+      // 流式中第一次点击立刻显示整页（不翻到第 2 页）
+      fireEvent.click(container.querySelector(".v2-opening-gate.is-prologue")!);
+      expect(container.querySelector(".v2-prologue-page")?.textContent).toContain("1 / 2");
+      expect(container.querySelector(".v2-prologue-text")?.textContent).toContain(
+        "第一页是很长的开场画面描写，点击后应当立刻出完。",
+      );
+      expect(container.querySelector(".v2-prologue-next")).not.toBeNull();
+
+      // 让第一幕与视觉资源就绪
+      const firstActGalNode: StoryNode = {
+        ...root,
+        stage_kind: "intro",
+        speech_segments: [{
+          segment_id: "seg-1",
+          page_index: 0,
+          order: 1,
+          speaker_type: "character",
+          character_id: "p_npc",
+          speaker_name: "林晚",
+          beat_type: "dialogue",
+          text: "你好。",
+        }],
+        visual: { background: { url: "/assets/scenes/open.png" }, portraits: [], status: "ready" },
+        source_refs: [
+          {
+            source_id: "z-1",
+            title: "合租深夜写代码经历",
+            url: "https://www.zhihu.com/question/10/answer/20",
+            origin_kind: "zhihu_post",
+            material_type: "zhihu_experience",
+            borrowed_detail: "便利店楼下分吃关东煮的坦白",
+          },
+        ],
+      };
+      current = run("running", firstActGalNode);
+      await act(async () => {
+        finishOpening({ run: current, node: firstActGalNode, choices: firstActGalNode.choices });
+      });
+
+      // 开局就绪后出现「跳过序章 →」，点它直接进入 Gal 第一幕
+      const skipBtn = await waitFor(() => {
+        const btn = container.querySelector(".v2-prologue-skip");
+        expect(btn).not.toBeNull();
+        return btn!;
+      });
+      fireEvent.click(skipBtn);
+      await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
+
+      // 推进对白直到出现抉择层：即使命中知乎真实亲历，也不在选分支界面显示来源提示条（统一在终局展示）
+      fireEvent.click(container.querySelector(".gal-dialog")!);
+      await waitFor(() => expect(container.querySelector(".gal-choices-overlay")).not.toBeNull(), { timeout: 2500 });
+      expect(container.querySelector(".gal-source-strip")).toBeNull();
+      expect(container.textContent).not.toContain("知乎真实亲历");
+    } finally {
+      globalThis.Image = OriginalImage;
+    }
+  });
 });

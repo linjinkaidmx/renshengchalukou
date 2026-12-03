@@ -499,4 +499,62 @@ describe("V2EndingPage", () => {
     expect(await second.findByText("rewound-story")).toBeTruthy();
     expect(window.sessionStorage.getItem("sw_ending_revealed:run-end-1")).toBeNull();
   });
+
+  it("素材出处 Tab 按幕展示知乎真实亲历、借鉴细节与 AI 推演统计摘要", async () => {
+    const detailedRun = {
+      ...completedRun,
+      sources: [
+        {
+          source_id: "z-real-1",
+          title: "辞职后接外包扛过三个月",
+          author_name: "匿名答主",
+          url: "https://www.zhihu.com/question/88/answer/99",
+          origin_kind: "zhihu_post",
+          material_type: "zhihu_experience",
+          borrowed_detail: "约前同事在咖啡馆梳理两周外包单",
+          act_index: 1,
+          chosen_from_label: "",
+        },
+        {
+          source_id: "ai-act-2-1234",
+          title: "第 2 幕 · 围绕「先答应顶班」的 AI 推演续写",
+          author_name: "AI 因果推演",
+          url: "",
+          origin_kind: "ai_prediction",
+          material_type: "ai_extrapolation",
+          borrowed_detail: "本幕未命中高契合度知乎亲历原帖，由 AI 严格沿前文因果账本推演展开。",
+          act_index: 2,
+          chosen_from_label: "先答应顶班",
+        },
+      ],
+    } as unknown as StoryRun;
+
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: detailedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-end-1",
+      current_node_id: "node-2",
+      history: historyItems,
+    });
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockShareCard });
+
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/v2/ending/run-end-1", state: { skipEpilogue: true } }]}>
+        <Routes>
+          <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const sourcesTab = await screen.findByRole("tab", { name: /素材出处与续写/ });
+    fireEvent.click(sourcesTab);
+
+    expect(screen.getByText(/本局共关联 1 篇可核验知乎真实亲历 · 1 幕 AI 推演续写/)).toBeInTheDocument();
+    expect(screen.getByText("第 1 幕")).toBeInTheDocument();
+    expect(screen.getByText("第 2 幕 · 选「先答应顶班」")).toBeInTheDocument();
+    expect(screen.getByText("借鉴细节：约前同事在咖啡馆梳理两周外包单")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "辞职后接外包扛过三个月" })).toHaveAttribute(
+      "href",
+      "https://www.zhihu.com/question/88/answer/99",
+    );
+  });
 });

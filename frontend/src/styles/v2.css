@@ -1599,6 +1599,11 @@
   letter-spacing: 0.08em;
   animation: v2-prologue-next-pulse 1.6s ease-in-out infinite;
 }
+.v2-prologue-fast-hint {
+  color: rgba(38, 51, 45, 0.72);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
 @keyframes v2-prologue-next-pulse {
   50% { opacity: 0.45; }
 }
@@ -1636,6 +1641,36 @@
   border-color: rgba(33, 83, 77, 0.46) !important;
   color: #0d2521 !important;
   transform: translateY(-1px);
+}
+.v2-page .v2-opening-gate.is-prologue .v2-prologue-skip {
+  position: absolute !important;
+  top: 18px;
+  right: 132px;
+  padding: 7px 14px;
+  background: linear-gradient(180deg, rgba(33, 86, 82, 0.92), rgba(24, 65, 61, 0.96)) !important;
+  border: 1px solid rgba(201, 166, 118, 0.45) !important;
+  border-radius: 999px;
+  color: #faf4e6 !important;
+  font-family: var(--v2-serif);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  box-shadow: 0 4px 14px rgba(17, 42, 39, 0.16);
+  cursor: pointer;
+  z-index: 2;
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+.v2-page .v2-opening-gate.is-prologue .v2-prologue-skip:hover {
+  border-color: rgba(228, 204, 162, 0.8) !important;
+  transform: translateY(-1px);
+}
+@media (max-width: 600px) {
+  .v2-page .v2-opening-gate.is-prologue .v2-prologue-skip {
+    top: 14px;
+    right: 112px;
+    padding: 6px 11px;
+    font-size: 11.5px;
+  }
 }
 @media (max-width: 600px) {
   .v2-page .v2-opening-gate.is-prologue {
@@ -1740,6 +1775,12 @@
   font-weight: 400;
   letter-spacing: normal;
 }
+.v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-fast-hint {
+  color: rgba(201, 185, 138, 0.66);
+  font-size: 12px;
+  font-family: inherit;
+  letter-spacing: normal;
+}
 .v2-page .v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-mute {
   top: 18px;
   right: 22px;
@@ -1759,6 +1800,19 @@
   background: transparent !important;
   border-color: rgba(201, 185, 138, 0.6) !important;
   color: #e6d9b0 !important;
+  transform: none;
+}
+.v2-page .v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-skip {
+  background: rgba(201, 185, 138, 0.12) !important;
+  border: 1px solid rgba(201, 185, 138, 0.36) !important;
+  color: #e6d9b0 !important;
+  font-family: inherit;
+  font-weight: 400;
+  box-shadow: none;
+}
+.v2-page .v2-opening-gate.is-prologue.is-prologue-dark .v2-prologue-skip:hover {
+  background: rgba(201, 185, 138, 0.2) !important;
+  border-color: rgba(201, 185, 138, 0.7) !important;
   transform: none;
 }
 

@@ -1653,7 +1653,8 @@
       "genres": [
         "realistic",
         "healing",
-        "uplift"
+        "uplift",
+        "angst"
       ],
       "styles": [
         "modern"
@@ -1876,7 +1877,8 @@
       "genres": [
         "realistic",
         "romance",
-        "healing"
+        "healing",
+        "angst"
       ],
       "styles": [
         "modern"
@@ -2289,7 +2291,8 @@
       "genres": [
         "realistic",
         "romance",
-        "uplift"
+        "uplift",
+        "angst"
       ],
       "styles": [
         "modern"
@@ -2352,7 +2355,8 @@
       "genres": [
         "realistic",
         "healing",
-        "romance"
+        "romance",
+        "angst"
       ],
       "styles": [
         "modern"
@@ -2479,7 +2483,8 @@
       "genres": [
         "realistic",
         "romance",
-        "uplift"
+        "uplift",
+        "angst"
       ],
       "styles": [
         "modern"

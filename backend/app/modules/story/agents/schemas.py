@@ -253,6 +253,7 @@ class BranchRetrievalDecision(BaseModel):
     extra_posts: list[RawPostItem] = Field(default_factory=list)
     suitability_score: float = 0.0
     reason: str = ""
+    borrowed_detail: str = ""
     mode: Literal["zhihu_matched_blend", "llm_continuation_fallback"] = (
         "llm_continuation_fallback"
     )
