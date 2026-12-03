@@ -366,3 +366,68 @@ def test_legacy_unconstrained_match_breaks_ties_randomly() -> None:
         assert PortraitLibrary.exclusive_genre_of(hit) is None
         counts[hit.filename] += 1
     assert len(counts) >= 10, f"无约束抽样过于集中: {counts}"
+
+
+def test_non_horror_prefers_asian_portraits_over_western() -> None:
+    """除恐怖题材外，普通故事优先抽取亚洲人立绘；仅在亚洲耗尽或显式描述欧美时回退/选用欧美立绘。"""
+    import random
+
+    lib = PortraitLibrary(str(SHIPPED))
+    rng = random.Random(2026)
+
+    # 1. 普通写实 / 言情 / 治愈故事连续抽样 100 次：应 100% 命中非欧美（亚洲）立绘
+    for kwargs in (
+        dict(gender="女", age=24, genre="realistic", art_family="photo-cinematic", personality="温和 独立"),
+        dict(gender="男", age=28, genre="realistic", art_family="photo-cinematic", personality="务实 沉稳"),
+        dict(gender="女", age=24, genre="romance", art_family="photo-cinematic"),
+        dict(gender="男", age=28, genre="romance", art_family="photo-cinematic"),
+        dict(gender="女", age=25, genre="healing", art_family="photo-cinematic"),
+    ):
+        for _ in range(100):
+            hit = lib.match(**kwargs, rng=rng)
+            assert hit is not None
+            assert not PortraitLibrary.is_western(hit), (
+                f"{kwargs} 不应在仍有亚洲立绘时抽中欧美立绘 {hit.filename}"
+            )
+
+    # 2. 亚洲候选被 exclude 用尽（或仅存欧美候选）时应平滑回退而不返回 None
+    asian_romance_f = {
+        e.filename
+        for e in lib.entries
+        if e.gender == "女"
+        and (e.tags or {}).get("art_family") == "photo-cinematic"
+        and "romance" in (e.tags or {}).get("genres", [])
+        and not PortraitLibrary.is_western(e)
+    }
+    fallback_hit = lib.match(
+        gender="女",
+        age=25,
+        genre="romance",
+        art_family="photo-cinematic",
+        exclude=asian_romance_f,
+        rng=rng,
+    )
+    assert fallback_hit is not None
+    assert PortraitLibrary.is_western(fallback_hit)
+
+    # 3. 角色显式描述欧美特征时，允许直接选用对应欧美立绘
+    western_explicit = lib.match(
+        gender="男",
+        age=33,
+        genre="realistic",
+        art_family="photo-cinematic",
+        appearance="欧美男性，金发深目，背着相机摄影师",
+        rng=rng,
+    )
+    assert western_explicit is not None
+    assert PortraitLibrary.is_western(western_explicit)
+
+    # 4. 恐怖题材不受亚洲优先约束，仍能正常命中恐怖立绘
+    horror_hit = lib.match(
+        gender="女",
+        age=24,
+        genre="horror",
+        art_family="photo-cinematic",
+        rng=rng,
+    )
+    assert horror_hit is not None and PortraitLibrary.exclusive_genre_of(horror_hit) == "horror"

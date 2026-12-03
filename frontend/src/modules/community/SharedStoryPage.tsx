@@ -392,11 +392,13 @@ export function SharedStoryPage() {
     const topBanner = (
       <div className="sh-immerse-banner">
         <div className="sh-immerse-banner-info">
-          <strong>
-            《{post.title}》 · 第 {safeStepIdx + 1} / {chapters.length} 幕
-            {currentChapter.is_ending ? "（终章）" : ""}
-          </strong>
-          {currentChapter.time_marker && <span> · {currentChapter.time_marker}</span>}
+          <span className="sh-immerse-step">
+            第 {safeStepIdx + 1}/{chapters.length} 幕{currentChapter.is_ending ? " · 终章" : ""}
+          </span>
+          <strong className="sh-immerse-title">《{post.title}》</strong>
+          {currentChapter.time_marker && (
+            <span className="sh-immerse-time"> · {currentChapter.time_marker}</span>
+          )}
         </div>
         <div className="sh-immerse-banner-actions">
           {safeStepIdx > 0 && (

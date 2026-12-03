@@ -385,22 +385,33 @@
   max-width: none;
   background: #0a1816;
   color: #f5f0e5;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 .sh-immerse-shell {
-  position: relative;
-  width: 100vw;
-  height: 100vh;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   height: 100dvh;
   max-width: none;
   margin: 0;
   border-radius: 0;
   overflow: hidden;
   box-shadow: none;
+  z-index: 40;
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+}
+
+.sh-immerse-shell .gal {
+  width: 100%;
+  height: 100%;
 }
 
 .sh-immerse-shell .gal-top-banner {
-  max-width: min(680px, calc(100% - 24px));
+  max-width: min(700px, calc(100% - 24px));
 }
 
 .sh-immerse-shell .gal-top-banner .sh-immerse-banner {
@@ -409,20 +420,41 @@
 }
 
 .sh-immerse-banner-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   flex: 1 1 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.sh-immerse-step {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(201, 166, 118, 0.2);
+  border: 1px solid rgba(226, 188, 126, 0.42);
+  color: #f6dcb0;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.3;
   white-space: nowrap;
 }
 
-.sh-immerse-shell .gal-top-banner .sh-immerse-banner-info strong {
+.sh-immerse-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: #fbf2de;
 }
 
-.sh-immerse-shell .gal-top-banner .sh-immerse-banner-info span {
+.sh-immerse-time {
+  flex-shrink: 0;
   font-size: 12px;
   color: rgba(235, 214, 178, 0.85);
+  white-space: nowrap;
 }
 
 .sh-immerse-shell .gal-top-banner .sh-mini-btn {
@@ -433,6 +465,7 @@
   border: 1px solid rgba(201, 166, 118, 0.36);
   background: rgba(25, 58, 53, 0.78);
   color: #f5f0e5;
+  white-space: nowrap;
   transition: background 180ms ease, border-color 180ms ease;
 }
 
@@ -459,22 +492,119 @@
 
 @media (max-width: 640px) {
   .sh-immerse-shell .gal-top-banner {
-    padding: 8px 12px;
-    max-width: calc(100% - 16px);
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    left: 8px;
+    right: 8px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    padding: 6px 10px;
+    border-radius: 12px;
   }
 
   .sh-immerse-shell .gal-top-banner .sh-immerse-banner {
+    flex-wrap: nowrap;
+    gap: 6px;
     font-size: 12.5px;
-    gap: 8px;
   }
 
-  .sh-immerse-banner-info {
-    flex-basis: 100%;
+  .sh-immerse-time {
+    display: none;
+  }
+
+  .sh-immerse-title {
+    font-size: 12.5px;
+  }
+
+  .sh-immerse-banner-actions {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 5px;
   }
 
   .sh-immerse-shell .gal-top-banner .sh-mini-btn {
-    padding: 4px 10px;
+    min-height: 30px;
+    padding: 4px 9px;
     font-size: 11.5px;
+  }
+
+  .sh-immerse-shell .gal-hud {
+    top: calc(52px + env(safe-area-inset-top, 0px));
+    right: 8px;
+    gap: 5px;
+  }
+
+  .sh-immerse-shell .gal-hud-btn {
+    min-height: 28px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+  }
+
+  .sh-immerse-shell .gal-dialog {
+    left: 8px;
+    right: 8px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    min-height: 112px;
+    padding: 14px 16px 36px;
+  }
+
+  .sh-immerse-shell .gal-dialog-text {
+    font-size: calc(15px * var(--gal-font-scale, 1));
+    line-height: 1.68;
+    max-height: 24dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .sh-immerse-shell .gal-portrait {
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+    height: min(44%, 340px);
+    max-width: 52%;
+    left: 4px;
+  }
+
+  .sh-immerse-shell .gal-choices-overlay {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    bottom: calc(134px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100% - 230px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 10px 10px 12px;
+    border-radius: 16px;
+    background: rgba(9, 22, 19, 0.56);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  .sh-immerse-shell .gal-choice-strip {
+    padding: 11px 13px;
+    min-height: 44px;
+    font-size: 14px;
+  }
+
+  .sh-immerse-shell .gal-choice-title {
+    white-space: normal;
+    word-break: break-word;
+  }
+
+  .sh-immerse-shell .rj-complete-gal {
+    margin-top: 0;
+    padding: 16px;
+    border-radius: 14px;
+  }
+
+  .sh-immerse-shell .rj-complete-gal .sh-actions {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .sh-immerse-shell .rj-complete-gal .sh-btn-primary,
+  .sh-immerse-shell .rj-complete-gal .sh-btn-secondary {
+    width: 100%;
+    flex: none;
+    min-height: 44px;
   }
 }
 
@@ -859,5 +989,40 @@
 
   .sh-poster-frame {
     max-width: 360px;
+  }
+}
+
+@media (max-width: 640px) {
+  .sh-page {
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 12px calc(44px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .sh-topbar {
+    margin-bottom: 16px;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .sh-nav {
+    gap: 6px;
+  }
+
+  .sh-nav-link {
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+
+  .sh-mode-bar {
+    gap: 8px;
+  }
+
+  .sh-mode-btn {
+    min-height: 40px;
+    padding: 8px 13px;
+    font-size: 13px;
+  }
+
+  .sh-chapter-scene img {
+    height: 180px;
   }
 }

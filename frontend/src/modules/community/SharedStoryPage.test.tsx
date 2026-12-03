@@ -132,7 +132,7 @@ describe("SharedStoryPage", () => {
 
     // 切换到沉浸重走模式，锁定只能按旅人当年的选择走到终章
     fireEvent.click(screen.getByRole("button", { name: /沉浸重走（逐幕演绎）/ }));
-    expect(await screen.findByText(/第 1 \/ 2 幕/)).toBeInTheDocument();
+    expect(await screen.findByText(/第 1\/2 幕/)).toBeInTheDocument();
     const unpickedBtn = screen.getByRole("button", { name: /留在站台原地等/ });
     expect(unpickedBtn).toBeDisabled();
     const pickedBtn = screen.getByRole("button", { name: /先去便利店买伞/ });
@@ -268,7 +268,7 @@ describe("SharedStoryPage", () => {
     expect(container.querySelector("header.sh-topbar")).toBeNull();
     const stage = screen.getByRole("region", { name: "剧情舞台" });
     expect(stage).toBeInTheDocument();
-    expect(screen.getByText(/第 1 \/ 2 幕/)).toBeInTheDocument();
+    expect(screen.getByText(/第 1\/2 幕/)).toBeInTheDocument();
 
     // 推进第 1 幕台词：第一次跳过打字机，第二次触发 onDone 展示旅人当年抉择
     fireEvent.click(stage);
@@ -281,7 +281,7 @@ describe("SharedStoryPage", () => {
 
     // 点击当年所选进入第 2 幕终章并推完终章句子
     fireEvent.click(pickedChoice);
-    expect(await screen.findByText(/第 2 \/ 2 幕（终章）/)).toBeInTheDocument();
+    expect(await screen.findByText(/第 2\/2 幕 · 终章/)).toBeInTheDocument();
     const stage2 = screen.getByRole("region", { name: "剧情舞台" });
     fireEvent.click(stage2);
     fireEvent.click(stage2);

@@ -1150,7 +1150,7 @@ body:has(.gal) {
   }
 
   .gal-portrait {
-    bottom: 118px;
+    bottom: calc(118px + env(safe-area-inset-bottom, 0px));
     height: 42%;
     max-width: 48%;
   }
@@ -1161,7 +1161,7 @@ body:has(.gal) {
     left: 10px;
     right: 10px;
     width: auto;
-    bottom: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     min-height: 120px;
     padding: 16px 18px 40px;
     border-radius: 16px;
@@ -1201,9 +1201,11 @@ body:has(.gal) {
   .gal-choices-overlay {
     left: 10px;
     right: 10px;
-    bottom: 148px;
+    bottom: calc(148px + env(safe-area-inset-bottom, 0px));
     width: auto;
-    max-height: calc(100% - 202px);
+    max-height: calc(100% - 210px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
 }
 

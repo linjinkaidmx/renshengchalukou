@@ -173,9 +173,37 @@ class PortraitLibrary:
         "恋人", "导师", "祖母", "幼儿", "儿童", "少年", "少女", "青年", "壮年", "中年",
         "中老年", "老年",
     })
+    _WESTERN_QUERY_HINTS: tuple[str, ...] = (
+        "欧美", "外国", "西方", "金发", "蓝眼", "碧眼", "白人", "欧洲", "美国", "英国",
+        "混血", "洋人",
+    )
     # 阶段二（2026-11-29 启用）：补图 100 张已入库并打标（写实 68 + 水墨 32），
     # 逐题材男女覆盖验证充足，异族立绘直接不进候选池，画风与背景真正锁死。
     ART_FAMILY_STRICT = True
+
+    @classmethod
+    def is_western(cls, entry: PortraitEntry) -> bool:
+        """判断立绘是否标注为欧美建模/画风（ethnicity == 'western'）。"""
+        return str((entry.tags or {}).get("ethnicity") or "").strip().lower() == "western"
+
+    @classmethod
+    def wants_western(cls, appearance: str = "", personality: str = "") -> bool:
+        """判断外貌或人设描述中是否明确要求欧美特征。"""
+        text = f"{appearance or ''} {personality or ''}".lower()
+        return any(hint in text for hint in cls._WESTERN_QUERY_HINTS)
+
+    @classmethod
+    def _prefer_asian_if_needed(
+        cls,
+        entries: list[PortraitEntry],
+        *,
+        prefer_asian: bool,
+    ) -> list[PortraitEntry]:
+        """非恐怖且未显式要求欧美特征时，优先仅保留非欧美（亚洲）立绘；耗尽时回退原池。"""
+        if not prefer_asian or not entries:
+            return entries
+        asian = [e for e in entries if not cls.is_western(e)]
+        return asian or entries
 
     @classmethod
     def exclusive_genre_of(cls, entry: PortraitEntry) -> str | None:
@@ -338,6 +366,9 @@ class PortraitLibrary:
         if not candidates:
             return None
 
+        norm_genre = normalize_genre(genre)
+        prefer_asian = norm_genre != "horror" and not self.wants_western(appearance, personality)
+
         # 2. 无题材/风格/人设输入：保持旧版行为（性别 + 年龄段最接近，同距离均等随机打破顺序偏置）
         if not genre and not style and not personality and not appearance:
             if age is not None:
@@ -349,12 +380,15 @@ class PortraitLibrary:
                     e for e in pool
                     if abs((e.age if e.age is not None else 999) - age) == min_diff
                 ]
-                return chooser.choice(best_age)
-            return chooser.choice(candidates)
+                return chooser.choice(
+                    self._prefer_asian_if_needed(best_age, prefer_asian=prefer_asian)
+                )
+            return chooser.choice(
+                self._prefer_asian_if_needed(candidates, prefer_asian=prefer_asian)
+            )
 
         # 3. 题材硬门槛：显式传了题材却库里一张都不命中（如 horror 没有专用立绘），
         #    直接返回 None 走定制生图，不拿别的题材硬凑。
-        norm_genre = normalize_genre(genre)
         valid_genres = {"realistic", "romance", "healing", "angst", "uplift",
                         "suspense", "horror", "fantasy"}
         if norm_genre in valid_genres and not any(
@@ -416,7 +450,7 @@ class PortraitLibrary:
 
         if is_clear_match:
             top = [entry for total, _, _, _, _, entry in struct_pool if total == best_in_struct]
-            return chooser.choice(top)
+            return chooser.choice(self._prefer_asian_if_needed(top, prefer_asian=prefer_asian))
 
         # 限定不明显：在同结构层内取合理年龄窗的合格候选池近似等概率随机抽样
         best_age_bonus = max(item[4] for item in struct_pool)
@@ -434,6 +468,7 @@ class PortraitLibrary:
                 minor_pool = [e for e in broad_pool if e.age is not None and e.age <= 17]
                 if minor_pool:
                     broad_pool = minor_pool
+        broad_pool = self._prefer_asian_if_needed(broad_pool, prefer_asian=prefer_asian)
         return chooser.choice(broad_pool)
 
     def get_by_filename(self, filename: str, *, genre: str | None = None) -> PortraitEntry | None:
