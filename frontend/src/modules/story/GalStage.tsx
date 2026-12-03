@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Ledger, SpeechSegment, VisualScene } from "../../shared/types";
 import type { DialogThemeId } from "./dialogThemes";
 import { hideBrokenImg } from "../../shared/imgFallback";
@@ -55,6 +55,8 @@ interface GalStageProps {
 export const TYPE_SPEEDS = [30, 12, 60] as const; // 中 / 快 / 慢，逐字间隔毫秒
 export const SPEED_LABELS = ["中速", "快速", "慢速"] as const;
 const GAL_SEGMENT_MAX_CHARS = 78;
+const CHOICE_TAP_GUARD_MS = 400;
+const CHOICE_TAP_RADIUS_PX = 28;
 const GAL_NARRATION_LINE_CHARS = 42;
 const GAL_NARRATION_MAX_LINES = 4;
 const GAL_NARRATION_MAX_CHARS = GAL_NARRATION_LINE_CHARS * GAL_NARRATION_MAX_LINES; // 168
@@ -566,7 +568,7 @@ export function GalStage({
   }, [stageKey, idx, queue.length]);
   useEffect(() => {
     if (done) onDoneRef.current?.();
-  }, [done]);
+  }, [stageKey, done]);
 
   const advance = useCallback(() => {
     if (loadingMessage) return;
@@ -841,6 +843,7 @@ export function GalStage({
 
   const [ripple, setRipple] = useState<{ id: number; x: number; y: number } | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const lastReadingTap = useRef<{ stage: string; at: number; x: number; y: number } | null>(null);
 
   const triggerDialogRipple = useCallback(
     (clientX?: number, clientY?: number) => {
@@ -861,6 +864,27 @@ export function GalStage({
 
   const uniqueBgUrls = useMemo(() => Array.from(new Set(bgUrls)), [bgUrls]);
 
+  function advanceFromClick(event: MouseEvent<HTMLElement>) {
+    if (!done && !loadingMessage && event.detail > 0) {
+      lastReadingTap.current = { stage: stageKey, at: performance.now(), x: event.clientX, y: event.clientY };
+    }
+    triggerDialogRipple(event.clientX, event.clientY);
+    advance();
+  }
+
+  function guardChoiceClick(event: MouseEvent<HTMLElement>) {
+    const tap = lastReadingTap.current;
+    // 只拦截翻页后落在原处的连点。换个位置、用键盘或从存档回来时，都能直接选。
+    if (
+      done && event.detail > 0 && tap?.stage === stageKey &&
+      performance.now() - tap.at < CHOICE_TAP_GUARD_MS &&
+      Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= CHOICE_TAP_RADIUS_PX
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
   if (!queue.length) return null;
 
   return (
@@ -868,10 +892,7 @@ export function GalStage({
       className="gal"
       data-dialog-theme={dialogTheme}
       aria-label="剧情舞台"
-      onClick={(e) => {
-        triggerDialogRipple(e.clientX, e.clientY);
-        advance();
-      }}
+      onClick={advanceFromClick}
     >
       <div className="gal-bg-stack" aria-hidden="true">
         {!currentBgLoaded ? (
@@ -944,6 +965,7 @@ export function GalStage({
         <div
           className={`gal-choices-overlay ${collapsed ? "is-collapsed" : ""}`}
           inert={collapsed}
+          onClickCapture={guardChoiceClick}
           onClick={(e) => e.stopPropagation()}
         >
           {choicesOverlay}
@@ -988,8 +1010,7 @@ export function GalStage({
             disabled={Boolean(loadingMessage)}
             onClick={(event) => {
               event.stopPropagation();
-              triggerDialogRipple(event.clientX, event.clientY);
-              advance();
+              advanceFromClick(event);
             }}
           >
             <span aria-hidden="true">
