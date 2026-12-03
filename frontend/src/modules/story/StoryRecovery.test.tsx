@@ -40,6 +40,27 @@ const openPage = (path = "/v2/story/saved") => render(
 const failed = () => screen.findByRole("heading", { name: "故事生成中断" });
 const retry = () => screen.getByRole("button", { name: "继续生成故事" });
 
+async function openChallengeChoices() {
+  const normal = { ...root.choices[0], choice_id: "normal", label: "沿河离开" };
+  current = run("running", {
+    ...child,
+    speech_segments: [{ segment_id: "last", page_index: 0, order: 1, speaker_type: "narrator", character_id: null, text: "你站在河边。" }],
+    choices: [
+      { ...normal, choice_id: "challenge", label: "上桥", minigame: { type: "timing_strike", title: "过桥", config: {}, failure_choice_id: "spare" } },
+      { ...normal, choice_id: "spare", label: "等船" },
+      normal,
+    ],
+  });
+  openPage();
+  const stage = await screen.findByLabelText("剧情舞台");
+  fireEvent.click(stage);
+  return {
+    stage: within(stage),
+    challenge: await within(stage).findByRole("button", { name: /上桥/ }),
+    ordinary: within(stage).getByRole("button", { name: /沿河离开/ }),
+  };
+}
+
 beforeEach(() => {
   localStorage.clear();
   window.scrollTo = vi.fn();
@@ -53,6 +74,59 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("P0 archived story recovery", () => {
+  it("挑战只启动一次，取消后迟到的旧结果不会打开关卡或解锁新请求", async () => {
+    type StartResult = Awaited<ReturnType<typeof v2Api.startMinigame>>;
+    let finishOld!: (result: StartResult) => void;
+    let failNew!: (reason: Error) => void;
+    const start = vi.spyOn(v2Api, "startMinigame")
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockImplementationOnce(() => new Promise((_, reject) => { failNew = reject; }));
+    const { stage, challenge, ordinary } = await openChallengeChoices();
+    fireEvent.click(challenge);
+    fireEvent.click(challenge);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(stage.getByRole("status")).toHaveTextContent("正在进入挑战关卡");
+    expect(ordinary).toBeDisabled();
+    fireEvent.click(stage.getByRole("button", { name: "取消进入" }));
+    expect(start.mock.calls[0][4]?.aborted).toBe(true);
+    expect(ordinary).toBeEnabled();
+    expect(localStorage.getItem("lks-v2-minigame:saved")).toBeNull();
+    fireEvent.click(challenge);
+    const savedRequest = localStorage.getItem("lks-v2-minigame:saved");
+    await act(async () => finishOld({ session: {
+      session_id: "old", run_id: "saved", node_id: child.node_id, choice_id: "challenge",
+      game_type: "timing_strike", title: "过桥", status: "pending", challenge_payload: {},
+      failure_choice_id: "spare", result: null, resolved_choice_id: null, next_node_id: null,
+      expires_at: "", created_at: "", completed_at: null,
+    } }));
+    expect(challenge).toBeDisabled();
+    expect(localStorage.getItem("lks-v2-minigame:saved")).toBe(savedRequest);
+    await act(async () => failNew(new Error("暂时连不上关卡")));
+    expect(stage.getByRole("alert")).toHaveTextContent("暂时连不上关卡");
+    expect(challenge).toBeEnabled();
+    expect(ordinary).toBeEnabled();
+    expect(stage.getByRole("button", { name: /等船/ })).toBeDisabled();
+  });
+
+  it("进入挑战超时后，仍可在原地选择普通分支", async () => {
+    const start = vi.spyOn(v2Api, "startMinigame").mockImplementation(() => new Promise(() => {}));
+    const choose = vi.spyOn(v2Api, "chooseStream").mockResolvedValue({ node: root, status: "running", completed: false, ending: null });
+    const { stage, challenge, ordinary } = await openChallengeChoices();
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(challenge);
+      act(() => vi.advanceTimersByTime(15_000));
+      expect(start.mock.calls[0][4]?.aborted).toBe(true);
+      expect(stage.getByRole("alert")).toHaveTextContent("进入挑战超时");
+      expect(ordinary).toBeEnabled();
+      await act(async () => fireEvent.click(ordinary));
+      expect(choose).toHaveBeenCalledTimes(1);
+      expect(choose.mock.calls[0][2].choice_id).toBe("normal");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reopens a failed quick opening, shows repeated failures, disables double retry and retains the run ID", async () => {
     current = run("opening");
     let failAgain!: (reason: Error) => void;
