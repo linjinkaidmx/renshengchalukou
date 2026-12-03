@@ -1092,3 +1092,43 @@ class StoryRun(BaseModel):
         from app.modules.story.schemas import archive_fields
         data.update(archive_fields(self))
         return data
+
+    def archive_dump(self) -> dict[str, Any]:
+        """档案列表轻量序列化：只保留列表卡片、封面与进度所需元数据，剥离正文/分镜/账本等大字段。"""
+        from app.modules.story.schemas import archive_fields
+
+        slim_nodes: dict[str, Any] = {}
+        for nid in dict.fromkeys((self.tree.root_id, self.tree.current_node_id)):
+            if not nid:
+                continue
+            node = self.tree.nodes.get(nid)
+            if node is None:
+                continue
+            bg_url = (node.visual.background or {}).get("url") if node.visual else None
+            slim_nodes[nid] = {
+                "node_id": node.node_id,
+                "depth": node.depth,
+                "genre": node.genre,
+                "is_ending": node.is_ending,
+                "visual": {"background": {"url": bg_url}} if bg_url else None,
+            }
+
+        data: dict[str, Any] = {
+            "run_id": self.run_id,
+            "status": self.status,
+            "entry_mode": self.entry_mode,
+            "share_title": self.share_title,
+            "created_at": self.created_at.isoformat(),
+            "updated_at": self.updated_at.isoformat(),
+            "intent": self.intent.model_dump(mode="json") if self.intent else None,
+            "budget": self.budget.model_dump(mode="json"),
+            "ending_text": self.ending_text[:300] if self.status == "completed" else "",
+            "tree": {
+                "run_id": self.tree.run_id or self.run_id,
+                "root_id": self.tree.root_id,
+                "current_node_id": self.tree.current_node_id,
+                "nodes": slim_nodes,
+            },
+        }
+        data.update(archive_fields(self))
+        return data

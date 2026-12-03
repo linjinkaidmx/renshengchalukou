@@ -378,12 +378,170 @@
   color: #5b5346;
 }
 
+.sh-page.is-immerse-gal {
+  padding: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  max-width: none;
+  background: #0a1816;
+  color: #f5f0e5;
+}
+
 .sh-immerse-shell {
-  max-width: 1080px;
-  margin: 0 auto;
-  border-radius: 20px;
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  margin: 0;
+  border-radius: 0;
   overflow: hidden;
-  box-shadow: 0 22px 48px rgba(18, 28, 24, 0.22);
+  box-shadow: none;
+}
+
+.sh-immerse-shell .gal-top-banner {
+  max-width: min(680px, calc(100% - 24px));
+}
+
+.sh-immerse-shell .gal-top-banner .sh-immerse-banner {
+  width: 100%;
+  color: #f6dcb0;
+}
+
+.sh-immerse-banner-info {
+  min-width: 0;
+  flex: 1 1 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sh-immerse-shell .gal-top-banner .sh-immerse-banner-info strong {
+  color: #fbf2de;
+}
+
+.sh-immerse-shell .gal-top-banner .sh-immerse-banner-info span {
+  font-size: 12px;
+  color: rgba(235, 214, 178, 0.85);
+}
+
+.sh-immerse-shell .gal-top-banner .sh-mini-btn {
+  min-height: 0;
+  padding: 5px 12px;
+  font-size: 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(201, 166, 118, 0.36);
+  background: rgba(25, 58, 53, 0.78);
+  color: #f5f0e5;
+  transition: background 180ms ease, border-color 180ms ease;
+}
+
+.sh-immerse-shell .gal-top-banner .sh-mini-btn:hover {
+  background: rgba(36, 86, 79, 0.94);
+  border-color: rgba(228, 204, 162, 0.64);
+}
+
+.sh-immerse-shell .gal-top-banner .sh-mini-btn.is-primary {
+  background: linear-gradient(180deg, #c9a676 0%, #b58f5e 100%);
+  border-color: rgba(245, 240, 229, 0.38);
+  color: #122925;
+}
+
+.sh-immerse-shell .gal-top-banner .sh-mini-btn.is-primary:hover {
+  background: linear-gradient(180deg, #d7b789 0%, #c29b68 100%);
+}
+
+@media (max-width: 1400px) {
+  .sh-immerse-shell .gal-top-banner {
+    top: 56px;
+  }
+}
+
+@media (max-width: 640px) {
+  .sh-immerse-shell .gal-top-banner {
+    padding: 8px 12px;
+    max-width: calc(100% - 16px);
+  }
+
+  .sh-immerse-shell .gal-top-banner .sh-immerse-banner {
+    font-size: 12.5px;
+    gap: 8px;
+  }
+
+  .sh-immerse-banner-info {
+    flex-basis: 100%;
+  }
+
+  .sh-immerse-shell .gal-top-banner .sh-mini-btn {
+    padding: 4px 10px;
+    font-size: 11.5px;
+  }
+}
+
+/* 自包含 Gal 沉浸重走选项与终章收束卡片样式（不依赖 ReplayJourneyPage.css） */
+.sh-immerse-shell .rj-gal-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sh-immerse-shell .rj-choices-head {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f3dbb2;
+}
+
+.sh-immerse-shell .gal-choice-strip.is-replay-picked {
+  border-color: rgba(228, 204, 162, 0.85);
+  box-shadow: 0 10px 26px rgba(3, 14, 12, 0.48), inset 0 0 0 1px rgba(228, 204, 162, 0.45);
+}
+
+.sh-immerse-shell .gal-choice-strip.is-replay-locked {
+  opacity: 0.44;
+  cursor: not-allowed;
+  filter: grayscale(0.45);
+}
+
+.sh-immerse-shell .gal-choice-strip.is-replay-locked:hover {
+  transform: none;
+}
+
+.sh-immerse-shell .rj-complete-gal {
+  margin-top: 12px;
+  padding: 20px 22px;
+  border-radius: 16px;
+  border: 1px solid rgba(228, 204, 162, 0.48);
+  background: linear-gradient(145deg, rgba(16, 40, 35, 0.94), rgba(10, 25, 22, 0.96));
+  color: #f6efe2;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 18px 42px rgba(3, 12, 10, 0.56);
+}
+
+.sh-immerse-shell .rj-complete-gal h3 {
+  margin: 0 0 8px;
+  font-family: "Noto Serif SC", serif;
+  font-size: 19px;
+  color: #fbf4e6;
+}
+
+.sh-immerse-shell .rj-complete-gal p {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: rgba(240, 232, 214, 0.88);
+}
+
+.sh-immerse-shell .rj-complete-gal .sh-btn-primary {
+  background: linear-gradient(180deg, #d2af7c 0%, #b8915c 100%);
+  color: #112622;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+
+.sh-immerse-shell .rj-complete-gal .sh-btn-secondary {
+  border-color: rgba(228, 204, 162, 0.4);
+  background: rgba(25, 58, 53, 0.72);
+  color: #f5f0e5;
 }
 
 .sh-immerse-card {

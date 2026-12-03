@@ -12,6 +12,7 @@ import {
   type TreeNodeStatus,
 } from "./treeLayout";
 import { useV2Store } from "./store";
+import { clearEndingRevealed, ENDING_DIRECT_STATE } from "./endingRevealState";
 import type { BranchHistoryItem, Choice, StoryNode, StoryRun, TreeView } from "../../shared/types";
 import "./TreePage.css";
 
@@ -147,6 +148,7 @@ export function V2TreePage() {
     setActionError(null);
     try {
       await v2Api.rewind(runId, nodeId);
+      clearEndingRevealed(runId);
       nav(`/v2/story/${encodeURIComponent(runId)}`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "回退失败，请稍后重试");
@@ -159,6 +161,8 @@ export function V2TreePage() {
   const backTarget = isCompleted
     ? `/v2/ending/${encodeURIComponent(runId)}`
     : `/v2/story/${encodeURIComponent(runId)}`;
+  const navigateBack = () =>
+    nav(backTarget, isCompleted ? { state: ENDING_DIRECT_STATE } : undefined);
 
   if (error || loading || !tree || !layout) {
     return (
@@ -172,7 +176,7 @@ export function V2TreePage() {
           busyActionLabel="正在加载脉络…"
           retryLabel="重新加载分支地图"
           onRetry={handleRetry}
-          onBack={() => nav(backTarget)}
+          onBack={navigateBack}
         />
       </main>
     );
@@ -264,7 +268,7 @@ export function V2TreePage() {
           <button
             type="button"
             className="v2-tree-back-btn"
-            onClick={() => nav(backTarget)}
+            onClick={navigateBack}
           >
             {isCompleted ? "← 回到结局" : "← 回到故事"}
           </button>
@@ -720,7 +724,7 @@ export function V2TreePage() {
                     onClick={() => {
                       const parentId = selectedNode.parent_id;
                       if (!parentId) return;
-                      if (parentId === tree.current_node_id) nav(backTarget);
+                      if (parentId === tree.current_node_id) navigateBack();
                       else void onRewindHere(parentId);
                     }}
                   >
@@ -756,7 +760,7 @@ export function V2TreePage() {
                   <button
                     type="button"
                     className="v2-tree-action-primary"
-                    onClick={() => nav(backTarget)}
+                    onClick={navigateBack}
                   >
                     {isCompleted ? "查看终局页 →" : "继续当前剧情 →"}
                   </button>

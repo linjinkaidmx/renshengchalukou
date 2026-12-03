@@ -226,3 +226,162 @@ def test_list_owned_runs_handles_large_payloads(tmp_path):
     fresh = StoryRunStore(db_path)
     owned = fresh.list_owned_runs(anon_token="tok-1", limit=100)
     assert [r.run_id for r in owned] == [f"run_big_{i}" for i in range(6)]
+
+
+@pytest.mark.asyncio
+async def test_list_stories_returns_lightweight_archive_dump(tmp_path, monkeypatch):
+    import json
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.modules import api_v2_router
+    from app.common import deps
+    from app.modules.story.models import (
+        Beat,
+        SceneSpec,
+        SpeechSegment,
+        StoryNode,
+        StoryTree,
+        VisualAsset,
+        VisualPlan,
+    )
+
+    monkeypatch.setenv("STRICT_LLM", "false")
+    monkeypatch.setenv("ENABLE_ZHIHU_CLI", "false")
+    monkeypatch.setenv("ENABLE_WEB_FALLBACK", "false")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    monkeypatch.setenv("ARK_API_KEY", "")
+    monkeypatch.setattr(deps, "_RUNS", StoryRunStore(tmp_path / "runs.db"))
+    app = FastAPI()
+    app.include_router(api_v2_router)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        create_resp = await client.post(
+            "/api/v2/stories",
+            json={"intent": {"situation": "深夜归途", "genre": "realistic", "duration_estimate": "5分钟"}},
+        )
+        run_id = create_resp.json()["run"]["run_id"]
+        run = deps._RUNS.get(run_id)
+        assert run is not None
+
+        big_text = "街灯下影子拉得很长。" * 400
+        beats = [
+            Beat(scene_id="street_night", page_index=0, mode="narration", text=big_text)
+            for _ in range(40)
+        ]
+        segs = [SpeechSegment(segment_id=f"seg_{i}", page_index=0, text="别回头。") for i in range(10)]
+        root_node = StoryNode(
+            node_id="n_root",
+            run_id=run_id,
+            depth=0,
+            genre="realistic",
+            narrative=big_text,
+            pages=[big_text],
+            speech_segments=segs,
+            visual_plan=VisualPlan(scenes=[SceneSpec(scene_id="street_night", anchor_id="street_night")], beats=beats),
+            visual=VisualAsset(background={"url": "/assets/bg_root.webp", "status": "ready"}, status="ready"),
+        )
+        mid_node = StoryNode(
+            node_id="n_mid",
+            run_id=run_id,
+            parent_id="n_root",
+            depth=1,
+            genre="realistic",
+            narrative=big_text,
+            pages=[big_text],
+            speech_segments=segs,
+            visual_plan=VisualPlan(beats=beats),
+            visual=VisualAsset(background={"url": "/assets/bg_mid.webp", "status": "ready"}, status="ready"),
+        )
+        cur_node = StoryNode(
+            node_id="n_cur",
+            run_id=run_id,
+            parent_id="n_mid",
+            depth=2,
+            genre="realistic",
+            is_ending=True,
+            narrative=big_text,
+            pages=[big_text],
+            speech_segments=segs,
+            visual_plan=VisualPlan(beats=beats),
+            visual=VisualAsset(background={"url": "/assets/bg_cur.webp", "status": "ready"}, status="ready"),
+        )
+        run.status = "completed"
+        run.title = "深夜归途"
+        run.ending_text = big_text
+        run.sources = [{"source_id": "s1", "title": "参考帖", "content_text": big_text}]
+        run.tree = StoryTree(
+            run_id=run_id,
+            root_id="n_root",
+            current_node_id="n_cur",
+            nodes={"n_root": root_node, "n_mid": mid_node, "n_cur": cur_node},
+        )
+        deps._RUNS.save(run)
+
+        expected_public = run.public_dump()
+        full_bytes = len(json.dumps(expected_public, ensure_ascii=False).encode("utf-8"))
+        resp = await client.get("/api/v2/stories")
+        assert resp.status_code == 200
+        listed = resp.json()["runs"]
+        assert len(listed) == 1
+        item = listed[0]
+        slim_bytes = len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
+
+        assert item["run_id"] == run_id
+        assert item["title"] == expected_public["title"]
+        assert item["story_type"] == expected_public["story_type"]
+        assert item["opening_preview"] == expected_public["opening_preview"]
+        assert item["current_stage"] == 2
+        assert item["total_stages"] >= 0
+        assert item["last_played_at"]
+        assert item["tree"]["root_id"] == "n_root"
+        assert item["tree"]["current_node_id"] == "n_cur"
+        assert set(item["tree"]["nodes"].keys()) == {"n_root", "n_cur"}
+        assert item["tree"]["nodes"]["n_root"]["visual"]["background"]["url"] == "/assets/bg_root.webp"
+        assert item["tree"]["nodes"]["n_cur"]["visual"]["background"]["url"] == "/assets/bg_cur.webp"
+        assert len(item["ending_text"]) <= 300
+
+        for heavy_key in ("ledger", "sources", "blueprint", "visual_bible", "scene_registry"):
+            assert heavy_key not in item
+        for node_stub in item["tree"]["nodes"].values():
+            for heavy_node_key in ("narrative", "pages", "speech_segments", "visual_plan"):
+                assert heavy_node_key not in node_stub
+
+        assert slim_bytes < 5000
+        assert slim_bytes * 20 < full_bytes
+
+
+def test_visual_plan_fallback_deduplicates_beats_per_page():
+    from app.modules.story.agents.visual import VisualPlanAgent
+    from app.modules.story.models import IdentityAnchor, Ledger, SpeechSegment
+
+    agent = VisualPlanAgent.__new__(VisualPlanAgent)
+    pages = [
+        "---SCENE:书坊_夜_雨---\n第一页正文，共有不少台词。",
+        "---SCENE:书坊_晨_晴---\n第二页正文，同样有多句对话。",
+    ]
+    # 故意构造：第 0 页 5 条、第 1 页 4 条，且混入一条无法对齐原文的 segment 触发 all_text_kept=False 降级
+    segs = [
+        SpeechSegment(segment_id="s0", page_index=0, text="不存在于原文中的改写台词"),
+        SpeechSegment(segment_id="s1", page_index=0, text="第一页正文"),
+        SpeechSegment(segment_id="s2", page_index=0, text="共有不少台词"),
+        SpeechSegment(segment_id="s3", page_index=0, text="第一页正文"),
+        SpeechSegment(segment_id="s4", page_index=0, text="共有不少台词"),
+        SpeechSegment(segment_id="s5", page_index=1, text="第二页正文"),
+        SpeechSegment(segment_id="s6", page_index=1, text="同样有多句对话"),
+        SpeechSegment(segment_id="s7", page_index=1, text="第二页正文"),
+        SpeechSegment(segment_id="s8", page_index=1, text="同样有多句对话"),
+    ]
+    plan = agent.build_plan(
+        node_id="n1",
+        pages=pages,
+        speech_segments=segs,
+        bible=None,
+        scene_registry={},
+        ledger=Ledger(anchor=IdentityAnchor(protagonist_name="林晚", gender="女", age="22", world="realistic")),
+        path_id="root",
+    )
+    assert len(plan.beats) == 2
+    assert [b.page_index for b in plan.beats] == [0, 1]
+    assert plan.beats[0].text == "第一页正文，共有不少台词。"
+    assert plan.beats[1].text == "第二页正文，同样有多句对话。"

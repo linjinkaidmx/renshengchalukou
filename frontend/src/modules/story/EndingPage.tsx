@@ -8,7 +8,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { formatReadingParagraphs, paginateNarrative } from "../../shared/paginateNarrative";
 import { v2Api } from "../../shared/api";
 import { BranchHistoryRail } from "./BranchHistoryRail";
@@ -40,6 +40,11 @@ import {
 } from "../music/typingSound";
 import type { BgmTrackView, BranchHistoryItem, ShareCardData, StoryRun } from "../../shared/types";
 import { useReviewNode } from "./useReviewNode";
+import {
+  clearEndingRevealed,
+  hasRevealedEnding,
+  markEndingRevealed,
+} from "./endingRevealState";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import "./EndingPage.css";
@@ -79,6 +84,7 @@ function sliceParagraphsByChars(
 export function V2EndingPage() {
   const { runId = "" } = useParams();
   const nav = useNavigate();
+  const location = useLocation();
   const [run, setRun] = useState<StoryRun | null>(null);
   const [history, setHistory] = useState<BranchHistoryItem[]>([]);
   const [reviewNodeId, setReviewNodeId] = useReviewNode();
@@ -87,8 +93,14 @@ export function V2EndingPage() {
   const [error, setError] = useState<string | null>(null);
   const loadingRef = useRef(false);
 
+  const skipEpilogue =
+    Boolean((location.state as { skipEpilogue?: boolean } | null)?.skipEpilogue) ||
+    hasRevealedEnding(runId);
+
   // 三幕节奏状态：epilogue（黑屏流式「后来」）→ epilogue-out（淡出）→ poster（终局海报渐显）→ revealed（按键与卷宗渐显）
-  const [phase, setPhase] = useState<EndingPhase>(() => (reviewNodeId ? "revealed" : "epilogue"));
+  const [phase, setPhase] = useState<EndingPhase>(() =>
+    reviewNodeId || skipEpilogue ? "revealed" : "epilogue",
+  );
   const [epilogueIdx, setEpilogueIdx] = useState(0);
   const [epilogueTyped, setEpilogueTyped] = useState(0);
   const [autoTurn, setAutoTurn] = useState(false);
@@ -253,6 +265,12 @@ export function V2EndingPage() {
   }, [activeCard.cover_url]);
 
   const effectivePhase: EndingPhase = reviewItem ? "revealed" : phase;
+
+  useEffect(() => {
+    if (effectivePhase === "revealed" && !reviewItem && run?.run_id === runId) {
+      markEndingRevealed(runId);
+    }
+  }, [effectivePhase, reviewItem, run?.run_id, runId]);
 
   // ---------------- 阶段 1：黑屏流式「后来」 ----------------
   const safeEpilogueIdx = Math.min(epilogueIdx, Math.max(0, endingPages.length - 1));
@@ -464,6 +482,7 @@ export function V2EndingPage() {
     setBusy(true);
     try {
       await v2Api.rewind(runId, targetNodeId);
+      clearEndingRevealed(runId);
       nav(`/v2/story/${runId}`);
     } finally {
       setBusy(false);
@@ -663,7 +682,7 @@ export function V2EndingPage() {
             type="button"
             className="v2-link"
             tabIndex={controlsVisible ? 0 : -1}
-            onClick={() => nav("/v2/community")}
+            onClick={() => nav("/v2/community", { state: { fromEndingRunId: runId } })}
           >
             社区广场
           </button>
@@ -932,7 +951,7 @@ export function V2EndingPage() {
                         type="button"
                         className="v2-ending-btn-sub"
                         tabIndex={controlsVisible ? 0 : -1}
-                        onClick={() => nav("/v2/community")}
+                        onClick={() => nav("/v2/community", { state: { fromEndingRunId: runId } })}
                       >
                         逛逛社区广场
                       </button>

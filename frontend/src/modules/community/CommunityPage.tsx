@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { v2Api } from "../../shared/api";
 import { FALLBACK_GENRES } from "../../shared/genres";
 import { POSTER_THEMES } from "./sharePosterRenderer";
+import { ENDING_DIRECT_STATE } from "../story/endingRevealState";
 import type { CommunityPost } from "../../shared/types";
 import "./CommunityPage.css";
 
@@ -21,6 +22,9 @@ function formatPostDate(iso: string): string {
 
 export function CommunityPage() {
   const nav = useNavigate();
+  const location = useLocation();
+  const fromEndingRunId =
+    (location.state as { fromEndingRunId?: string } | null)?.fromEndingRunId || "";
   const [searchParams, setSearchParams] = useSearchParams();
   const initialGenre = searchParams.get("genre") || "all";
   const initialSort = searchParams.get("sort") === "popular" ? "popular" : "latest";
@@ -136,6 +140,15 @@ export function CommunityPage() {
           </div>
         </Link>
         <nav className="cm-nav" aria-label="社区导航">
+          {fromEndingRunId && (
+            <Link
+              className="cm-nav-link"
+              to={`/v2/ending/${encodeURIComponent(fromEndingRunId)}`}
+              state={ENDING_DIRECT_STATE}
+            >
+              ← 返回结局页
+            </Link>
+          )}
           <Link className="cm-nav-link" to="/v2">首页</Link>
           <Link className="cm-nav-link" to="/v2/archives#story-archives">我的档案</Link>
           <Link className="cm-nav-cta" to="/v2/guide">开启新故事</Link>

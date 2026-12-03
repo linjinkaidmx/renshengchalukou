@@ -500,15 +500,27 @@ class VisualPlanAgent(DynamicLLMAgent):
                     )
                 )
 
-        # 说话人识别没对齐原文时，降级为整页旁白，保证"拼回去等于原文"这条硬约束。
+        # 说话人识别没对齐原文时，按 page_index 去重降级为每页 1 条整页旁白，
+        # 既保证"拼回去等于原文"，也避免同一页随台词数量被复制成数百份导致载荷膨胀。
         if not all_text_kept:
-            beats = [
-                Beat(scene_id=b.scene_id, page_index=b.page_index, mode="narration",
-                     text=strip_scene_marks(pages[b.page_index])[0], speaker_id=None,
-                     expression="idle", slot="")
-                for b in beats
-                if b.page_index < len(pages)
-            ]
+            fallback_beats: list[Beat] = []
+            seen_pages: set[int] = set()
+            for b in beats:
+                if b.page_index >= len(pages) or b.page_index in seen_pages:
+                    continue
+                seen_pages.add(b.page_index)
+                fallback_beats.append(
+                    Beat(
+                        scene_id=b.scene_id,
+                        page_index=b.page_index,
+                        mode="narration",
+                        text=strip_scene_marks(pages[b.page_index])[0],
+                        speaker_id=None,
+                        expression="idle",
+                        slot="",
+                    )
+                )
+            beats = fallback_beats
 
         # 站位：出场的角色左右交替，方便前端叠立绘。
         for i, beat in enumerate(beats):

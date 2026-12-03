@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../../shared/api";
 import type { BranchHistoryItem, StoryRun } from "../../shared/types";
@@ -113,8 +113,11 @@ describe("ReplayJourneyPage", () => {
       </MemoryRouter>,
     );
 
-    // 第 1 幕展示正文，结尾展示全部 3 个选项，仅当年选中的 c2 可点击
+    // 第 1 幕展示正文，不渲染顶部篇章铭牌条（仅保留右侧操作栏），结尾展示全部 3 个选项
     expect(await screen.findByText("雨点打在站台雨棚上。")).toBeTruthy();
+    expect(document.querySelector(".v2-ctrl-plaque")).toBeNull();
+    expect(screen.queryByText(/来时路 1\/3 幕/)).toBeNull();
+    expect(screen.getByRole("button", { name: "设置与导航" })).toBeTruthy();
 
     const opt1 = screen.getByRole("button", { name: /先打个电话问清楚/ }) as HTMLButtonElement;
     const opt2 = screen.getByRole("button", { name: /先去便利店买把伞/ }) as HTMLButtonElement;
@@ -157,5 +160,33 @@ describe("ReplayJourneyPage", () => {
     });
     expect(await screen.findByText("live-story-route")).toBeTruthy();
     expect(spyChoose).not.toHaveBeenCalled();
+  });
+
+  it("点击返回结局页时携带 skipEpilogue 状态直返当前终局页", async () => {
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-replay-1",
+      current_node_id: "n3",
+      history: replayHistory,
+    });
+
+    function EndingProbe() {
+      const loc = useLocation();
+      const skip = Boolean((loc.state as { skipEpilogue?: boolean } | null)?.skipEpilogue);
+      return <div>{skip ? "ending-direct-ok" : "ending-with-epilogue"}</div>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={["/v2/replay/run-replay-1"]}>
+        <Routes>
+          <Route path="/v2/replay/:runId" element={<ReplayJourneyPage />} />
+          <Route path="/v2/ending/:runId" element={<EndingProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("雨点打在站台雨棚上。")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "返回结局页" }));
+    expect(await screen.findByText("ending-direct-ok")).toBeTruthy();
   });
 });

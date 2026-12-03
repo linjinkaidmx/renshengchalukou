@@ -90,3 +90,279 @@ def test_score_entry_weights_genre_above_keywords() -> None:
     genre_score = lib.score_entry(e, genre="suspense")
     keyword_score = lib.score_entry(e, appearance="短发")
     assert genre_score > keyword_score
+
+
+def test_horror_portraits_strictly_bound_to_horror_genre_only(tmp_path: Path) -> None:
+    """编码层强制隔离：恐怖题材立绘只能由 horror 故事调用，任何非恐怖题材（含空题材）一律硬拦截。"""
+    import asyncio
+    import json
+
+    from app.modules.media.image.entry import CharacterProfile, StoryAssetGenerator
+    from app.modules.media.image.provider import LibraryOnlyProvider
+    from app.modules.media.image.service import AssetService
+
+    lib = PortraitLibrary(str(SHIPPED))
+    horror_stems = {
+        "103_青年_女24岁_夜班护士",
+        "104_中老年_男60岁_守墓人",
+        "105_中年_男45岁_废弃学校保安",
+        "106_壮年_女32岁_通灵师",
+        "107_中老年_女58岁_占卜师",
+        "108_老年_男72岁_诡异老住户",
+        "109_青年_女22岁_失踪者家属",
+        "110_壮年_男34岁_邪教信徒",
+        "111_青年_男20岁_精神病院病人",
+        "112_中年_女41岁_凶宅中介",
+        "113_青年_女23岁_灵异电台主播",
+        "114_少女_女17岁_人偶感少女",
+    }
+    horror_files = {f"{stem}.webp" for stem in horror_stems}
+
+    # 1. 真实库 tags.json 中：103~114 严格单标 horror + exclusive_genre；日常/悬疑角色不含 horror
+    for stem in horror_stems:
+        meta = lib.tags.get(stem, {})
+        assert meta.get("genres") == ["horror"], f"{stem} 应严格仅绑定 horror: {meta}"
+        assert meta.get("exclusive_genre") == "horror", f"{stem} 缺少 exclusive_genre=horror"
+    for e in lib.entries:
+        stem = e.filename.rsplit(".", 1)[0]
+        if stem not in horror_stems:
+            assert "horror" not in (e.tags.get("genres") or []), f"非恐怖立绘 {stem} 不应混标 horror"
+
+    # 2. 非恐怖题材 + 空题材：即使传入极度贴合恐怖立绘的性别/年龄/人设/外貌词，也绝不会匹配出恐怖立绘
+    non_horror_genres = ("realistic", "romance", "healing", "angst", "uplift", "suspense", "fantasy", "")
+    probes = [
+        ("男", 72, "阴鸷 佝偻 古怪", "白发 驼背 老住户"),
+        ("男", 60, "枯槁 阴郁 沉默", "守墓人 提灯 油布衣"),
+        ("男", 45, "紧张 多疑 疲惫", "保安 手电筒 废弃学校"),
+        ("男", 34, "狂热 空洞 阴森", "灰袍 护身符"),
+        ("男", 20, "迷离 恍惚 苍白", "病号服 绷带"),
+        ("女", 24, "空洞 惊惧 苍白", "护士服 手电筒 苍白"),
+        ("女", 32, "幽深 迷离 诡异", "暗紫长裙 水晶球 通灵师"),
+        ("女", 58, "诡谲 神秘 疏离", "占卜师 塔罗牌"),
+        ("女", 22, "恍惚 悲伤 绝望", "失踪 寻人启事"),
+        ("女", 41, "阴冷 虚伪 精致", "中介 西装 钥匙"),
+        ("女", 23, "紧张 压抑 不安", "耳机 录音笔 电台"),
+        ("女", 17, "空洞 诡谲 瓷白", "洋娃娃 连衣裙"),
+    ]
+    for genre in non_horror_genres:
+        for gender, age, personality, appearance in probes:
+            hit = lib.match(
+                gender=gender,
+                age=age,
+                appearance=appearance,
+                personality=personality,
+                genre=genre,
+                art_family="photo-cinematic",
+            )
+            if hit is not None:
+                assert hit.filename not in horror_files, (
+                    f"非恐怖题材 {genre!r} 违规命中恐怖立绘 {hit.filename}"
+                )
+
+    # 3. 恐怖题材（含中文写法）可正常命中恐怖立绘，且不会越界挑非恐怖立绘
+    hit_f = lib.match(gender="女", age=24, genre="horror", art_family="photo-cinematic", appearance="护士服")
+    assert hit_f is not None and hit_f.filename in horror_files
+    hit_m_zh = lib.match(gender="男", age=60, genre="恐怖", art_family="photo-cinematic", appearance="守墓人")
+    assert hit_m_zh is not None and hit_m_zh.filename in horror_files
+
+    # 4. 编码硬隔离验证（不依赖提示词/标签干净）：
+    #    即使临时库故意把恐怖立绘混标 ["horror", "realistic", "suspense"]，代码层仍必须禁止非恐怖题材选用
+    evil_horror = "901_老年_男72岁_测试鬼屋老人"
+    normal_man = "902_壮年_男30岁_测试普通白领"
+    evil_dir = tmp_path / "evil_lib"
+    evil_dir.mkdir()
+    (evil_dir / f"{evil_horror}.webp").write_bytes(b"h")
+    (evil_dir / f"{normal_man}.webp").write_bytes(b"n")
+    (evil_dir / "tags.json").write_text(
+        json.dumps(
+            {
+                "tags": {
+                    evil_horror: {
+                        "genres": ["horror", "realistic", "suspense"],
+                        "styles": ["modern"],
+                        "art_family": "photo-cinematic",
+                        "vibe": ["阴鸷"],
+                        "traits": ["阴鸷"],
+                        "roles": ["长辈"],
+                        "keywords": ["老住户", "阴鸷"],
+                    },
+                    normal_man: {
+                        "genres": ["realistic", "suspense"],
+                        "styles": ["modern"],
+                        "art_family": "photo-cinematic",
+                        "vibe": ["温和"],
+                        "traits": ["务实"],
+                        "roles": ["配角"],
+                        "keywords": ["衬衫"],
+                    },
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    evil_lib = PortraitLibrary(str(evil_dir))
+    assert evil_lib.match(gender="男", age=72, genre="realistic", appearance="阴鸷 老住户") is None
+    assert evil_lib.match(gender="男", age=72, genre="suspense", appearance="阴鸷 老住户") is None
+    legacy_hit = evil_lib.match(gender="男", age=72, genre="")
+    assert legacy_hit is not None and legacy_hit.filename == f"{normal_man}.webp"
+    assert evil_lib.match(gender="男", age=72, genre="horror").filename == f"{evil_horror}.webp"
+
+    # 5. 按文件名复用防护：非恐怖故事就算传入了恐怖立绘文件名，也会被 get_by_filename / ensure_portrait 拦截改配
+    assert evil_lib.get_by_filename(f"{evil_horror}.webp", genre="realistic") is None
+    assert evil_lib.get_by_filename(f"{evil_horror}.webp", genre="horror") is not None
+
+    assets_dir = tmp_path / "assets"
+    gen = StoryAssetGenerator(AssetService(LibraryOnlyProvider(assets_dir=str(assets_dir))), portrait_library=evil_lib)
+    forged_profile = CharacterProfile(
+        character_id="p_npc",
+        name="普通同事",
+        gender="男",
+        age=30,
+        appearance="衬衫",
+        genre="realistic",
+        art_family="photo-cinematic",
+        library_file=f"{evil_horror}.webp",
+    )
+    res = asyncio.run(gen.ensure_portrait(forged_profile, "idle"))
+    assert f"{evil_horror}.webp" not in res.url
+    assert forged_profile.library_file == f"{normal_man}.webp"
+
+
+def test_broad_match_distributes_evenly_across_stories() -> None:
+    """限定不明显时，同题材同画风不同故事应近似等概率抽取立绘，避免总锁定同一张。"""
+    import random
+    from collections import Counter
+
+    lib = PortraitLibrary(str(SHIPPED))
+    rng = random.Random(42)
+
+    scenarios = [
+        (
+            "realistic_f",
+            dict(
+                gender="女",
+                age=24,
+                genre="realistic",
+                art_family="photo-cinematic",
+                personality="温和 独立 偶尔焦虑",
+                appearance="24岁年轻女性，黑色中长发，简约日常穿搭，通勤衬衫",
+            ),
+            8,
+        ),
+        (
+            "fantasy_ancient_m",
+            dict(
+                gender="男",
+                age=26,
+                genre="fantasy",
+                style="ancient",
+                art_family="ink-wash",
+                personality="",
+                appearance="",
+            ),
+            6,
+        ),
+        (
+            "horror_f",
+            dict(
+                gender="女",
+                age=24,
+                genre="horror",
+                art_family="photo-cinematic",
+                personality="",
+                appearance="",
+            ),
+            4,
+        ),
+    ]
+
+    for label, kwargs, min_unique in scenarios:
+        counts: Counter[str] = Counter()
+        for _ in range(120):
+            hit = lib.match(**kwargs, rng=rng)
+            assert hit is not None
+            assert (hit.tags or {}).get("art_family") == kwargs["art_family"]
+            assert kwargs["genre"] in (hit.tags or {}).get("genres", [])
+            if kwargs["genre"] != "horror":
+                assert PortraitLibrary.exclusive_genre_of(hit) is None
+            counts[hit.filename] += 1
+
+        assert len(counts) >= min_unique, f"{label} 抽样种类过少: {counts}"
+        top_share = max(counts.values()) / 120.0
+        assert top_share <= 0.35, f"{label} 被单张立绘垄断 ({top_share:.1%}): {counts}"
+
+
+def test_clear_specific_match_remains_deterministic_on_target() -> None:
+    """有明确身份或强特征线索时，应稳定按匹配结果返回目标立绘。"""
+    import random
+
+    lib = PortraitLibrary(str(SHIPPED))
+    rng = random.Random(123)
+
+    for _ in range(30):
+        forensic = lib.match(
+            gender="女",
+            age=26,
+            genre="suspense",
+            art_family="photo-cinematic",
+            personality="冷静 理智 专注",
+            appearance="26岁法医，解剖服，手套，严肃",
+            rng=rng,
+        )
+        assert forensic is not None and "法医" in forensic.filename
+
+        nurse = lib.match(
+            gender="女",
+            age=24,
+            genre="horror",
+            art_family="photo-cinematic",
+            appearance="护士服",
+            rng=rng,
+        )
+        assert nurse is not None and nurse.filename == "103_青年_女24岁_夜班护士.webp"
+
+        gravedigger = lib.match(
+            gender="男",
+            age=60,
+            genre="horror",
+            art_family="photo-cinematic",
+            appearance="守墓人",
+            rng=rng,
+        )
+        assert gravedigger is not None and gravedigger.filename == "104_中老年_男60岁_守墓人.webp"
+
+        merc = lib.match(
+            gender="男",
+            age=27,
+            genre="suspense",
+            personality="硬朗 冷静",
+            rng=rng,
+        )
+        assert merc is not None and ("佣兵" in merc.filename or "警察" in merc.filename or "刑警" in merc.filename)
+
+        gentle = lib.match(
+            gender="女",
+            age=25,
+            genre="healing",
+            personality="温柔 体贴",
+            rng=rng,
+        )
+        assert gentle is not None and "温柔针织" in gentle.filename
+
+
+def test_legacy_unconstrained_match_breaks_ties_randomly() -> None:
+    """无题材/人设/年龄的兼容调用，应在合法非恐怖立绘中随机抽样而不锁定首张。"""
+    import random
+    from collections import Counter
+
+    lib = PortraitLibrary(str(SHIPPED))
+    rng = random.Random(7)
+    counts: Counter[str] = Counter()
+    for _ in range(80):
+        hit = lib.match(gender="女", rng=rng)
+        assert hit is not None
+        assert hit.gender == "女"
+        assert PortraitLibrary.exclusive_genre_of(hit) is None
+        counts[hit.filename] += 1
+    assert len(counts) >= 10, f"无约束抽样过于集中: {counts}"

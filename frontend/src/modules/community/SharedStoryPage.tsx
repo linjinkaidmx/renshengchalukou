@@ -4,6 +4,7 @@ import { formatReadingParagraphs, paginateNarrative } from "../../shared/paginat
 import { v2Api } from "../../shared/api";
 import { resolveDialogThemeForRun } from "../story/dialogThemes";
 import { GalStage } from "../story/GalStage";
+import { syncGalFontScale } from "../story/galFontScale";
 import { hideBrokenImg } from "../../shared/imgFallback";
 import { resolvePosterShareUrl } from "./shareCardUtils";
 import {
@@ -122,9 +123,16 @@ export function SharedStoryPage() {
 
   const safeStepIdx = Math.min(stepIdx, Math.max(0, chapters.length - 1));
   const currentChapter = chapters[safeStepIdx];
+  const currentSegs = currentChapter?.speech_segments ?? [];
+  const currentGalMode = currentSegs.some((s) => Boolean(s?.text?.trim()));
+  const immerseGalMode = Boolean(viewMode === "immerse" && hasFullStory && currentChapter && currentGalMode);
   const stageKey = currentChapter
     ? `${postId}:immerse:${immerseGen}:${currentChapter.node_id}`
     : `${postId}:immerse:empty`;
+
+  useEffect(() => {
+    syncGalFontScale();
+  }, []);
 
   useEffect(() => {
     if (viewMode === "immerse" && currentChapter?.bgm) {
@@ -267,8 +275,8 @@ export function SharedStoryPage() {
   const renderImmersiveStage = () => {
     if (!post || !currentChapter) return null;
     const genreId = currentChapter.genre || post.genre || "realistic";
-    const segs = currentChapter.speech_segments ?? [];
-    const galMode = segs.length > 0;
+    const segs = currentSegs;
+    const galMode = currentGalMode;
     const pages = paginateNarrative(currentChapter.narrative, currentChapter.pages);
     const pageIndex = pageState.key === stageKey ? pageState.index : 0;
     const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
@@ -362,8 +370,18 @@ export function SharedStoryPage() {
               className={inGal ? "gal-choice-strip is-replay-picked" : "sh-immerse-choice-btn is-picked"}
               onClick={() => jumpToImmerseStep(safeStepIdx + 1)}
             >
-              <span>
-                {currentChapter.next_chosen_label || "沿旅人轨迹继续下一幕"} · ✓ 旅人自定义抉择（继续）
+              {inGal && (
+                <span className="gal-choice-icon" aria-hidden="true">
+                  ✓
+                </span>
+              )}
+              <span className={inGal ? "gal-choice-body" : undefined}>
+                <span className={inGal ? "gal-choice-title" : undefined}>
+                  {currentChapter.next_chosen_label || "沿旅人轨迹继续下一幕"}
+                  <em className={inGal ? "gal-choice-tag" : undefined}>
+                    {inGal ? " · ✓ 旅人自定义抉择（继续）" : " · ✓ 旅人自定义抉择（继续）"}
+                  </em>
+                </span>
               </span>
             </button>
           )}
@@ -373,7 +391,7 @@ export function SharedStoryPage() {
 
     const topBanner = (
       <div className="sh-immerse-banner">
-        <div>
+        <div className="sh-immerse-banner-info">
           <strong>
             《{post.title}》 · 第 {safeStepIdx + 1} / {chapters.length} 幕
             {currentChapter.is_ending ? "（终章）" : ""}
@@ -447,20 +465,22 @@ export function SharedStoryPage() {
   };
 
   return (
-    <main className="sh-page">
-      <header className="sh-topbar">
-        <Link className="sh-brand" to="/v2/community">
-          <img src="/brand-logo.svg" alt="人生岔路口 Logo" />
-          <div>
-            <strong>人生岔路口</strong>
-            <span>完整故事分享</span>
+    <main className={immerseGalMode ? "sh-page is-immerse-gal" : "sh-page"}>
+      {!immerseGalMode && (
+        <header className="sh-topbar">
+          <Link className="sh-brand" to="/v2/community">
+            <img src="/brand-logo.svg" alt="人生岔路口 Logo" />
+            <div>
+              <strong>人生岔路口</strong>
+              <span>完整故事分享</span>
+            </div>
+          </Link>
+          <div className="sh-nav">
+            <Link className="sh-nav-link" to="/v2/community">社区广场</Link>
+            <Link className="sh-nav-link" to="/v2">开启我的岔路</Link>
           </div>
-        </Link>
-        <div className="sh-nav">
-          <Link className="sh-nav-link" to="/v2/community">社区广场</Link>
-          <Link className="sh-nav-link" to="/v2">开启我的岔路</Link>
-        </div>
-      </header>
+        </header>
+      )}
 
       {loading ? (
         <div className="sh-state" role="status">正在展开这段完整故事…</div>

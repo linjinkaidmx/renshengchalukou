@@ -489,6 +489,13 @@ class VisualCoordinatorMixin:
         """
         cid = profile.character_id
         assigned = run.portrait_assignments.get(cid)
+        lib = getattr(self._image_gen, "portrait_library", None) if self._image_gen is not None else None
+        if assigned and lib is not None:
+            from app.modules.media.image.portrait_library import resolve_allowed_portrait_by_filename
+
+            if resolve_allowed_portrait_by_filename(lib, assigned, profile.genre) is None:
+                run.portrait_assignments.pop(cid, None)
+                assigned = None
         if assigned:
             profile.library_file = assigned
         elif self._image_gen is not None and getattr(self._image_gen, "portrait_library", None):

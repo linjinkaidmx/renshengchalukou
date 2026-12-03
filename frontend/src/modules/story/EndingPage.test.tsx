@@ -7,6 +7,7 @@ import type { BranchHistoryItem, ShareCardData, StoryRun } from "../../shared/ty
 import { V2EndingPage } from "./EndingPage";
 
 beforeEach(() => {
+  window.sessionStorage.clear();
   vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
 });
 
@@ -22,6 +23,7 @@ async function finishPosterReveal() {
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
+  window.sessionStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -418,5 +420,83 @@ describe("V2EndingPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "回到结局 →" }));
     expect(container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("revealed");
     expect(screen.getByRole("button", { name: "编辑并分享" })).toBeTruthy();
+  });
+
+  it("携带 skipEpilogue 导航状态返回结局页时直接落到终局结算态，跳过黑屏「后来」", async () => {
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-end-1",
+      current_node_id: "node-2",
+      history: historyItems,
+    });
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockShareCard });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={[{ pathname: "/v2/ending/run-end-1", state: { skipEpilogue: true } }]}>
+        <Routes>
+          <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("button", { name: "编辑并分享" })).toBeTruthy();
+    expect(container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("revealed");
+    expect(screen.queryByLabelText("后来")).toBeNull();
+  });
+
+  it("已展开过终局后再次回到终局页直接落回当前终局页，手动点重看仍可重播，回退重选会重置标记", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-end-1",
+      current_node_id: "node-2",
+      history: historyItems,
+    });
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockShareCard });
+    vi.spyOn(v2Api, "rewind").mockResolvedValue({
+      node: { node_id: "node-1" } as never,
+      status: "running",
+      rewound_from_node_id: "node-2",
+      history: historyItems.slice(0, 1),
+    });
+
+    const first = render(
+      <MemoryRouter initialEntries={["/v2/ending/run-end-1"]}>
+        <Routes>
+          <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const skipBtn = await screen.findByRole("button", { name: "跳过直达终局 →" });
+    fireEvent.click(skipBtn);
+    await finishPosterReveal();
+    expect(first.container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("revealed");
+    first.unmount();
+
+    // 模拟从浏览器返回或其它页面再次进入同一局终局页（无 state）
+    const second = render(
+      <MemoryRouter initialEntries={["/v2/ending/run-end-1"]}>
+        <Routes>
+          <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+          <Route path="/v2/story/:runId" element={<div>rewound-story</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("button", { name: "编辑并分享" })).toBeTruthy();
+    expect(second.container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("revealed");
+    expect(second.container.querySelector("[aria-label='后来']")).toBeNull();
+
+    // 主动点击重看仍可播放「后来」
+    fireEvent.click(second.getByRole("button", { name: "重看「后来」" }));
+    expect(second.container.querySelector("main")?.getAttribute("data-ending-phase")).toBe("epilogue");
+
+    // 跳过后回退上一分支，会清除已展示标记
+    fireEvent.click(second.getByRole("button", { name: "跳过直达终局 →" }));
+    await finishPosterReveal();
+    fireEvent.click(second.getByRole("button", { name: "↩ 回退到上一分支重选结局" }));
+    expect(await second.findByText("rewound-story")).toBeTruthy();
+    expect(window.sessionStorage.getItem("sw_ending_revealed:run-end-1")).toBeNull();
   });
 });

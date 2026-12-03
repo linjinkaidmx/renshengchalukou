@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { v2Api } from "../../shared/api";
 import type { CommunityPost } from "../../shared/types";
@@ -110,5 +110,30 @@ describe("CommunityPage", () => {
     });
     expect(screen.queryByText("《茶馆旧灯》")).toBeNull();
     expect(screen.getByText("《四号站台的倒影》")).toBeTruthy();
+  });
+
+  it("从终局页进入社区广场时提供直返当前终局页入口并携带 skipEpilogue", async () => {
+    vi.spyOn(v2Api, "listCommunityPosts").mockResolvedValue({ posts: samplePosts, total: samplePosts.length });
+
+    function EndingProbe() {
+      const loc = useLocation();
+      const skip = Boolean((loc.state as { skipEpilogue?: boolean } | null)?.skipEpilogue);
+      return <div>{skip ? "community-back-to-ending-direct" : "community-back-with-epilogue"}</div>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/v2/community", state: { fromEndingRunId: "run-end-9" } }]}>
+        <Routes>
+          <Route path="/v2/community" element={<CommunityPage />} />
+          <Route path="/v2/ending/:runId" element={<EndingProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("《茶馆旧灯》")).toBeTruthy();
+    const backLink = screen.getByRole("link", { name: /返回结局页/ });
+    expect(backLink).toHaveAttribute("href", "/v2/ending/run-end-9");
+    fireEvent.click(backLink);
+    expect(await screen.findByText("community-back-to-ending-direct")).toBeTruthy();
   });
 });

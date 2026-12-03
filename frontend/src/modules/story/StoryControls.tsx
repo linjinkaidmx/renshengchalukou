@@ -17,8 +17,9 @@ export function useBgmMuted(): [boolean, () => void] {
 }
 
 interface StoryControlsProps {
-  genreLabel: string;
+  genreLabel?: string;
   progressText?: string;
+  hidePlaque?: boolean;
   /** Gal 模式才有自动/速度/朗读/收字；普通阅读模式只有朗读/音乐。 */
   galMode: boolean;
   auto?: boolean;
@@ -111,8 +112,9 @@ function IconSettings() {
 }
 
 export function StoryControls({
-  genreLabel,
+  genreLabel = "",
   progressText,
+  hidePlaque = false,
   galMode,
   auto = false,
   speedIdx = 0,
@@ -135,18 +137,20 @@ export function StoryControls({
       role="toolbar"
       aria-label="阅读控制"
     >
-      <div className="v2-ctrl-plaque" aria-label="当前篇章信息">
-        <span className="v2-ctrl-plaque-dot" aria-hidden="true" />
-        <span className="v2-ctrl-badge v2-ctrl-genre" title={genreLabel}>
-          {genreLabel}
-        </span>
-        {progressText && (
-          <>
-            <span className="v2-ctrl-plaque-sep" aria-hidden="true" />
-            <span className="v2-ctrl-badge is-progress">{progressText}</span>
-          </>
-        )}
-      </div>
+      {!hidePlaque && (
+        <div className="v2-ctrl-plaque" aria-label="当前篇章信息">
+          <span className="v2-ctrl-plaque-dot" aria-hidden="true" />
+          <span className="v2-ctrl-badge v2-ctrl-genre" title={genreLabel}>
+            {genreLabel}
+          </span>
+          {progressText && (
+            <>
+              <span className="v2-ctrl-plaque-sep" aria-hidden="true" />
+              <span className="v2-ctrl-badge is-progress">{progressText}</span>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="v2-ctrl-dock">
         {galMode && (

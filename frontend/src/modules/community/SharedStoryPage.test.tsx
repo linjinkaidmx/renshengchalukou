@@ -203,4 +203,94 @@ describe("SharedStoryPage", () => {
     await waitFor(() => expect(download).toHaveBeenCalledTimes(2));
     expect(encodePng).toHaveBeenLastCalledWith(paint.mock.calls[3][0]);
   });
+
+  it("带逐句字幕的分享进入 Gal 沉浸重走时全屏隐藏顶栏、推进展示抉择，并可退出回全文连读", async () => {
+    const galChapters: BranchHistoryItem[] = [
+      {
+        ...chapters[0],
+        visual: {
+          status: "ready",
+          background: { url: "/bg-fallback/realistic.webp" },
+          extra_backgrounds: [],
+          portraits: [
+            { character_id: "char-1", url: "/assets/portrait.webp", slot: "left", state: "idle", status: "ready" },
+          ],
+        },
+        speech_segments: [
+          {
+            segment_id: "seg-1",
+            order: 0,
+            page_index: 0,
+            speaker_type: "character",
+            character_id: "char-1",
+            speaker_name: "林晚",
+            beat_type: "dialogue",
+            text: "雨要下大了，别站在檐外。",
+          },
+        ],
+      },
+      {
+        ...chapters[1],
+        visual: {
+          status: "ready",
+          background: { url: "/bg-fallback/realistic.webp" },
+          extra_backgrounds: [],
+          portraits: [],
+        },
+        speech_segments: [
+          {
+            segment_id: "seg-2",
+            order: 0,
+            page_index: 0,
+            speaker_type: "narrator",
+            character_id: null,
+            beat_type: "narration",
+            text: "第二天清晨，积水映出晴天。",
+          },
+        ],
+      },
+    ];
+
+    vi.spyOn(v2Api, "getCommunityPost").mockResolvedValue({
+      post: mockPost,
+      story: { ...mockStory, chapters: galChapters },
+    });
+
+    const { container } = renderSharedStory();
+
+    const enterBtn = await screen.findByRole("button", { name: /沉浸重走（逐幕演绎）/ });
+    expect(container.querySelector("header.sh-topbar")).not.toBeNull();
+    fireEvent.click(enterBtn);
+
+    // 进入 Gal 沉浸重走：挂载全屏类并隐藏外层文章顶栏，渲染剧情舞台与顶部横幅
+    const mainEl = container.querySelector("main");
+    expect(mainEl?.className).toContain("is-immerse-gal");
+    expect(container.querySelector("header.sh-topbar")).toBeNull();
+    const stage = screen.getByRole("region", { name: "剧情舞台" });
+    expect(stage).toBeInTheDocument();
+    expect(screen.getByText(/第 1 \/ 2 幕/)).toBeInTheDocument();
+
+    // 推进第 1 幕台词：第一次跳过打字机，第二次触发 onDone 展示旅人当年抉择
+    fireEvent.click(stage);
+    fireEvent.click(stage);
+
+    const lockedChoice = await screen.findByRole("button", { name: /留在站台原地等/ });
+    const pickedChoice = screen.getByRole("button", { name: /先去便利店买伞/ });
+    expect(lockedChoice).toBeDisabled();
+    expect(pickedChoice).not.toBeDisabled();
+
+    // 点击当年所选进入第 2 幕终章并推完终章句子
+    fireEvent.click(pickedChoice);
+    expect(await screen.findByText(/第 2 \/ 2 幕（终章）/)).toBeInTheDocument();
+    const stage2 = screen.getByRole("region", { name: "剧情舞台" });
+    fireEvent.click(stage2);
+    fireEvent.click(stage2);
+    expect(await screen.findByText("这段人生岔路已重走至终章")).toBeInTheDocument();
+
+    // 退出沉浸回到全文连读，恢复顶栏并移除全屏类
+    fireEvent.click(screen.getByRole("button", { name: /退出沉浸 · 返回全文/ }));
+    expect(mainEl?.className).not.toContain("is-immerse-gal");
+    expect(container.querySelector("header.sh-topbar")).not.toBeNull();
+    expect(screen.getByRole("article", { name: "完整故事全文" })).toBeInTheDocument();
+  });
 });

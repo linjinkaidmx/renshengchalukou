@@ -201,7 +201,13 @@ class StoryAssetGenerator:
             return None
         entry = None
         if profile.library_file:
-            entry = self.portrait_library.get_by_filename(profile.library_file)
+            from .portrait_library import resolve_allowed_portrait_by_filename
+
+            entry = resolve_allowed_portrait_by_filename(
+                self.portrait_library, profile.library_file, profile.genre
+            )
+            if entry is None:
+                profile.library_file = ""
         if entry is None:
             entry = self.portrait_library.match(
                 profile.gender, profile.age, profile.appearance,

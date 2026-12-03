@@ -595,7 +595,7 @@ async def get_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str,
 @router.get("/stories")
 async def list_stories(actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     runs = deps._RUNS.list_owned_runs(user_id=actor.user_id, anon_token=actor.anon_token)
-    return {"runs": [r.public_dump() for r in runs]}
+    return {"runs": [r.archive_dump() for r in runs]}
 
 
 @router.delete("/stories/{run_id}")

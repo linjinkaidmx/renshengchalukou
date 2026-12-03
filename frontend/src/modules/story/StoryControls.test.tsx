@@ -102,4 +102,22 @@ describe("StoryControls", () => {
     expect(container.querySelector(".v2-ctrl-dock")).toBeTruthy();
     expect(container.querySelector(".v2-story-controls")?.className).toContain("is-collapsed");
   });
+
+  it("hidePlaque 为 true 时隐藏左侧篇章铭牌，仅保留右侧操作坞", () => {
+    const { container } = render(
+      <StoryControls
+        hidePlaque
+        genreLabel="奇幻·科幻 · 来时路"
+        progressText="来时路 1/12 幕 · 第 1/157 句"
+        galMode
+        settingsOpen={false}
+        onToggleSettings={() => {}}
+      />,
+    );
+    expect(container.querySelector(".v2-ctrl-plaque")).toBeNull();
+    expect(screen.queryByText(/来时路/)).toBeNull();
+    expect(container.querySelector(".v2-ctrl-dock")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "自动播放" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "设置与导航" })).toBeTruthy();
+  });
 });

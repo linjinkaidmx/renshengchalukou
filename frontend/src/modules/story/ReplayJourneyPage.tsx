@@ -12,7 +12,7 @@ import { SharePosterModal } from "../community/SharePosterModal";
 import { StoryControls } from "./StoryControls";
 import { StoryRecovery } from "./StoryRecovery";
 import { StorySettings } from "./StorySettings";
-import { useV2Genres } from "../../shared/genres";
+import { clearEndingRevealed, ENDING_DIRECT_STATE } from "./endingRevealState";
 import { updateBgmFromNode } from "../music/bgmPlayer";
 import type { BranchHistoryItem, Choice, StoryRun } from "../../shared/types";
 import { resolveSceneBgUrls } from "./StoryPage";
@@ -77,7 +77,6 @@ function ReplayVisualBanner({
 export function ReplayJourneyPage() {
   const { runId = "" } = useParams();
   const nav = useNavigate();
-  const { labelOf } = useV2Genres();
 
   const [run, setRun] = useState<StoryRun | null>(null);
   const [history, setHistory] = useState<BranchHistoryItem[]>([]);
@@ -100,11 +99,6 @@ export function ReplayJourneyPage() {
 
   const [pageState, setPageState] = useState<{ key: string; index: number }>({ key: "", index: 0 });
   const [galDoneKey, setGalDoneKey] = useState<string | null>(null);
-  const [galPosState, setGalPosState] = useState<{ key: string; index: number; total: number }>({
-    key: "",
-    index: 0,
-    total: 0,
-  });
   const [ambientBgState, setAmbientBgState] = useState<{ key: string; url: string | null }>({
     key: "",
     url: null,
@@ -159,7 +153,6 @@ export function ReplayJourneyPage() {
   }, [currentItem]);
 
   const genreId = currentItem?.genre || run?.intent?.genre || "realistic";
-  const genreLabel = labelOf(genreId);
   const fallbackGenreBg = `/bg-fallback/${genreId}.webp`;
   const displaySpeechSegments = currentItem?.speech_segments ?? [];
   const galMode = displaySpeechSegments.length > 0;
@@ -173,7 +166,6 @@ export function ReplayJourneyPage() {
   const currentPageText = pages[safePageIndex] ?? "";
   const atLastPage = safePageIndex >= Math.max(0, pages.length - 1);
   const galDone = galDoneKey === stageKey;
-  const galPos = galPosState.key === stageKey ? galPosState : { index: 0, total: 0 };
 
   const galBgUrls = useMemo(
     () => resolveSceneBgUrls(currentItem?.visual ?? null, genreId),
@@ -220,6 +212,7 @@ export function ReplayJourneyPage() {
     setRewinding(true);
     try {
       await v2Api.rewind(runId, currentItem.node_id);
+      clearEndingRevealed(runId);
       nav(`/v2/story/${encodeURIComponent(runId)}`);
     } catch (e) {
       if (mountedRef.current) {
@@ -252,7 +245,7 @@ export function ReplayJourneyPage() {
             setError(null);
             setReloadTick((t) => t + 1);
           }}
-          onBack={() => nav(`/v2/ending/${encodeURIComponent(runId)}`)}
+          onBack={() => nav(`/v2/ending/${encodeURIComponent(runId)}`, { state: ENDING_DIRECT_STATE })}
         />
       </main>
     );
@@ -268,12 +261,6 @@ export function ReplayJourneyPage() {
     onVoiceChange: setVoiceOn,
     onCollapsedChange: setCollapsed,
   };
-
-  const progressText = galMode
-    ? `来时路 ${safeStepIdx + 1}/${history.length} 幕 · ${
-        galPos.total > 0 ? `第 ${Math.min(galPos.index + 1, galPos.total)}/${galPos.total} 句` : "逐句回放"
-      }`
-    : `来时路 ${safeStepIdx + 1}/${history.length} 幕 · 第 ${safePageIndex + 1}/${Math.max(1, pages.length)} 页`;
 
   const renderReplayBannerContent = () => (
     <>
@@ -301,7 +288,7 @@ export function ReplayJourneyPage() {
         <button
           type="button"
           className="v2-pager-btn primary"
-          onClick={() => nav(`/v2/ending/${encodeURIComponent(runId)}`)}
+          onClick={() => nav(`/v2/ending/${encodeURIComponent(runId)}`, { state: ENDING_DIRECT_STATE })}
         >
           返回结局页
         </button>
@@ -321,7 +308,7 @@ export function ReplayJourneyPage() {
             <button
               type="button"
               className="v2-pager-btn primary"
-              onClick={() => nav(`/v2/ending/${encodeURIComponent(runId)}`)}
+              onClick={() => nav(`/v2/ending/${encodeURIComponent(runId)}`, { state: ENDING_DIRECT_STATE })}
             >
               回到结局页
             </button>
@@ -451,8 +438,7 @@ export function ReplayJourneyPage() {
       )}
 
       <StoryControls
-        genreLabel={`${genreLabel} · 来时路`}
-        progressText={progressText}
+        hidePlaque
         galMode={galMode}
         auto={auto}
         speedIdx={speedIdx}
@@ -513,7 +499,6 @@ export function ReplayJourneyPage() {
                 controls={controls}
                 dialogTheme={dialogTheme}
                 onSceneChange={(url) => setAmbientBgState({ key: stageKey, url })}
-                onProgress={(index, total) => setGalPosState({ key: stageKey, index, total })}
                 onDone={() => setGalDoneKey(stageKey)}
               />
             ) : (
