@@ -11,11 +11,12 @@ from app.modules.story.agents.schemas import NarrativeGap, RawPostItem
 
 
 def _post(pid: str, title: str, text: str) -> RawPostItem:
+    ans_num = "".join(ch for ch in pid if ch.isdigit()) or "1"
     return RawPostItem(
         content_id=pid,
         title=title,
         author_name="匿名",
-        url=f"https://www.zhihu.com/question/1/answer/{pid}",
+        url=f"https://www.zhihu.com/question/10001/answer/{ans_num}",
         content_text=text,
         vote_up_count=10,
         comment_count=2,
@@ -176,8 +177,11 @@ async def test_quick_open_stream_uses_search_package_digest(monkeypatch: pytest.
     assert run.tree.root_id
     node = run.tree.nodes[run.tree.root_id]
     assert node is not None
-    # 开局现在把 top1 + 3 篇同主题备用帖一起递给写手，不再只用第一篇
-    assert node.source_ids == ["p1", "p2", "p3", "p4"]
+    # 第一幕只保留合法知乎直达原帖前 2 条，并附带来源分类与借鉴点
+    assert node.source_ids == ["p1", "p2"]
+    assert len(node.source_refs) == 2
+    assert all(r["origin_kind"] == "zhihu_post" for r in node.source_refs)
+    assert node.source_refs[0]["borrowed_detail"]
     assert all(c.source_id == "p1" for c in node.choices)
     assert "裸辞后的第一笔账" in captured["user"]
     assert "交工牌 → 算存款 → 被催租" in captured["user"]

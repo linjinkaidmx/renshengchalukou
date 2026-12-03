@@ -147,7 +147,10 @@ async def test_routing_falls_back_to_ark_when_cheap_provider_fails() -> None:
 
 
 @pytest.mark.asyncio
-async def test_zhipu_payload_uses_official_size_set(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_zhipu_payload_uses_official_size_set(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
     calls: list[dict] = []
 
     def _tiny_png() -> bytes:
@@ -181,7 +184,7 @@ async def test_zhipu_payload_uses_official_size_set(monkeypatch: pytest.MonkeyPa
             return _Img()
 
     monkeypatch.setattr("httpx.AsyncClient", lambda **kwargs: _ZhipuClient(**kwargs))
-    provider = ZhipuProvider(api_key="zp-key", assets_dir="/tmp/zp_test")
+    provider = ZhipuProvider(api_key="zp-key", assets_dir=str(tmp_path / "zp_test"))
     result = await provider.generate(GenRequest(prompt="水墨山门", aspect="16:9", key="k"))
     assert calls[0]["json"]["size"] == "1344x768"
     assert calls[0]["json"]["model"] == "cogview-4"

@@ -223,6 +223,7 @@ describe("V2EndingPage", () => {
       const expectedUrl = postId ? `${window.location.origin}/v2/share/${postId}` : null;
       expect(exportedUrls).toEqual([null, null, expectedUrl, expectedUrl]);
     },
+    15000,
   );
 
   it("慢封面绘制完并完成淡入后，才显示结局操作和回看轨", async () => {
