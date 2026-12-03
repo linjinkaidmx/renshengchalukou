@@ -359,10 +359,10 @@ export const v2Api = {
     return result;
   },
 
-  startMinigame: (runId: string, nodeId: string, choiceId: string, clientRequestId: string) =>
+  startMinigame: (runId: string, nodeId: string, choiceId: string, clientRequestId: string, signal?: AbortSignal) =>
     request<{ session: MiniGameSession }>(
       `/stories/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/choices/${encodeURIComponent(choiceId)}/minigame/start`,
-      { method: "POST", body: JSON.stringify({ client_request_id: clientRequestId }) },
+      { method: "POST", body: JSON.stringify({ client_request_id: clientRequestId }), signal },
     ),
 
   getMinigameSession: (runId: string, sessionId: string) =>

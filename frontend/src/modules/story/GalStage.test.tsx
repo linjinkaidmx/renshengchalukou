@@ -224,6 +224,49 @@ describe("GalStage", () => {
     expect(choiceBtn.closest(".gal-choices-overlay")?.className).toContain("is-collapsed");
   });
 
+  it("末句翻完后，原处的连点不会误选，移开手指或稍后再点都能选", () => {
+    vi.useFakeTimers();
+    const pick = vi.fn();
+    const { props, rerender, onDone } = renderStage({ segments: [segments[2]] });
+    const point = { detail: 1, clientX: 140, clientY: 420 };
+    fireEvent.click(screen.getByRole("paragraph"), point);
+    expect(onDone).toHaveBeenCalledOnce();
+    rerender(<GalStage {...props} choicesOverlay={<button onClick={pick}>走左边</button>} />);
+    const choice = screen.getByRole("button", { name: "走左边" });
+
+    advanceTime(80);
+    fireEvent.click(choice, point);
+    advanceTime(120);
+    fireEvent.click(choice, { ...point, clientX: 150 });
+    expect(pick).not.toHaveBeenCalled();
+    fireEvent.click(choice, { ...point, clientY: 340 });
+    expect(pick).toHaveBeenCalledTimes(1);
+    fireEvent.click(choice, { detail: 0 }); // 键盘或辅助技术激活。
+    expect(pick).toHaveBeenCalledTimes(2);
+    advanceTime(250);
+    fireEvent.click(choice, point);
+    expect(pick).toHaveBeenCalledTimes(3);
+  });
+
+  it("切到另一幕已经读完的存档，会立即上报完成并允许选择", () => {
+    vi.useFakeTimers();
+    const { props, rerender, onDone } = renderStage({ segments: [segments[2]] });
+    const point = { detail: 1, clientX: 180, clientY: 420 };
+    fireEvent.click(screen.getByRole("paragraph"), point);
+    const pick = vi.fn();
+    const key = "gal-stage-already-read";
+    sessionStorage.setItem(key, JSON.stringify({ idx: 0, done: true }));
+    try {
+      rerender(<GalStage {...props} stageKey="other" persistKey={key}
+        choicesOverlay={<button onClick={pick}>继续调查</button>} />);
+      expect(onDone).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole("button", { name: "继续调查" }), point);
+      expect(pick).toHaveBeenCalledOnce();
+    } finally {
+      sessionStorage.removeItem(key);
+    }
+  });
+
   it("支持空格与回车键补全或跳到下一段对话，且不拦截输入框与按钮焦点", async () => {
     renderStage({
       choicesOverlay: <input aria-label="自定义选择输入框" />,

@@ -42,6 +42,7 @@ const GENRE_BG_IDS = new Set([
 ]);
 
 const DARK_PROLOGUE_GENRE_RE = /恐怖|惊悚|悬疑|推理|灵异/;
+const MINIGAME_START_TIMEOUT_MS = 15_000;
 
 function isDarkPrologueGenre(genreId: string, storyType?: string | null): boolean {
   const key = genreId.trim().toLowerCase();
@@ -296,6 +297,7 @@ export function V2StoryPage() {
   };
   const [customInput, setCustomInput] = useState("");
   const [minigameBusy, setMinigameBusy] = useState(false);
+  const minigameStartRef = useRef<AbortController | null>(null);
   const [minigameRecovering, setMinigameRecovering] = useState(false);
   const [minigameError, setMinigameError] = useState<string | null>(null);
   // 等待第一幕生成期间的休闲小游戏覆盖层（不卸载等待页、不中断后台 SSE）
@@ -335,6 +337,11 @@ export function V2StoryPage() {
       voiceProvider.dispose?.();
     };
   }, [voiceProvider]);
+
+  useEffect(() => () => {
+    minigameStartRef.current?.abort();
+    minigameStartRef.current = null;
+  }, [runId]);
 
   useEffect(() => {
     if (runId) void resume(runId).catch(() => {});
@@ -425,6 +432,7 @@ export function V2StoryPage() {
       alive = false;
       if (!finished && recoveryKeyRef.current === recoveryKey) {
         recoveryKeyRef.current = null;
+        setMinigameRecovering(false);
       }
     };
   }, [currentNodeId, runId, minigameBusy, minigameStorageKey, run?.pending_choice, nav]);
@@ -523,8 +531,15 @@ export function V2StoryPage() {
     setPageIndex(nextIdx);
   };
 
+  const cancelMinigameStart = () => {
+    minigameStartRef.current?.abort();
+    minigameStartRef.current = null;
+    window.localStorage.removeItem(minigameStorageKey);
+    setMinigameBusy(false);
+  };
+
   const onChoose = async (choiceId: string) => {
-    if (!node || preview || reviewItem || busy || minigameBusy || minigameRecovering || reservedFailureChoiceIds.has(choiceId)) return;
+    if (!node || preview || reviewItem || busy || minigameStartRef.current || minigameRecovering || reservedFailureChoiceIds.has(choiceId)) return;
     const choice = node.choices.find((item) => item.choice_id === choiceId);
     if (choice?.minigame) {
       const clientRequestId = window.crypto?.randomUUID?.() ?? `mg-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -538,11 +553,19 @@ export function V2StoryPage() {
         genre: activeGenreForBg,
         storyContext: ctxHint,
       };
-      window.localStorage.setItem(minigameStorageKey, JSON.stringify(stored));
+      const controller = new AbortController();
+      minigameStartRef.current = controller;
+      const timeout = window.setTimeout(() => {
+        if (minigameStartRef.current !== controller) return;
+        cancelMinigameStart();
+        setMinigameError("进入挑战超时，请再点一次挑战或选择其他分支。");
+      }, MINIGAME_START_TIMEOUT_MS);
       setMinigameBusy(true);
       setMinigameError(null);
       try {
-        const response = await v2Api.startMinigame(runId, node.node_id, choiceId, clientRequestId);
+        window.localStorage.setItem(minigameStorageKey, JSON.stringify(stored));
+        const response = await v2Api.startMinigame(runId, node.node_id, choiceId, clientRequestId, controller.signal);
+        if (minigameStartRef.current !== controller) return;
         const session = response.session;
         stored.sessionId = session.session_id;
         stored.gameType = session.game_type;
@@ -560,10 +583,15 @@ export function V2StoryPage() {
           },
         );
       } catch (startError) {
+        if (minigameStartRef.current !== controller) return;
         window.localStorage.removeItem(minigameStorageKey);
-        setMinigameError(startError instanceof Error ? startError.message : "小游戏启动失败");
+        setMinigameError(startError instanceof Error ? startError.message : "挑战未能开始，请重新选择。");
       } finally {
-        setMinigameBusy(false);
+        window.clearTimeout(timeout);
+        if (minigameStartRef.current === controller) {
+          minigameStartRef.current = null;
+          setMinigameBusy(false);
+        }
       }
       return;
     }
@@ -805,22 +833,33 @@ export function V2StoryPage() {
         : "逐句阅读"
       : `第 ${safePageIndex + 1}/${Math.max(1, pages.length)} 页`;
 
+  const minigameStatus = minigameBusy ? "正在进入挑战关卡…" : minigameRecovering ? "正在恢复挑战关卡…" : null;
+  const branchLoadingMessage = busy || preview ? progress?.message || "正在推演下一幕剧情…" : null;
+  const branchButtonClass = galMode ? "gal-choices-rewind" : "v2-rewind-btn";
+  const choiceHeading = minigameStatus ? (
+    <span className="v2-choices-head-right">
+      <span role="status">{minigameStatus}</span>
+      {minigameBusy && <button type="button" className={branchButtonClass} onClick={cancelMinigameStart}>取消进入</button>}
+    </span>
+  ) : "接下来，你走哪条路？";
+  const choiceNavigation = canRewindPrev && !minigameBusy && (
+    <button
+      type="button"
+      className={branchButtonClass}
+      disabled={busy || minigameRecovering}
+      onClick={() => void onRewind()}
+    >
+      {galMode ? "↩ 退回上一分支" : "↩ 不满意，退回上一分支"}
+    </button>
+  );
   const galChoicesOverlay =
     galMode && galDone && !reviewItem && !busy && !preview && node && !node.is_ending && node.choices.length > 0 ? (
       <>
         <div className="gal-choices-head">
-          <span>接下来，你走哪条路？</span>
-          {canRewindPrev && (
-            <button
-              type="button"
-              className="gal-choices-rewind"
-              disabled={busy}
-              onClick={() => void onRewind()}
-            >
-              ↩ 退回上一分支
-            </button>
-          )}
+          <span>{choiceHeading}</span>
+          {choiceNavigation}
         </div>
+        {minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
         {node.choices.map((c) => {
           const isReservedFallback = reservedFailureChoiceIds.has(c.choice_id);
           return (
@@ -970,7 +1009,7 @@ export function V2StoryPage() {
       <div className="v2-story-shell">
         <div className="v2-story-main">
 
-      {minigameError && <p className="v2-error" role="alert">{minigameError}</p>}
+      {minigameError && !galChoicesOverlay && <p className="v2-error" role="alert">{minigameError}</p>}
       {!showOpeningGate && busy && (!galMode || !node) && <p className="v2-busy" role="status">正在准备下一段剧情…</p>}
       {showOpeningGate && (
         showPrologueStage ? (
@@ -1121,7 +1160,7 @@ export function V2StoryPage() {
                 ) : null
               }
               choicesOverlay={galChoicesOverlay}
-              loadingMessage={busy || preview ? (progress?.message || "正在推演下一幕剧情…") : null}
+              loadingMessage={branchLoadingMessage ?? (galChoicesOverlay ? null : minigameStatus)}
               controls={controls}
               dialogTheme={dialogTheme}
               onSceneChange={(url) => setAmbientBgState({ key: activeKey, url })}
@@ -1253,18 +1292,9 @@ export function V2StoryPage() {
                 !galMode && !node.is_ending && node.choices.length > 0 && (
                   <div className="v2-choices">
                     <div className="v2-choices-head">
-                      <h3 className="v2-h3">接下来，你走哪条路？</h3>
+                      <h3 className="v2-h3">{choiceHeading}</h3>
                       <div className="v2-choices-head-right">
-                        {canRewindPrev && (
-                          <button
-                            type="button"
-                            className="v2-rewind-btn"
-                            disabled={busy}
-                            onClick={() => void onRewind()}
-                          >
-                            ↩ 不满意，退回上一分支
-                          </button>
-                        )}
+                        {choiceNavigation}
                       </div>
                     </div>
                     {node.branch_point && (
