@@ -1773,7 +1773,7 @@ def test_ensure_story_voice_bindings_enforces_one_to_one_to_one_and_repairs_conf
     run = StoryRun(
         run_id="run-1on1",
         ledger=Ledger(
-            anchor=IdentityAnchor(protagonist_name="程野", gender="女", world="realistic"),
+            anchor=IdentityAnchor(protagonist_name="程野", gender="女", age="22岁", world="realistic"),
             persons=[
                 PersonRecord(person_id="p_pro", name="程野", role="protagonist", gender="不指定", locked=True),
                 PersonRecord(
@@ -1898,13 +1898,12 @@ def test_ensure_story_voice_bindings_enforces_one_to_one_to_one_and_repairs_conf
     assert segments[4].beat_type == "action"
     assert segments[4].character_id == "p_m1"
 
-    # 4. 陌生人绝不写进 ledger/voice_assignments，且独立配音尽量避开已有角色
+    # 4. 陌生人保留字幕，不占用人物音色
     assert UNKNOWN_SPEAKER_ID not in run.voice_assignments
     assert all(p.person_id != UNKNOWN_SPEAKER_ID for p in run.ledger.persons)
     assert segments[5].character_id == UNKNOWN_SPEAKER_ID
     assert segments[5].speaker_name == UNKNOWN_SPEAKER_NAME
-    assert svc.get_voice_gender(segments[5].voice_id) == "male"
-    assert segments[5].voice_id not in set(assigned_voices)
+    assert segments[5].voice_id is None
 
     # 5. 卡片带 speaker_age，且未满 60 岁人物若在旧存档错配了老者音，必须自动纠偏
     assert segments[0].speaker_age
@@ -2016,11 +2015,7 @@ def test_ensure_story_voice_bindings_enforces_one_to_one_to_one_and_repairs_conf
     ]
     edge_only = TTSService(breeze_api_key="", zhipu_api_key="", cache_dir=tmp_path / "tts-edge-mig")
     assert ensure_story_voice_bindings(edge_legacy_run, edge_legacy_seg, path_id="root", tts_service=edge_only) is True
-    assert edge_legacy_run.voice_assignments["p_of_edge"] in {
-        "zh-TW-HsiaoYuNeural",
-        "zh-CN-XiaoxiaoNeural",
-        "zh-TW-HsiaoChenNeural",
-    }
+    assert edge_legacy_run.voice_assignments["p_of_edge"] is None
     assert edge_legacy_seg[0].voice_id == edge_legacy_run.voice_assignments["p_of_edge"]
 
     old_f_catalog = [
@@ -2058,9 +2053,9 @@ def test_ensure_story_voice_bindings_enforces_one_to_one_to_one_and_repairs_conf
         )
         is True
     )
-    assert breeze_legacy_run.voice_assignments["p_of_breeze"] == "voc_v3gem9vgcu27"
-    assert breeze_legacy_seg[0].voice_id == "voc_v3gem9vgcu27"
-    # 再次校对必须稳定保留（不因 middle_aged 年龄组标签反复切换）
+    assert breeze_legacy_run.voice_assignments["p_of_breeze"] is None
+    assert breeze_legacy_seg[0].voice_id is None
+    # 再次校对保留缺口，不会反复修改存档
     assert (
         ensure_story_voice_bindings(
             breeze_legacy_run,

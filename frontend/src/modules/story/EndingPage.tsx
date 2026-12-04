@@ -45,6 +45,7 @@ import {
   hasRevealedEnding,
   markEndingRevealed,
 } from "./endingRevealState";
+import { voiceLedgerForPath } from "../voice/spokenText";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import "./EndingPage.css";
@@ -190,6 +191,12 @@ export function V2EndingPage() {
   const reviewItem = reviewNodeId
     ? history.find((h) => h.node_id === reviewNodeId && h.node_id !== endingNode?.node_id) ?? null
     : null;
+
+  const voicePath = reviewItem
+    ? reviewItem.path_id ?? run?.tree?.nodes[reviewItem.node_id]?.path_id
+    : endingNode?.path_id;
+  const voiceLedger = useMemo(() => voiceLedgerForPath(run?.ledger, voicePath, run?.voice_assignments),
+    [run, voicePath]);
 
   const handleSelectReview = useCallback(
     (nid: string | null) => {
@@ -732,9 +739,10 @@ export function V2EndingPage() {
                   segments={displaySpeechSegments}
                   pageIndex={safePageIndex}
                   pageCount={pages.length}
+                  pages={pages}
                   fallbackText={rawPageText}
                   playbackKey={`${pageKey}:${safePageIndex}`}
-                  ledger={run.ledger}
+                  ledger={voiceLedger}
                   provider={voiceProvider}
                   autoPlayOnMount={autoPlayKey === `${pageKey}:${safePageIndex}`}
                   onPageComplete={pages.length > 1 ? handleAutoAdvance : undefined}
@@ -1024,9 +1032,10 @@ export function V2EndingPage() {
                             segments={displaySpeechSegments}
                             pageIndex={safePageIndex}
                             pageCount={pages.length}
+                            pages={pages}
                             fallbackText={rawPageText}
                             playbackKey={`${pageKey}:${safePageIndex}`}
-                            ledger={run.ledger}
+                            ledger={voiceLedger}
                             provider={voiceProvider}
                             autoPlayOnMount={autoPlayKey === `${pageKey}:${safePageIndex}`}
                             onPageComplete={pages.length > 1 ? handleAutoAdvance : undefined}

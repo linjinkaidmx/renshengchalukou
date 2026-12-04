@@ -34,7 +34,7 @@ def test_auto_provider_defaults_to_edge_even_when_zhipu_key_present() -> None:
     assert "zh-CN-YunxiNeural" in voice_ids
 
 
-def test_breeze_persona_voice_matching_instructions_and_edge_fallback(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_breeze_persona_voice_matching_and_bound_failure(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     requests_seen: list[dict] = []
 
     class _FakeResponse:
@@ -156,26 +156,12 @@ def test_breeze_persona_voice_matching_instructions_and_edge_fallback(tmp_path, 
     post_m = [r for r in requests_seen if r["method"] == "POST"][1]
     assert post_m["url"] == "https://api.breeze.blue/v1/text-to-speech/voc_inferred_male"
 
-    # auto 模式下 Breeze 异常时自动降级到 edge-tts，保障不返回 502
-    edge_calls: list[dict] = []
-
-    class _FakeCommunicate:
-        def __init__(self, *, text: str, voice: str, rate: str = "+0%") -> None:
-            edge_calls.append({"text": text, "voice": voice, "rate": rate})
-
-        async def stream(self):
-            yield {"type": "audio", "data": b"EDGE-FALLBACK-MP3"}
-
-    fake_module = types.ModuleType("edge_tts")
-    fake_module.Communicate = _FakeCommunicate  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "edge_tts", fake_module)
-
-    res_fallback = asyncio.run(
-        svc.synthesize("别慌，按计划走", voice_id="voc_fail_fallback", gender="男", character_id="p_m2")
-    )
-    assert res_fallback == (b"EDGE-FALLBACK-MP3", "audio/mpeg")
-    assert edge_calls[0]["text"] == "别慌，按计划走"
-    assert edge_calls[0]["voice"].endswith("Neural")
+    # 原声故障时，对白不能改用 Edge。
+    async def unexpected_edge(*args):
+        pytest.fail("对白换到了 Edge")
+    monkeypatch.setattr(svc, "_call_edge_synthesize", unexpected_edge)
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(svc.synthesize("别慌，按计划走", voice_id="voc_fail_fallback", gender="男", character_id="p_m2"))
 
 
 def test_breeze_strict_age_and_gender_from_character_features(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -380,25 +366,11 @@ def test_breeze_prepare_stream_and_progressive_cache_and_fallback(tmp_path, monk
         assert prepared2 is not None and prepared2.ticket_id is None
         assert prepared2.cached_audio == b"CHUNK1-CHUNK2-MP3"
 
-        # 首包之前 Breeze 流失败时，自动降级为 edge-tts 流并产出 MP3
-        class _FakeComm:
-            def __init__(self, *, text: str, voice: str, rate: str = "+0%") -> None:
-                pass
-
-            async def stream(self):
-                yield {"type": "audio", "data": b"EDGE-STREAM-"}
-                yield {"type": "audio", "data": b"OK"}
-
-        fake_mod = types.ModuleType("edge_tts")
-        fake_mod.Communicate = _FakeComm  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "edge_tts", fake_mod)
-
         broken = await svc.prepare_stream("没关系，慢慢走。", voice_id="voc_broken_stream", gender="女", character_id="p_s2")
         assert broken is not None and broken.ticket_id
-        fallback_buf = bytearray()
-        async for chunk in svc.stream_by_ticket(broken.ticket_id):
-            fallback_buf.extend(chunk)
-        assert bytes(fallback_buf) == b"EDGE-STREAM-OK"
+        with pytest.raises(httpx.HTTPStatusError):
+            async for _ in svc.stream_by_ticket(broken.ticket_id):
+                pytest.fail("原声合成失败却播放了其他音频")
 
     asyncio.run(_run_stream_flow())
 
@@ -451,25 +423,17 @@ def test_edge_tts_synthesis_gender_mapping_speed_and_cache(tmp_path, monkeypatch
     }
     assert edge_calls[1]["rate"] == "-15%"
 
-    # 旧存档里非 Neural 的音色 ID（如 tongtong）应安全按性别回退到 Edge Neural 音色
-    res_legacy = asyncio.run(
-        svc.synthesize("旧存档台词", voice_id="tongtong", gender="男", character_id="c_old")
-    )
-    assert res_legacy == (b"ID3-EDGE-MP3-AUDIO", "audio/mpeg")
-    assert edge_calls[2]["voice"] in {
-        "zh-CN-YunxiNeural",
-        "zh-CN-YunjianNeural",
-        "zh-CN-YunyangNeural",
-        "zh-CN-YunxiaNeural",
-    }
+    with pytest.raises(TTSNotConfiguredError):
+        asyncio.run(svc.synthesize("旧存档台词", voice_id="tongtong", gender="女", character_id="c_old"))
+    assert len(edge_calls) == 2
 
     # 手工指定的有效 Neural 音色直接保留
     res_explicit = asyncio.run(
         svc.synthesize("晚安", voice_id="zh-CN-YunjianNeural")
     )
     assert res_explicit == (b"ID3-EDGE-MP3-AUDIO", "audio/mpeg")
-    assert edge_calls[3]["voice"] == "zh-CN-YunjianNeural"
-    assert edge_calls[3]["rate"] == "+0%"
+    assert edge_calls[2]["voice"] == "zh-CN-YunjianNeural"
+    assert edge_calls[2]["rate"] == "+0%"
 
     # 二次合成相同纯台词应命中本地 .mp3 磁盘缓存
     calls_before = len(edge_calls)
@@ -862,7 +826,7 @@ def test_resolve_voice_id_deduplicates_per_story_without_crossing_gender(tmp_pat
 
     used_f: set[str] = set()
     assigned_f: list[str] = []
-    for idx in range(4):
+    for idx in range(3):
         vid = svc.resolve_voice_id(
             None,
             gender="female",
@@ -874,9 +838,9 @@ def test_resolve_voice_id_deduplicates_per_story_without_crossing_gender(tmp_pat
         assert svc.is_voice_compatible(vid) is True
         used_f.add(vid)
         assigned_f.append(vid)
-    assert len(set(assigned_f)) == 4
+    assert len(set(assigned_f)) == 3
 
-    # 第 5 位女性只能复用女声池，绝不能借用男声
+    # 第 4 位女性只能复用女声池，绝不能借用男声
     extra_f = svc.resolve_voice_id(
         None,
         gender="female",
@@ -887,7 +851,7 @@ def test_resolve_voice_id_deduplicates_per_story_without_crossing_gender(tmp_pat
 
     used_m: set[str] = set()
     assigned_m: list[str] = []
-    for idx in range(4):
+    for idx in range(3):
         vid = svc.resolve_voice_id(
             None,
             gender="male",
@@ -898,7 +862,7 @@ def test_resolve_voice_id_deduplicates_per_story_without_crossing_gender(tmp_pat
         assert vid not in used_m
         used_m.add(vid)
         assigned_m.append(vid)
-    assert len(set(assigned_m)) == 4
+    assert len(set(assigned_m)) == 3
 
     # Breeze 目录下同样遵循同性别去重
     breeze = TTSService(breeze_api_key="brz_dedup_test", cache_dir=tmp_path / "tts-dedup-breeze")
@@ -922,9 +886,7 @@ def test_resolve_voice_id_deduplicates_per_story_without_crossing_gender(tmp_pat
         persona={"name": "乙", "gender": "女", "age": "22岁", "traits": ["温暖"]},
         exclude_voice_ids={v1},
     )
-    assert v1 in {"voc_f1", "voc_f2"}
-    assert v2 in {"voc_f1", "voc_f2"}
-    assert v1 != v2
+    assert v1 == v2 == "voc_f1"
     assert breeze.get_voice_gender(v1, voices=catalog) == "female"
     assert breeze.get_voice_gender(v2, voices=catalog) == "female"
     assert breeze.is_voice_compatible("zh-CN-XiaoxiaoNeural", voices=catalog) is False
@@ -1002,7 +964,7 @@ def test_six_archetype_voice_selection_and_strict_age_thresholds(tmp_path, monke
     assert svc.resolve_voice_id(None, gender="男", age="28岁", character_id="c5", voices=catalog) == "v_yng_m"
     assert svc.resolve_voice_id(None, gender="女", age="20岁", character_id="c6", voices=catalog) == "v_yng_f"
 
-    # 当 v_mid_m 已被占满时，另一名 50 岁男性只能退回青年男音 v_yng_m，绝不允许用老者男音 v_old_m
+    # 同一档只有一种声音时，第二位 50 岁男性共用中年男声
     second_mid_m = svc.resolve_voice_id(
         None,
         gender="男",
@@ -1011,7 +973,7 @@ def test_six_archetype_voice_selection_and_strict_age_thresholds(tmp_path, monke
         voices=catalog,
         exclude_voice_ids={"v_mid_m"},
     )
-    assert second_mid_m == "v_yng_m"
+    assert second_mid_m == "v_mid_m"
     assert second_mid_m != "v_old_m"
 
     # 停用提示词后：同一句带不同【动作】舞台提示直接命中磁盘缓存，且不发 instructions / guidance_scale
@@ -1023,7 +985,7 @@ def test_six_archetype_voice_selection_and_strict_age_thresholds(tmp_path, monke
     assert posts[0]["json"]["voice_settings"] == {"speed": 1.0}
 
 
-def test_young_female_avoids_robotic_breeze_voices_and_edge_prefers_xiaoxiao(
+def test_young_female_uses_eligible_breeze_and_edge_voices(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1092,19 +1054,19 @@ def test_young_female_avoids_robotic_breeze_voices_and_edge_prefers_xiaoxiao(
         chosen_ids.add(vid)
     assert chosen_ids == preferred
 
-    # 2. 旧存档或前端缓存若传入机械女声 ID（如 voc_rn489h83rcvs），resolve_voice_id 与 synthesize 会自动替换为自然女声
+    # 先修复旧绑定，再用修复后的具体音色合成。
     replaced = svc.resolve_voice_id("voc_rn489h83rcvs", gender="女", age="25岁", character_id="yf-legacy", voices=catalog)
     assert replaced in preferred
-    asyncio.run(svc.synthesize("先坐下喘口气吧。", voice_id="voc_rn489h83rcvs", gender="女", age="25岁", character_id="yf-legacy"))
+    asyncio.run(svc.synthesize("先坐下喘口气吧。", voice_id=replaced, gender="女", age="25岁", character_id="yf-legacy"))
     assert len(posts) == 1
     assert any(posts[0]["url"].endswith(f"/{vid}") for vid in preferred)
 
     # 3. 男声配音不受女声过滤逻辑影响
     assert svc.resolve_voice_id(None, gender="男", age="25岁", character_id="ym-1", voices=catalog) == "voc_pyum6u5hhakh"
 
-    # 4. edge-tts 降级模式下青年女优先选用更自然的 zh-CN-XiaoxiaoNeural，而非 zh-CN-XiaoyiNeural
-    edge_svc = TTSService(breeze_api_key="", zhipu_api_key="", cache_dir=tmp_path / "tts-edge-yf")
-    assert edge_svc.resolve_voice_id(None, gender="女", age="22岁") == "zh-CN-XiaoxiaoNeural"
+    edge_svc = TTSService(breeze_api_key="", cache_dir=tmp_path / "tts-edge-yf")
+    young = edge_svc.resolve_voice_id(None, gender="女", age="22岁")
+    assert edge_svc.get_voice_age_group(young) == "young"
 
 
 def test_normalize_spoken_doorplate_numbers_and_tts_payload(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1152,12 +1114,12 @@ def test_standard_mandarin_and_taiwan_only_and_accent_free_old_female(tmp_path) 
     assert "zh-CN-shaanxi-XiaoniNeural" not in edge_ids
     assert {"zh-TW-HsiaoYuNeural", "zh-TW-HsiaoChenNeural", "zh-TW-YunJheNeural"} <= edge_ids
 
-    # edge-tts 下老者女音选用台配温润女声，不再选东北方言；且旧方言 ID 会自动替换
-    assert edge_svc.resolve_voice_id(None, gender="女", age="68岁") == "zh-TW-HsiaoYuNeural"
+    # 现有 Edge 目录缺老年女声。
+    assert edge_svc.resolve_voice_id(None, gender="女", age="68岁") is None
     assert edge_svc.is_voice_compatible("zh-CN-liaoning-XiaobeiNeural") is False
     assert edge_svc.is_voice_compatible("zh-CN-shaanxi-XiaoniNeural") is False
     replaced_edge = edge_svc.resolve_voice_id("zh-CN-liaoning-XiaobeiNeural", gender="女", age="68岁", character_id="grandma")
-    assert replaced_edge in {"zh-TW-HsiaoYuNeural", "zh-CN-XiaoxiaoNeural", "zh-TW-HsiaoChenNeural"}
+    assert replaced_edge is None
 
     # Breeze 下老者女优先选标准普通话岁月/沉稳声线，避开有口音/史诗/非人声线；男方言声线同样避开且不跨性别
     breeze_svc = TTSService(breeze_api_key="brz_std_only", cache_dir=tmp_path / "tts-breeze-std")
@@ -1172,11 +1134,8 @@ def test_standard_mandarin_and_taiwan_only_and_accent_free_old_female(tmp_path) 
     ]
 
     picked_old_f = breeze_svc.resolve_voice_id(None, gender="女", age="65岁", character_id="old-f-1", voices=catalog)
-    assert picked_old_f in {"voc_v3gem9vgcu27", "voc_bep9kqd3enwb"}
-    assert breeze_svc.resolve_voice_id("voc_58h2py5d6hn6", gender=None, age="65岁", character_id="old-f-legacy", voices=catalog) in {
-        "voc_v3gem9vgcu27",
-        "voc_bep9kqd3enwb",
-    }
+    assert picked_old_f is None
+    assert breeze_svc.resolve_voice_id("voc_58h2py5d6hn6", age="65岁", character_id="old-f-legacy", voices=catalog) is None
     assert breeze_svc.resolve_voice_id("voc_gqbgz3s6g9z7", gender=None, age="45岁", character_id="mid-m-accent", voices=catalog) == "voc_4zu675fmv6g5"
 
 

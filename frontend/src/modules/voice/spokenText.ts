@@ -1,8 +1,9 @@
-import type { Ledger, SpeechSegment } from "../../shared/types";
+import type { Ledger, SpeechSegment, StoryRun } from "../../shared/types";
 import {
   DEFAULT_NARRATOR_VOICE_ID,
   type CharacterVoicePersona,
   type VoiceSpeakOptions,
+  type VoiceProvider,
 } from "./voice.types";
 
 const STAGE_CUE_RE = /【([^】]*)】/g;
@@ -120,104 +121,70 @@ function classifyGender(rawGender?: string | null): "female" | "male" | "neutral
   return "neutral";
 }
 
-function findMatchedCharacter(seg: SpeechSegment, ledger?: Ledger | null) {
-  const segCid = (seg.character_id || "").trim();
-  if (segCid === "__unknown__" || seg.speaker_name === "???") {
-    return { isProtag: false, matchedPerson: undefined, matchedProfile: undefined };
-  }
+/** 播放端只使用当前节点祖先链上的姓名，绑定按整局人物编号查找。 */
+export type VoiceLedger = Ledger & { voicePath?: string; voiceAssignments?: StoryRun["voice_assignments"] };
+
+export function voiceLedgerForPath(
+  ledger: Ledger | null | undefined,
+  path = "root",
+  assignments?: StoryRun["voice_assignments"],
+): VoiceLedger | null {
+  return ledger ? { ...ledger, voicePath: path, voiceAssignments: assignments } : null;
+}
+
+function visibleOnPath(scope: string, scopes: string[] | undefined, path: string) {
+  return (scopes?.length ? scopes : [scope || "shared"]).some((s) =>
+    s === "shared" || s === path || path.startsWith(s + "/"),
+  );
+}
+
+function isProtagonist(role?: string) {
+  return role?.toLowerCase() === "protagonist" || role === "主角";
+}
+
+function findMatchedCharacter(seg: SpeechSegment, ledger?: VoiceLedger | null) {
   const persons = ledger?.persons ?? [];
   const profiles = ledger?.characterProfiles ?? [];
-  const isProtag =
-    seg.speaker_name === "你" ||
-    persons.some((p) => {
-      if (seg.character_id && p.person_id !== seg.character_id) return false;
-      const role = (p.role || "").trim().toLowerCase();
-      return role === "protagonist" || role === "主角";
-    });
-
-  const matchedPerson =
-    (seg.character_id
-      ? persons.find((p) => p.person_id === seg.character_id)
-      : undefined) ??
-    (isProtag
-      ? persons.find((p) => {
-          const role = (p.role || "").trim().toLowerCase();
-          return role === "protagonist" || role === "主角";
-        })
-      : undefined) ??
-    (seg.speaker_name
-      ? persons.find((p) => p.name === seg.speaker_name)
-      : undefined);
-
-  const matchedProfile =
-    (seg.character_id
-      ? profiles.find((p) => p.characterId === seg.character_id)
-      : undefined) ??
-    (matchedPerson?.person_id
-      ? profiles.find((p) => p.characterId === matchedPerson.person_id)
-      : undefined) ??
-    (seg.speaker_name
-      ? profiles.find((p) => p.name === seg.speaker_name)
-      : undefined);
-
-  return { isProtag, matchedPerson, matchedProfile };
+  const rawId = seg.character_id?.trim();
+  const protagonistAlias = rawId === "__protagonist__" || rawId === "pronoun:你" || rawId === "pronoun:我";
+  if (rawId === "__unknown__" || (rawId?.startsWith("pronoun:") && !protagonistAlias)) return null;
+  let id = protagonistAlias || rawId?.startsWith("speaker:") ? undefined : rawId;
+  if (!id) {
+    const name = protagonistAlias ? "你" : seg.speaker_name?.trim();
+    if (!name || name === "???" || name === "？？？") return null;
+    const matches = new Set<string>();
+    const path = ledger?.voicePath ?? "root";
+    for (const p of persons) {
+      if (!visibleOnPath(p.path_scope, p.path_scopes, path)) continue;
+      if (p.name === name || p.aliases?.includes(name) || (name === "你" && isProtagonist(p.role))) {
+        matches.add(p.person_id);
+      }
+    }
+    for (const p of profiles) {
+      if (!visibleOnPath(p.pathScope, p.pathScopes, path)) continue;
+      if (p.name === name || (name === "你" && isProtagonist(p.role))) matches.add(p.characterId);
+    }
+    if (matches.size !== 1) return null;
+    [id] = matches;
+  }
+  const matchedPerson = persons.find((p) => p.person_id === id);
+  const matchedProfile = profiles.find((p) => p.characterId === id);
+  return { id, matchedPerson, matchedProfile, isProtag: isProtagonist(matchedPerson?.role ?? matchedProfile?.role) };
 }
 
-/** 为未手工选择音色的角色按性别生成确定性自动音色标记（`auto:female` / `auto:male` / `auto:neutral`）。 */
-export function resolveAutoGenderVoiceId(
-  seg: SpeechSegment,
-  ledger?: Ledger | null,
-): string {
-  const { isProtag, matchedPerson, matchedProfile } = findMatchedCharacter(seg, ledger);
-  const authoritativeCandidates = [
-    matchedPerson?.gender,
-    matchedProfile?.appearance?.gender,
-    isProtag ? ledger?.anchor?.gender : "",
-  ];
-  for (const cand of authoritativeCandidates) {
-    const classified = classifyGender(cand);
-    if (classified !== "neutral") {
-      return `auto:${classified}`;
-    }
-  }
-  if (seg.speaker_gender === "female" || seg.speaker_gender === "male") {
-    return `auto:${seg.speaker_gender}`;
-  }
-  const segCid = (seg.character_id || "").trim();
-  if (segCid.startsWith("pronoun:她")) {
-    return "auto:female";
-  }
-  if (segCid.startsWith("pronoun:他")) {
-    return "auto:male";
-  }
-  const candidates = [
-    matchedPerson?.identity,
-    matchedPerson?.identity_hint,
-    matchedProfile?.identityHint,
-    matchedPerson?.name,
-    seg.speaker_name,
-    matchedPerson?.background,
-    matchedPerson?.user_description,
-    matchedProfile?.userDescription,
-    ...(matchedProfile?.appearance?.distinctive_features ?? []),
-  ];
-
-  for (const cand of candidates) {
-    const classified = classifyGender(cand);
-    if (classified !== "neutral") {
-      return `auto:${classified}`;
-    }
-  }
-  return "auto:neutral";
+export function characterLabel(seg: SpeechSegment, ledger?: VoiceLedger | null): string {
+  const match = findMatchedCharacter(seg, ledger);
+  if (match?.isProtag) return "你";
+  if (seg.character_id === "__unknown__") return "???";
+  return match?.matchedPerson?.name || match?.matchedProfile?.name || seg.speaker_name?.trim() || "???";
 }
 
-/** 从因果账本汇总当前说话人物的简洁人设，供云端 Breeze 挑选匹配声线并生成演绎提示词。 */
-export function buildCharacterVoicePersona(
+/** 角色档案为 TTS 提供性别、年龄及人物信息。 */
+function buildCharacterVoicePersona(
   seg: SpeechSegment,
+  { isProtag, matchedPerson, matchedProfile }: NonNullable<ReturnType<typeof findMatchedCharacter>>,
   ledger?: Ledger | null,
 ): CharacterVoicePersona | null {
-  const { isProtag, matchedPerson, matchedProfile } = findMatchedCharacter(seg, ledger);
-
   const name = (
     matchedPerson?.name ||
     matchedProfile?.name ||
@@ -227,19 +194,13 @@ export function buildCharacterVoicePersona(
   ).trim();
 
   const role = (matchedPerson?.role || matchedProfile?.role || (isProtag ? "protagonist" : "")).trim();
-  const gender = (
-    matchedPerson?.gender ||
-    matchedProfile?.appearance?.gender ||
-    (isProtag ? ledger?.anchor?.gender : "") ||
-    (seg.speaker_gender === "female" ? "女" : seg.speaker_gender === "male" ? "男" : "") ||
-    ""
-  ).trim();
-  const age = (
-    matchedPerson?.age ||
-    matchedProfile?.appearance?.age_range ||
-    (isProtag ? ledger?.anchor?.age : "") ||
-    ""
-  ).trim();
+  const gender = [
+    matchedPerson?.gender, matchedPerson?.appearance?.gender, matchedProfile?.appearance?.gender,
+    isProtag ? ledger?.anchor?.gender : "", seg.speaker_gender === "female" ? "女" : seg.speaker_gender === "male" ? "男" : "",
+  ].find((g) => classifyGender(g) !== "neutral");
+  const age = [matchedPerson?.age, matchedPerson?.appearance?.age_range, matchedProfile?.appearance?.age_range,
+    isProtag ? ledger?.anchor?.age : ""]
+    .map((a) => a?.trim()).find((a) => a && !/^(未知|不详|不指定|未设定|未指定|unknown)$/i.test(a));
   const identity = (
     matchedPerson?.identity ||
     matchedPerson?.identity_hint ||
@@ -302,88 +263,55 @@ export function buildCharacterVoicePersona(
   return Object.keys(out).length > 0 ? out : null;
 }
 
-/** 统一解析单句对白的目标音色 ID：角色档案音色 > 账本人物音色 > 台词音色 > 性别自动分配。 */
-export function resolveSegmentVoiceId(
-  seg: SpeechSegment,
-  ledger?: Ledger | null,
-): string {
-  const segCid = (seg.character_id || "").trim();
-  const segVoice = (seg.voice_id ?? "").trim();
-  if (segCid === "__unknown__" || seg.speaker_name === "???") {
-    if (segVoice && segVoice !== DEFAULT_NARRATOR_VOICE_ID) {
-      return segVoice;
-    }
-    return resolveAutoGenderVoiceId(seg, ledger);
-  }
-  const profile = seg.character_id
-    ? ledger?.characterProfiles?.find((item) => item.characterId === seg.character_id)
-    : undefined;
-  const profileVoice = (
-    (profile as unknown as { voiceId?: string } | undefined)?.voiceId ?? ""
-  ).trim();
-  if (profileVoice && profileVoice !== DEFAULT_NARRATOR_VOICE_ID) {
-    return profileVoice;
-  }
-  const person = seg.character_id
-    ? ledger?.persons?.find((item) => item.person_id === seg.character_id)
-    : undefined;
-  const personVoice = (person?.voice_id ?? "").trim();
-  if (personVoice && personVoice !== DEFAULT_NARRATOR_VOICE_ID) {
-    return personVoice;
-  }
-  if (segVoice && segVoice !== DEFAULT_NARRATOR_VOICE_ID) {
-    return segVoice;
-  }
-  return resolveAutoGenderVoiceId(seg, ledger);
-}
-
 export interface DialogueSpeakTask {
   spokenSegment: SpeechSegment;
   chosenVoice: string;
   speakOptions?: VoiceSpeakOptions;
 }
 
-/** 统一构建对白朗读/预热任务，直接按人物性别与年龄直选对应音色，不再叠加动作提示词。 */
+/** 身份不唯一或没有已绑定的音色时，保留字幕并跳过这一句。 */
 export function buildDialogueSpeakTask(
-  targetSeg: SpeechSegment,
-  ledger?: Ledger | null,
+  seg: SpeechSegment,
+  ledger?: VoiceLedger | null,
 ): DialogueSpeakTask | null {
-  const spoken = extractSpokenDialogueText(targetSeg.text);
-  if (!spoken) return null;
-  const chosenVoice = resolveSegmentVoiceId(targetSeg, ledger);
-  const spokenSegment: SpeechSegment = { ...targetSeg, text: spoken };
-  const persona = buildCharacterVoicePersona(targetSeg, ledger);
-  const { isProtag, matchedPerson, matchedProfile } = findMatchedCharacter(targetSeg, ledger);
-  const authGender = [
-    matchedPerson?.gender,
-    matchedProfile?.appearance?.gender,
-    isProtag ? ledger?.anchor?.gender : "",
-  ]
-    .map((g) => classifyGender(g))
-    .find((g): g is "female" | "male" => g === "female" || g === "male");
-  const explicitGender =
-    authGender ??
-    (chosenVoice === "auto:female"
-      ? "female"
-      : chosenVoice === "auto:male"
-        ? "male"
-        : targetSeg.speaker_gender === "female" || targetSeg.speaker_gender === "male"
-          ? targetSeg.speaker_gender
-          : undefined);
-  const explicitAge = (
-    matchedPerson?.age ||
-    matchedProfile?.appearance?.age_range ||
-    (isProtag ? ledger?.anchor?.age : "") ||
-    targetSeg.speaker_age ||
-    ""
-  ).trim();
-  const speakOptions: VoiceSpeakOptions | undefined =
-    persona || explicitGender || explicitAge
-      ? {
-          ...(persona ? { persona } : {}),
-          ...(explicitGender ? { gender: explicitGender } : {}),
-          ...(explicitAge ? { age: explicitAge } : {}),
-        }
-      : undefined;
-  return { spokenSegment, chosenVoice, speakOptions };
+  const spoken = extractSpokenDialogueText(seg.text).replace(/[。，,；;：:、]+$/u, "").trim();
+  if (!spoken || !isDialogueSegment(seg)) return null;
+  const match = findMatchedCharacter(seg, ledger);
+  if (!match) return null;
+  const { id, matchedPerson, matchedProfile } = match;
+  const bindings = ledger?.voiceAssignments;
+  if (!matchedPerson && !matchedProfile && !Object.hasOwn(bindings ?? {}, id)) return null;
+  const voice = bindings && Object.hasOwn(bindings, id)
+    ? bindings[id]
+    : matchedPerson?.voice_id ?? matchedProfile?.voiceId ?? (seg.character_id === id ? seg.voice_id : null);
+  const chosenVoice = voice?.trim();
+  if (!chosenVoice || chosenVoice === DEFAULT_NARRATOR_VOICE_ID || chosenVoice.startsWith("auto:")) return null;
+
+  const persona = buildCharacterVoicePersona(seg, match, ledger);
+  const gender = [persona?.gender, persona?.identity, persona?.name]
+    .map(classifyGender).find((g) => g !== "neutral");
+  const age = persona?.age || seg.speaker_age;
+  const spokenSegment = { ...seg, text: spoken, character_id: id, speaker_type: "character" as const, voice_id: chosenVoice };
+  return {
+    spokenSegment, chosenVoice,
+    speakOptions: { ...(persona && { persona }), ...(gender && { gender }), ...(age && { age }) },
+  };
+}
+
+export async function speakDialogue(
+  provider: VoiceProvider,
+  task: DialogueSpeakTask,
+  isCurrent: () => boolean,
+): Promise<void> {
+  const { spokenSegment, chosenVoice, speakOptions } = task;
+  try {
+    await provider.speak(spokenSegment, chosenVoice, speakOptions);
+  } catch (error) {
+    if (!isCurrent() || (error instanceof Error && (
+      error.name === "AbortError" || error.name === "NotAllowedError" ||
+      /not allowed|user didn't interact/i.test(error.message)
+    ))) throw error;
+    // 两次都先查原声缓存。流式失败后的这一次取完整音频。
+    await provider.speak(spokenSegment, chosenVoice, { ...speakOptions, buffered: true });
+  }
 }

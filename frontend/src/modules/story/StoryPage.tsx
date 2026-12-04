@@ -30,6 +30,7 @@ import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import {
   buildDialogueSpeakTask,
+  voiceLedgerForPath,
   extractSpokenDialogueText,
   isDialogueSegment,
 } from "../voice/spokenText";
@@ -457,9 +458,15 @@ export function V2StoryPage() {
   const isDarkPrologue = isDarkPrologueGenre(genreId, run?.story_type);
   const displayChoices = reviewItem ? reviewItem.choices : (node?.choices ?? []);
   const displaySpeechSegments = reviewItem ? reviewItem.speech_segments : node?.speech_segments;
-  // Galgame 模式：节点带逐句说话人结构就走全屏舞台 + 点击逐句推进；
-  // 老节点缺数据时回退整页显示。读完整章后才浮现选项区。
-  const galMode = (displaySpeechSegments?.length ?? 0) > 0;
+  const hasSpeechSegments = Boolean(displaySpeechSegments?.length);
+  const [immersive, setImmersive] = useState(true);
+  const galMode = hasSpeechSegments && immersive;
+  const voicePath = reviewItem
+    ? reviewItem.path_id ?? run?.tree?.nodes[reviewItem.node_id]?.path_id
+    : node?.path_id;
+  const bindings = node?.voice_assignments ?? run?.voice_assignments;
+  const voiceLedger = useMemo(() => voiceLedgerForPath(ledger ?? run?.ledger, voicePath, bindings),
+    [ledger, run?.ledger, voicePath, bindings]);
   const [galDoneKey, setGalDoneKey] = useState<string | null>(null);
   const galDone = galDoneKey === activeKey;
   const [galPosState, setGalPosState] = useState<{ key: string; index: number; total: number }>({ key: "", index: 0, total: 0 });
@@ -628,10 +635,10 @@ export function V2StoryPage() {
 
   const readyChoiceSet = new Set(node?.prefetch_ready_choice_ids ?? []);
   const openingStreaming = Boolean(preview?.key === `opening:${runId}`);
-  const openingActReady = Boolean(node && galMode && !openingStreaming);
+  const openingActReady = Boolean(node && hasSpeechSegments && !openingStreaming);
   const showOpeningGate =
     openingStreaming ||
-    (Boolean(node) && galMode && openingGateRunId === runId && introPhase !== "entered");
+    (Boolean(node) && hasSpeechSegments && openingGateRunId === runId && introPhase !== "entered");
 
   // ---------------- 开局序章：逐页大字流式 ----------------
   const gateProloguePages = showOpeningGate ? openingPrologue : [];
@@ -709,7 +716,7 @@ export function V2StoryPage() {
     const items = displaySpeechSegments
       .filter((item) => isDialogueSegment(item) && Boolean(extractSpokenDialogueText(item.text)))
       .slice(0, 4)
-      .map((item) => buildDialogueSpeakTask(item, ledger))
+      .map((item) => buildDialogueSpeakTask(item, voiceLedger))
       .filter((t): t is NonNullable<ReturnType<typeof buildDialogueSpeakTask>> => Boolean(t))
       .map((t) => ({
         segment: t.spokenSegment,
@@ -719,7 +726,7 @@ export function V2StoryPage() {
     if (items.length > 0) {
       voiceProvider.prewarm(items);
     }
-  }, [showOpeningGate, voiceOn, galMode, displaySpeechSegments, ledger, voiceProvider]);
+  }, [showOpeningGate, voiceOn, galMode, displaySpeechSegments, voiceLedger, voiceProvider]);
 
   // 同步玩家上次选择的字幕字号，并绑定视觉小说高频快捷键（A 自动 / H 收字 / V 朗读 / M 音乐）
   useEffect(() => {
@@ -992,6 +999,8 @@ export function V2StoryPage() {
       <StorySettings
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        immersive={immersive}
+        onChangeImmersive={hasSpeechSegments && !showOpeningGate ? setImmersive : undefined}
         canRewindPrev={canRewindPrev}
         busy={busy || minigameBusy || minigameRecovering}
         history={history}
@@ -1127,7 +1136,7 @@ export function V2StoryPage() {
               scenes={reviewItem ? (reviewItem.visual_plan?.scenes ?? []) : (node.visual_plan?.scenes ?? [])}
               bgUrls={galBgUrls}
               portraits={galPortraits}
-              ledger={ledger}
+              ledger={voiceLedger}
               voiceProvider={voiceProvider}
               topBanner={
                 reviewItem ? (
@@ -1180,9 +1189,10 @@ export function V2StoryPage() {
                 segments={displaySpeechSegments}
                 pageIndex={safePageIndex}
                 pageCount={pages.length}
+                pages={pages}
                 fallbackText={currentPageText}
                 playbackKey={`${activeKey}:${safePageIndex}`}
-                ledger={ledger}
+                ledger={voiceLedger}
                 provider={voiceProvider}
                 forceStopSignal={voiceStopSignal}
                 autoPlayOnMount={normalVoiceOn || autoPlayKey === `${activeKey}:${safePageIndex}`}

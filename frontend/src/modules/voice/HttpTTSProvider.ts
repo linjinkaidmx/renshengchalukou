@@ -130,7 +130,7 @@ export class HttpTTSProvider implements VoiceProvider {
       speaker_type: segment.speaker_type,
       character_id: segment.character_id ?? null,
       beat_type: segment.beat_type ?? null,
-      speed: rate,
+      speed: 1,
     };
     if (options?.gender) bodyPayload.gender = options.gender;
     if (options?.age) bodyPayload.age = options.age;
@@ -138,6 +138,7 @@ export class HttpTTSProvider implements VoiceProvider {
     if (options?.stageCue) bodyPayload.stage_cue = options.stageCue;
     if (options?.instructions) bodyPayload.instructions = options.instructions;
     if (options?.priority === "low") bodyPayload.priority = "low";
+    if (this.preferStream) bodyPayload.prefer_url = true;
     if (withStream) bodyPayload.prefer_stream = true;
     return { rate, cacheKey, bodyPayload };
   }
@@ -303,7 +304,7 @@ export class HttpTTSProvider implements VoiceProvider {
       segment,
       voiceId,
       options,
-      this.preferStream,
+      this.preferStream && !options?.buffered,
     );
     this.activeSpeakKey = cacheKey;
     let source = this.getCachedUrl(cacheKey);
@@ -389,6 +390,9 @@ export class HttpTTSProvider implements VoiceProvider {
           }
           this.currentReject = null;
           this.cleanup();
+          if (error instanceof Error && error.name === "NotSupportedError") {
+            this.deleteCachedUrl(cacheKey);
+          }
           reject(error instanceof Error ? error : new Error("浏览器拒绝播放云端音频"));
         });
       });

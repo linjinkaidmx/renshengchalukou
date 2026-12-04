@@ -200,8 +200,14 @@ class VisualCoordinatorMixin:
             path_id=path,
         ):
             mutated = True
+        # 旧对白缺编号时交给本分支姓名匹配，避免重切正文或模型推断覆盖原署名。
+        legacy_speakers = any(
+            not seg.character_id and (seg.beat_type == "dialogue" or (seg.beat_type is None and seg.speaker_type == "character"))
+            for seg in target.speech_segments
+        )
         needs_segment_refresh = bool(
             (target.pages or target.narrative)
+            and not legacy_speakers
             and (target.node_id, "seg") not in repair_done
             and self._needs_segment_upgrade(target.speech_segments)
         )
@@ -244,7 +250,7 @@ class VisualCoordinatorMixin:
                 for seg in target.speech_segments
                 if seg.beat_type in ("dialogue", "action", "expression")
             ]
-            if char_segs and all(seg.speaker_gender is None for seg in char_segs):
+            if char_segs and not legacy_speakers and all(seg.speaker_gender is None for seg in char_segs):
                 if (
                     llm is not None
                     and getattr(llm, "is_live", False)

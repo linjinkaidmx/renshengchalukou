@@ -16,6 +16,7 @@ import { clearEndingRevealed, ENDING_DIRECT_STATE } from "./endingRevealState";
 import { updateBgmFromNode } from "../music/bgmPlayer";
 import type { BranchHistoryItem, Choice, StoryRun } from "../../shared/types";
 import { resolveSceneBgUrls } from "./StoryPage";
+import { voiceLedgerForPath } from "../voice/spokenText";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import "./ReplayJourneyPage.css";
@@ -155,7 +156,11 @@ export function ReplayJourneyPage() {
   const genreId = currentItem?.genre || run?.intent?.genre || "realistic";
   const fallbackGenreBg = `/bg-fallback/${genreId}.webp`;
   const displaySpeechSegments = currentItem?.speech_segments ?? [];
-  const galMode = displaySpeechSegments.length > 0;
+  const [immersive, setImmersive] = useState(true);
+  const galMode = displaySpeechSegments.length > 0 && immersive;
+  const voicePath = currentItem?.path_id ?? run?.tree?.nodes[currentItem?.node_id]?.path_id;
+  const voiceLedger = useMemo(() => voiceLedgerForPath(run?.ledger, voicePath, run?.voice_assignments),
+    [run, voicePath]);
 
   const pages = useMemo(
     () => (currentItem ? paginateNarrative(currentItem.narrative, currentItem.pages) : []),
@@ -454,6 +459,8 @@ export function ReplayJourneyPage() {
       />
 
       <StorySettings
+        immersive={immersive}
+        onChangeImmersive={displaySpeechSegments.length ? setImmersive : undefined}
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         canRewindPrev={!isLastStep}
@@ -492,7 +499,7 @@ export function ReplayJourneyPage() {
                 scenes={currentItem.visual_plan?.scenes ?? []}
                 bgUrls={galBgUrls}
                 portraits={galPortraits}
-                ledger={run.ledger}
+                ledger={voiceLedger}
                 voiceProvider={voiceProvider}
                 topBanner={renderReplayBannerContent()}
                 choicesOverlay={galDone ? renderReplayChoiceBlock(true) : null}
@@ -517,9 +524,10 @@ export function ReplayJourneyPage() {
                   segments={displaySpeechSegments}
                   pageIndex={safePageIndex}
                   pageCount={pages.length}
+                  pages={pages}
                   fallbackText={currentPageText}
                   playbackKey={`${stageKey}:${safePageIndex}`}
-                  ledger={run.ledger}
+                  ledger={voiceLedger}
                   provider={voiceProvider}
                   autoPlayOnMount={normalVoiceOn || autoPlayKey === `${stageKey}:${safePageIndex}`}
                   onPageComplete={pages.length > 1 ? handleAutoAdvancePage : undefined}

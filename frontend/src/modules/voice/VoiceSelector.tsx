@@ -99,7 +99,7 @@ function VoicePickerField({
     } catch (err) {
       if (token !== previewTokenRef.current) return;
       if (err instanceof Error && err.name === "AbortError") return;
-      setPreviewError("当前设备无法试听该音色，实际播放时将自动回退默认音色。");
+      setPreviewError("当前设备无法试听这个音色。");
     } finally {
       if (token === previewTokenRef.current) {
         setPreviewing(false);
@@ -119,7 +119,7 @@ function VoicePickerField({
         >
           <option value={DEFAULT_NARRATOR_VOICE_ID}>{defaultOptionLabel}</option>
           {isUnlistedVoice ? (
-            <option value={selected}>其他设备已绑定音色（当前设备将回退默认）</option>
+            <option value={selected}>已绑定音色（当前目录未列出）</option>
           ) : null}
           {zhVoices.length > 0 ? (
             <optgroup label="中文音色">
@@ -150,7 +150,7 @@ function VoicePickerField({
         </button>
       </div>
       {loading ? <small>正在读取设备音色…</small> : null}
-      {!loading && voices.length === 0 ? <small>本设备未列出可选音色，播放时自动回退默认音色。</small> : null}
+      {!loading && voices.length === 0 ? <small>当前没有可选音色。</small> : null}
       {saving ? <small>正在保存…</small> : null}
       {error ? <small className="voice-selector-error">{error}</small> : null}
       {previewError ? <small className="voice-selector-error">{previewError}</small> : null}
@@ -227,7 +227,7 @@ export function VoiceSelector({
       speakerType="character"
       characterId={character.characterId}
       provider={provider}
-      defaultOptionLabel="默认音色（按性别自动分配）"
+      defaultOptionLabel="自动匹配人物性别和年龄"
       onSelect={update}
     />
   );

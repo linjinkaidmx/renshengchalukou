@@ -14,6 +14,8 @@ import "./story-controls.css";
 interface StorySettingsProps {
   open: boolean;
   onClose: () => void;
+  immersive?: boolean;
+  onChangeImmersive?: (value: boolean) => void;
   canRewindPrev: boolean;
   busy: boolean;
   history: BranchHistoryItem[];
@@ -39,6 +41,8 @@ function summarizeItem(item: BranchHistoryItem): string {
 export function StorySettings({
   open,
   onClose,
+  immersive,
+  onChangeImmersive,
   canRewindPrev,
   busy,
   history,
@@ -144,6 +148,15 @@ export function StorySettings({
               </button>
               <p className="v2-settings-hint">影响下一局是否生成挑战关卡，当前故事不受影响。</p>
 
+              {onChangeImmersive && (
+                <div className="v2-settings-font-row">
+                  <span className="v2-settings-font-label">阅读模式</span>
+                  <div className="v2-settings-segmented" role="group" aria-label="阅读模式">
+                    <button type="button" className={`v2-settings-seg-btn ${immersive ? "is-active" : ""}`} aria-pressed={immersive} onClick={() => onChangeImmersive(true)}>沉浸模式</button>
+                    <button type="button" className={`v2-settings-seg-btn ${!immersive ? "is-active" : ""}`} aria-pressed={!immersive} onClick={() => onChangeImmersive(false)}>普通阅读</button>
+                  </div>
+                </div>
+              )}
               <div className="v2-settings-font-row">
                 <span className="v2-settings-font-label">字幕字号</span>
                 <div className="v2-settings-segmented" role="group" aria-label="字幕字号">

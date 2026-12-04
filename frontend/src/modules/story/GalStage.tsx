@@ -2,12 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, typ
 import type { Ledger, SpeechSegment, VisualScene } from "../../shared/types";
 import type { DialogThemeId } from "./dialogThemes";
 import { hideBrokenImg } from "../../shared/imgFallback";
-import type { VoiceProvider, VoiceSpeakOptions } from "../voice/voice.types";
+import type { VoiceProvider } from "../voice/voice.types";
 import { bgmDuck } from "../music/bgmPlayer";
 import {
   buildDialogueSpeakTask as buildSharedDialogueSpeakTask,
   extractSpokenDialogueText,
   isDialogueSegment,
+  speakDialogue,
+  type DialogueSpeakTask,
+  characterLabel,
 } from "../voice/spokenText";
 import "./gal.css";
 
@@ -517,13 +520,7 @@ export function GalStage({
   const setAuto = (value: boolean) => (controls ? controls.onAutoChange(value) : setSelfAuto(value));
   const setVoiceOn = (value: boolean) => (controls ? controls.onVoiceChange(value) : setSelfVoiceOn(value));
   const setCollapsed = (value: boolean) => (controls ? controls.onCollapsedChange(value) : setSelfCollapsed(value));
-  const ledgerRef = useRef(ledger);
-  ledgerRef.current = ledger;
-  const pendingAutoplayRef = useRef<{
-    seg: SpeechSegment;
-    voiceId: string;
-    options?: VoiceSpeakOptions;
-  } | null>(null);
+  const pendingAutoplayRef = useRef<DialogueSpeakTask | null>(null);
 
   const effectiveCursor =
     cursor.key === stageKey ? cursor : buildInitialCursor(stageKey, persistKey, queue);
@@ -531,6 +528,8 @@ export function GalStage({
   const chars = effectiveCursor.chars;
 
   const seg = queue[idx];
+  const currentSegment = useRef(seg);
+  currentSegment.current = seg;
   const text = seg?.text ?? "";
   const typing = chars < text.length;
   const done = !typing && idx >= queue.length - 1;
@@ -579,13 +578,10 @@ export function GalStage({
       seg
     ) {
       const pending = pendingAutoplayRef.current;
-      if (pending.seg.segment_id === seg.segment_id) {
+      if (pending.spokenSegment.segment_id === seg.segment_id) {
         pendingAutoplayRef.current = null;
         bgmDuck(true);
-        const replayPromise = pending.options
-          ? voiceProvider.speak(pending.seg, pending.voiceId, pending.options)
-          : voiceProvider.speak(pending.seg, pending.voiceId);
-        void replayPromise
+        void speakDialogue(voiceProvider, pending, () => currentSegment.current === seg)
           .catch((err: unknown) => {
             if (!(err instanceof Error && err.name === "AbortError")) {
               console.warn("[GalStage] 点击重播语音失败:", err);
@@ -708,29 +704,20 @@ export function GalStage({
         s.beat_type === "action" ||
         s.beat_type === "expression";
       if (!isCharBeat && !s.character_id) return null;
-      if (s.speaker_name === "你") return "你";
-      if (s.character_id === "__unknown__" || s.speaker_name === "???" || s.speaker_name === "？？？") {
-        return "???";
-      }
-      const person = s.character_id
-        ? ledger?.persons?.find((item) => item.person_id === s.character_id)
-        : undefined;
-      const role = (person?.role || "").trim().toLowerCase();
-      if (role === "protagonist" || role === "主角") return "你";
-      if (s.speaker_name) return s.speaker_name;
-      if (!s.character_id) {
-        return s.beat_type === "dialogue" && s.speaker_type === "character" ? "???" : null;
-      }
-      const profile = ledger?.characterProfiles?.find((item) => item.characterId === s.character_id);
-      if (profile?.name) return profile.name;
-      return person?.name ?? "???";
+      return characterLabel(s, ledger);
     },
     [ledger],
   );
   const buildDialogueSpeakTask = useCallback(
-    (targetSeg: SpeechSegment) => buildSharedDialogueSpeakTask(targetSeg, ledgerRef.current),
-    [],
+    (targetSeg: SpeechSegment) => buildSharedDialogueSpeakTask(targetSeg, ledger),
+    [ledger],
   );
+
+  const currentTask = useMemo(() => seg && buildDialogueSpeakTask(seg), [seg, buildDialogueSpeakTask]);
+  const taskRef = useRef(currentTask);
+  taskRef.current = currentTask;
+  const currentVoice = currentTask?.chosenVoice;
+  const currentSpeaker = currentTask?.spokenSegment.character_id;
 
   // 逐句朗读：仅语言描写（dialogue）读出，且剥离【动作/神态】提示只读纯台词内容
   useEffect(() => {
@@ -748,26 +735,19 @@ export function GalStage({
       return;
     }
     if (!isDialogueSegment(seg)) return;
-    const task = buildDialogueSpeakTask(seg);
+    const task = taskRef.current;
     if (!task) return;
-    const { spokenSegment, chosenVoice, speakOptions } = task;
     let cancelled = false;
     bgmDuck(true);
-    const playPromise = speakOptions
-      ? voiceProvider.speak(spokenSegment, chosenVoice, speakOptions)
-      : voiceProvider.speak(spokenSegment, chosenVoice);
-    void playPromise
+    void speakDialogue(voiceProvider, task, () => !cancelled)
       .catch((err: unknown) => {
+        if (cancelled) return;
         if (
           err instanceof Error &&
           (err.name === "NotAllowedError" ||
             /not allowed|user didn't interact|play\(\) failed/i.test(err.message))
         ) {
-          pendingAutoplayRef.current = {
-            seg: spokenSegment,
-            voiceId: chosenVoice,
-            ...(speakOptions ? { options: speakOptions } : {}),
-          };
+          pendingAutoplayRef.current = task;
           return;
         }
         if (!(err instanceof Error && err.name === "AbortError")) {
@@ -783,7 +763,7 @@ export function GalStage({
       cancelled = true;
       bgmDuck(false);
     };
-  }, [voiceOn, idx, voiceProvider, seg, buildDialogueSpeakTask, loadingMessage]);
+  }, [voiceOn, idx, voiceProvider, seg, currentVoice, currentSpeaker, loadingMessage]);
   // 后台错峰前瞻预热后续最多 5 句对白（旁白/动作阶段 50ms 立即启动，对白中延迟 350ms 避免抢占首包）；
   // 若注入的是仅实现 prefetch 的旧测试桩，则退回单句 prefetch 保持行为兼容
   useEffect(() => {

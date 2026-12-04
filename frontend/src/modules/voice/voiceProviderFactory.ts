@@ -13,12 +13,11 @@ function isAutoplayBlocked(error: unknown): boolean {
 
 /**
  * 优先走同源后端云端 TTS（Breeze Blue / 智谱 GLM-TTS）；
- * 后端未启用 TTS 或请求不可用时自动平滑回退到浏览器自带语音合成，不影响剧情体验。
+ * 角色对白只调用已绑定音色所属的服务。
  */
 class HybridVoiceProvider implements VoiceProvider {
   private readonly http: HttpTTSProvider;
   private readonly browser = new BrowserSpeechProvider();
-  private cloudUnavailable = false;
 
   constructor(endpoint: string) {
     this.http = new HttpTTSProvider(endpoint, {}, { preferStream: true });
@@ -29,26 +28,20 @@ class HybridVoiceProvider implements VoiceProvider {
     voiceId?: string | null,
     options?: VoiceSpeakOptions,
   ): void {
-    if (this.cloudUnavailable) return;
+    if (voiceId?.startsWith("browser:")) return;
     this.http.prefetch(segment, voiceId, options);
   }
 
   prewarm(items: VoicePrewarmItem[]): void {
-    if (this.cloudUnavailable) return;
-    this.http.prewarm(items);
+    this.http.prewarm(items.filter((item) => !item.voiceId?.startsWith("browser:")));
   }
 
   async listVoices(): Promise<VoiceOption[]> {
-    if (!this.cloudUnavailable) {
-      try {
-        const cloudVoices = await this.http.listVoices();
-        if (cloudVoices.length > 0) {
-          return cloudVoices;
-        }
-        this.cloudUnavailable = true;
-      } catch {
-        // 云端目录不可用时回退设备音色列表
-      }
+    try {
+      const voices = await this.http.listVoices();
+      if (voices.length) return voices;
+    } catch {
+      // 目录暂不可用时，仍可列出用户能手动选择的设备音色。
     }
     return this.browser.listVoices();
   }
@@ -58,21 +51,17 @@ class HybridVoiceProvider implements VoiceProvider {
     voiceId?: string | null,
     options?: VoiceSpeakOptions,
   ): Promise<void> {
-    if (!this.cloudUnavailable) {
-      try {
-        await this.http.speak(segment, voiceId, options);
-        return;
-      } catch (error) {
-        if (error instanceof Error && error.name === "AbortError") {
-          throw error;
-        }
-        if (isAutoplayBlocked(error)) {
-          throw error;
-        }
-        if (error instanceof Error && /503/.test(error.message)) {
-          this.cloudUnavailable = true;
-        }
+    if (segment.speaker_type === "character" || segment.beat_type === "dialogue") {
+      if (!voiceId || voiceId === "browser:default" || voiceId.startsWith("auto:")) {
+        throw new Error("这句对白没有绑定音色");
       }
+      const provider = voiceId.startsWith("browser:") ? this.browser : this.http;
+      return provider.speak(segment, voiceId, options);
+    }
+    try {
+      return await this.http.speak(segment, voiceId, options);
+    } catch (error) {
+      if ((error instanceof Error && error.name === "AbortError") || isAutoplayBlocked(error)) throw error;
     }
     return this.browser.speak(segment, voiceId, options);
   }
