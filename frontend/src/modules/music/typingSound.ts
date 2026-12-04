@@ -10,9 +10,10 @@
  * - 红线：所有浏览器异常一律静默吞掉，绝不影响页面功能。
  */
 
-const MUTE_PREF_KEY = "lks-prologue-typing-muted";
+import { activateGameAudio, effectsDestination, gameAudioContext } from "./audioGain";
+import { effectsVolume } from "./audioLevels";
 
-let ctx: AudioContext | null = null;
+const MUTE_PREF_KEY = "lks-prologue-typing-muted";
 let noiseBuf: AudioBuffer | null = null;
 let muted = readMutedPref();
 
@@ -39,27 +40,7 @@ export function setTypingMuted(value: boolean): void {
 
 /** 提前创建/唤醒 AudioContext（用户手势后调用最有效）；失败静默。 */
 export function primeTypingAudio(): void {
-  try {
-    const ac = ensureCtx();
-    if (ac && ac.state === "suspended") void ac.resume();
-  } catch {
-    // 静默
-  }
-}
-
-function ensureCtx(): AudioContext | null {
-  try {
-    if (!ctx) {
-      const AC: typeof AudioContext | undefined =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return null;
-      ctx = new AC();
-    }
-    return ctx;
-  } catch {
-    return null;
-  }
+  activateGameAudio();
 }
 
 function getNoise(ac: AudioContext): AudioBuffer {
@@ -77,12 +58,12 @@ function getNoise(ac: AudioContext): AudioBuffer {
  * 随机微调音高与音量，避免机械重复感；静音或音频环境不可用时直接跳过。
  */
 export function playTypingTick(): void {
-  if (muted) return;
+  if (muted || effectsVolume.get() === 0) return;
   try {
-    const ac = ensureCtx();
+    const ac = gameAudioContext();
     if (!ac) return;
     if (ac.state === "suspended") {
-      void ac.resume();
+      void ac.resume().catch(() => {});
       return; // 本拍先不出声，解锁后自然恢复
     }
     const now = ac.currentTime;
@@ -99,7 +80,7 @@ export function playTypingTick(): void {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ac.destination);
+    gain.connect(effectsDestination(ac));
     src.start(now);
     src.stop(now + 0.06);
   } catch {
@@ -111,12 +92,12 @@ export function playTypingTick(): void {
  * 翻页声：比滴答更低沉的一声短促「啪」，标记一页读完、玩家点击翻页的节点感。
  */
 export function playProloguePageTurn(): void {
-  if (muted) return;
+  if (muted || effectsVolume.get() === 0) return;
   try {
-    const ac = ensureCtx();
+    const ac = gameAudioContext();
     if (!ac) return;
     if (ac.state === "suspended") {
-      void ac.resume();
+      void ac.resume().catch(() => {});
       return;
     }
     const now = ac.currentTime;
@@ -132,7 +113,7 @@ export function playProloguePageTurn(): void {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ac.destination);
+    gain.connect(effectsDestination(ac));
     src.start(now);
     src.stop(now + 0.16);
   } catch {

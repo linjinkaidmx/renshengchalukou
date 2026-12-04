@@ -1,4 +1,5 @@
 import type { SpeechSegment } from "../../shared/types";
+import { voiceVolume } from "../music/audioLevels";
 import { normalizeSpokenDoorplateNumbers } from "./spokenText";
 import {
   DEFAULT_NARRATOR_VOICE_ID,
@@ -73,6 +74,7 @@ export class BrowserSpeechProvider implements VoiceProvider {
   private readonly synthesis: SpeechSynthesis | null;
   private currentReject: ((reason?: unknown) => void) | null = null;
   private currentUtterance: SpeechSynthesisUtterance | null = null;
+  private unsubscribeVolume: (() => void) | null = null;
   private playbackGeneration = 0;
 
   constructor(synthesis?: SpeechSynthesis | null) {
@@ -165,36 +167,49 @@ export class BrowserSpeechProvider implements VoiceProvider {
       utterance.lang = selected?.lang || "zh-CN";
       utterance.rate = rate;
       utterance.pitch = 1;
+      // 系统朗读引擎在 speak 时读取音量，每个新语段使用滑杆的最新值。
+      utterance.volume = voiceVolume.get() / 100;
       if (selected) utterance.voice = selected;
 
       await new Promise<void>((resolve, reject) => {
         this.currentUtterance = utterance;
         this.currentReject = reject;
+        this.unsubscribeVolume = voiceVolume.subscribe(() => {
+          if (voiceVolume.get() !== 0 || this.currentUtterance !== utterance) return;
+          // 系统朗读不能可靠地改变半句的响度。拉到零时立即结束本段，避免继续出声。
+          utterance.onend = utterance.onerror = null;
+          this.clearUtterance(utterance);
+          this.synthesis?.cancel();
+          resolve();
+        });
         utterance.onend = () => {
-          if (this.currentUtterance === utterance) {
-            this.currentUtterance = null;
-          }
-          if (this.currentReject === reject) {
-            this.currentReject = null;
-          }
+          this.clearUtterance(utterance);
           resolve();
         };
         utterance.onerror = (event) => {
-          if (this.currentUtterance === utterance) {
-            this.currentUtterance = null;
-          }
-          if (this.currentReject === reject) {
-            this.currentReject = null;
-          }
+          this.clearUtterance(utterance);
           if (event.error === "canceled" || event.error === "interrupted") {
             reject(createAbortError("语音播放已停止"));
             return;
           }
           reject(new Error("浏览器语音播放失败：" + (event.error || "unknown")));
         };
-        this.synthesis?.speak(utterance);
+        try {
+          this.synthesis?.speak(utterance);
+        } catch (error) {
+          this.clearUtterance(utterance);
+          reject(error);
+        }
       });
     }
+  }
+
+  private clearUtterance(utterance: SpeechSynthesisUtterance): void {
+    if (this.currentUtterance !== utterance) return;
+    this.unsubscribeVolume?.();
+    this.unsubscribeVolume = null;
+    this.currentUtterance = null;
+    this.currentReject = null;
   }
 
   pause(): void {
@@ -212,7 +227,7 @@ export class BrowserSpeechProvider implements VoiceProvider {
     if (this.currentUtterance) {
       this.currentUtterance.onend = null;
       this.currentUtterance.onerror = null;
-      this.currentUtterance = null;
+      this.clearUtterance(this.currentUtterance);
     }
     this.synthesis?.cancel();
     if (reject) {

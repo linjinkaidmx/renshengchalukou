@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BrowserSpeechProvider } from "./BrowserSpeechProvider";
+import { voiceVolume } from "../music/audioLevels";
 import { extractSpokenDialogueText, normalizeSpokenDoorplateNumbers } from "./spokenText";
 import type { SpeechSegment } from "../../shared/types";
 
@@ -8,6 +9,7 @@ class FakeUtterance {
   lang = "";
   rate = 1;
   pitch = 1;
+  volume = 1;
   voice: SpeechSynthesisVoice | null = null;
   onend: (() => void) | null = null;
   onerror: ((event: { error: string }) => void) | null = null;
@@ -24,6 +26,33 @@ const segment: SpeechSegment = {
 };
 
 describe("BrowserSpeechProvider", () => {
+  it("uses the current volume for the next chunk and silences active device speech at zero", async () => {
+    vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
+    const spoken: FakeUtterance[] = [];
+    const cancel = vi.fn();
+    const provider = new BrowserSpeechProvider({
+      getVoices: () => [{ voiceURI: "v1", lang: "zh-CN" }],
+      speak: (item: FakeUtterance) => spoken.push(item),
+      cancel,
+    } as unknown as SpeechSynthesis);
+    try {
+      voiceVolume.set(72);
+      const pending = provider.speak({ ...segment, text: "风".repeat(75) + "。晚安。" }, "browser:v1");
+      expect(spoken[0].volume).toBe(0.72);
+      voiceVolume.set(31);
+      expect(cancel).not.toHaveBeenCalled();
+      spoken[0].onend?.();
+      await Promise.resolve();
+      expect(spoken[1].volume).toBe(0.31);
+      voiceVolume.set(0);
+      expect(cancel).toHaveBeenCalledOnce();
+      await pending;
+    } finally {
+      voiceVolume.set(100);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("resolves a persisted browser voiceId in its own provider instance", async () => {
     vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
     const selectedVoice = {

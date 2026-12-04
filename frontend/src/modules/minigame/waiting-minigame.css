@@ -600,6 +600,13 @@
   color: #6b7770;
 }
 
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-volume-trigger.is-compact[aria-expanded="true"],
+.minigame-overlay.mg-fullscreen.is-waiting-mode .mg-volume-trigger.is-compact[aria-expanded="true"]:hover {
+  background: #1f534e;
+  border-color: #163d39;
+  color: #faf5ea;
+}
+
 .minigame-overlay.mg-fullscreen.is-waiting-mode .mg-stage-arena {
   max-width: 980px;
   margin: 0 auto;

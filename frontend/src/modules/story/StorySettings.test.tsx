@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BranchHistoryItem } from "../../shared/types";
 import { StorySettings } from "./StorySettings";
+import { effectsVolume, musicVolume, voiceVolume } from "../music/audioLevels";
+import * as typingSound from "../music/typingSound";
 
 afterEach(cleanup);
 
@@ -42,6 +44,77 @@ const baseProps = {
 };
 
 describe("StorySettings", () => {
+  it("手指从滑轨上下滑时只滚动抽屉，点按并松手才改变音量", () => {
+    render(<StorySettings {...baseProps} />);
+    const slider = screen.getByRole("slider", { name: "背景音乐" });
+    const start = { pointerType: "touch", isPrimary: true, pointerId: 1, button: 0, clientX: 50, clientY: 100 };
+    try {
+      fireEvent.pointerDown(slider, start);
+      fireEvent.input(slider, { target: { value: "20" } });
+      fireEvent.pointerMove(slider, { ...start, clientY: 80 });
+      fireEvent.pointerCancel(slider, start);
+      expect(musicVolume.get()).toBe(65);
+      fireEvent.pointerDown(slider, start);
+      fireEvent.input(slider, { target: { value: "20" } });
+      expect(musicVolume.get()).toBe(65);
+      fireEvent.pointerUp(slider, start);
+      expect(musicVolume.get()).toBe(20);
+      expect(localStorage.getItem("lks-bgm-volume")).toBe("20");
+    } finally {
+      cleanup();
+      musicVolume.set(65);
+    }
+  });
+
+  it("拖动和长按期间实时更新，松手或中断时保存，只有主动松手试听一次", () => {
+    const preview = vi.spyOn(typingSound, "playProloguePageTurn").mockImplementation(() => {});
+    const { getByRole } = render(<StorySettings {...baseProps} />);
+    const slider = getByRole("slider", { name: "交互音效" });
+    try {
+      fireEvent.keyDown(slider, { key: "ArrowLeft" });
+      fireEvent.input(slider, { target: { value: "51" } });
+      expect(effectsVolume.get()).toBe(51);
+      expect(localStorage.getItem("lks-effects-volume")).not.toBe("51");
+      fireEvent.keyDown(slider, { key: "ArrowLeft", repeat: true });
+      fireEvent.input(slider, { target: { value: "49" } });
+      expect(preview).not.toHaveBeenCalled();
+      fireEvent.keyUp(slider, { key: "ArrowLeft" });
+      expect(localStorage.getItem("lks-effects-volume")).toBe("49");
+      expect(preview).toHaveBeenCalledOnce();
+
+      fireEvent.keyDown(slider, { key: "ArrowRight" });
+      fireEvent.input(slider, { target: { value: "57" } });
+      fireEvent(window, new Event("pagehide"));
+      expect(localStorage.getItem("lks-effects-volume")).toBe("57");
+      expect(preview).toHaveBeenCalledOnce();
+    } finally {
+      cleanup();
+      effectsVolume.set(60);
+      preview.mockRestore();
+    }
+  });
+
+  it("拖动时独立更新音乐、配音和交互音效，关闭并重开后保留数值", () => {
+    const { rerender } = render(<StorySettings {...baseProps} />);
+    const slider = (name: string) => screen.getByRole("slider", { name }) as HTMLInputElement;
+    try {
+      fireEvent.input(slider("背景音乐"), { target: { value: "32" } });
+      fireEvent.input(slider("人物配音"), { target: { value: "81" } });
+      fireEvent.input(slider("交互音效"), { target: { value: "0" } });
+      expect([musicVolume.get(), voiceVolume.get(), effectsVolume.get()]).toEqual([32, 81, 0]);
+      rerender(<StorySettings {...baseProps} open={false} />);
+      rerender(<StorySettings {...baseProps} />);
+      expect(slider("背景音乐").value).toBe("32");
+      expect(slider("人物配音").value).toBe("81");
+      expect(slider("交互音效")).toHaveAttribute("aria-valuetext", "静音");
+    } finally {
+      cleanup();
+      musicVolume.set(65);
+      voiceVolume.set(100);
+      effectsVolume.set(60);
+    }
+  });
+
   it("关闭时不渲染任何内容", () => {
     const { container } = render(<StorySettings {...baseProps} open={false} />);
     expect(container.firstChild).toBeNull();

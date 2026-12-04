@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { MiniGameSession } from "../../shared/types";
 import { bgmPlayer, popMinigameBgm, pushMinigameBgm } from "../music/bgmPlayer";
+import { VolumeControls } from "../music/VolumeControls";
 import { BulletDodgeGame } from "./BulletDodgeGame";
 import { ClueLockGame } from "./ClueLockGame";
 import { CrossroadRouteGame } from "./CrossroadRouteGame";
@@ -120,6 +121,71 @@ const RESULT_COPY: Record<string, { passed: string; failed: string }> = {
     failed: "通路尚未接通，故事将切入预先安排的备用分支。",
   },
 };
+
+function MinigameVolumeMenu({ compact }: { compact: boolean }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+
+  function dismiss() {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    panel.current?.querySelector("input")?.focus({ preventScroll: true });
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      dismiss();
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [open]);
+
+  return (
+    <div
+      className="mg-volume-menu"
+      onKeyDown={(event) => event.stopPropagation()}
+      onKeyUp={(event) => event.stopPropagation()}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        className={`mg-audio-btn mg-volume-trigger${compact ? " is-compact" : ""}`}
+        aria-label="调节音量"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((shown) => !shown)}
+      >音量</button>
+      {open && (
+        <div
+          className="mg-volume-dismiss"
+          aria-hidden="true"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={dismiss}
+        />
+      )}
+      <section
+        ref={panel}
+        id={panelId}
+        className="mg-volume-panel"
+        aria-label="小游戏音量"
+        inert={!open}
+        aria-hidden={!open}
+        tabIndex={-1}
+      >
+        <VolumeControls includeVoice={false} effects={minigameSfx.volume} onEffectsPreview={() => minigameSfx.playConfirm()} />
+      </section>
+    </div>
+  );
+}
 
 export function MiniGameHost({
   session,
@@ -253,6 +319,7 @@ export function MiniGameHost({
 
             <div className="mg-waiting-hud-right" aria-label="游戏快捷控制">
               {headerExtraAction}
+              <MinigameVolumeMenu compact />
               <button
                 type="button"
                 className={`mg-audio-btn is-compact ${bgmMuted ? "is-muted" : ""}`}
@@ -303,6 +370,7 @@ export function MiniGameHost({
             </div>
 
             <div className="mg-hud-audio" aria-label="音频控制">
+              <MinigameVolumeMenu compact={false} />
               <button
                 type="button"
                 className={`mg-audio-btn ${bgmMuted ? "is-muted" : ""}`}

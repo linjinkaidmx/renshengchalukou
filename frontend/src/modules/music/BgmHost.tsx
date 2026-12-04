@@ -11,9 +11,11 @@ export function BgmHost() {
   useEffect(() => {
     const activate = () => bgmPlayer.activate();
     window.addEventListener("pointerdown", activate, { once: true });
+    window.addEventListener("click", activate, { once: true });
     window.addEventListener("keydown", activate, { once: true });
     return () => {
       window.removeEventListener("pointerdown", activate);
+      window.removeEventListener("click", activate);
       window.removeEventListener("keydown", activate);
     };
   }, []);

@@ -3,6 +3,9 @@
  * 所有浏览器受限环境（如 SSR / jsdom 测试 / 无声卡设备）均安全静默兜底。
  */
 
+import { effectsDestination, gameAudioContext } from "../music/audioGain";
+import { effectsVolume, type VolumeUpdateOptions } from "../music/audioLevels";
+
 const SFX_MUTE_KEY = "lks-minigame-sfx-muted";
 
 // 五声音阶频率（C5, D5, E5, G5, A5, C6, D6, E6, G6）——按下连串线索键帽时自然悦耳
@@ -26,50 +29,56 @@ function writeSfxMuted(muted: boolean): void {
   }
 }
 
-type AudioContextCtor = typeof AudioContext;
-
 class MinigameSoundEngine {
-  private ctx: AudioContext | null = null;
   private muted = readSfxMuted();
   private listeners = new Set<() => void>();
 
   isMuted(): boolean {
-    return this.muted;
+    return this.volume.get() === 0;
+  }
+
+  private setMuted(muted: boolean): void {
+    if (this.muted === muted) return;
+    this.muted = muted;
+    writeSfxMuted(muted);
+    this.listeners.forEach((fn) => fn());
   }
 
   toggleMute(): boolean {
-    this.muted = !this.muted;
-    writeSfxMuted(this.muted);
-    this.listeners.forEach((fn) => fn());
-    if (!this.muted) {
+    if (this.isMuted()) {
+      if (effectsVolume.get() === 0) effectsVolume.toggleMute();
+      this.setMuted(false);
       this.playConfirm();
+    } else {
+      this.setMuted(true);
     }
-    return this.muted;
+    return this.isMuted();
   }
 
   onMuteChange(fn: () => void): () => void {
     this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
+    const unsubscribe = effectsVolume.subscribe(fn);
+    return () => {
+      this.listeners.delete(fn);
+      unsubscribe();
+    };
   }
 
+  readonly volume = {
+    get: () => this.muted ? 0 : effectsVolume.get(),
+    set: (value: number, options?: VolumeUpdateOptions) => {
+      effectsVolume.set(value, options);
+      if (value > 0) this.setMuted(false);
+    },
+    save: effectsVolume.save,
+    subscribe: (fn: () => void) => this.onMuteChange(fn),
+  };
+
   private ensureContext(): AudioContext | null {
-    if (this.muted || typeof window === "undefined") return null;
-    try {
-      const ctor =
-        (window as unknown as { AudioContext?: AudioContextCtor; webkitAudioContext?: AudioContextCtor })
-          .AudioContext ??
-        (window as unknown as { webkitAudioContext?: AudioContextCtor }).webkitAudioContext;
-      if (!ctor) return null;
-      if (!this.ctx) {
-        this.ctx = new ctor();
-      }
-      if (this.ctx.state === "suspended") {
-        void this.ctx.resume().catch(() => {});
-      }
-      return this.ctx;
-    } catch {
-      return null;
-    }
+    if (this.muted || effectsVolume.get() === 0) return null;
+    const ctx = gameAudioContext();
+    if (ctx?.state === "suspended") void ctx.resume().catch(() => {});
+    return ctx;
   }
 
   private playTone(
@@ -96,7 +105,7 @@ class MinigameSoundEngine {
       gain.gain.linearRampToValueAtTime(Math.min(0.32, Math.max(0.005, volume)), start + 0.008);
       gain.gain.exponentialRampToValueAtTime(0.0001, stop);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(effectsDestination(ctx));
       osc.start(start);
       osc.stop(stop + 0.01);
     } catch {

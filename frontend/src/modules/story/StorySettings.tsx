@@ -1,8 +1,10 @@
 // 齿轮设置抽屉（旅途锦囊）：墨玉鎏金滑出式侧栏，
 // 收纳导航入口、过场小游戏与字幕字号偏好、垂直时间线分支历程及快捷键指引，点外部/Escape 关闭。
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { BranchHistoryItem } from "../../shared/types";
+import { VolumeControls } from "../music/VolumeControls";
+import { playProloguePageTurn } from "../music/typingSound";
 import {
   GAL_FONT_SCALES,
   readStoredFontScale,
@@ -57,6 +59,16 @@ export function StorySettings({
   onSelectReview,
 }: StorySettingsProps) {
   const [fontScale, setFontScale] = useState<GalFontScaleId>(() => readStoredFontScale());
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement;
+    closeButton.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [open]);
 
   useEffect(() => {
     syncGalFontScale(fontScale);
@@ -81,6 +93,19 @@ export function StorySettings({
         aria-modal="true"
         aria-label="设置与导航"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") return;
+          event.stopPropagation();
+          if (event.key !== "Tab") return;
+          const controls = event.currentTarget.querySelectorAll<HTMLElement>("button:enabled, input:enabled");
+          const first = controls[0];
+          const last = controls[controls.length - 1];
+          const edge = event.shiftKey ? first : last;
+          if (edge && document.activeElement === edge) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+          }
+        }}
       >
         <div className="v2-settings-inner">
           <div className="v2-settings-head">
@@ -89,6 +114,7 @@ export function StorySettings({
               <h3>设置与导航</h3>
             </div>
             <button
+              ref={closeButton}
               type="button"
               className="v2-settings-close"
               aria-label="关闭设置"
@@ -128,6 +154,14 @@ export function StorySettings({
                 <span>↩ 回退上一分支</span>
               </button>
             </div>
+          </section>
+
+          <section className="v2-settings-section" aria-label="音量">
+            <h4>音量</h4>
+            <div className="v2-settings-pref-card v2-settings-volume-card">
+              <VolumeControls onEffectsPreview={playProloguePageTurn} />
+            </div>
+            <p className="v2-settings-hint">配音包含旁白。交互音效包含打字、翻页和小游戏提示音。</p>
           </section>
 
           <section className="v2-settings-section">

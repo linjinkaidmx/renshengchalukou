@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpTTSProvider } from "./HttpTTSProvider";
+import { voiceVolume } from "../music/audioLevels";
 import type { SpeechSegment } from "../../shared/types";
 
 const segment: SpeechSegment = {
@@ -17,6 +18,43 @@ afterEach(() => {
 });
 
 describe("HttpTTSProvider", () => {
+  it("uses the latest level after synthesis, then ramps the playing clip without restarting it", async () => {
+    vi.useFakeTimers();
+    let respond!: (response: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { respond = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const el = document.createElement("audio");
+    el.play = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("Audio", class { constructor() { return el; } });
+    const provider = new HttpTTSProvider("/tts");
+    try {
+      const pending = provider.speak(segment);
+      voiceVolume.set(70);
+      respond(Response.json({ audio_url: "/sample.wav" }));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(el.volume).toBeCloseTo(0.7);
+      voiceVolume.set(20);
+      await vi.advanceTimersByTimeAsync(48);
+      expect(el.volume).toBeGreaterThan(0.2);
+      expect(el.volume).toBeLessThan(0.7);
+      await vi.advanceTimersByTimeAsync(64);
+      expect(el.volume).toBeCloseTo(0.2);
+      expect(el.play).toHaveBeenCalledOnce();
+      expect(fetchMock).toHaveBeenCalledOnce();
+      el.dispatchEvent(new Event("ended"));
+      await pending;
+      const startVolumeRamp = vi.spyOn(window, "setInterval");
+      voiceVolume.set(80);
+      expect(startVolumeRamp).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(160);
+      expect(el.volume).toBeCloseTo(0.2);
+    } finally {
+      provider.dispose();
+      voiceVolume.set(100);
+      vi.useRealTimers();
+    }
+  });
+
   it("queries /catalog first and falls back to /voices on 404", async () => {
     const fetchMock = vi
       .fn()

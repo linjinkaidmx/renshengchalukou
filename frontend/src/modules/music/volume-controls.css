@@ -1,0 +1,216 @@
+.game-volume-controls {
+  --volume-fill: linear-gradient(90deg, var(--stage-gold), var(--stage-gold-bright));
+  --volume-track: #455f54;
+  --volume-rim: var(--stage-gold-rim);
+  --volume-accent: var(--stage-gold-bright);
+  --volume-thumb: var(--stage-gold-bright);
+  --volume-thumb-ink: var(--stage-jade-800);
+  --volume-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.48);
+  --volume-separator: var(--stage-inner-rim);
+  --volume-radius: var(--radius-pill);
+  --volume-thumb-size: 18px;
+}
+
+.v2-page.is-xuan-theme .game-volume-controls,
+.mg-fullscreen.is-waiting-mode .game-volume-controls {
+  --volume-fill: var(--stage-jade-700);
+  --volume-track: #d9d0be;
+  --volume-rim: rgba(33, 83, 77, 0.35);
+  --volume-accent: var(--stage-jade-700);
+  --volume-thumb: #fffdf9;
+  --volume-thumb-ink: var(--stage-jade-700);
+  --volume-thumb-shadow: 0 1px 3px rgba(22, 57, 50, 0.22);
+  --volume-separator: rgba(33, 83, 77, 0.14);
+}
+
+.mg-fullscreen:not(.is-waiting-mode) .game-volume-controls {
+  --volume-fill: var(--mg-accent);
+  --volume-track: var(--mg-paper-alt);
+  --volume-rim: var(--mg-ink);
+  --volume-accent: var(--mg-ink);
+  --volume-thumb: var(--mg-white);
+  --volume-thumb-ink: var(--mg-ink);
+  --volume-thumb-shadow: 2px 2px 0 var(--mg-ink);
+  --volume-separator: var(--mg-ink);
+  --volume-radius: 0px;
+}
+
+.v2-settings-pref-card.v2-settings-volume-card {
+  padding-block: 4px;
+}
+
+.game-volume-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "label value" "fader fader";
+  align-items: center;
+  padding-block-start: 9px;
+}
+
+.game-volume-row + .game-volume-row {
+  border-block-start: 1px solid var(--volume-separator);
+}
+
+.game-volume-row label {
+  grid-area: label;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  letter-spacing: 0.04em;
+}
+
+.game-volume-value {
+  grid-area: value;
+  color: var(--volume-accent);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: end;
+}
+
+.game-volume-value small {
+  margin-inline-start: 2px;
+  font-size: 0.75em;
+}
+
+.game-volume-row[data-muted] .game-volume-value {
+  color: inherit;
+}
+
+.game-volume-fader {
+  grid-area: fader;
+  position: relative;
+  min-width: 0;
+  height: 44px;
+  margin-block: -4px -2px;
+}
+
+.game-volume-fader input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: pan-y pinch-zoom;
+}
+
+/* 原生滑块负责触控和键盘，轨道两端与浏览器实际滑钮中心对齐。 */
+.game-volume-fader input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: var(--volume-thumb-size);
+  height: var(--volume-thumb-size);
+}
+
+.game-volume-fader input::-moz-range-thumb {
+  width: var(--volume-thumb-size);
+  height: var(--volume-thumb-size);
+  border: 0;
+}
+
+.game-volume-rail {
+  position: absolute;
+  inset-inline: calc(var(--volume-thumb-size) / 2);
+  top: 50%;
+  height: 6px;
+  transform: translateY(-50%);
+  border-radius: var(--volume-radius);
+  background: var(--volume-track);
+  box-shadow: 0 0 0 1px var(--volume-rim);
+  pointer-events: none;
+}
+
+.game-volume-rail::before,
+.game-volume-rail::after {
+  content: "";
+  position: absolute;
+}
+
+.game-volume-rail::before {
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: var(--volume-position);
+  border-radius: inherit;
+  background: var(--volume-fill);
+}
+
+.game-volume-rail::after {
+  top: 50%;
+  left: var(--volume-position);
+  width: var(--volume-thumb-size);
+  height: var(--volume-thumb-size);
+  box-sizing: border-box;
+  border: 2px solid var(--volume-thumb-ink);
+  border-radius: var(--volume-radius);
+  background: radial-gradient(circle, var(--volume-thumb-ink) 0 2px, transparent 2.5px), var(--volume-thumb);
+  box-shadow: var(--volume-thumb-shadow);
+  transform: translate(-50%, -50%) var(--volume-press, scale(1));
+  transition: transform var(--duration-fast) var(--ease-silk), box-shadow var(--duration-fast) ease;
+}
+
+.game-volume-fader input:focus-visible + .game-volume-rail {
+  outline: 2px solid var(--volume-accent);
+  outline-offset: 5px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .game-volume-fader input:hover + .game-volume-rail {
+    --volume-press: scale(1.1);
+  }
+}
+
+.game-volume-fader input:active + .game-volume-rail {
+  --volume-press: scale(1.2);
+}
+
+.game-volume-fader input:active + .game-volume-rail::after {
+  transition-duration: 80ms;
+}
+
+.mg-volume-panel .game-volume-row {
+  grid-template-columns: max-content minmax(0, 1fr) 4ch;
+  grid-template-areas: "label fader value";
+  gap: 10px;
+  padding: 0;
+}
+
+.mg-volume-panel .game-volume-fader {
+  margin: 0;
+}
+
+.mg-fullscreen:not(.is-waiting-mode) .mg-volume-panel label {
+  font-family: inherit;
+  font-weight: 700;
+}
+
+.mg-fullscreen:not(.is-waiting-mode) .game-volume-fader input:active + .game-volume-rail {
+  --volume-press: translate(1px, 2px);
+  --volume-thumb-shadow: 0 0 0 var(--mg-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-volume-rail::after {
+    transition: none;
+    transform: translate(-50%, -50%);
+  }
+}
+
+@media (forced-colors: active) {
+  .game-volume-fader input {
+    appearance: auto;
+    opacity: 1;
+  }
+
+  .game-volume-fader input::-webkit-slider-thumb {
+    -webkit-appearance: auto;
+  }
+
+  .game-volume-rail {
+    display: none;
+  }
+}

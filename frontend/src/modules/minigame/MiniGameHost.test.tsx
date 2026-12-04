@@ -27,6 +27,22 @@ function makeSession(overrides: Partial<MiniGameSession> = {}): MiniGameSession 
 }
 
 describe("MiniGameHost", () => {
+  it("在结算页调音时，Escape 先合起音量面板，焦点回到音量按钮", () => {
+    const onContinue = vi.fn();
+    render(<MiniGameHost session={makeSession({ status: "committed", result: "passed" })}
+      onSubmit={vi.fn()} onContinue={onContinue} />);
+    const trigger = screen.getByRole("button", { name: "调节音量" });
+    fireEvent.click(trigger);
+    const slider = screen.getByRole("slider", { name: "背景音乐" });
+    expect(slider).toHaveFocus();
+    fireEvent.keyDown(slider, { key: "Escape" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+    expect(onContinue).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onContinue).toHaveBeenCalledOnce();
+  });
+
   it("shows immediate success feedback while generating the next chapter", () => {
     render(
       <MiniGameHost

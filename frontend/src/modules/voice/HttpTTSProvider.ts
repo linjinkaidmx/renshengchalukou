@@ -1,4 +1,6 @@
 import type { SpeechSegment } from "../../shared/types";
+import { MediaGain } from "../music/audioGain";
+import { voiceVolume } from "../music/audioLevels";
 import type { VoiceOption, VoicePrewarmItem, VoiceProvider, VoiceSpeakOptions } from "./voice.types";
 
 interface CachedAudioEntry {
@@ -21,6 +23,7 @@ function createAbortError(message: string): Error {
 export class HttpTTSProvider implements VoiceProvider {
   private readonly baseUrl: string;
   private audio: HTMLAudioElement | null = null;
+  private releaseVolume: (() => void) | null = null;
   private controller: AbortController | null = null;
   private currentReject: ((reason?: unknown) => void) | null = null;
   private playbackGeneration = 0;
@@ -365,6 +368,12 @@ export class HttpTTSProvider implements VoiceProvider {
       const audio = new Audio(source);
       audio.playbackRate = rate;
       this.audio = audio;
+      const gain = new MediaGain(audio, voiceVolume.get() / 100);
+      const unsubscribe = voiceVolume.subscribe(() => gain.setLevel(voiceVolume.get() / 100));
+      this.releaseVolume = () => {
+        unsubscribe();
+        gain.dispose();
+      };
       await new Promise<void>((resolve, reject) => {
         this.currentReject = reject;
         audio.onended = () => {
@@ -466,6 +475,8 @@ export class HttpTTSProvider implements VoiceProvider {
   }
 
   private cleanup(): void {
+    this.releaseVolume?.();
+    this.releaseVolume = null;
     if (this.audio) {
       this.audio.onended = null;
       this.audio.onerror = null;
