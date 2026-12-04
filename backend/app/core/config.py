@@ -60,6 +60,15 @@ class EngineSettings(BaseModel):
     zhihu_access_secrets: str = ""
     zhihu_search_url: str = "https://developer.zhihu.com/api/v1/content/zhihu_search"
 
+    # 知乎黑客松 OAuth 登录配置
+    zhihu_oauth_app_id: str = ""
+    zhihu_oauth_app_key: str = ""
+    zhihu_oauth_redirect_uri: str = ""
+    zhihu_oauth_authorize_url: str = "https://openapi.zhihu.com/authorize"
+    zhihu_oauth_token_url: str = "https://openapi.zhihu.com/access_token"
+    zhihu_oauth_user_url: str = "https://openapi.zhihu.com/user"
+    zhihu_oauth_timeout_seconds: float = 15.0
+
     # LLM 配置（默认仅启用 DeepSeek，不再注册 zhida-fast-1p5）
     llm_provider_order: str = "deepseek"
     deepseek_api_key: str = ""
@@ -154,6 +163,14 @@ class EngineSettings(BaseModel):
         return bool(self.zhihu_api_keys)
 
     @property
+    def zhihu_oauth_configured(self) -> bool:
+        return bool(
+            self.zhihu_oauth_app_id.strip()
+            and self.zhihu_oauth_app_key.strip()
+            and self.zhihu_oauth_redirect_uri.strip()
+        )
+
+    @property
     def use_mock_llm(self) -> bool:
         return not bool(self.llm_endpoints)
 
@@ -186,6 +203,19 @@ def get_settings() -> EngineSettings:
         zhihu_search_url=os.getenv(
             "ZHIHU_SEARCH_URL", "https://developer.zhihu.com/api/v1/content/zhihu_search"
         ),
+        zhihu_oauth_app_id=os.getenv("ZHIHU_OAUTH_APP_ID", "").strip(),
+        zhihu_oauth_app_key=os.getenv("ZHIHU_OAUTH_APP_KEY", "").strip(),
+        zhihu_oauth_redirect_uri=os.getenv("ZHIHU_OAUTH_REDIRECT_URI", "").strip(),
+        zhihu_oauth_authorize_url=os.getenv(
+            "ZHIHU_OAUTH_AUTHORIZE_URL", "https://openapi.zhihu.com/authorize"
+        ).strip() or "https://openapi.zhihu.com/authorize",
+        zhihu_oauth_token_url=os.getenv(
+            "ZHIHU_OAUTH_TOKEN_URL", "https://openapi.zhihu.com/access_token"
+        ).strip() or "https://openapi.zhihu.com/access_token",
+        zhihu_oauth_user_url=os.getenv(
+            "ZHIHU_OAUTH_USER_URL", "https://openapi.zhihu.com/user"
+        ).strip() or "https://openapi.zhihu.com/user",
+        zhihu_oauth_timeout_seconds=float(os.getenv("ZHIHU_OAUTH_TIMEOUT_SECONDS", "15.0")),
         llm_provider_order=os.getenv("LLM_PROVIDER_ORDER", "deepseek"),
         deepseek_api_key=os.getenv("DEEPSEEK_API_KEY", "") or (legacy_api_key if legacy_is_deepseek else ""),
         deepseek_api_keys=os.getenv("DEEPSEEK_API_KEYS", ""),

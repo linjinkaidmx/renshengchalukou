@@ -77,7 +77,14 @@ type AccountStatus = {
   authenticated: boolean;
   auth_mode: string;
   mock_login_available: boolean;
-  user: { id: string; nickname: string; auth_source: string } | null;
+  zhihu_oauth_available?: boolean;
+  user: {
+    id: string;
+    nickname: string;
+    auth_source: string;
+    avatar_url?: string;
+    headline?: string;
+  } | null;
 };
 
 // On a first visit, concurrent callers must share the guest cookie handshake.
@@ -88,6 +95,9 @@ export const v2Api = {
 
   authMe: () => pendingIdentity ??= request<AccountStatus>("/auth/me").finally(() => { pendingIdentity = undefined; }),
   mockLoginCode: () => request<AccountStatus & { mock_login_code?: string }>("/auth/me?show_mock_code=true"),
+
+  zhihuLoginUrl: (nextPath = "/v2/archives") =>
+    `${BASE}/auth/zhihu/login?next=${encodeURIComponent(nextPath)}`,
 
   mockLogin: (nickname: string, loginCode?: string) =>
     request<{ user: { id: string; nickname: string }; claimed_runs_count: number; mock_login_code?: string }>(

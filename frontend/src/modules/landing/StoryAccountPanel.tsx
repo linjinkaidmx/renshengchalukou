@@ -1,6 +1,6 @@
 /** Home account and archive layout; guests may start without signing in. */
 import { useEffect, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { v2Api } from "../../shared/api";
 import { forgetSavedRun } from "../story/store";
 import type { MiniGameRecord, StoryRun } from "../../shared/types";
@@ -125,20 +125,50 @@ function ArchiveItem({
   );
 }
 
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  ZHIHU_OAUTH_DENIED: "你已取消知乎授权登录。",
+  ZHIHU_OAUTH_STATE_INVALID: "知乎登录状态已过期，请重新点击登录。",
+  ZHIHU_OAUTH_STATE_MISMATCH: "知乎登录校验失败，请重试。",
+  ZHIHU_OAUTH_NOT_CONFIGURED: "知乎 OAuth 登录尚未在服务端完成配置。",
+  ZHIHU_MISSING_CODE: "知乎未返回有效授权码，请重试。",
+};
+
 export function StoryAccountPanel({ children }: { children?: ReactNode }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [authCallbackFeedback] = useState<{ kind: "notice" | "error"; text: string } | null>(() => {
+    const login = searchParams.get("auth_login");
+    const err = searchParams.get("auth_error");
+    const claimedCount = Number(searchParams.get("claimed") || "0");
+    if (login === "zhihu") {
+      return {
+        kind: "notice",
+        text: claimedCount > 0
+          ? `知乎账号登录成功，已将 ${claimedCount} 份游客档案收入你的账号。`
+          : "知乎账号登录成功。",
+      };
+    }
+    if (err) {
+      return {
+        kind: "error",
+        text: OAUTH_ERROR_MESSAGES[err] || `知乎登录未完成（${err}），请重试。`,
+      };
+    }
+    return null;
+  });
   const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [runs, setRuns] = useState<StoryRun[]>([]);
   const [nickname, setNickname] = useState(() => {
     try { return localStorage.getItem("lks-v2-mock-nickname") || "看山旅人"; } catch { return "看山旅人"; }
   });
   const [loginCode, setLoginCode] = useState("");
   const [visibleCode, setVisibleCode] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(authCallbackFeedback?.kind === "notice" ? authCallbackFeedback.text : "");
   const [records, setRecords] = useState<MiniGameRecord[] | null>(null);
   const [recordError, setRecordError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(authCallbackFeedback?.kind === "error" ? authCallbackFeedback.text : "");
   const [filter, setFilter] = useState<"全部故事" | "进行中" | "已完成">("全部故事");
   const [revision, setRevision] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -158,11 +188,23 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
   };
 
   useEffect(() => {
+    if (!searchParams.has("auth_login") && !searchParams.has("auth_error") && !searchParams.has("claimed")) {
+      return;
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete("auth_login");
+    next.delete("auth_error");
+    next.delete("claimed");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
     let active = true;
     void v2Api.authMe()
       .then(async (who) => {
         if (!active) return;
         setAuth(who);
+        setAvatarFailed(false);
         void v2Api.minigameRecords().then(({ records: recent }) => {
           if (active) setRecords(recent);
         }).catch(() => { if (active) setRecordError(true); });
@@ -258,11 +300,27 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
         <section className="sw-profile" id="account" aria-labelledby="sw-profile-name">
           <div className="sw-profile-heading">
             <span className="sw-profile-avatar" role="img" aria-label={auth?.user ? "昵称头像" : "游客头像"}>
-              {auth?.user ? Array.from(auth.user.nickname)[0] : "客"}
+              {auth?.user?.avatar_url && !avatarFailed ? (
+                <img src={auth.user.avatar_url} alt="" onError={() => setAvatarFailed(true)} />
+              ) : (
+                auth?.user ? Array.from(auth.user.nickname)[0] : "客"
+              )}
             </span>
             <div>
               <h1 id="sw-profile-name">{auth?.user?.nickname || (auth ? "游客" : loading ? "正在读取账号…" : "账号暂不可用")}</h1>
-              {auth && <p>{auth.authenticated ? (auth.user?.auth_source === "mock" ? "模拟账号 · 已登录" : "已登录") : "游客模式 · 故事自动保存"}</p>}
+              {auth && (
+                <p>
+                  {auth.authenticated
+                    ? auth.user?.auth_source === "mock"
+                      ? "模拟账号 · 已登录"
+                      : auth.user?.auth_source === "zhihu"
+                        ? auth.user.headline
+                          ? `知乎账号 · ${auth.user.headline}`
+                          : "知乎账号 · 已登录"
+                        : "已登录"
+                    : "游客模式 · 故事自动保存"}
+                </p>
+              )}
             </div>
           </div>
           {auth?.authenticated ? (
@@ -274,17 +332,31 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
               )}
               {visibleCode && <p className="sw-profile-note">在其他浏览器输入此码，可打开这个模拟账号的档案。</p>}
             </div>
-          ) : auth?.mock_login_available ? (
-            <form className="sw-login-form" onSubmit={(e) => { e.preventDefault(); void mockLogin(); }}>
-              <label>昵称<input value={nickname} maxLength={32} autoComplete="nickname" onChange={(e) => setNickname(e.target.value)} /></label>
-              <details><summary>使用已有模拟登录码</summary>
-                <input aria-label="已有模拟登录码" type="password" autoComplete="off" maxLength={32} value={loginCode} onChange={(e) => setLoginCode(e.target.value)} />
-              </details>
-              <button type="submit" disabled={busy || !nickname.trim()}>开发模拟登录</button>
-              <p className="sw-profile-note">登录后，你的游客档案和小游戏记录会自动收入账号。</p>
-            </form>
-          ) : null}
-          {auth && <p className="sw-profile-note">正式知乎登录尚未接入。</p>}
+          ) : (
+            <>
+              {auth?.zhihu_oauth_available && (
+                <div className="sw-profile-actions">
+                  <a className="sw-zhihu-login-btn" href={v2Api.zhihuLoginUrl("/v2/archives")}>
+                    知乎账号登录
+                  </a>
+                  <p className="sw-profile-note">授权登录后，当前浏览器的游客故事档案与游戏记录会自动收入你的知乎账号。</p>
+                </div>
+              )}
+              {auth?.mock_login_available && (
+                <form className="sw-login-form" onSubmit={(e) => { e.preventDefault(); void mockLogin(); }}>
+                  <label>昵称<input value={nickname} maxLength={32} autoComplete="nickname" onChange={(e) => setNickname(e.target.value)} /></label>
+                  <details><summary>使用已有模拟登录码</summary>
+                    <input aria-label="已有模拟登录码" type="password" autoComplete="off" maxLength={32} value={loginCode} onChange={(e) => setLoginCode(e.target.value)} />
+                  </details>
+                  <button type="submit" disabled={busy || !nickname.trim()}>开发模拟登录</button>
+                  <p className="sw-profile-note">登录后，你的游客档案和小游戏记录会自动收入账号。</p>
+                </form>
+              )}
+              {auth && !auth.zhihu_oauth_available && (
+                <p className="sw-profile-note">知乎 OAuth 凭证尚未配置，配置后即可启用知乎登录。</p>
+              )}
+            </>
+          )}
           {notice && <p role="status" className="sw-profile-note">{notice}</p>}
         </section>
         {children}

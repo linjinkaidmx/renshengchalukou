@@ -36,10 +36,13 @@
 .sw-account-column { min-width: 0; width: min(100%, var(--sw-canvas)); margin-inline: auto; }
 .sw-profile { margin-bottom: 22px; color: var(--text-primary); text-align: left; }
 .sw-profile-heading { display: flex; align-items: center; gap: 14px; }
-.sw-profile-avatar { display: grid; place-items: center; flex: 0 0 48px; height: 48px; border: 1px solid var(--accent-sky-border); border-radius: 50%; background: var(--accent-picked-bg); color: var(--text-strong); font: 600 23px var(--sw-serif); }
+.sw-profile-avatar { display: grid; place-items: center; flex: 0 0 48px; height: 48px; overflow: hidden; border: 1px solid var(--accent-sky-border); border-radius: 50%; background: var(--accent-picked-bg); color: var(--text-strong); font: 600 23px var(--sw-serif); }
+.sw-profile-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .sw-profile-heading h1 { margin: 0; font: 600 23px/1.35 var(--sw-serif); overflow-wrap: anywhere; }
 .sw-profile-heading p, .sw-profile-note { margin: 4px 0 0; font-size: 13px; line-height: 1.6; color: var(--sw-muted); }
 .sw-login-form, .sw-profile-actions { display: grid; gap: 10px; margin: 16px 0 8px; font-size: 14px; }
+.sw-zhihu-login-btn { display: inline-flex; align-items: center; justify-content: center; justify-self: start; padding: 9px 18px; border-radius: 99px; background: #1772f6; border: 1px solid #1361d4; color: #fff; font: inherit; font-weight: 600; text-decoration: none; transition: background-color .16s ease; }
+.sw-zhihu-login-btn:hover { background: #1361d4; }
 .sw-profile label { display: grid; gap: 4px; }
 .sw-profile input { width: 100%; min-width: 0; border: 1px solid var(--border-default); background: var(--surface-recessed); color: inherit; border-radius: var(--radius-sm); padding: 9px 12px; font: inherit; }
 .sw-profile summary { cursor: pointer; color: var(--sw-muted); padding-block: 4px; }
