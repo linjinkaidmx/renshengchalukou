@@ -912,7 +912,7 @@ describe("GalStage", () => {
     }
   });
 
-  it("仅语言描写默认触发TTS，自动剥离【动作】括号内容并按角色性别自动分配音色", () => {
+  it("仅语言描写默认触发TTS，自动剥离【动作】括号内容并使用已绑定的角色音色", () => {
     vi.useFakeTimers();
     const voiceProvider = {
       listVoices: vi.fn(),
@@ -924,9 +924,9 @@ describe("GalStage", () => {
     const genderLedger = {
       anchor: { protagonist_name: "沈知", gender: "男", identity: "测绘员" },
       persons: [
-        { person_id: "p_pro", name: "沈知", role: "主角", gender: "男", identity: "测绘员" },
+        { person_id: "p_pro", voice_id: "young-m", name: "沈知", role: "主角", gender: "男", identity: "测绘员" },
         {
-          person_id: "p_girl",
+          person_id: "p_girl", voice_id: "young-f",
           name: "林知夏",
           role: "配角",
           gender: "女",
@@ -935,7 +935,7 @@ describe("GalStage", () => {
           traits: ["温柔", "敏锐"],
         },
         {
-          person_id: "p_grandpa",
+          person_id: "p_grandpa", voice_id: "old-m",
           name: "陈大爷",
           role: "配角",
           identity: "退休钟表匠",
@@ -1043,7 +1043,7 @@ describe("GalStage", () => {
     expect(voiceProvider.speak).toHaveBeenCalledTimes(1);
     expect(voiceProvider.speak).toHaveBeenLastCalledWith(
       expect.objectContaining({ segment_id: "seg-dlg-f", text: "你怎么出来了" }),
-      "auto:female",
+      "young-f",
       expect.objectContaining({
         gender: "female",
         age: "25岁",
@@ -1068,7 +1068,7 @@ describe("GalStage", () => {
     expect(voiceProvider.speak).toHaveBeenCalledTimes(2);
     expect(voiceProvider.speak).toHaveBeenLastCalledWith(
       expect.objectContaining({ segment_id: "seg-dlg-m", text: "顺路买瓶水" }),
-      "auto:male",
+      "young-m",
       expect.objectContaining({
         persona: expect.objectContaining({
           name: "沈知",
@@ -1084,7 +1084,7 @@ describe("GalStage", () => {
     expect(voiceProvider.speak).toHaveBeenCalledTimes(3);
     expect(voiceProvider.speak).toHaveBeenLastCalledWith(
       expect.objectContaining({ segment_id: "seg-dlg-old", text: "坐下歇会儿再走" }),
-      "auto:male",
+      "old-m",
       expect.objectContaining({
         persona: expect.objectContaining({
           name: "陈大爷",
@@ -1110,7 +1110,7 @@ describe("GalStage", () => {
     const ledger = {
       anchor: { protagonist_name: "沈知", gender: "男" },
       persons: [
-        { person_id: "p_girl", name: "林知夏", role: "配角", gender: "女", age: "24岁", identity: "馆员" },
+        { person_id: "p_girl", voice_id: "young-f", name: "林知夏", role: "配角", gender: "女", age: "24岁", identity: "馆员" },
       ],
     } as unknown as Ledger;
 
@@ -1154,7 +1154,7 @@ describe("GalStage", () => {
     expect(prefetch).toHaveBeenCalledTimes(1);
     expect(prefetch).toHaveBeenCalledWith(
       expect.objectContaining({ segment_id: "seg-dlg-next", text: "先把伞收起来吧" }),
-      "auto:female",
+      "young-f",
       expect.objectContaining({
         gender: "female",
         age: "24岁",
@@ -1177,8 +1177,8 @@ describe("GalStage", () => {
     const neutralLedger = {
       anchor: { protagonist_name: "傅怀升", gender: "男" },
       persons: [
-        { person_id: "p_pro", name: "傅怀升", role: "protagonist", gender: "男" },
-        { person_id: "p_sz", name: "桑稚", role: "配角", gender: "", identity: "艺人" },
+        { person_id: "p_pro", voice_id: "young-m", name: "傅怀升", role: "protagonist", gender: "男" },
+        { person_id: "p_sz", voice_id: "young-f", name: "桑稚", role: "配角", gender: "", identity: "艺人" },
       ],
     } as unknown as Ledger;
 
@@ -1210,7 +1210,7 @@ describe("GalStage", () => {
     expect(speak).toHaveBeenCalledTimes(1);
     expect(speak).toHaveBeenLastCalledWith(
       expect.objectContaining({ segment_id: "seg-sz-1", text: "我经纪人说，你们的物料下周就发" }),
-      "auto:female",
+      "young-f",
       expect.objectContaining({
         gender: "female",
         persona: expect.objectContaining({ name: "桑稚", gender: "女", identity: "艺人" }),
@@ -1237,11 +1237,13 @@ describe("GalStage", () => {
 
     const navSegs: SpeechSegment[] = [
       { segment_id: "seg-0", page_index: 0, order: 1, speaker_type: "narrator", character_id: null, beat_type: "narration", text: "走廊灯灭了。" },
-      { segment_id: "seg-1", page_index: 0, order: 2, speaker_type: "character", character_id: "p1", speaker_name: "周砚秋", beat_type: "dialogue", text: "先别走。" },
-      { segment_id: "seg-2", page_index: 0, order: 3, speaker_type: "character", character_id: "p1", speaker_name: "周砚秋", beat_type: "dialogue", text: "把伞带上。" },
+      { segment_id: "seg-1", page_index: 0, order: 2, speaker_type: "character", character_id: "p1", voice_id: "young-m", speaker_name: "周砚秋", beat_type: "dialogue", text: "先别走。" },
+      { segment_id: "seg-2", page_index: 0, order: 3, speaker_type: "character", character_id: "p1", voice_id: "young-m", speaker_name: "周砚秋", beat_type: "dialogue", text: "把伞带上。" },
     ];
 
-    renderStage({ persistKey, segments: navSegs, voiceProvider: provider });
+    renderStage({ persistKey, segments: navSegs, voiceProvider: provider,
+      ledger: { persons: [{ person_id: "p1", name: "周砚秋", voice_id: "young-m" }] } as Ledger,
+    });
 
     // 从持久化游标 idx=1 恢复时直接处于非打字完整展示态
     expect(screen.getByRole("paragraph").textContent).toBe("先别走");
@@ -1376,6 +1378,7 @@ describe("GalStage", () => {
         persons: [
           {
             person_id: "p_pro",
+            voice_id: "young-f",
             name: "程野",
             aliases: [],
             role: "protagonist",
@@ -1454,7 +1457,7 @@ describe("GalStage", () => {
       expect(speak).toHaveBeenNthCalledWith(
         1,
         expect.objectContaining({ segment_id: "s-pro-mismatch", text: "把灯笼挑高一点" }),
-        "auto:female",
+        "young-f",
         expect.objectContaining({ gender: "female" }),
       ),
     );
@@ -1471,13 +1474,8 @@ describe("GalStage", () => {
 
     fireEvent.click(document.querySelector(".gal-dialog")!);
     fireEvent.click(document.querySelector(".gal-dialog")!);
-    await waitFor(() =>
-      expect(speak).toHaveBeenLastCalledWith(
-        expect.objectContaining({ segment_id: "s-unk", text: "站住，别动！" }),
-        "zh-CN-YunxiNeural",
-        expect.objectContaining({ gender: "male" }),
-      ),
-    );
+    expect(screen.getByText("???")).toBeInTheDocument();
+    expect(speak).toHaveBeenCalledTimes(2);
   });
 
   it("每局新开故事随机抽取 4 种对话卡片风格之一，同局锁定不飘移且渲染对应主题属性", () => {

@@ -1044,7 +1044,7 @@ class StoryRun(BaseModel):
     scene_assignments: dict[str, str] = Field(default_factory=dict)
     # 音色占用表：character_id -> 具体 voice_id。同一局故事内每位人物独占一种声线，
     # 且严格与人物权威性别一致；缺省 {} 兼容历史存档。
-    voice_assignments: dict[str, str] = Field(default_factory=dict)
+    voice_assignments: dict[str, str | None] = Field(default_factory=dict)
     scene_registry: dict[str, dict[str, Any]] = Field(default_factory=dict)  # anchor_id -> 场景摘要
     blueprint_tables: dict[str, Any] | None = None
     opening_search: OpeningSearchPackage | None = None

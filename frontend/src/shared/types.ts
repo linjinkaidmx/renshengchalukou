@@ -524,6 +524,7 @@ export interface BgmTrackView {
 }
 
 export interface StoryNode {
+  voice_assignments?: StoryRun["voice_assignments"];
   node_id: string;
   run_id: string;
   parent_id: string | null;
@@ -575,6 +576,7 @@ export interface TreeView {
 }
 
 export interface BranchHistoryItem {
+  path_id?: string;
   node_id: string;
   depth: number;
   stage_kind: StageKind;
@@ -600,6 +602,7 @@ export interface BranchHistoryItem {
 }
 
 export interface StoryRun {
+  voice_assignments?: Record<string, string | null>;
   run_id: string;
   status: RunStatus;
   entry_mode: string;

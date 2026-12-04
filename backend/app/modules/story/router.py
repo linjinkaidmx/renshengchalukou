@@ -20,8 +20,23 @@ from app.modules.story.agents.schemas import CandidateChoiceSpec, ContinuityCont
 from app.modules.story.agents.validator import StoryValidatorAgent
 from app.modules.story.characters import CharacterRegistry
 from app.modules.story.models import Intent, StoryNode, StoryRun, utc_now
+from app.modules.voice.service import TTSService, known_voice_age_group, normalize_gender_hint
+from app.modules.voice.speech_parser import ensure_story_voice_bindings
 
 router = APIRouter(tags=["story"])
+
+
+async def _prepare_saved_voices(run: StoryRun) -> None:
+    if not run.tree.nodes or not run.ledger.persons:
+        return
+    tts = TTSService()
+    catalog = tts.get_cached_voices() or await tts.fetch_voices_safe()
+    async with deps._AGENT.run_lock(run.run_id):
+        current = run.tree.nodes.get(run.tree.current_node_id or "")
+        if ensure_story_voice_bindings(run, [], path_id=current.path_id if current else "root",
+                                       tts_service=tts, voices=catalog):
+            await deps._RUNS.save_async(run)
+
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
@@ -327,6 +342,7 @@ async def check_continuity(payload: dict[str, Any]) -> dict[str, Any]:
 @router.get("/stories/{run_id}/nodes/{node_id}")
 async def get_node(run_id: str, node_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     run = deps._get_run(run_id, actor)
+    await _prepare_saved_voices(run)
     target = run.tree.nodes.get(node_id)
     if target is None:
         raise HTTPException(status_code=404, detail="NODE_NOT_FOUND")
@@ -428,6 +444,7 @@ async def choose_node_stream(
 async def get_history(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     """返回当前主线走过的全部分支历程，供右侧圆点轨道与只读回看面板使用。"""
     run = deps._get_run(run_id, actor)
+    await _prepare_saved_voices(run)
     return {
         "run_id": run.run_id,
         "current_node_id": run.tree.current_node_id,
@@ -482,6 +499,7 @@ async def get_tree(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, 
 @router.get("/stories/{run_id}/ledger")
 async def get_ledger(run_id: str, path_id: str | None = None, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     run = deps._get_run(run_id, actor)
+    await _prepare_saved_voices(run)
     current = run.tree.nodes.get(run.tree.current_node_id or "")
     active_path = path_id or (current.path_id if current else "root")
     ledger = run.ledger.model_dump(mode="json")
@@ -502,21 +520,39 @@ async def update_character_voice(
     if not isinstance(voice_id, str) or not voice_id.strip() or len(voice_id.strip()) > 200:
         raise HTTPException(status_code=400, detail="VOICE_ID_REQUIRED")
 
-    current = run.tree.nodes.get(run.tree.current_node_id or "")
-    active_path = current.path_id if current else "root"
-    registry = CharacterRegistry(run.ledger)
-    person = registry.query_by_id(character_id)
-    if person is None or not run.ledger.person_scope_matches(person, active_path):
-        raise HTTPException(status_code=404, detail="CHARACTER_NOT_FOUND_ON_ACTIVE_PATH")
+    selected = voice_id.strip()
+    tts = TTSService()
+    catalog = tts.get_cached_voices()
+    if not catalog and not selected.startswith("browser:"):
+        catalog = await tts.fetch_voices_safe()
+    async with deps._AGENT.run_lock(run_id):
+        current = run.tree.nodes.get(run.tree.current_node_id or "")
+        active_path = current.path_id if current else "root"
+        registry = CharacterRegistry(run.ledger)
+        person = registry.query_by_id(character_id)
+        if person is None or not run.ledger.person_scope_matches(person, active_path):
+            raise HTTPException(status_code=404, detail="CHARACTER_NOT_FOUND_ON_ACTIVE_PATH")
 
-    clean_voice_id = voice_id.strip()
-    updated = registry.update(character_id, {"voice_id": clean_voice_id}, path_id=active_path)
-    run.voice_assignments[character_id] = clean_voice_id
-    for node in run.tree.nodes.values():
-        for seg in node.speech_segments:
-            if seg.character_id == character_id and seg.beat_type in (None, "dialogue", "action", "expression"):
-                seg.voice_id = clean_voice_id
-    await deps._save_run(run)
+        if selected != "browser:default":
+            genders = [person.gender, person.appearance.gender]
+            ages = [person.age, person.appearance.age_range]
+            if person.normalized_role(person.role) == "protagonist":
+                genders.append(run.ledger.anchor.gender)
+                ages.append(run.ledger.anchor.age)
+            gender = next((g for raw in genders if (g := normalize_gender_hint(raw)) != "neutral"), None)
+            age = next((a for raw in ages if (a := known_voice_age_group(raw, None))), None)
+            if not tts.binding_matches(selected, gender=gender, age_group=age, voices=catalog):
+                raise HTTPException(status_code=422, detail="这个音色不适合当前人物，请重新选择。")
+        voice = None if selected == "browser:default" else selected
+        updated = registry.update(character_id, {"voice_id": voice}, path_id=active_path)
+        run.voice_assignments[character_id] = voice
+        if voice is None:
+            ensure_story_voice_bindings(run, [], path_id=active_path, tts_service=tts, voices=catalog)
+        for node in run.tree.nodes.values():
+            for seg in node.speech_segments:
+                if seg.character_id == character_id and seg.beat_type in (None, "dialogue", "action", "expression"):
+                    seg.voice_id = run.voice_assignments[character_id]
+        await deps._RUNS.save_async(run)
     profile = next(
         (item for item in run.ledger.character_profiles(active_path) if item.get("characterId") == character_id),
         updated.model_dump(mode="json"),
@@ -578,6 +614,7 @@ async def get_story_share_card(
 @router.get("/stories/{run_id}")
 async def get_story(run_id: str, actor: Actor = Depends(get_actor)) -> dict[str, Any]:
     run = deps._get_run(run_id, actor)
+    await _prepare_saved_voices(run)
     payload = run.public_dump()
     current = run.tree.nodes.get(run.tree.current_node_id or "")
     active_path = current.path_id if current else "root"

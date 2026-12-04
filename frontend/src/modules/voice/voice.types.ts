@@ -22,6 +22,7 @@ export interface CharacterVoicePersona {
 }
 
 export interface VoiceSpeakOptions {
+  buffered?: boolean;
   rate?: number;
   persona?: CharacterVoicePersona | null;
   stageCue?: string | null;

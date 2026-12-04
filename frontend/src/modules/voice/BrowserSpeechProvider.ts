@@ -71,7 +71,6 @@ export function sortVoicesChineseFirst(voices: VoiceOption[]): VoiceOption[] {
 
 export class BrowserSpeechProvider implements VoiceProvider {
   private readonly synthesis: SpeechSynthesis | null;
-  private readonly voicesById = new Map<string, SpeechSynthesisVoice>();
   private currentReject: ((reason?: unknown) => void) | null = null;
   private currentUtterance: SpeechSynthesisUtterance | null = null;
   private playbackGeneration = 0;
@@ -102,10 +101,8 @@ export class BrowserSpeechProvider implements VoiceProvider {
       voices = this.synthesis.getVoices();
     }
 
-    this.voicesById.clear();
     const mapped = voices.map((voice) => {
       const id = "browser:" + voice.voiceURI;
-      this.voicesById.set(id, voice);
       return {
         id,
         name: voice.name,
@@ -146,8 +143,11 @@ export class BrowserSpeechProvider implements VoiceProvider {
     // VoicePlayer 与 VoiceSelector 各自持有 Provider 实例；按持久化 voiceURI
     // 在当前播放实例的设备音色列表中解析，不能依赖另一个实例的内存 Map。
     const requested = voiceId && voiceId !== DEFAULT_NARRATOR_VOICE_ID
-      ? this.voicesById.get(voiceId) ?? available.find((voice) => "browser:" + voice.voiceURI === voiceId)
+      ? available.find((voice) => "browser:" + voice.voiceURI === voiceId)
       : undefined;
+    if ((segment.speaker_type === "character" || segment.beat_type === "dialogue") && !requested) {
+      throw new Error("当前设备没有这个角色绑定的音色");
+    }
     const chineseDefault =
       available.find((voice) => voice.lang.toLowerCase().startsWith("zh") && voice.default) ??
       available.find((voice) => voice.lang.toLowerCase().startsWith("zh")) ??

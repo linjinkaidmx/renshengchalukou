@@ -2230,28 +2230,13 @@ class MainAgent(VisualCoordinatorMixin):
         target_node = run.tree.nodes.get(target_node_id)
         max_depth = target_node.depth if target_node is not None else 0
 
-        prev_voice_by_id = {
-            p.person_id: p.voice_id
-            for p in run.ledger.persons
-            if p.person_id and p.voice_id
-        }
-        name_counts: dict[str, int] = {}
-        for p in run.ledger.persons:
-            key = (p.name or "").strip()
-            if key:
-                name_counts[key] = name_counts.get(key, 0) + 1
-        prev_voice_by_unique_name = {
-            (p.name or "").strip(): p.voice_id
-            for p in run.ledger.persons
-            if (p.name or "").strip()
-            and p.voice_id
-            and name_counts.get((p.name or "").strip(), 0) == 1
-        }
+        for person in run.ledger.persons:
+            if person.voice_id:
+                run.voice_assignments.setdefault(person.person_id, person.voice_id)
         prev_protag = next(
             (p for p in run.ledger.persons if PersonRecord.normalized_role(p.role) == "protagonist"),
             None,
         )
-        prev_protag_voice = prev_protag.voice_id if prev_protag else None
         run.ledger.timeline = []
         run.ledger.events = []
         run.ledger.causality = []
@@ -2271,8 +2256,6 @@ class MainAgent(VisualCoordinatorMixin):
                 new_protag.appearance = prev_protag.appearance
                 if prev_protag.first_seen_node:
                     new_protag.first_seen_node = prev_protag.first_seen_node
-                if prev_protag_voice:
-                    new_protag.voice_id = prev_protag_voice
 
         kept_source_ids: set[str] = set()
         for nid in path_ids:
@@ -2283,12 +2266,8 @@ class MainAgent(VisualCoordinatorMixin):
             kept_source_ids.update(sid for sid in node.source_ids if sid)
 
         for person in run.ledger.persons:
-            if person.person_id in prev_voice_by_id:
-                person.voice_id = prev_voice_by_id[person.person_id]
-            else:
-                name_key = (person.name or "").strip()
-                if name_key in prev_voice_by_unique_name:
-                    person.voice_id = prev_voice_by_unique_name[name_key]
+            if person.person_id in run.voice_assignments:
+                person.voice_id = run.voice_assignments[person.person_id]
 
         if run.blueprint is not None:
             run.blueprint.branch_retrieval_logs = [
@@ -2337,6 +2316,7 @@ class MainAgent(VisualCoordinatorMixin):
             items.append(
                 {
                     "node_id": node.node_id,
+                    "path_id": node.path_id,
                     "depth": node.depth,
                     "stage_kind": node.stage_kind,
                     "chosen_from_label": node.chosen_from_label,
@@ -2598,8 +2578,17 @@ class MainAgent(VisualCoordinatorMixin):
 
     # ---------------- 账本写回 ----------------
 
-    def _apply_ledger_delta_only(self, run: StoryRun, node: StoryNode) -> None:
-        """只把节点的结构化账本增量与人物卡片写入三表（不重算分镜或覆写 speech_segments）。"""
+    def _apply_ledger_delta_only(self, run: StoryRun, node: StoryNode) -> dict[str, str]:
+        """写回账本增量与人物卡片，返回写回前该节点中姓名唯一对应的人物编号。"""
+        # 旧节点的实名和编号只在该节点内对照。同名多人不合并。
+        prior_ids: dict[str, set[str]] = {}
+        for name, pid in [
+            *((c.name, c.character_id) for c in node.character_cards),
+            *((s.speaker_name, s.character_id) for s in node.speech_segments),
+        ]:
+            if name and pid and not pid.startswith(("speaker:", "pronoun:", "__")):
+                prior_ids.setdefault(name, set()).add(pid)
+        saved_speaker_ids = {name: next(iter(ids)) for name, ids in prior_ids.items() if len(ids) == 1}
         already_written = any(t.node_id == node.node_id for t in run.ledger.timeline)
         path = node.path_id
         # 伏笔落账：拼接/续写 Agent 回传的新埋与回收，只在首次写回时处理，保证幂等
@@ -2660,7 +2649,7 @@ class MainAgent(VisualCoordinatorMixin):
                 ]
             )
 
-            for char_info in delta.new_characters:
+            for index, char_info in enumerate(delta.new_characters):
                 cname = str(char_info.get("name") or "").strip()
                 if not cname or cname == protag_name or cname in {"你", "我", "我们", "你们", "主角", "自己"}:
                     continue
@@ -2750,8 +2739,11 @@ class MainAgent(VisualCoordinatorMixin):
                     if not existing.first_seen_node:
                         existing.first_seen_node = node.node_id
                 else:
+                    pid = char_info.get("person_id") or saved_speaker_ids.get(cname) or _new_id("p")
+                    if node.ledger_delta:
+                        node.ledger_delta["new_characters"][index]["person_id"] = pid
                     run.ledger.persons.append(PersonRecord(
-                        person_id=_new_id("p"),
+                        person_id=pid,
                         name=cname,
                         aliases=aliases,
                         role=str(char_info.get("role") or "supporting"),
@@ -2797,24 +2789,28 @@ class MainAgent(VisualCoordinatorMixin):
                 if p is not None and p.name:
                     card.name = p.name
 
+        return saved_speaker_ids
+
     def _commit_ledger_delta(self, run: StoryRun, node: StoryNode) -> None:
         """将当前已进入节点的账本增量、配角卡片、对白切分与分镜写回节点。"""
-        self._apply_ledger_delta_only(run, node)
+        saved_speaker_ids = self._apply_ledger_delta_only(run, node)
         path = node.path_id
 
-        node.speech_segments = build_speech_segments(
-            node_id=node.node_id,
-            pages=node.pages,
-            narrative=node.narrative,
-            ledger=run.ledger,
-            path_id=path,
-        )
+        if not node.speech_segments:
+            node.speech_segments = build_speech_segments(
+                node_id=node.node_id,
+                pages=node.pages,
+                narrative=node.narrative,
+                ledger=run.ledger,
+                path_id=path,
+            )
         sync_segment_speakers_to_ledger(
             run.ledger,
             node.speech_segments,
             path_id=path,
             node_id=node.node_id,
             narrative=node.narrative or "",
+            saved_speaker_ids=saved_speaker_ids,
         )
         try:
             ensure_story_voice_bindings(
@@ -3217,6 +3213,7 @@ class MainAgent(VisualCoordinatorMixin):
         ]
         return {
             **node.model_dump(mode="json"),
+            "voice_assignments": dict(run.voice_assignments),
             "choices": [c.model_dump() for c in node.choices],
             "prefetch_ready_choice_ids": ready_choice_ids,
         }

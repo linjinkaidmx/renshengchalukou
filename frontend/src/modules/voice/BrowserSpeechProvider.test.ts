@@ -70,7 +70,7 @@ describe("BrowserSpeechProvider", () => {
       removeEventListener: vi.fn(),
     } as unknown as SpeechSynthesis;
     const provider = new BrowserSpeechProvider(synthesis);
-    const pending = provider.speak(segment);
+    const pending = provider.speak(segment, "browser:v1");
     provider.pause();
     provider.resume();
     expect(synthesis.pause).toHaveBeenCalledOnce();
@@ -97,10 +97,15 @@ describe("BrowserSpeechProvider", () => {
     } as unknown as SpeechSynthesis;
     const provider = new BrowserSpeechProvider(synthesis);
 
+    for (const missing of ["browser:default", "browser:missing", "cloud-voice"]) {
+      await expect(provider.speak(segment, missing)).rejects.toThrow("绑定的音色");
+    }
+    expect(spoken).toHaveLength(0);
+
     const longText = "第一句话需要切分出来以便浏览器稳定播放，不会触发十五秒静音限制。" +
       "第二句话继续延展场景细节，讲述窗外雨声渐渐停歇之后的街道景象。" +
       "第三句话把整段字数推高到一百字以上，确保按句号顺利拆分成多条语音片段。";
-    await provider.speak({ ...segment, text: longText }, "browser:default", { rate: 3 });
+    await provider.speak({ ...segment, text: longText }, "browser:v1", { rate: 3 });
     expect(spoken.length).toBeGreaterThanOrEqual(2);
     expect(spoken.every((item) => item.rate === 2)).toBe(true);
     expect(synthesis.cancel).not.toHaveBeenCalled();
@@ -123,7 +128,7 @@ describe("BrowserSpeechProvider", () => {
     } as unknown as SpeechSynthesis;
     const provider = new BrowserSpeechProvider(synthesis);
 
-    const pending = provider.speak(segment);
+    const pending = provider.speak(segment, "browser:v1");
     spoken[0]?.onerror?.({ error: "interrupted" });
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     vi.unstubAllGlobals();
@@ -152,7 +157,7 @@ describe("BrowserSpeechProvider", () => {
       "花了702块钱，第702页写着3栋七零二。",
     );
 
-    await provider.speak({ ...segment, text: "门牌号是“702”，702的门开着。" });
+    await provider.speak({ ...segment, text: "门牌号是“702”，702的门开着。" }, "browser:v1");
     expect(spoken[0]?.text).toBe("门牌号是“七零二”，七零二的门开着。");
     vi.unstubAllGlobals();
   });

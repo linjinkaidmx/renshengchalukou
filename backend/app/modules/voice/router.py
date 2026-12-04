@@ -15,7 +15,7 @@ router = APIRouter(tags=["voice"])
 @router.get("/tts/catalog")
 @router.get("/tts/voices")
 async def list_tts_voices() -> dict[str, Any]:
-    """返回可用云端 TTS 音色目录（默认免密钥 edge-tts；配置 BREEZE_API_KEY 时优先 Breeze Blue）。"""
+    """返回当前可选的音色，每个音色带有各自的合成服务。"""
     svc = TTSService()
     if not svc.is_enabled:
         return {"provider": svc.active_provider, "enabled": False, "voices": []}
@@ -33,7 +33,7 @@ async def list_tts_voices() -> dict[str, Any]:
 
 @router.post("/tts/synthesize")
 async def synthesize_tts_audio(payload: dict[str, Any], request: Request) -> Response:
-    """将纯对白正文合成为音频（默认免密钥 edge-tts；配置 BREEZE_API_KEY 优先 Breeze，或可通过 TTS_PROVIDER=zhipu 切换智谱）。"""
+    """用绑定音色合成对白，缓存命中时直接返回原声。"""
     beat_type = payload.get("beat_type")
     if beat_type is not None and str(beat_type).strip():
         if str(beat_type).strip().lower() != "dialogue":
@@ -62,7 +62,12 @@ async def synthesize_tts_audio(payload: dict[str, Any], request: Request) -> Res
     )
     req_char_id = str(payload.get("character_id") or "") or None
 
-    if prefer_stream:
+    if payload.get("speaker_type") == "character" or beat_type == "dialogue":
+        if not req_char_id or req_char_id == "__unknown__" or not req_voice_id or req_voice_id.startswith(("auto:", "browser:")):
+            return Response(status_code=204)
+
+    prefer_url = bool(payload.get("prefer_url"))
+    if prefer_stream or prefer_url:
         try:
             prepared = await svc.prepare_stream(
                 raw_text,
@@ -72,6 +77,9 @@ async def synthesize_tts_audio(payload: dict[str, Any], request: Request) -> Res
                 character_id=req_char_id,
                 speed=speed,
                 persona=persona,
+                buffered=not prefer_stream,
+                low_priority=low_priority,
+                is_disconnected=request.is_disconnected,
             )
         except TTSNotConfiguredError as exc:
             raise HTTPException(status_code=503, detail="TTS_NOT_CONFIGURED") from exc
@@ -80,6 +88,9 @@ async def synthesize_tts_audio(payload: dict[str, Any], request: Request) -> Res
 
         if prepared is None:
             return Response(status_code=204)
+        if prefer_url and prepared.cache_filename:
+            # StaticFiles 支持 Range，手机浏览器可直接解码和重播原声文件。
+            return JSONResponse({"audio_url": f"/assets/tts/{prepared.cache_filename}"})
         if prepared.cached_audio is not None:
             return Response(
                 content=prepared.cached_audio,

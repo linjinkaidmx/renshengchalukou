@@ -16,6 +16,10 @@ def isolate_test_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("MATERIAL_JSONL_PATH", str(tmp_path / "corpus_pool.jsonl"))
     monkeypatch.setenv("PERSIST_SEARCH_MATERIALS", "false")
     monkeypatch.setenv("ZHIHU_ACCESS_SECRET", "")
+    # 用例自行选择配音服务，隔离本机密钥和启用的音色。
+    monkeypatch.setenv("TTS_PROVIDER", "auto")
+    monkeypatch.setenv("BREEZE_API_KEY", "")
+    monkeypatch.setenv("BREEZE_API_KEYS", "")
     for name in (
         "ZHIHU_ACCESS_SECRETS",
         "ZHIDA_BASE_URL",

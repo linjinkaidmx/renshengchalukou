@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Ledger, SpeechSegment } from "../../shared/types";
 import { bgmDuck } from "../music/bgmPlayer";
+import { buildDialogueSpeakTask, characterLabel, isDialogueSegment, speakDialogue } from "./spokenText";
 import { createVoiceProvider } from "./voiceProviderFactory";
 import {
   DEFAULT_NARRATOR_PREF_KEY,
@@ -14,6 +15,7 @@ interface VoicePlayerProps {
   segments?: SpeechSegment[];
   pageIndex: number;
   pageCount?: number;
+  pages?: string[];
   fallbackText: string;
   playbackKey: string;
   ledger?: Ledger | null;
@@ -59,6 +61,7 @@ export function VoicePlayer({
   segments = [],
   pageIndex,
   pageCount,
+  pages,
   fallbackText,
   playbackKey,
   ledger,
@@ -106,16 +109,32 @@ export function VoicePlayer({
       fallbackChars > 0 &&
       totalSegmentChars > fallbackChars * 1.35;
 
-    const matched = isRepaginatedMismatch
-      ? []
-      : nonEmptySegments
-          .filter((segment) => segment.page_index === pageIndex)
-          .sort((a, b) => a.order - b.order);
+    let matched = nonEmptySegments
+      .filter((segment) => segment.page_index === pageIndex)
+      .sort((a, b) => a.order - b.order);
+    if (allZeroPage && pages && pages.length > 1 && nonEmptySegments.some(isDialogueSegment)) {
+      // 旧章的页号可能全为 0。沿原顺序定位台词，即使两页说了相同的话也只播各自那一句。
+      const compact = (text: string) => text.replace(/【[^】]*】/g, "").replace(/[^\p{L}\p{N}]/gu, "");
+      const normalizedPages = pages.map(compact);
+      const chapter = normalizedPages.join("");
+      const from = normalizedPages.slice(0, pageIndex).join("").length;
+      const to = from + (normalizedPages[pageIndex]?.length ?? 0);
+      let cursor = 0;
+      matched = [...nonEmptySegments].sort((a, b) => a.order - b.order).filter((segment) => {
+        const spoken = compact(segment.text);
+        const pos = spoken ? chapter.indexOf(spoken, cursor) : -1;
+        if (pos < 0) return false;
+        cursor = pos + spoken.length;
+        return pos >= from && pos < to;
+      });
+    } else if (isRepaginatedMismatch) {
+      matched = [];
+    }
 
     const base: SpeechSegment[] =
       matched.length > 0
         ? matched
-        : fallbackText.trim()
+        : fallbackText.trim() && !nonEmptySegments.some(isDialogueSegment) && !/[“「『"]/.test(fallbackText)
           ? [{
               segment_id: playbackKey + ":narrator",
               page_index: pageIndex,
@@ -127,56 +146,16 @@ export function VoicePlayer({
           : [];
 
     return base;
-  }, [segments, pageIndex, pageCount, fallbackText, playbackKey]);
+  }, [segments, pageIndex, pageCount, pages, fallbackText, playbackKey]);
 
   const getNarratorVoiceId = useCallback(() => {
     const saved = readStoredString(DEFAULT_NARRATOR_PREF_KEY)?.trim();
     return saved || DEFAULT_NARRATOR_VOICE_ID;
   }, []);
 
-  const voiceIdFor = useCallback(
-    (segment: SpeechSegment): string => {
-      if (segment.voice_id && segment.voice_id !== DEFAULT_NARRATOR_VOICE_ID) {
-        return segment.voice_id;
-      }
-      if (segment.speaker_type === "character" && segment.character_id) {
-        const profile = ledger?.characterProfiles?.find(
-          (item) => item.characterId === segment.character_id,
-        );
-        if (profile?.voiceId && profile.voiceId !== DEFAULT_NARRATOR_VOICE_ID) {
-          return profile.voiceId;
-        }
-        const person = ledger?.persons?.find(
-          (item) => item.person_id === segment.character_id,
-        );
-        if (person?.voice_id && person.voice_id !== DEFAULT_NARRATOR_VOICE_ID) {
-          return person.voice_id;
-        }
-      }
-      return getNarratorVoiceId();
-    },
-    [ledger, getNarratorVoiceId],
-  );
-
   const speakerLabelFor = useCallback(
     (segment: SpeechSegment): string => {
-      if (segment.speaker_type === "character") {
-        if (segment.speaker_name === "你") return "你";
-        const person = segment.character_id
-          ? ledger?.persons?.find((item) => item.person_id === segment.character_id)
-          : undefined;
-        const role = (person?.role || "").trim().toLowerCase();
-        if (role === "protagonist" || role === "主角") return "你";
-        if (segment.speaker_name) return segment.speaker_name;
-        if (segment.character_id) {
-          const profile = ledger?.characterProfiles?.find(
-            (item) => item.characterId === segment.character_id,
-          );
-          if (profile?.name) return profile.name;
-          if (person?.name) return person.name;
-        }
-        return "人物";
-      }
+      if (segment.speaker_type === "character" || isDialogueSegment(segment)) return characterLabel(segment, ledger);
       return "旁白";
     },
     [ledger],
@@ -201,10 +180,17 @@ export function VoicePlayer({
     for (const segment of pageSegments) {
       if (token !== tokenRef.current) return;
       setActiveSpeakerLabel(speakerLabelFor(segment));
-      const selectedVoiceId = voiceIdFor(segment);
-      const narratorVoiceId = getNarratorVoiceId();
+      const dialogue = isDialogueSegment(segment);
       try {
-        await speakWithCurrentRate(segment, selectedVoiceId);
+        if (dialogue) {
+          const task = buildDialogueSpeakTask(segment, ledger);
+          if (!task) continue;
+          await speakDialogue(provider, {
+            ...task, speakOptions: { ...task.speakOptions, rate: rateRef.current },
+          }, () => token === tokenRef.current);
+        } else if (segment.speaker_type !== "character") {
+          await speakWithCurrentRate(segment, getNarratorVoiceId());
+        }
       } catch (playError) {
         if (token !== tokenRef.current) return;
         if (isAbortError(playError)) {
@@ -212,20 +198,9 @@ export function VoicePlayer({
           setActiveSpeakerLabel(null);
           return;
         }
-        // 指定音色异常时仅在非默认旁白音色时回退默认旁白重试一次。
-        if (selectedVoiceId !== narratorVoiceId) {
-          try {
-            provider.stop();
-            await speakWithCurrentRate(segment, narratorVoiceId);
-            continue;
-          } catch (fallbackError) {
-            if (token !== tokenRef.current) return;
-            if (isAbortError(fallbackError)) {
-              setStatus("idle");
-              setActiveSpeakerLabel(null);
-              return;
-            }
-          }
+        if (dialogue) {
+          setError("这句配音暂时不可用，可阅读字幕。");
+          continue;
         }
         setError("当前设备暂时无法播放语音，可以继续阅读故事。");
         provider.stop();
@@ -245,7 +220,7 @@ export function VoicePlayer({
   }, [
     pageSegments,
     speakerLabelFor,
-    voiceIdFor,
+    ledger,
     getNarratorVoiceId,
     speakWithCurrentRate,
     provider,

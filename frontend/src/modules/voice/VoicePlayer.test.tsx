@@ -74,7 +74,7 @@ describe("VoicePlayer", () => {
     expect(mock.provider.stop).toHaveBeenCalled();
   });
 
-  it("falls back to narrator voice when a character voice fails", async () => {
+  it("retries the same bound voice once when a character voice fails", async () => {
     const provider: VoiceProvider = {
       listVoices: vi.fn(async () => []),
       speak: vi.fn()
@@ -107,8 +107,8 @@ describe("VoicePlayer", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "播放" }));
     await vi.waitFor(() => expect(provider.speak).toHaveBeenCalledTimes(2));
-    expect(provider.speak).toHaveBeenNthCalledWith(1, characterSegment[0], "browser:missing-voice");
-    expect(provider.speak).toHaveBeenNthCalledWith(2, characterSegment[0], "browser:default");
+    expect(provider.speak).toHaveBeenNthCalledWith(1, expect.objectContaining({ character_id: "character-1" }), "browser:missing-voice", expect.anything());
+    expect(provider.speak).toHaveBeenNthCalledWith(2, expect.objectContaining({ character_id: "character-1" }), "browser:missing-voice", expect.objectContaining({ buffered: true }));
   });
 
   it("does not retry with the same narrator voice, resets on page change, and handles repaginated fallback", async () => {
@@ -201,7 +201,7 @@ describe("VoicePlayer", () => {
     await act(async () => { mock.finish(); });
   });
 
-  it("uses custom narrator preference when character voice is browser:default and resets on external AbortError", async () => {
+  it("skips an unbound character and keeps the narrator preference for real narration", async () => {
     window.localStorage.setItem(DEFAULT_NARRATOR_PREF_KEY, "browser:custom-narrator");
     try {
       const provider: VoiceProvider = {
@@ -221,7 +221,7 @@ describe("VoicePlayer", () => {
       }];
       const view = render(
         <VoicePlayer
-          segments={charSeg}
+          segments={[...charSeg, { ...segments[0], segment_id: "narr", order: 2 }]}
           pageIndex={0}
           fallbackText="雨落了下来。"
           playbackKey="n1:0"
@@ -234,7 +234,7 @@ describe("VoicePlayer", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "播放" }));
       await vi.waitFor(() => expect(provider.speak).toHaveBeenCalledTimes(1));
-      expect(provider.speak).toHaveBeenCalledWith(charSeg[0], "browser:custom-narrator");
+      expect(provider.speak).toHaveBeenCalledWith(expect.objectContaining({ segment_id: "narr" }), "browser:custom-narrator");
       await vi.waitFor(() => expect(screen.getByRole("button", { name: "播放" })).toBeInTheDocument());
 
       // 再次播放时遇到外部系统中断（AbortError），状态应恢复为“播放”而不是卡在暂停/停止。
@@ -246,4 +246,23 @@ describe("VoicePlayer", () => {
       window.localStorage.removeItem(DEFAULT_NARRATOR_PREF_KEY);
     }
   });
+  it("旧章重排时，同文的两位说话人分别在各自页面用原声朗读", async () => {
+    const speak = vi.fn().mockResolvedValue(undefined);
+    const provider = { ...makeProvider().provider, speak };
+    const cards = ["a", "b"].map((id, i) => ({
+      ...segments[0], character_id: id, segment_id: id, order: i,
+      speaker_type: "character" as const, text: "我到了。",
+    }));
+    const pages = ["许舟说：“我到了。”", "方静说：“我到了。”"];
+    const ledger = { persons: [
+      { person_id: "a", name: "许舟", voice_id: "young-m" },
+      { person_id: "b", name: "方静", voice_id: "middle-f" },
+    ] } as never;
+    render(<VoicePlayer segments={cards} pages={pages} pageCount={2} pageIndex={1}
+      playbackKey="page-2" fallbackText={pages[1]} ledger={ledger} provider={provider} />);
+    fireEvent.click(screen.getByRole("button", { name: "播放" }));
+    await vi.waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+    expect(speak.mock.calls[0][1]).toBe("middle-f");
+  });
+
 });

@@ -251,6 +251,8 @@ def test_character_voice_update_endpoint_reuses_existing_ledger_person(tmp_path,
                 PersonRecord(
                     person_id="character-voice-1",
                     name="小林",
+                    gender="男",
+                    age="22",
                     role="supporting",
                     path_scope="shared",
                 )
@@ -293,6 +295,16 @@ def test_character_voice_update_endpoint_reuses_existing_ledger_person(tmp_path,
     assert restored.ledger.persons[0].voice_id == "browser:voice-xiaolin"
     assert restored.voice_assignments.get("character-voice-1") == "browser:voice-xiaolin"
     assert restored.tree.nodes["voice-root"].speech_segments[0].voice_id == "browser:voice-xiaolin"
+
+    url = f"/api/v2/stories/{run.run_id}/characters/character-voice-1/voice"
+    assert client.patch(url, json={"voice_id": "zh-CN-YunxiaNeural"}).status_code == 422
+    assert client.patch(url, json={"voice_id": "zh-CN-YunjianNeural"}).status_code == 422
+    assert store.get(run.run_id).voice_assignments["character-voice-1"] == "browser:voice-xiaolin"
+    selected = client.patch(url, json={"voice_id": "zh-CN-YunyangNeural"})
+    assert selected.status_code == 200
+    assert selected.json()["character_profile"]["voiceId"] == "zh-CN-YunyangNeural"
+    auto_voice = client.patch(url, json={"voice_id": "browser:default"}).json()["character_profile"]["voiceId"]
+    assert auto_voice in {"zh-CN-YunxiNeural", "zh-CN-YunyangNeural"}
 
 
 def test_minigame_http_start_resume_complete_and_choose_bypass_protection(tmp_path, monkeypatch):
@@ -554,6 +566,7 @@ async def test_rewind_preserves_voice_ids_and_path_history_includes_speech_segme
 
     xiaolin = next(p for p in run.ledger.persons if p.person_id == "character-xiaolin")
     xiaolin.voice_id = "browser:xiaolin-v2"
+    run.voice_assignments[xiaolin.person_id] = xiaolin.voice_id
 
     history_before = agent.path_history(run)
     assert len(history_before) == 2
