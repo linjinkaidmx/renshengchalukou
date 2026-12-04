@@ -233,12 +233,15 @@ async def test_lightweight_retrieval_prefetch_reused_by_choose(
 
     agent.schedule_lookahead(run, root)
     await asyncio.gather(*list(agent._retrieval_prefetch_tasks.values()), return_exceptions=False)
-    assert len(retrieve_calls) == 2
+    root_labels = [choice.label for choice in root.choices]
+    assert sorted(retrieve_calls) == sorted(root_labels)
     assert agent._branch_draft(run.run_id, root.node_id, "c1").get("decision") is not None
 
-    before_choose_calls = len(retrieve_calls)
     child = await agent.choose(run, root.node_id, "c1")
-    assert len(retrieve_calls) == before_choose_calls
+    # 进入子节点会预取它的选项。等预取完成后，逐项检查每个选项只检索了一次。
+    await asyncio.gather(*list(agent._retrieval_prefetch_tasks.values()))
+    expected_labels = root_labels + [choice.label for choice in child.choices]
+    assert sorted(retrieve_calls) == sorted(expected_labels)
     assert child.source_refs[0]["borrowed_detail"] == "离职后约老同事喝咖啡拿外包单"
 
 
