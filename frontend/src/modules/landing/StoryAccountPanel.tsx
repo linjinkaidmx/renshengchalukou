@@ -1,10 +1,12 @@
 /** Home account and archive layout; guests may start without signing in. */
-import { useEffect, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { createPath, Link, useLocation } from "react-router-dom";
 import { v2Api } from "../../shared/api";
 import { forgetSavedRun } from "../story/store";
 import type { MiniGameRecord, StoryRun } from "../../shared/types";
 import { ArchiveTime, StoryArchiveCard } from "./StoryArchiveCard";
+import { ZhihuLoginFeedback } from "./ZhihuLoginFeedback";
+import { onAccountPageResume } from "./accountPageResume";
 import { SharePosterModal } from "../community/SharePosterModal";
 import { FALLBACK_GENRES } from "../../shared/genres";
 
@@ -125,36 +127,8 @@ function ArchiveItem({
   );
 }
 
-const OAUTH_ERROR_MESSAGES: Record<string, string> = {
-  ZHIHU_OAUTH_DENIED: "你已取消知乎授权登录。",
-  ZHIHU_OAUTH_STATE_INVALID: "知乎登录状态已过期，请重新点击登录。",
-  ZHIHU_OAUTH_STATE_MISMATCH: "知乎登录校验失败，请重试。",
-  ZHIHU_OAUTH_NOT_CONFIGURED: "知乎 OAuth 登录尚未在服务端完成配置。",
-  ZHIHU_MISSING_CODE: "知乎未返回有效授权码，请重试。",
-};
-
 export function StoryAccountPanel({ children }: { children?: ReactNode }) {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [authCallbackFeedback] = useState<{ kind: "notice" | "error"; text: string } | null>(() => {
-    const login = searchParams.get("auth_login");
-    const err = searchParams.get("auth_error");
-    const claimedCount = Number(searchParams.get("claimed") || "0");
-    if (login === "zhihu") {
-      return {
-        kind: "notice",
-        text: claimedCount > 0
-          ? `知乎账号登录成功，已将 ${claimedCount} 份游客档案收入你的账号。`
-          : "知乎账号登录成功。",
-      };
-    }
-    if (err) {
-      return {
-        kind: "error",
-        text: OAUTH_ERROR_MESSAGES[err] || `知乎登录未完成（${err}），请重试。`,
-      };
-    }
-    return null;
-  });
+  const location = useLocation();
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [runs, setRuns] = useState<StoryRun[]>([]);
@@ -163,19 +137,19 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
   });
   const [loginCode, setLoginCode] = useState("");
   const [visibleCode, setVisibleCode] = useState("");
-  const [notice, setNotice] = useState(authCallbackFeedback?.kind === "notice" ? authCallbackFeedback.text : "");
+  const [notice, setNotice] = useState("");
   const [records, setRecords] = useState<MiniGameRecord[] | null>(null);
   const [recordError, setRecordError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(authCallbackFeedback?.kind === "error" ? authCallbackFeedback.text : "");
+  const [error, setError] = useState("");
   const [filter, setFilter] = useState<"全部故事" | "进行中" | "已完成">("全部故事");
   const [revision, setRevision] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [sharingRun, setSharingRun] = useState<StoryRun | null>(null);
 
-  const refresh = () => {
+  const refresh = useCallback(() => {
     setAuth(null);
     setRuns([]);
     setRecords(null);
@@ -185,18 +159,26 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
     setConfirmDeleteId(null);
     setFilter("全部故事");
     setRevision((value) => value + 1);
-  };
+  }, []);
 
   useEffect(() => {
-    if (!searchParams.has("auth_login") && !searchParams.has("auth_error") && !searchParams.has("claimed")) {
-      return;
-    }
-    const next = new URLSearchParams(searchParams);
-    next.delete("auth_login");
-    next.delete("auth_error");
-    next.delete("claimed");
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+    if (!auth) return;
+    let active = true;
+    const unsubscribe = onAccountPageResume(async () => {
+      try {
+        const who = await v2Api.authMe();
+        if (!active || who.user?.id === auth.user?.id) return;
+      } catch {
+        if (!active || !auth.authenticated) return;
+      }
+      setVisibleCode("");
+      setLoginCode("");
+      setNotice("");
+      setSharingRun(null);
+      refresh();
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [auth, refresh]);
 
   useEffect(() => {
     let active = true;
@@ -291,10 +273,10 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
           </svg>
           <span>人生岔路口 <span className="sw-brand-en">· 个人中心</span></span>
         </div>
-        <div className="sw-topbar-links" style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+        <nav className="sw-topbar-links" aria-label="个人中心导航">
           <Link className="sw-home-link" to="/v2/community">社区广场</Link>
           <Link className="sw-home-link" to="/v2">← 返回首页</Link>
-        </div>
+        </nav>
       </header>
       <aside className="sw-account-column">
         <section className="sw-profile" id="account" aria-labelledby="sw-profile-name">
@@ -336,7 +318,7 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
             <>
               {auth?.zhihu_oauth_available && (
                 <div className="sw-profile-actions">
-                  <a className="sw-zhihu-login-btn" href={v2Api.zhihuLoginUrl("/v2/archives")}>
+                  <a className="sw-zhihu-login-btn" href={v2Api.zhihuLoginUrl(createPath(location))}>
                     知乎账号登录
                   </a>
                   <p className="sw-profile-note">授权登录后，当前浏览器的游客故事档案与游戏记录会自动收入你的知乎账号。</p>
@@ -353,10 +335,11 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
                 </form>
               )}
               {auth && !auth.zhihu_oauth_available && (
-                <p className="sw-profile-note">知乎 OAuth 凭证尚未配置，配置后即可启用知乎登录。</p>
+                <p className="sw-profile-note">知乎登录暂时不可用。你可以先以游客身份游玩，之后用这个浏览器登录即可接续进度。</p>
               )}
             </>
           )}
+          <ZhihuLoginFeedback key={revision} />
           {notice && <p role="status" className="sw-profile-note">{notice}</p>}
         </section>
         {children}

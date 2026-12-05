@@ -154,30 +154,30 @@
     return Date.parse(run.last_played_at || run.updated_at || run.created_at) || 0;
   }
 
+  const accountLink = document.getElementById('coverAccountLink');
+  const accountName = accountLink.querySelector('.journey-account-name');
+  const accountAvatar = accountLink.querySelector('img');
+  const zhihuLoginLink = document.getElementById('coverZhihuLogin');
+  accountAvatar.addEventListener('error', () => { accountAvatar.hidden = true; });
+
   function syncCoverAccountNav(auth) {
-    const accountLink = document.getElementById('coverAccountLink');
-    const zhihuLoginLink = document.getElementById('coverZhihuLogin');
-    if (auth && auth.authenticated && auth.user) {
-      if (zhihuLoginLink) zhihuLoginLink.hidden = true;
-      if (accountLink) {
-        accountLink.replaceChildren();
-        const avatarUrl = typeof auth.user.avatar_url === 'string' ? auth.user.avatar_url.trim() : '';
-        if (avatarUrl.startsWith('https://') || avatarUrl.startsWith('http://')) {
-          const avatar = document.createElement('img');
-          avatar.className = 'journey-account-avatar';
-          avatar.src = avatarUrl;
-          avatar.alt = '';
-          avatar.addEventListener('error', () => { avatar.remove(); });
-          accountLink.appendChild(avatar);
-        }
-        const label = document.createElement('span');
-        label.textContent = auth.user.nickname || '个人账号';
-        accountLink.appendChild(label);
+    const user = auth?.authenticated ? auth.user : null;
+    accountName.textContent = user?.nickname || '个人账号';
+    accountLink.title = user ? `${accountName.textContent} · 查看个人档案` : '个人账号';
+    const avatarUrl = user?.avatar_url || '';
+    if (avatarUrl.startsWith('https://') || avatarUrl.startsWith('http://')) {
+      if (accountAvatar.getAttribute('src') !== avatarUrl) {
+        accountAvatar.hidden = false;
+        accountAvatar.src = avatarUrl;
       }
-      return;
+    } else {
+      accountAvatar.hidden = true;
+      accountAvatar.removeAttribute('src');
     }
-    if (zhihuLoginLink) {
-      zhihuLoginLink.hidden = !(auth && auth.zhihu_oauth_available);
+    zhihuLoginLink.hidden = Boolean(user) || !auth?.zhihu_oauth_available;
+    if (!zhihuLoginLink.hidden && embedded && document.referrer && new URL(document.referrer).origin === location.origin) {
+      const { pathname, search, hash } = window.parent.location;
+      zhihuLoginLink.search = new URLSearchParams({ next: pathname + search + hash }).toString();
     }
   }
 
@@ -186,12 +186,7 @@
     // The first request establishes the same guest cookie used by the React reader.
     const identity = await fetch('/api/v2/auth/me', options);
     if (!identity.ok) throw new Error('Account unavailable');
-    try {
-      const authPayload = await identity.json();
-      syncCoverAccountNav(authPayload);
-    } catch {
-      // ignore optional nav badge parsing errors
-    }
+    syncCoverAccountNav(await identity.json());
     const response = await fetch('/api/v2/stories', options);
     if (!response.ok) throw new Error('Archive unavailable');
     const { runs } = await response.json();

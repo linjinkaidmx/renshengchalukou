@@ -1,28 +1,31 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { createPath, Link, useLocation } from "react-router-dom";
 import { v2Api } from "../../shared/api";
+import { onAccountPageResume } from "./accountPageResume";
 import "./zhihu-quick-auth.css";
 
 type AuthStatus = Awaited<ReturnType<typeof v2Api.authMe>>;
 
-export function ZhihuQuickAuthChip({ nextPath = "/v2/community" }: { nextPath?: string }) {
+export function ZhihuQuickAuthChip() {
+  const location = useLocation();
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
-    void v2Api
-      .authMe()
-      .then((res) => {
-        if (!active || !res) return;
-        setAuth(res);
-        setAvatarFailed(false);
-      })
-      .catch(() => {
-        // 未连上或测试未桩时静默保持空白，避免干扰主页面
-      });
+    async function refresh() {
+      try {
+        const res = await v2Api.authMe();
+        if (active) { setAuth(res); setAvatarFailed(false); }
+      } catch {
+        if (active) setAuth(null);
+      }
+    }
+    void refresh();
+    const unsubscribe = onAccountPageResume(refresh);
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -50,7 +53,7 @@ export function ZhihuQuickAuthChip({ nextPath = "/v2/community" }: { nextPath?: 
   if (!auth.zhihu_oauth_available) return null;
 
   return (
-    <a className="zh-quick-chip is-login" href={v2Api.zhihuLoginUrl(nextPath)}>
+    <a className="zh-quick-chip is-login" href={v2Api.zhihuLoginUrl(createPath(location))}>
       知乎登录
     </a>
   );

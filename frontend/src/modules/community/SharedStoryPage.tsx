@@ -17,6 +17,7 @@ import {
 import { useSharePosterCanvas } from "./useSharePosterCanvas";
 import { updateBgmFromNode } from "../music/bgmPlayer";
 import { ZhihuQuickAuthChip } from "../landing/ZhihuQuickAuthChip";
+import { ZhihuLoginFeedback } from "../landing/ZhihuLoginFeedback";
 import type { BranchHistoryItem, Choice, CommunityPost, SharedStoryPayload } from "../../shared/types";
 import { resolveSceneBgUrls } from "../story/StoryPage";
 import "./SharedStoryPage.css";
@@ -480,12 +481,13 @@ export function SharedStoryPage() {
           </Link>
           <div className="sh-nav">
             <Link className="sh-nav-link" to="/v2/community">社区广场</Link>
-            <ZhihuQuickAuthChip nextPath={postId ? `/v2/share/${encodeURIComponent(postId)}` : "/v2/community"} />
+            <ZhihuQuickAuthChip />
             <Link className="sh-nav-link" to="/v2">开启我的岔路</Link>
           </div>
         </header>
       )}
 
+      <ZhihuLoginFeedback key={postId} />
       {loading ? (
         <div className="sh-state" role="status">正在展开这段完整故事…</div>
       ) : error || !post ? (

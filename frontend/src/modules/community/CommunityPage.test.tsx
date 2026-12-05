@@ -60,6 +60,24 @@ afterEach(() => {
 });
 
 describe("CommunityPage", () => {
+  it("取消登录后在原社区筛选下显示提示，可以直接重试", async () => {
+    vi.spyOn(v2Api, "listCommunityPosts").mockResolvedValue({ posts: [], total: 0 });
+    vi.spyOn(v2Api, "authMe").mockResolvedValue({
+      authenticated: false, user: null, auth_mode: "zhihu",
+      mock_login_available: false, zhihu_oauth_available: true,
+    });
+    render(
+      <MemoryRouter initialEntries={["/v2/community?genre=healing&sort=popular&auth_error=ZHIHU_OAUTH_DENIED#list"]}>
+        <CommunityPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("你已取消知乎授权登录。");
+    const retry = await screen.findByRole("link", { name: "知乎登录" });
+    expect(retry).toHaveAttribute("href", v2Api.zhihuLoginUrl("/v2/community?genre=healing&sort=popular#list"));
+    fireEvent.click(screen.getByRole("button", { name: "关闭登录提示" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("展示社区海报并支持按题材筛选、按共鸣排序与点赞交互", async () => {
     const spyList = vi.spyOn(v2Api, "listCommunityPosts").mockImplementation(async (params) => {
       let filtered = [...samplePosts];

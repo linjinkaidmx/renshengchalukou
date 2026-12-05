@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { StoryAccountPanel } from "./StoryAccountPanel";
@@ -92,5 +92,38 @@ describe("StoryAccountPanel Zhihu OAuth", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("你已取消知乎授权登录。");
     });
+    expect(await screen.findByText("还没有故事档案。开启旅程，留下你的第一段人生。")).toBeVisible();
+    expect(screen.queryByText("档案暂时无法显示。")).toBeNull();
+  });
+
+  it("授权返回后浏览器仍是游客时，提示重试并保留账号入口", async () => {
+    vi.spyOn(v2Api, "authMe").mockResolvedValue({
+      authenticated: false, user: null, auth_mode: "zhihu",
+      mock_login_available: false, zhihu_oauth_available: true,
+    });
+    render(
+      <MemoryRouter initialEntries={["/v2/archives?auth_login=zhihu#account"]}>
+        <StoryAccountPanel />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("登录状态未保存，请重新登录。");
+    expect(screen.getByRole("link", { name: "知乎账号登录" })).toHaveAttribute(
+      "href", "/api/v2/auth/zhihu/login?next=%2Fv2%2Farchives%23account",
+    );
+  });
+
+  it("在其他标签页退出后，恢复的个人中心切换为游客", async () => {
+    const guest = {
+      authenticated: false, user: null, auth_mode: "zhihu",
+      mock_login_available: false, zhihu_oauth_available: true,
+    };
+    vi.spyOn(v2Api, "authMe").mockResolvedValueOnce({
+      ...guest, authenticated: true, user: { id: "u1", nickname: "山海旅人", auth_source: "zhihu" },
+    }).mockResolvedValue(guest);
+    render(<MemoryRouter><StoryAccountPanel /></MemoryRouter>);
+    expect(await screen.findByRole("heading", { name: "山海旅人" })).toBeVisible();
+    fireEvent(window, Object.assign(new Event("pageshow"), { persisted: true }));
+    expect(await screen.findByRole("heading", { name: "游客" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "退出账号" })).toBeNull();
   });
 });

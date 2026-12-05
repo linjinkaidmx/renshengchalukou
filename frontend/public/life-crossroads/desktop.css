@@ -51,26 +51,6 @@
   margin-right: 10px;
   border-left: 1px solid #c9beaa;
 }
-.journey-account-avatar {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  object-fit: cover;
-  border: 1px solid rgba(34, 76, 66, 0.25);
-  flex-shrink: 0;
-}
-.journey-masthead nav a.journey-zhihu-login {
-  min-height: 32px;
-  padding: 5px 14px;
-  border-radius: 999px;
-  background: #1772f6;
-  border: 1px solid #1361d4;
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 600;
-}
-.journey-masthead nav a.journey-zhihu-login[hidden] { display: none; }
-.journey-masthead nav a.journey-zhihu-login:hover { background: #1361d4; color: #ffffff; }
 .journey-masthead a:hover { color: #466c54; }
 .journey-masthead a:focus-visible, .journey-preferences:focus-visible {
   outline: 2px solid var(--desk-ink);

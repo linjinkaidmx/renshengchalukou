@@ -2,9 +2,61 @@
 .journey-masthead, .journey-question, .journey-preferences, .journal-card__excerpt { display: none; }
 .journey-actions { display: grid; width: 100%; gap: 10px; }
 .journey-actions a { text-decoration: none; }
+.journey-account-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.journey-account-avatar:not([hidden]) + svg { display: none; }
+.journey-account-name {
+  max-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.journey-masthead .journey-zhihu-login:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding-inline: 16px;
+  border: 1px solid var(--ink-jade-mid);
+  border-radius: 99px;
+  background: var(--ink-jade-mid);
+  color: var(--ivory-text);
+  font-size: 14px;
+  text-decoration: none;
+}
+.journey-masthead .journey-zhihu-login:not([hidden]):hover { background: var(--ink-jade-dark); color: white; }
+.journey-masthead .journey-zhihu-login[hidden] { display: none; }
 @media (max-width: 959px) {
   .journey-layout > .journey-archive { display: none; }
   .journey-actions .btn-primary { min-height: 44px; }
+  .journey-masthead {
+    display: block;
+    position: absolute;
+    z-index: 3;
+    top: max(12px, env(safe-area-inset-top));
+    right: max(16px, env(safe-area-inset-right));
+  }
+  .journey-masthead > .journey-brand,
+  .journey-masthead nav > :not(.journey-account, .journey-zhihu-login),
+  .journey-masthead nav:has(.journey-zhihu-login:not([hidden])) .journey-account { display: none; }
+  .journey-masthead .journey-account {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding-inline: 13px;
+    border: 1px solid #b2bba9;
+    border-radius: 99px;
+    background: #faf5e9;
+    color: var(--ink-jade-dark);
+    font-size: 14px;
+    text-decoration: none;
+  }
+  .journey-masthead a:focus-visible { outline: 2px solid var(--ink-jade-mid); outline-offset: 3px; }
 }
 @media (max-width: 959px) and (orientation: landscape) {
   .journey-actions { grid-template-columns: repeat(2, 100%); }
@@ -20,6 +72,7 @@
   margin-top: clamp(5px, calc(10 * var(--u)), 16px);
 }
 @media (max-width: 768px) and (orientation: portrait), (max-width: 959px) and (max-aspect-ratio: 4 / 5) {
+  .hero-content { top: max(calc(63 * var(--u)), calc(max(12px, env(safe-area-inset-top)) + 50px)); }
   .journey-shortcuts { align-self: center; }
 }
 .journey-shortcuts .btn-secondary {

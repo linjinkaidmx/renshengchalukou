@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "re
 import { AskUserHost } from "../shared/ask/AskUserQuestion";
 import { useAskUser } from "../shared/ask/useAskUser";
 import { V2LandingPage } from "../modules/landing/LandingPage";
+import { ZhihuLoginFeedback } from "../modules/landing/ZhihuLoginFeedback";
 import { V2OpeningPage } from "../modules/story/OpeningPage";
 import { V2StoryPage } from "../modules/story/StoryPage";
 import { V2TreePage } from "../modules/story/TreePage";
@@ -46,8 +47,11 @@ function JourneyCover() {
     window.addEventListener("message", openGamePage);
     return () => window.removeEventListener("message", openGamePage);
   }, [navigate]);
-  return <iframe ref={frame} className="journey-cover-frame" title="人生岔路口 · 旅途首页"
-    src={"/life-crossroads/cover.html?embedded=1" + hash} />;
+  return <>
+    <iframe ref={frame} className="journey-cover-frame" title="人生岔路口 · 旅途首页"
+      src={"/life-crossroads/cover.html?embedded=1" + hash} />
+    <ZhihuLoginFeedback onCover />
+  </>;
 }
 
 /** 全局挂载 Ask User 弹层：任意组件调用 ask() 后，问题在这里渲染 */

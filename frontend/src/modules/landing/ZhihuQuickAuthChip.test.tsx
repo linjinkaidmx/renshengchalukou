@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 describe("ZhihuQuickAuthChip", () => {
-  it("未登录且服务端已配置知乎 OAuth 时显示快捷登录按钮并携带回跳地址", async () => {
+  it("从社区登录时保留所选题材、排序和锚点", async () => {
     vi.spyOn(v2Api, "authMe").mockResolvedValue({
       authenticated: false,
       auth_mode: "zhihu",
@@ -20,15 +20,15 @@ describe("ZhihuQuickAuthChip", () => {
     });
 
     render(
-      <MemoryRouter>
-        <ZhihuQuickAuthChip nextPath="/v2/community" />
+      <MemoryRouter initialEntries={["/v2/community?genre=healing&sort=popular#stories"]}>
+        <ZhihuQuickAuthChip />
       </MemoryRouter>,
     );
 
     const link = await screen.findByRole("link", { name: "知乎登录" });
     expect(link).toHaveAttribute(
       "href",
-      "/api/v2/auth/zhihu/login?next=%2Fv2%2Fcommunity",
+      "/api/v2/auth/zhihu/login?next=%2Fv2%2Fcommunity%3Fgenre%3Dhealing%26sort%3Dpopular%23stories",
     );
   });
 

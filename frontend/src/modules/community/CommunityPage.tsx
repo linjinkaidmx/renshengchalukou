@@ -4,6 +4,7 @@ import { v2Api } from "../../shared/api";
 import { FALLBACK_GENRES } from "../../shared/genres";
 import { POSTER_THEMES } from "./sharePosterRenderer";
 import { ZhihuQuickAuthChip } from "../landing/ZhihuQuickAuthChip";
+import { ZhihuLoginFeedback } from "../landing/ZhihuLoginFeedback";
 import { ENDING_DIRECT_STATE } from "../story/endingRevealState";
 import type { CommunityPost } from "../../shared/types";
 import "./CommunityPage.css";
@@ -152,10 +153,11 @@ export function CommunityPage() {
           )}
           <Link className="cm-nav-link" to="/v2">首页</Link>
           <Link className="cm-nav-link" to="/v2/archives#story-archives">我的档案</Link>
-          <ZhihuQuickAuthChip nextPath="/v2/community" />
+          <ZhihuQuickAuthChip />
           <Link className="cm-nav-cta" to="/v2/guide">开启新故事</Link>
         </nav>
       </header>
+      <ZhihuLoginFeedback />
 
       <section className="cm-hero">
         <div className="cm-hero-text">
