@@ -128,14 +128,13 @@ describe("SharePosterModal", () => {
         />,
       );
 
+      const titleBox = screen.getByLabelText("2. 故事名（诗意题名）") as HTMLInputElement;
+      const quoteBox = screen.getByLabelText("3. 通关判词 / 海报金句") as HTMLTextAreaElement;
       await waitFor(() => {
         expect(spyGet).toHaveBeenCalledWith("run-poster-1", false, "ending-poster");
+        expect(titleBox.value).toBe(mockCard.title);
+        expect(quoteBox.value).toBe(mockCard.verdict);
       });
-
-      const titleBox = screen.getByLabelText("2. 故事名（诗意题名）") as HTMLInputElement;
-      expect(titleBox.value).toBe(mockCard.title);
-      const quoteBox = screen.getByLabelText("3. 通关判词 / 海报金句") as HTMLTextAreaElement;
-      expect(quoteBox.value).toBe(mockCard.verdict);
       expect(screen.queryByText(/1080 × 1440/)).toBeNull();
       expect(screen.queryByText(/适合朋友圈与小红书分享/)).toBeNull();
 
@@ -149,22 +148,22 @@ describe("SharePosterModal", () => {
       expect(brutalistBtn.getAttribute("aria-pressed")).toBe("true");
 
       const hsBtn = screen.getByRole("button", { name: /暗黑传说/ });
-      let finishDrawing: (painted: boolean) => void = () => {};
-      drawPoster.mockImplementationOnce(() => new Promise((resolve) => { finishDrawing = resolve; }));
+      const drawing = deferred<boolean>();
+      drawPoster.mockReturnValueOnce(drawing.promise);
       fireEvent.click(hsBtn);
       expect(hsBtn.getAttribute("aria-pressed")).toBe("true");
 
       const saveBtn = screen.getByRole("button", { name: "保存高清海报" });
       expect(saveBtn).toBeDisabled();
       await act(async () => {
-        finishDrawing(true);
+        drawing.resolve(true);
       });
-      expect(saveBtn).toBeEnabled();
+      await waitFor(() => expect(saveBtn).toBeEnabled());
       fireEvent.click(saveBtn);
       await waitFor(() => {
         expect(clickSpy).toHaveBeenCalledTimes(1);
       });
-      expect(screen.getByText("海报已保存为高清 PNG 图片")).toBeTruthy();
+      expect(await screen.findByText("海报已保存为高清 PNG 图片")).toBeInTheDocument();
     } finally {
       HTMLCanvasElement.prototype.toBlob = origToBlob;
       URL.createObjectURL = origCreateUrl;
@@ -258,17 +257,16 @@ describe("SharePosterModal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "发布到社区广场" }));
     await screen.findByText("已发布到岔路口社区广场");
-    const qrUrlWhenPublished = drawPoster.mock.lastCall?.[1].shareUrl;
+    const expectedUrl = resolvePosterShareUrl(mockPublishedPost.post_id);
+    await waitFor(() => expect(drawPoster.mock.lastCall?.[1].shareUrl).toBe(expectedUrl));
 
     await act(async () => {
       if (outcome === "报错") initial.reject(new Error("HTTP 503"));
       else initial.resolve({ share_card: outcome === "旧 ID" ? savedCard : { ...mockCard, share_post_id: null } });
     });
 
-    const expectedUrl = resolvePosterShareUrl(mockPublishedPost.post_id);
     expect(screen.getByRole("link", { name: "查看公开页 →" })).toHaveProperty("href", expectedUrl);
     expect(drawPoster.mock.lastCall?.[1].shareUrl).toBe(expectedUrl);
-    expect(qrUrlWhenPublished).toBe(expectedUrl);
     expect(screen.getByText("已发布到岔路口社区广场")).toBeInTheDocument();
   });
 
@@ -369,7 +367,7 @@ describe("SharePosterModal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "重新提炼" }));
     await screen.findByText("已为你更新海报文案");
-    expect(drawPoster.mock.lastCall?.[1].shareUrl).toBeNull();
+    await waitFor(() => expect(drawPoster.mock.lastCall?.[1].shareUrl).toBeNull());
     expect(screen.queryByRole("link", { name: "查看公开页 →" })).not.toBeInTheDocument();
   });
 
