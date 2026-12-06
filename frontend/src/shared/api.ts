@@ -93,7 +93,14 @@ let pendingIdentity: Promise<AccountStatus> | undefined;
 export const v2Api = {
   health: () => request<{ status: string; kernel: string; mode: string }>(`/health`),
 
-  authMe: () => pendingIdentity ??= request<AccountStatus>("/auth/me").finally(() => { pendingIdentity = undefined; }),
+  authMe: () => pendingIdentity ??= request<AccountStatus>("/auth/me", { cache: "no-store" }).finally(() => { pendingIdentity = undefined; }),
+  authMeFresh: async () => {
+    // Finish any guest-cookie handshake before starting a new identity check.
+    if (pendingIdentity) {
+      try { await pendingIdentity; } catch { /* Retry below with a fresh request. */ }
+    }
+    return v2Api.authMe();
+  },
   mockLoginCode: () => request<AccountStatus & { mock_login_code?: string }>("/auth/me?show_mock_code=true"),
 
   zhihuLoginUrl: (nextPath = "/v2/archives") =>

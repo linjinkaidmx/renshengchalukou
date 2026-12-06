@@ -141,6 +141,8 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
   const [records, setRecords] = useState<MiniGameRecord[] | null>(null);
   const [recordError, setRecordError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [redirectingZhihu, setRedirectingZhihu] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<"全部故事" | "进行中" | "已完成">("全部故事");
@@ -155,10 +157,17 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
     setRecords(null);
     setRecordError(false);
     setError("");
+    setRedirectingZhihu(false);
     setLoading(true);
     setConfirmDeleteId(null);
     setFilter("全部故事");
     setRevision((value) => value + 1);
+  }, []);
+
+  useEffect(() => {
+    const onPageShow = () => setRedirectingZhihu(false);
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
   }, []);
 
   useEffect(() => {
@@ -215,16 +224,20 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
   };
 
   const logout = async () => {
-    setBusy(true); setError("");
+    if (busy || loggingOut) return;
+    setBusy(true);
+    setLoggingOut(true);
+    setError("");
     try {
       await v2Api.logout();
       setVisibleCode("");
       setLoginCode("");
-      setNotice("");
+      setNotice("已退出账号，当前为游客模式。");
       refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "退出失败");
     } finally {
+      setLoggingOut(false);
       setBusy(false);
     }
   };
@@ -266,13 +279,13 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
   return (
     <>
       <header className="sw-topbar">
-        <div className="sw-brand">
+        <Link className="sw-brand" to="/v2" title="返回首页">
           <svg aria-hidden="true" width="27" height="27" viewBox="0 0 32 32" fill="none">
             <rect x="5.8" y="5.8" width="20.4" height="20.4" rx="5" transform="rotate(45 16 16)" stroke="currentColor" strokeWidth="1.7"/>
             <circle cx="16" cy="16" r="3" fill="currentColor"/>
           </svg>
           <span>人生岔路口 <span className="sw-brand-en">· 个人中心</span></span>
-        </div>
+        </Link>
         <nav className="sw-topbar-links" aria-label="个人中心导航">
           <Link className="sw-home-link" to="/v2/community">社区广场</Link>
           <Link className="sw-home-link" to="/v2">← 返回首页</Link>
@@ -307,7 +320,9 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
           </div>
           {auth?.authenticated ? (
             <div className="sw-profile-actions">
-              <button type="button" disabled={busy} onClick={() => void logout()}>退出账号</button>
+              <button type="button" disabled={busy || loggingOut} aria-busy={loggingOut || undefined} onClick={() => void logout()}>
+                {loggingOut ? "退出中…" : "退出账号"}
+              </button>
               {auth.mock_login_available && auth.user?.auth_source === "mock" && (
                 visibleCode ? <label className="sw-code-label">模拟登录码<input readOnly value={visibleCode} onFocus={(e) => e.target.select()} /></label>
                   : <button className="sw-text-button" type="button" disabled={busy} onClick={() => void showMockCode()}>显示模拟登录码</button>
@@ -318,8 +333,23 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
             <>
               {auth?.zhihu_oauth_available && (
                 <div className="sw-profile-actions">
-                  <a className="sw-zhihu-login-btn" href={v2Api.zhihuLoginUrl(createPath(location))}>
-                    知乎账号登录
+                  <a
+                    className={redirectingZhihu ? "sw-zhihu-login-btn is-redirecting" : "sw-zhihu-login-btn"}
+                    href={v2Api.zhihuLoginUrl(createPath(location))}
+                    aria-disabled={redirectingZhihu || undefined}
+                    aria-busy={redirectingZhihu || undefined}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                      if (redirectingZhihu) {
+                        e.preventDefault();
+                        return;
+                      }
+                      setRedirectingZhihu(true);
+                      setError("");
+                      setNotice("正在前往知乎授权…");
+                    }}
+                  >
+                    {redirectingZhihu ? "正在跳转知乎…" : "知乎账号登录"}
                   </a>
                   <p className="sw-profile-note">授权登录后，当前浏览器的游客故事档案与游戏记录会自动收入你的知乎账号。</p>
                 </div>
@@ -340,7 +370,7 @@ export function StoryAccountPanel({ children }: { children?: ReactNode }) {
             </>
           )}
           <ZhihuLoginFeedback key={revision} />
-          {notice && <p role="status" className="sw-profile-note">{notice}</p>}
+          {notice && <p role="status" className="sw-profile-note sw-profile-status">{notice}</p>}
         </section>
         {children}
       </aside>

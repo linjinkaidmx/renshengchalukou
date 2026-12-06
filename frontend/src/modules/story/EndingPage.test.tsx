@@ -558,4 +558,134 @@ describe("V2EndingPage", () => {
       "https://www.zhihu.com/question/88/answer/99",
     );
   });
+
+  it("结局页只采用最后一次账号查询的结果", async () => {
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-end-1", current_node_id: "node-2", history: historyItems,
+    });
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockShareCard });
+    type Auth = Awaited<ReturnType<typeof v2Api.authMe>>;
+    let resolveOld!: (value: Auth) => void;
+    const oldRequest = new Promise<Auth>((resolve) => { resolveOld = resolve; });
+    vi.spyOn(v2Api, "authMe")
+      .mockReturnValueOnce(oldRequest)
+      .mockResolvedValueOnce({
+        authenticated: true, auth_mode: "zhihu", mock_login_available: false,
+        zhihu_oauth_available: true, user: { id: "b", nickname: "账号乙", auth_source: "zhihu" },
+      });
+    const renderPoster = vi.mocked(posterRenderer.renderSharePoster);
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/v2/ending/run-end-1", state: { skipEpilogue: true } }]}>
+        <Routes><Route path="/v2/ending/:runId" element={<V2EndingPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(renderPoster.mock.calls.at(-1)?.[1].authorName).toBe("账号乙"));
+    await act(async () => {
+      resolveOld({
+        authenticated: true, auth_mode: "zhihu", mock_login_available: false,
+        zhihu_oauth_available: true, user: { id: "a", nickname: "账号甲", auth_source: "zhihu" },
+      });
+    });
+    expect(renderPoster.mock.calls.at(-1)?.[1].authorName).toBe("账号乙");
+  });
+
+  it("切换账号后结局海报和分享弹窗使用当前昵称，退出后回退游客署名", async () => {
+    window.localStorage.setItem("lks-v2-mock-nickname", "本地访客名");
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-end-1", current_node_id: "node-2", history: historyItems,
+    });
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockShareCard });
+    let nickname: string | null = "账号甲";
+    vi.spyOn(v2Api, "authMe").mockImplementation(async () => ({
+      authenticated: Boolean(nickname), auth_mode: "zhihu", mock_login_available: false,
+      zhihu_oauth_available: true,
+      user: nickname ? { id: nickname, nickname, auth_source: "zhihu" } : null,
+    }));
+    const renderPoster = vi.mocked(posterRenderer.renderSharePoster);
+
+    try {
+      render(
+        <MemoryRouter initialEntries={[{ pathname: "/v2/ending/run-end-1", state: { skipEpilogue: true } }]}>
+          <Routes><Route path="/v2/ending/:runId" element={<V2EndingPage />} /></Routes>
+        </MemoryRouter>,
+      );
+      await waitFor(() => expect(renderPoster.mock.calls.some(([, input]) => input.authorName === "账号甲")).toBe(true));
+
+      nickname = "账号乙";
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(renderPoster.mock.calls.at(-1)?.[1].authorName).toBe("账号乙"));
+      fireEvent.click(await screen.findByRole("button", { name: "编辑并分享" }));
+      const author = await screen.findByLabelText("4. 旅人署名") as HTMLInputElement;
+      await waitFor(() => expect(author.value).toBe("账号乙"));
+
+      nickname = null;
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(author.value).toBe("本地访客名"));
+    } finally {
+      window.localStorage.removeItem("lks-v2-mock-nickname");
+    }
+  });
+
+  it("知乎登录后结局页终局海报与分享弹窗默认署名联动知乎昵称，未登录则回退本地昵称", async () => {
+    window.localStorage.setItem("lks-v2-mock-nickname", "本地访客名");
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-end-1",
+      current_node_id: "node-2",
+      history: historyItems,
+    });
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockShareCard });
+    const renderPoster = vi.mocked(posterRenderer.renderSharePoster);
+
+    try {
+      vi.spyOn(v2Api, "authMe").mockResolvedValue({
+        authenticated: true,
+        auth_mode: "zhihu",
+        mock_login_available: false,
+        zhihu_oauth_available: true,
+        user: { id: "u-z-end", nickname: "知乎终局旅人", auth_source: "zhihu" },
+      });
+
+      const { unmount } = render(
+        <MemoryRouter initialEntries={[{ pathname: "/v2/ending/run-end-1", state: { skipEpilogue: true } }]}>
+          <Routes>
+            <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(renderPoster.mock.calls.some(([, input]) => input.authorName === "知乎终局旅人")).toBe(true);
+      });
+
+      fireEvent.click(await screen.findByRole("button", { name: "编辑并分享" }));
+      const authorInput = (await screen.findByLabelText("4. 旅人署名")) as HTMLInputElement;
+      expect(authorInput.value).toBe("知乎终局旅人");
+      unmount();
+
+      // 未登录时回退 localStorage，再为空时回退「看山旅人」
+      vi.spyOn(v2Api, "authMe").mockResolvedValue({
+        authenticated: false,
+        auth_mode: "zhihu",
+        mock_login_available: false,
+        zhihu_oauth_available: true,
+        user: null,
+      });
+      const guestView = render(
+        <MemoryRouter initialEntries={[{ pathname: "/v2/ending/run-end-1", state: { skipEpilogue: true } }]}>
+          <Routes>
+            <Route path="/v2/ending/:runId" element={<V2EndingPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "编辑并分享" }));
+      expect(((await screen.findByLabelText("4. 旅人署名")) as HTMLInputElement).value).toBe("本地访客名");
+      guestView.unmount();
+    } finally {
+      window.localStorage.removeItem("lks-v2-mock-nickname");
+    }
+  });
 });

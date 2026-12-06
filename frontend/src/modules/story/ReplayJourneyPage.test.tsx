@@ -189,4 +189,64 @@ describe("ReplayJourneyPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "返回结局页" }));
     expect(await screen.findByText("ending-direct-ok")).toBeTruthy();
   });
+
+  it("重走期间切换账号后，打开海报使用当前账号昵称", async () => {
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-replay-1", current_node_id: "n3", history: replayHistory,
+    });
+    let nickname = "账号甲";
+    vi.spyOn(v2Api, "authMe").mockImplementation(async () => ({
+      authenticated: true, auth_mode: "zhihu", mock_login_available: false,
+      zhihu_oauth_available: true, user: { id: nickname, nickname, auth_source: "zhihu" },
+    }));
+    vi.spyOn(v2Api, "getShareCard").mockRejectedValue(new Error("offline"));
+
+    render(
+      <MemoryRouter initialEntries={["/v2/replay/run-replay-1"]}>
+        <Routes><Route path="/v2/replay/:runId" element={<ReplayJourneyPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /先去便利店买把伞/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /把新买的透明伞递给他然后自己淋雨跑回站台/ }));
+    nickname = "账号乙";
+    fireEvent(document, new Event("visibilitychange"));
+    fireEvent.click(screen.getByRole("button", { name: "生成分享海报" }));
+    const author = await screen.findByLabelText("4. 旅人署名") as HTMLInputElement;
+    await waitFor(() => expect(author.value).toBe("账号乙"));
+  });
+
+  it("知乎登录后重走页抵达终章打开海报弹窗时默认署名使用知乎昵称", async () => {
+    vi.spyOn(v2Api, "getRun").mockResolvedValue({ run: completedRun });
+    vi.spyOn(v2Api, "getHistory").mockResolvedValue({
+      run_id: "run-replay-1",
+      current_node_id: "n3",
+      history: replayHistory,
+    });
+    vi.spyOn(v2Api, "authMe").mockResolvedValue({
+      authenticated: true,
+      auth_mode: "zhihu",
+      mock_login_available: false,
+      zhihu_oauth_available: true,
+      user: { id: "u-z-replay", nickname: "重走知乎旅人", auth_source: "zhihu" },
+    });
+    vi.spyOn(v2Api, "getShareCard").mockRejectedValue(new Error("offline"));
+
+    render(
+      <MemoryRouter initialEntries={["/v2/replay/run-replay-1"]}>
+        <Routes>
+          <Route path="/v2/replay/:runId" element={<ReplayJourneyPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /先去便利店买把伞/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /把新买的透明伞递给他然后自己淋雨跑回站台/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "生成分享海报" }));
+
+    const authorInput = (await screen.findByLabelText("4. 旅人署名")) as HTMLInputElement;
+    await waitFor(() => {
+      expect(authorInput.value).toBe("重走知乎旅人");
+    });
+  });
 });

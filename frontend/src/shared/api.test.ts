@@ -4,6 +4,30 @@ import { describe, expect, it, vi } from "vitest";
 import { v2Api } from "./api";
 
 describe("v2 API 接入", () => {
+  it("重新确认账号时先等旧身份请求结束，再获取当前账号", async () => {
+    let resolveOld!: (value: { ok: boolean; json: () => Promise<unknown> }) => void;
+    const oldResponse = new Promise<{ ok: boolean; json: () => Promise<unknown> }>((resolve) => { resolveOld = resolve; });
+    const account = (nickname: string) => ({
+      authenticated: true, auth_mode: "zhihu", mock_login_available: false,
+      zhihu_oauth_available: true, user: { id: nickname, nickname, auth_source: "zhihu" },
+    });
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(oldResponse)
+      .mockResolvedValueOnce({ ok: true, json: async () => account("账号乙") });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const old = v2Api.authMe();
+      const fresh = v2Api.authMeFresh();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      resolveOld({ ok: true, json: async () => account("账号甲") });
+      expect((await old).user?.nickname).toBe("账号甲");
+      expect((await fresh).user?.nickname).toBe("账号乙");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("listGenres 从 /genres 读取可选题材规范", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

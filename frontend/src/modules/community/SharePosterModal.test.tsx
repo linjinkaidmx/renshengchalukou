@@ -515,4 +515,96 @@ describe("SharePosterModal", () => {
       { errorCorrectionLevel: "M" },
     );
   });
+
+  it("返回页面后只采用最新账号响应，并保留手动清空的署名", async () => {
+    type Auth = Awaited<ReturnType<typeof v2Api.authMe>>;
+    const first = deferred<Auth>();
+    const second = deferred<Auth>();
+    const third = deferred<Auth>();
+    vi.spyOn(v2Api, "authMe")
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise);
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockCard });
+    vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+    const account = (nickname: string): Auth => ({
+      authenticated: true, auth_mode: "zhihu", mock_login_available: false,
+      zhihu_oauth_available: true, user: { id: nickname, nickname, auth_source: "zhihu" },
+    });
+
+    render(<SharePosterModal open runId={mockRun.run_id} initialRun={mockRun} onClose={() => {}} />);
+    const author = screen.getByLabelText("4. 旅人署名") as HTMLInputElement;
+    fireEvent(document, new Event("visibilitychange"));
+    await act(async () => { second.resolve(account("账号乙")); });
+    expect(author.value).toBe("账号乙");
+    await act(async () => { first.resolve(account("账号甲")); });
+    expect(author.value).toBe("账号乙");
+
+    fireEvent(document, new Event("visibilitychange"));
+    fireEvent.change(author, { target: { value: "" } });
+    await act(async () => { third.resolve(account("账号丙")); });
+    expect(author.value).toBe("");
+  });
+
+  it("未传 authorName 时通过 authMe 自动填充知乎昵称，且绝不覆盖用户手动编辑过的署名", async () => {
+    window.localStorage.setItem("lks-v2-mock-nickname", "旧本地昵称");
+    const pendingAuth = deferred<Awaited<ReturnType<typeof v2Api.authMe>>>();
+    vi.spyOn(v2Api, "authMe").mockReturnValueOnce(pendingAuth.promise);
+    vi.spyOn(v2Api, "getShareCard").mockResolvedValue({ share_card: mockCard });
+    vi.spyOn(posterRenderer, "renderSharePoster").mockResolvedValue(true);
+
+    try {
+      // 场景 1：未手动编辑时，authMe 返回后自动切换为知乎昵称
+      const { unmount } = render(
+        <SharePosterModal open runId={mockRun.run_id} initialRun={mockRun} onClose={() => {}} />,
+      );
+      const authorInput1 = screen.getByLabelText("4. 旅人署名") as HTMLInputElement;
+      expect(authorInput1.value).toBe("旧本地昵称");
+
+      await act(async () => {
+        pendingAuth.resolve({
+          authenticated: true,
+          auth_mode: "zhihu",
+          mock_login_available: false,
+          zhihu_oauth_available: true,
+          user: { id: "u-z1", nickname: "知乎看山人", auth_source: "zhihu" },
+        });
+      });
+      await waitFor(() => {
+        expect(authorInput1.value).toBe("知乎看山人");
+      });
+      unmount();
+
+      // 场景 2：用户在 authMe 返回前已手动修改署名，接口晚返回后不应覆盖
+      const pendingAuth2 = deferred<Awaited<ReturnType<typeof v2Api.authMe>>>();
+      vi.spyOn(v2Api, "authMe").mockReturnValueOnce(pendingAuth2.promise);
+      const { rerender } = render(
+        <SharePosterModal open runId={mockRun.run_id} initialRun={mockRun} onClose={() => {}} />,
+      );
+      const authorInput2 = screen.getByLabelText("4. 旅人署名") as HTMLInputElement;
+      fireEvent.change(authorInput2, { target: { value: "我的专属笔名" } });
+
+      await act(async () => {
+        pendingAuth2.resolve({
+          authenticated: true,
+          auth_mode: "zhihu",
+          mock_login_available: false,
+          zhihu_oauth_available: true,
+          user: { id: "u-z1", nickname: "知乎看山人", auth_source: "zhihu" },
+        });
+      });
+      rerender(
+        <SharePosterModal
+          open
+          runId={mockRun.run_id}
+          initialRun={mockRun}
+          authorName="后传入的知乎昵称"
+          onClose={() => {}}
+        />,
+      );
+      expect(authorInput2.value).toBe("我的专属笔名");
+    } finally {
+      window.localStorage.removeItem("lks-v2-mock-nickname");
+    }
+  });
 });

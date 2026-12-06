@@ -1789,6 +1789,14 @@
   font-weight: 800;
 }
 
+.mg-lab-topbar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .mg-lab-page .mg-lab-hero {
   position: relative;
   border: 2px solid var(--mg-ink);
@@ -2104,6 +2112,13 @@
     right: -10px;
     width: 1.75rem;
     height: 1.75rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .mg-lab-page .mg-lab-topbar .v2-meta {
+    order: 3;
+    flex: 1 0 100%;
   }
 }
 

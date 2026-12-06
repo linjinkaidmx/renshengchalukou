@@ -154,11 +154,40 @@
     return Date.parse(run.last_played_at || run.updated_at || run.created_at) || 0;
   }
 
+  const masthead = document.querySelector('.journey-masthead');
   const accountLink = document.getElementById('coverAccountLink');
   const accountName = accountLink.querySelector('.journey-account-name');
   const accountAvatar = accountLink.querySelector('img');
   const zhihuLoginLink = document.getElementById('coverZhihuLogin');
+  const zhihuLoginDefaultText = zhihuLoginLink.textContent.trim() || '知乎登录';
+  let zhihuLoginPending = false;
   accountAvatar.addEventListener('error', () => { accountAvatar.hidden = true; });
+
+  function resetZhihuLoginState() {
+    zhihuLoginPending = false;
+    zhihuLoginLink.classList.remove('is-loading');
+    zhihuLoginLink.removeAttribute('aria-disabled');
+    zhihuLoginLink.removeAttribute('aria-busy');
+    zhihuLoginLink.textContent = zhihuLoginDefaultText;
+  }
+
+  zhihuLoginLink.addEventListener('click', (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    if (zhihuLoginPending) {
+      event.preventDefault();
+      return;
+    }
+    zhihuLoginPending = true;
+    zhihuLoginLink.classList.add('is-loading');
+    zhihuLoginLink.setAttribute('aria-disabled', 'true');
+    zhihuLoginLink.setAttribute('aria-busy', 'true');
+    zhihuLoginLink.textContent = '跳转授权中…';
+    showToast('正在前往知乎授权…');
+  });
+
+  window.addEventListener('pageshow', () => {
+    if (zhihuLoginPending) resetZhihuLoginState();
+  });
 
   function syncCoverAccountNav(auth) {
     const user = auth?.authenticated ? auth.user : null;
@@ -175,18 +204,27 @@
       accountAvatar.removeAttribute('src');
     }
     zhihuLoginLink.hidden = Boolean(user) || !auth?.zhihu_oauth_available;
-    if (!zhihuLoginLink.hidden && embedded && document.referrer && new URL(document.referrer).origin === location.origin) {
+    if (zhihuLoginLink.hidden) {
+      resetZhihuLoginState();
+    } else if (embedded && document.referrer && new URL(document.referrer).origin === location.origin) {
       const { pathname, search, hash } = window.parent.location;
       zhihuLoginLink.search = new URLSearchParams({ next: pathname + search + hash }).toString();
     }
+    masthead?.setAttribute('data-auth-state', 'ready');
   }
 
   async function fetchOwnedRuns() {
     const options = { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000) };
     // The first request establishes the same guest cookie used by the React reader.
-    const identity = await fetch('/api/v2/auth/me', options);
-    if (!identity.ok) throw new Error('Account unavailable');
-    syncCoverAccountNav(await identity.json());
+    let identity;
+    try {
+      identity = await fetch('/api/v2/auth/me', options);
+      if (!identity.ok) throw new Error('Account unavailable');
+      syncCoverAccountNav(await identity.json());
+    } catch (error) {
+      masthead?.setAttribute('data-auth-state', 'ready');
+      throw error;
+    }
     const response = await fetch('/api/v2/stories', options);
     if (!response.ok) throw new Error('Archive unavailable');
     const { runs } = await response.json();
@@ -367,6 +405,7 @@
   }
 
   if (separateDocument) {
+    masthead?.setAttribute('data-auth-state', 'ready');
     // Open the same cover on the game origin so HttpOnly account cookies stay first-party.
     const archiveUrl = gameOrigin + '/v2/archives#story-archives';
     for (const link of document.querySelectorAll('a[href^="/v2/"]')) {

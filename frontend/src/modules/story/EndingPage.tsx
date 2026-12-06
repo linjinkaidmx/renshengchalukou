@@ -30,6 +30,7 @@ import {
 import { useSharePosterCanvas } from "../community/useSharePosterCanvas";
 import { StoryRecovery } from "./StoryRecovery";
 import { XuanAmbientMotes } from "../landing/XuanAmbientMotes";
+import { onAccountPageResume } from "../landing/accountPageResume";
 import { updateBgmFromNode } from "../music/bgmPlayer";
 import {
   isTypingMuted,
@@ -109,6 +110,7 @@ export function V2EndingPage() {
 
   // 终局海报状态
   const [loadedShareCard, setLoadedShareCard] = useState<{ run: StoryRun; card: ShareCardData } | null>(null);
+  const [traveler, setTraveler] = useState(() => readTravelerNickname());
   const [manualTheme, setManualTheme] = useState<PosterThemeId | null>(null);
   const [posterCanvas, setPosterCanvas] = useState<HTMLCanvasElement | null>(null);
   const [saveToast, setSaveToast] = useState("");
@@ -162,6 +164,29 @@ export function V2EndingPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 回到页面时重新确认账号，避免终局海报继续使用上一个账号的署名。
+  useEffect(() => {
+    let active = true;
+    let revision = 0;
+    const refresh = () => {
+      const current = ++revision;
+      setTraveler(readTravelerNickname());
+      void v2Api.authMeFresh().then((who) => {
+        if (active && current === revision) {
+          setTraveler(readTravelerNickname(who.authenticated ? who.user?.nickname : undefined));
+        }
+      }).catch(() => {
+        // 接口不可用时沿用本地署名兜底。
+      });
+    };
+    refresh();
+    const unsubscribe = onAccountPageResume(refresh);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   // 后台静默拉取诗意故事名与通关判词，在黑屏「后来」流式期间就准备好终局海报元数据
   useEffect(() => {
@@ -253,7 +278,6 @@ export function V2EndingPage() {
   );
   const remoteShareCard = loadedShareCard?.run === run && run?.run_id === runId ? loadedShareCard.card : null;
   const activeCard = remoteShareCard ?? fallbackCard;
-  const traveler = useMemo(() => readTravelerNickname(), []);
 
   const communityStyle = activeCard.community_post?.poster_style;
   const posterTheme: PosterThemeId =

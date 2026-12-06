@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { v2Api } from "../../shared/api";
+import { onAccountPageResume } from "../landing/accountPageResume";
 import type { BranchHistoryItem, ShareCardData, StoryRun } from "../../shared/types";
 import { buildFallbackShareCard, readTravelerNickname, resolvePosterShareUrl } from "./shareCardUtils";
 import {
@@ -54,7 +55,7 @@ function SharePosterDialog({
   const [userNote, setUserNote] = useState("");
   const [shareLink, setShareLink] = useState<{ url: string; published: boolean } | null>(null);
   const [notice, setNotice] = useState("");
-  const fieldEdits = useRef({ title: 0, quote: 0, userNote: false, theme: false });
+  const fieldEdits = useRef({ title: 0, quote: 0, userNote: false, theme: false, author: false });
   const publicationRevision = useRef(0);
 
   const applyShareCard = useCallback((next: ShareCardData, editsAtStart = { title: 0, quote: 0 }) => {
@@ -78,7 +79,32 @@ function SharePosterDialog({
   }, []);
 
   useEffect(() => {
-    if (authorName?.trim()) setTraveler(authorName.trim());
+    if (!fieldEdits.current.author && authorName?.trim()) {
+      setTraveler(authorName.trim());
+    }
+  }, [authorName]);
+
+  useEffect(() => {
+    if (authorName?.trim()) return;
+    let active = true;
+    let revision = 0;
+    const refresh = () => {
+      const current = ++revision;
+      if (!fieldEdits.current.author) setTraveler(readTravelerNickname());
+      void v2Api.authMeFresh().then((who) => {
+        if (active && current === revision && !fieldEdits.current.author) {
+          setTraveler(readTravelerNickname(who.authenticated ? who.user?.nickname : undefined));
+        }
+      }).catch(() => {
+        // 接口不可用时沿用本地署名兜底。
+      });
+    };
+    refresh();
+    const unsubscribe = onAccountPageResume(refresh);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [authorName]);
 
   useEffect(() => {
@@ -390,7 +416,10 @@ function SharePosterDialog({
                 type="text"
                 maxLength={16}
                 value={traveler}
-                onChange={(e) => setTraveler(e.target.value)}
+                onChange={(e) => {
+                  fieldEdits.current.author = true;
+                  setTraveler(e.target.value);
+                }}
                 placeholder="看山旅人"
               />
             </div>

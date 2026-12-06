@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { v2Api } from "../../shared/api";
 import type { MiniGameCatalogItem, MiniGameRecord } from "../../shared/types";
+import { ZhihuLoginFeedback } from "../landing/ZhihuLoginFeedback";
+import { ZhihuQuickAuthChip } from "../landing/ZhihuQuickAuthChip";
 import "../../styles/v2.css";
 import "./minigame.css";
 
@@ -71,7 +73,11 @@ export function MiniGamePlaygroundPage() {
           ← 返回首页
         </Link>
         <span className="v2-meta">小游戏实验室 · 每款均为独立沉浸页面</span>
+        <div className="mg-lab-topbar-actions">
+          <ZhihuQuickAuthChip />
+        </div>
       </div>
+      <ZhihuLoginFeedback />
 
       <section className="v2-hero mg-lab-hero">
         <span className="mg-editorial-cross" aria-hidden="true" />
