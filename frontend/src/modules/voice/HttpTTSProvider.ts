@@ -2,6 +2,7 @@ import type { SpeechSegment } from "../../shared/types";
 import { MediaGain } from "../music/audioGain";
 import { voiceVolume } from "../music/audioLevels";
 import type { VoiceOption, VoicePrewarmItem, VoiceProvider, VoiceSpeakOptions } from "./voice.types";
+import { createAbortError } from "./voiceErrors";
 
 interface CachedAudioEntry {
   url: string;
@@ -9,12 +10,6 @@ interface CachedAudioEntry {
 }
 
 const MAX_CACHE_ENTRIES = 80;
-
-function createAbortError(message: string): Error {
-  return typeof DOMException !== "undefined"
-    ? new DOMException(message, "AbortError")
-    : Object.assign(new Error(message), { name: "AbortError" });
-}
 
 /**
  * 可插拔云端 TTS 适配器。仅在显式配置 endpoint 后使用；

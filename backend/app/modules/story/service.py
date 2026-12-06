@@ -38,7 +38,6 @@ from app.modules.minigame.context import (
 )
 from app.modules.minigame.registry import get_minigame_preset
 from app.modules.minigame.service import should_attach_minigame
-from app.modules.media.image.utils import family_for
 
 from app.modules.story.models import (
     AppearanceProfile,
@@ -63,7 +62,6 @@ from app.modules.voice.speech_parser import (
     backfill_ledger_person_genders,
     build_speech_segments,
     ensure_story_voice_bindings,
-    infer_person_gender,
     reconcile_ledger_names_with_narrative,
     sync_segment_speakers_to_ledger,
 )
@@ -78,13 +76,7 @@ from app.common.text_utils import (
 )
 from app.common.text_utils import compact_borrowed_detail, source_card, unverified_source
 from app.modules.story.agents.gap import TopicInferAgent
-from app.modules.story.agents.visual import VisualBibleAgent
-from app.modules.story.agents.visual import (
-    VisualPlanAgent,
-    compose_scene_prompt,
-    sanitize_scene_clause,
-    strip_scene_marks,
-)
+from app.modules.story.agents.visual import VisualBibleAgent, VisualPlanAgent
 from app.modules.story.agents import (
     BranchGapAgent,
     BranchPoint,

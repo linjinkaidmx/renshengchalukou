@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { BranchHistoryItem } from "../../shared/types";
+import { summarizeBranchItem } from "../../shared/branchUtils";
 import { VolumeControls } from "../music/VolumeControls";
 import { playProloguePageTurn } from "../music/typingSound";
 import {
@@ -30,14 +31,6 @@ interface StorySettingsProps {
   onLedger: () => void;
   onRewind: (targetNodeId?: string) => void;
   onSelectReview: (nodeId: string | null) => void;
-}
-
-function summarizeItem(item: BranchHistoryItem): string {
-  const summary = (item.summary || "").trim();
-  if (summary) return summary;
-  const fallback = (item.narrative || item.pages?.[0] || "").replace(/\s+/g, " ").trim();
-  if (!fallback) return "暂无本幕概括";
-  return fallback.length > 88 ? `${fallback.slice(0, 88)}…` : fallback;
 }
 
 export function StorySettings({
@@ -235,7 +228,7 @@ export function StorySettings({
                       {item.depth > 0 && item.chosen_from_label && (
                         <div className="v2-settings-choice">抉择：「{item.chosen_from_label}」</div>
                       )}
-                      <p className="v2-settings-summary">{summarizeItem(item)}</p>
+                      <p className="v2-settings-summary">{summarizeBranchItem(item, 88)}</p>
                       {item.next_chosen_label && (
                         <div className="v2-settings-next">→ 当时选了：{item.next_chosen_label}</div>
                       )}

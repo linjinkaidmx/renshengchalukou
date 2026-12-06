@@ -494,4 +494,150 @@ describe("等待第一幕生成期间可玩小游戏", () => {
     fireEvent.click(screen.getByRole("button", { name: "开始阅读 →" }));
     expect(await screen.findByText("已进入故事第一幕页面")).toBeInTheDocument();
   });
+
+  it("回归测试：实时动画小游戏在序章与第一幕流式生成、加载完成期间不重置主循环，且加载后仍可继续游玩与再玩一局", async () => {
+    let rafCounter = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => ++rafCounter);
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    let emitOpeningEvent!: (ev: { event: string; data: Record<string, unknown> }) => void;
+    let finishOpening!: (val: { run: StoryRun; node: StoryNode; choices: StoryNode["choices"] }) => void;
+    vi.spyOn(v2Api, "quickOpenStream").mockImplementation(
+      (_id, onEvent) =>
+        new Promise((resolve) => {
+          emitOpeningEvent = (ev) => onEvent?.(ev);
+          emitOpeningEvent({
+            event: "progress",
+            data: { stage: "searching", progress: 22, message: "正在准备故事素材…" },
+          });
+          finishOpening = resolve;
+        }),
+    );
+
+    const dinoSession1 = makePreviewSession({
+      session_id: "mg-preview-dino-1",
+      choice_id: "dino_runner",
+      game_type: "dino_runner",
+      title: "极速小恐龙快跑",
+      challenge_payload: { seed: 101, duration_ms: 18000, target_distance: 420, max_hits: 1 },
+    });
+    const dinoSession2 = makePreviewSession({
+      session_id: "mg-preview-dino-2",
+      choice_id: "dino_runner",
+      game_type: "dino_runner",
+      title: "极速小恐龙快跑",
+      challenge_payload: { seed: 202, duration_ms: 18000, target_distance: 420, max_hits: 1 },
+    });
+    const startSpy = vi.spyOn(v2Api, "startMinigamePreview")
+      .mockResolvedValueOnce({ session: dinoSession1 })
+      .mockResolvedValueOnce({ session: dinoSession2 });
+    const submitSpy = vi.spyOn(v2Api, "submitMinigamePreview").mockResolvedValue({
+      session: { ...dinoSession1, status: "committed", result: "failed" },
+      score: 0,
+    });
+
+    const { container } = renderStory();
+    expect(await screen.findByText("正在准备故事素材…")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /随机开玩/ }));
+    expect(await screen.findByRole("dialog", { name: "极速小恐龙快跑" })).toBeInTheDocument();
+    expect(cancelRafSpy).not.toHaveBeenCalled();
+
+    // 高频流式推送 prologue / delta / pages 后第一幕加载完成
+    act(() => {
+      emitOpeningEvent({ event: "prologue", data: { pages: ["序章第一页，夜雨将至。"] } });
+      emitOpeningEvent({ event: "delta", data: { text: "流式正文片段一。" } });
+      emitOpeningEvent({ event: "pages", data: { pages: ["第一页正文。"], stage: "writing" } });
+    });
+    currentRun = makeRun("running", firstActGalNode);
+    await act(async () => {
+      finishOpening({
+        run: currentRun,
+        node: firstActGalNode,
+        choices: firstActGalNode.choices,
+      });
+    });
+
+    expect(await screen.findByText("✦ 第一幕已准备好")).toBeInTheDocument();
+    expect(cancelRafSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /跳跃越障/ })).toBeEnabled();
+
+    // 第一幕加载好后仍可继续完成本局并点击「再玩一局」
+    fireEvent.click(screen.getByRole("button", { name: "跳过挑战" }));
+    await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1));
+    const replayBtn = await screen.findByRole("button", { name: "再玩一局" });
+    fireEvent.click(replayBtn);
+    await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("button", { name: /跳跃越障/ })).toBeEnabled();
+
+    // 退出后顺利进入已加载好的第一幕
+    fireEvent.click(screen.getByRole("button", { name: "← 开始阅读" }));
+    await waitFor(() => expect(container.querySelector(".gal")).not.toBeNull(), { timeout: 2500 });
+  });
+
+  it("回归测试：文件核对游戏在盖章过渡期间遇到第一幕加载完成不会取消定时器锁死按钮", async () => {
+    const evidenceSession = makePreviewSession({
+      session_id: "mg-preview-ev-1",
+      choice_id: "evidence_desk",
+      game_type: "evidence_desk",
+      title: "文件核对",
+      challenge_payload: {
+        time_limit_ms: 50000,
+        docs: [
+          {
+            doc_id: "doc-1",
+            doc_type: "报销单",
+            title: "第一份核对文件",
+            stamp_code: "DOC-001",
+            fields: [{ key: "amount", label: "金额", value: "500元" }],
+            rules: ["金额一致即可通过"],
+          },
+          {
+            doc_id: "doc-2",
+            doc_type: "请假条",
+            title: "第二份核对文件",
+            stamp_code: "DOC-002",
+            fields: [{ key: "days", label: "天数", value: "2天" }],
+            rules: ["天数一致即可通过"],
+          },
+        ],
+      },
+    });
+    vi.spyOn(v2Api, "startMinigamePreview").mockResolvedValue({ session: evidenceSession });
+    const submitSpy = vi.spyOn(v2Api, "submitMinigamePreview").mockResolvedValue({
+      session: { ...evidenceSession, status: "committed", result: "passed" },
+      score: 100,
+    });
+
+    const baseProps = { open: true, initialMode: "random" as const, onClose: vi.fn() };
+    const { rerender } = render(
+      <WaitingMiniGameOverlay {...baseProps} storyStatus={{ ready: false }} />,
+    );
+
+    expect(await screen.findByText("第一份核对文件")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /通过文件/ }));
+    expect(screen.getByText("文件已通过")).toBeInTheDocument();
+
+    // 在 540ms 盖章动画定时器尚未触发前，故事加载状态变为 ready
+    rerender(<WaitingMiniGameOverlay {...baseProps} storyStatus={{ ready: true }} />);
+    expect(await screen.findByText("✦ 第一幕已准备好")).toBeInTheDocument();
+
+    // 盖章过渡结束后应自动切换至第二份文件且按钮恢复可点
+    expect(await screen.findByText("第二份核对文件", {}, { timeout: 2000 })).toBeInTheDocument();
+    const approveBtn = screen.getByRole("button", { name: /通过文件/ });
+    await waitFor(() => expect(approveBtn).toBeEnabled());
+    fireEvent.click(approveBtn);
+
+    await waitFor(
+      () =>
+        expect(submitSpy).toHaveBeenCalledWith("mg-preview-ev-1", {
+          decisions: [
+            { verdict: "approve", flaw_key: null },
+            { verdict: "approve", flaw_key: null },
+          ],
+        }),
+      { timeout: 2000 },
+    );
+    expect(await screen.findByText("挑战成功")).toBeInTheDocument();
+  });
 });

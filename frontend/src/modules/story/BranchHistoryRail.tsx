@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import type { BranchHistoryItem } from "../../shared/types";
+import { summarizeBranchItem } from "../../shared/branchUtils";
 
 interface BranchHistoryRailProps {
   history: BranchHistoryItem[];
@@ -11,14 +12,6 @@ interface BranchHistoryRailProps {
   busy?: boolean;
   onSelectReview: (nodeId: string | null) => void;
   onRewind: (targetNodeId?: string) => void | Promise<void>;
-}
-
-function summarizeItem(item: BranchHistoryItem): string {
-  const summary = (item.summary || "").trim();
-  if (summary) return summary;
-  const fallback = (item.narrative || item.pages?.[0] || "").replace(/\s+/g, " ").trim();
-  if (!fallback) return "暂无本幕概括";
-  return fallback.length > 90 ? `${fallback.slice(0, 90)}…` : fallback;
 }
 
 export function BranchHistoryRail({
@@ -100,7 +93,7 @@ export function BranchHistoryRail({
                       : `抉择：「${item.chosen_from_label || "推进"}」`}
                   </div>
 
-                  <p className="v2-rail-summary">{summarizeItem(item)}</p>
+                  <p className="v2-rail-summary">{summarizeBranchItem(item, 90)}</p>
 
                   {item.next_chosen_label && (
                     <div className="v2-rail-next">→ 当时选了：{item.next_chosen_label}</div>

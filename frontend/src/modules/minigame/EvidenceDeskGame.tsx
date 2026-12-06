@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { minigameSfx } from "./minigameAudio";
 
 interface EvidenceField {
@@ -44,7 +44,10 @@ export function EvidenceDeskGame({
   busy = false,
   onSubmit,
 }: EvidenceDeskGameProps) {
-  const docs = (Array.isArray(challenge.docs) ? challenge.docs : []) as EvidenceDoc[];
+  const docs = useMemo(
+    () => (Array.isArray(challenge.docs) ? challenge.docs : []) as EvidenceDoc[],
+    [challenge.docs],
+  );
   const timeLimitMs = Number(challenge.time_limit_ms ?? 50000);
   const contextNote = typeof challenge.context_note === "string" && challenge.context_note.trim()
     ? challenge.context_note
@@ -61,6 +64,17 @@ export function EvidenceDeskGame({
   const stampTimerRef = useRef<number | null>(null);
   const decisionsRef = useRef<EvidenceDecision[]>([]);
   const submittedRef = useRef(false);
+  const onSubmitRef = useRef(onSubmit);
+
+  useEffect(() => {
+    onSubmitRef.current = onSubmit;
+  }, [onSubmit]);
+
+  useEffect(() => {
+    return () => {
+      if (stampTimerRef.current !== null) window.clearTimeout(stampTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     decisionsRef.current = [];
@@ -74,14 +88,13 @@ export function EvidenceDeskGame({
       if (left <= 0) {
         submittedRef.current = true;
         window.clearInterval(ticker);
-        onSubmit({ decisions: decisionsRef.current });
+        onSubmitRef.current({ decisions: decisionsRef.current });
       }
     }, 100);
     return () => {
       window.clearInterval(ticker);
-      if (stampTimerRef.current !== null) window.clearTimeout(stampTimerRef.current);
     };
-  }, [onSubmit, sessionId, timeLimitMs]);
+  }, [sessionId, timeLimitMs]);
 
   const currentDoc = docs[docIndex];
 
@@ -115,11 +128,11 @@ export function EvidenceDeskGame({
           setDocIndex((prev) => prev + 1);
         } else {
           submittedRef.current = true;
-          onSubmit({ decisions: nextDecisions });
+          onSubmitRef.current({ decisions: nextDecisions });
         }
       }, 540);
     },
-    [busy, currentDoc, decisions, docIndex, docs.length, onSubmit, selectedFieldKey, stamped],
+    [busy, currentDoc, decisions, docIndex, docs.length, selectedFieldKey, stamped],
   );
 
   useEffect(() => {

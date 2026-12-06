@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { minigameSfx } from "./minigameAudio";
 
 interface RhythmNote {
@@ -47,7 +47,10 @@ export function RhythmLanesGame({
   const perfectMs = Number(challenge.perfect_ms ?? 105);
   const goodMs = Number(challenge.good_ms ?? 200);
   const requiredScore = Number(challenge.required_score ?? 1380);
-  const notes = (Array.isArray(challenge.notes) ? challenge.notes : []) as RhythmNote[];
+  const notes = useMemo(
+    () => (Array.isArray(challenge.notes) ? (challenge.notes as RhythmNote[]) : []),
+    [challenge.notes],
+  );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [activeLanes, setActiveLanes] = useState<[boolean, boolean, boolean, boolean]>([false, false, false, false]);
@@ -74,15 +77,20 @@ export function RhythmLanesGame({
     laneFlash: [0, 0, 0, 0],
   });
   const submittedRef = useRef(false);
+  const onSubmitRef = useRef(onSubmit);
+
+  useEffect(() => {
+    onSubmitRef.current = onSubmit;
+  }, [onSubmit]);
 
   const finishGame = useCallback(
     (hits: HitRecord[]) => {
       if (submittedRef.current) return;
       submittedRef.current = true;
       setDone(true);
-      onSubmit({ hits });
+      onSubmitRef.current({ hits });
     },
-    [onSubmit],
+    [],
   );
 
   useEffect(() => {

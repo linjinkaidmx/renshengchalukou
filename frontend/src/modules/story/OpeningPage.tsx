@@ -1,6 +1,6 @@
 // v2 开场三选一页：同时展示从 Top 5 筛选出的 Top 3 开头候选 -> 选择定基文 -> 实时 SSE 进度推送进入故事。
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useV2Store } from "./store";
 import { StoryRecovery } from "./StoryRecovery";
@@ -33,6 +33,15 @@ export function V2OpeningPage() {
   const [selectedId, setSelectedId] = useState<string>("");
   const [confirming, setConfirming] = useState(false);
   const [confirmedReady, setConfirmedReady] = useState(false);
+  const confirmedReadyRef = useRef(confirmedReady);
+  useEffect(() => {
+    confirmedReadyRef.current = confirmedReady;
+  }, [confirmedReady]);
+  const hasCurrentNode = Boolean(run?.tree?.current_node_id);
+  const hasCurrentNodeRef = useRef(hasCurrentNode);
+  useEffect(() => {
+    hasCurrentNodeRef.current = hasCurrentNode;
+  }, [hasCurrentNode]);
   const [waitingGame, setWaitingGame] = useState<{ open: boolean; mode: "picker" | "random" }>({
     open: false,
     mode: "picker",
@@ -46,10 +55,10 @@ export function V2OpeningPage() {
   const closeWaitingMiniGame = useCallback(() => {
     waitingGameOpenRef.current = false;
     setWaitingGame((prev) => (prev.open ? { ...prev, open: false } : prev));
-    if (confirmedReady || run?.tree?.current_node_id) {
+    if (confirmedReadyRef.current || hasCurrentNodeRef.current) {
       nav(`/v2/story/${runId}`);
     }
-  }, [confirmedReady, nav, run?.tree?.current_node_id, runId]);
+  }, [nav, runId]);
 
   const [retryOpeningId, setRetryOpeningId] = useState<string | null>(null);
   const load = () => {
@@ -100,10 +109,14 @@ export function V2OpeningPage() {
   };
 
   const pct = Math.min(100, Math.max(0, progress?.progress ?? 0));
-  const waitingStoryStatus = {
-    ready: confirmedReady,
-    failed: Boolean(error),
-  };
+  const hasOpeningError = Boolean(error);
+  const waitingStoryStatus = useMemo(
+    () => ({
+      ready: confirmedReady,
+      failed: hasOpeningError,
+    }),
+    [confirmedReady, hasOpeningError],
+  );
 
   const renderMain = () => {
     if (error || (!openingCandidates.length && (busy || !run))) {

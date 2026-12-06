@@ -19,7 +19,7 @@ import os
 import re
 
 from .utils import family_for
-from app.core.config import BACKEND_DIR, REPO_ROOT, SCENES_DIR
+from app.core.config import REPO_ROOT, SCENES_DIR
 
 _IMAGE_EXTS = (".webp", ".png", ".jpg", ".jpeg")
 

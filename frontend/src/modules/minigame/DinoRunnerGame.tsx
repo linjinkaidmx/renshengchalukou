@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { minigameSfx } from "./minigameAudio";
+import { makePrng } from "./prng";
 
 interface Obstacle {
   x: number;
@@ -34,15 +35,6 @@ interface DinoRunnerGameProps {
   onSubmit: (answer: Record<string, unknown>) => void;
 }
 
-function makePrng(seed: number): () => number {
-  let s = seed % 2147483647;
-  if (s <= 0) s += 2147483646;
-  return () => {
-    s = (s * 16807) % 2147483647;
-    return (s - 1) / 2147483646;
-  };
-}
-
 /**
  * 极速小恐龙快跑（借鉴 Chrome 经典小恐龙 × 4399 横版酷跑）：
  * Space / ↑ / 点击跳跃越过地面仙人掌路障；按住 ↓ / 下蹲键低姿躲过低空无人机飞鸟。
@@ -72,6 +64,16 @@ export function DinoRunnerGame({
   const duckHeldRef = useRef(false);
   const jumpBufferRef = useRef(0);
   const submittedRef = useRef(false);
+  const onSubmitRef = useRef(onSubmit);
+  const busyRef = useRef(busy);
+
+  useEffect(() => {
+    onSubmitRef.current = onSubmit;
+  }, [onSubmit]);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
 
   const finishGame = useCallback(
     (payload: {
@@ -85,15 +87,15 @@ export function DinoRunnerGame({
       if (submittedRef.current) return;
       submittedRef.current = true;
       setPhase("done");
-      onSubmit(payload);
+      onSubmitRef.current(payload);
     },
-    [onSubmit],
+    [],
   );
 
   const queueJump = useCallback(() => {
-    if (busy || submittedRef.current) return;
+    if (busyRef.current || submittedRef.current) return;
     jumpBufferRef.current = performance.now();
-  }, [busy]);
+  }, []);
 
   const setDucking = useCallback((active: boolean) => {
     duckHeldRef.current = active;
@@ -105,7 +107,7 @@ export function DinoRunnerGame({
     jumpBufferRef.current = 0;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (busy || submittedRef.current) return;
+      if (busyRef.current || submittedRef.current) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === " " || event.code === "Space" || key === "arrowup" || key === "w") {
@@ -130,7 +132,7 @@ export function DinoRunnerGame({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [busy, queueJump, sessionId, setDucking]);
+  }, [queueJump, sessionId, setDucking]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

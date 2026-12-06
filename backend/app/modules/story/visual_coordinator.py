@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Collection
 import hashlib
 import inspect
 import logging
@@ -11,8 +10,7 @@ import os
 import re
 from typing import Any
 
-from app.common.text_utils import ensure_ledger_persons_named, pick_protagonist_name
-from app.core.config import get_settings
+from app.common.text_utils import ensure_ledger_persons_named
 from app.modules.media.image.entry import CharacterProfile
 from app.modules.media.image.utils import family_for
 from app.modules.story.agents.visual import (

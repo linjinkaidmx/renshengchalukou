@@ -1,18 +1,13 @@
 import type { SpeechSegment } from "../../shared/types";
 import { voiceVolume } from "../music/audioLevels";
 import { normalizeSpokenDoorplateNumbers } from "./spokenText";
+import { createAbortError } from "./voiceErrors";
 import {
   DEFAULT_NARRATOR_VOICE_ID,
   type VoiceOption,
   type VoiceProvider,
   type VoiceSpeakOptions,
 } from "./voice.types";
-
-function createAbortError(message: string): Error {
-  return typeof DOMException !== "undefined"
-    ? new DOMException(message, "AbortError")
-    : Object.assign(new Error(message), { name: "AbortError" });
-}
 
 export function splitIntoChunks(text: string, maxLen = 75): string[] {
   const cleaned = text.trim();

@@ -15,25 +15,12 @@ import { StorySettings } from "./StorySettings";
 import { clearEndingRevealed, ENDING_DIRECT_STATE } from "./endingRevealState";
 import { updateBgmFromNode } from "../music/bgmPlayer";
 import type { BranchHistoryItem, Choice, StoryRun } from "../../shared/types";
+import { resolvePickedChoiceId } from "../../shared/branchUtils";
 import { resolveSceneBgUrls } from "./StoryPage";
 import { voiceLedgerForPath } from "../voice/spokenText";
 import { VoicePlayer } from "../voice/VoicePlayer";
 import { createVoiceProvider } from "../voice/voiceProviderFactory";
 import "./ReplayJourneyPage.css";
-
-function resolvePickedChoiceId(item: BranchHistoryItem | undefined): string | null {
-  if (!item || item.next_is_custom_choice) return null;
-  const choices = item.choices ?? [];
-  if (!choices.length) return null;
-  const byId = item.next_choice_id
-    ? choices.find((c) => c.choice_id === item.next_choice_id)
-    : undefined;
-  if (byId) return byId.choice_id;
-  const byLabel = item.next_chosen_label
-    ? choices.find((c) => c.label === item.next_chosen_label)
-    : undefined;
-  return byLabel ? byLabel.choice_id : null;
-}
 
 function ReplayVisualBanner({
   visual,

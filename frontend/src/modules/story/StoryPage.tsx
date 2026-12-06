@@ -801,12 +801,16 @@ export function V2StoryPage() {
   ]);
 
   const waitingStoryReady = Boolean(node) && !openingStreaming && (!galMode || openingAssetsReady);
+  const waitingStoryReadyRef = useRef(waitingStoryReady);
+  useEffect(() => {
+    waitingStoryReadyRef.current = waitingStoryReady;
+  }, [waitingStoryReady]);
   const closeWaitingMiniGame = useCallback(() => {
-    if (waitingStoryReady) {
+    if (waitingStoryReadyRef.current) {
       setPrologueFinished(true);
     }
     setWaitingGame((prev) => (prev.open ? { ...prev, open: false } : prev));
-  }, [waitingStoryReady]);
+  }, []);
   const activeGenreForBg = (reviewItem ? reviewItem.genre : undefined) || genreId;
   const fallbackGenreBg = `/bg-fallback/${GENRE_BG_IDS.has(activeGenreForBg) ? activeGenreForBg : "realistic"}.webp`;
   const activeVisual = reviewItem ? (reviewItem.visual ?? null) : (liveVisual ?? node?.visual ?? null);
@@ -947,10 +951,14 @@ export function V2StoryPage() {
       ? Math.max(8, Math.min(96, progress.progress))
       : null;
 
-  const waitingStoryStatus = {
-    ready: waitingStoryReady,
-    failed: Boolean(error),
-  };
+  const hasStoryError = Boolean(error);
+  const waitingStoryStatus = useMemo(
+    () => ({
+      ready: waitingStoryReady,
+      failed: hasStoryError,
+    }),
+    [waitingStoryReady, hasStoryError],
+  );
 
   return (
     <>
@@ -972,7 +980,7 @@ export function V2StoryPage() {
         </main>
       ) : (
         <main className={`v2-page v2-page-with-rail ${showOpeningGate ? "is-xuan-theme is-loading-stage" : ""} ${ambientBgUrl ? "has-ambient" : ""}`}>
-      {showOpeningGate && !showPrologueStage && <XuanAmbientMotes />}
+      {showOpeningGate && !showPrologueStage && !waitingGameOpen && <XuanAmbientMotes />}
       {ambientBgUrl && (
         <div
           className={`v2-ambient-backdrop ${introPhase === "entered" ? "is-entering" : ""}`}
@@ -1028,7 +1036,7 @@ export function V2StoryPage() {
             onClick={handlePrologueNext}
           >
             <>
-              {!isDarkPrologue && <XuanAmbientMotes className="v2-xuan-motes v2-prologue-motes" />}
+              {!isDarkPrologue && !waitingGameOpen && <XuanAmbientMotes className="v2-xuan-motes v2-prologue-motes" />}
               <div className="v2-prologue-column">
                 {isDarkPrologue ? (
                   <span className="v2-prologue-marker">序 章</span>
@@ -1126,7 +1134,7 @@ export function V2StoryPage() {
         </div>
       )}
 
-      {node && !showOpeningGate && (
+      {node && !showOpeningGate && !waitingGameOpen && (
         <section className={`v2-card v2-story ${reviewItem ? "is-review-mode" : ""} ${introPhase === "entered" ? "gal-stage-enter" : ""}`}>
           {galMode ? (
             <GalStage

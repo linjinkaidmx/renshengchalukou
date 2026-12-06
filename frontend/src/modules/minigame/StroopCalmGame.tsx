@@ -62,6 +62,11 @@ export function StroopCalmGame({
   const submittedRef = useRef(false);
   const answersRef = useRef<string[]>([]);
   const pressTimerRef = useRef<number | null>(null);
+  const onSubmitRef = useRef(onSubmit);
+
+  useEffect(() => {
+    onSubmitRef.current = onSubmit;
+  }, [onSubmit]);
 
   useEffect(() => {
     return () => {
@@ -97,12 +102,12 @@ export function StroopCalmGame({
 
       if (nextAnswers.length >= totalRounds) {
         submittedRef.current = true;
-        onSubmit({ answers: nextAnswers });
+        onSubmitRef.current({ answers: nextAnswers });
         return;
       }
       setRoundIdx((prev) => prev + 1);
     },
-    [busy, onSubmit, roundIdx, totalRounds],
+    [busy, roundIdx, totalRounds],
   );
 
   useEffect(() => {

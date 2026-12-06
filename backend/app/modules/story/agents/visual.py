@@ -16,9 +16,7 @@ from typing import Any
 
 from app.infrastructure.llm import LLMGateway
 from app.modules.story.models import (
-    AppearanceProfile,
     Beat,
-    CharacterVisual,
     Intent,
     Ledger,
     SceneSpec,

@@ -329,7 +329,7 @@ describe("HttpTTSProvider", () => {
       { ...segment, segment_id: "s-stream", speaker_type: "character", character_id: "c1", text: "你好" },
       "auto:female",
     );
-    expect(JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit).body))).toMatchObject({
+    expect(JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body))).toMatchObject({
       text: "你好",
       prefer_stream: true,
     });
@@ -344,7 +344,7 @@ describe("HttpTTSProvider", () => {
       text: "下一句",
     };
     provider.prefetch(nextSeg, "auto:female");
-    expect(JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit).body)).prefer_stream).toBeUndefined();
+    expect(JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit | undefined)?.body)).prefer_stream).toBeUndefined();
     await provider.speak(nextSeg, "auto:female");
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(playUrls[1]).toBe("blob:prefetched-1");

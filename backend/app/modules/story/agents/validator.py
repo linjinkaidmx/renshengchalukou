@@ -16,7 +16,7 @@ import inspect
 import logging
 import re
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Awaitable, Callable
 
 from app.modules.story.agents.base import DynamicLLMAgent
 from app.modules.story.agents.schemas import (
@@ -26,7 +26,6 @@ from app.modules.story.agents.schemas import (
     ValidationIssue,
     ValidationReport,
 )
-from app.infrastructure.llm import LLMGateway
 
 logger = logging.getLogger("app.core.pipeline.validator")
 

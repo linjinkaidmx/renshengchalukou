@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { minigameSfx } from "./minigameAudio";
 
 interface GrappleItem {
@@ -39,7 +39,10 @@ export function GoldGrappleGame({
 }: GoldGrappleGameProps) {
   const durationMs = Number(challenge.duration_ms ?? 28000);
   const targetScore = Number(challenge.target_score ?? 720);
-  const rawItems = (Array.isArray(challenge.items) ? challenge.items : []) as GrappleItem[];
+  const rawItems = useMemo(
+    () => (Array.isArray(challenge.items) ? (challenge.items as GrappleItem[]) : []),
+    [challenge.items],
+  );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [phase, setPhase] = useState<"playing" | "done">("playing");
@@ -51,15 +54,25 @@ export function GoldGrappleGame({
 
   const actionRef = useRef<{ triggerLaunch: () => void } | null>(null);
   const submittedRef = useRef(false);
+  const onSubmitRef = useRef(onSubmit);
+  const busyRef = useRef(busy);
+
+  useEffect(() => {
+    onSubmitRef.current = onSubmit;
+  }, [onSubmit]);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
 
   const finishGame = useCallback(
     (caughtIds: string[], elapsedMs: number) => {
       if (submittedRef.current) return;
       submittedRef.current = true;
       setPhase("done");
-      onSubmit({ caught_ids: caughtIds, elapsed_ms: elapsedMs });
+      onSubmitRef.current({ caught_ids: caughtIds, elapsed_ms: elapsedMs });
     },
-    [onSubmit],
+    [],
   );
 
   useEffect(() => {
@@ -103,7 +116,7 @@ export function GoldGrappleGame({
     let rafId = 0;
 
     const triggerLaunch = () => {
-      if (submittedRef.current || busy || hookState !== "swing") return;
+      if (submittedRef.current || busyRef.current || hookState !== "swing") return;
       hookState = "extend";
       minigameSfx.playGrappleLaunch();
     };
@@ -311,7 +324,7 @@ export function GoldGrappleGame({
       actionRef.current = null;
       window.cancelAnimationFrame(rafId);
     };
-  }, [busy, durationMs, finishGame, rawItems, sessionId, targetScore]);
+  }, [durationMs, finishGame, rawItems, sessionId, targetScore]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

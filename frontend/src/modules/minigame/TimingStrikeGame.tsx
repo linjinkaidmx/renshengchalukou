@@ -59,7 +59,12 @@ export function TimingStrikeGame({
   const lockRef = useRef(false);
   const fxTimerRef = useRef<number | null>(null);
   const pressTimerRef = useRef<number | null>(null);
+  const onSubmitRef = useRef(onSubmit);
   const currentRound = rounds[roundIdx];
+
+  useEffect(() => {
+    onSubmitRef.current = onSubmit;
+  }, [onSubmit]);
 
   useEffect(() => {
     return () => {
@@ -118,7 +123,7 @@ export function TimingStrikeGame({
     setRecorded(nextRecorded);
 
     if (roundIdx + 1 >= totalRounds) {
-      onSubmit({ positions: nextRecorded.map((item) => item.pos) });
+      onSubmitRef.current({ positions: nextRecorded.map((item) => item.pos) });
       return;
     }
     const nextRound = rounds[roundIdx + 1];
@@ -126,7 +131,7 @@ export function TimingStrikeGame({
     cursorRef.current = nextInit;
     setCursorPos(nextInit);
     setRoundIdx((prev) => prev + 1);
-  }, [busy, currentRound, onSubmit, recorded, roundIdx, rounds, totalRounds]);
+  }, [busy, currentRound, recorded, roundIdx, rounds, totalRounds]);
 
   useEffect(() => {
     if (busy || !currentRound) return;

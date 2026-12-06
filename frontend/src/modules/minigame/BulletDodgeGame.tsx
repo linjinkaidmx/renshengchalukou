@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { minigameSfx } from "./minigameAudio";
+import { makePrng } from "./prng";
 
 interface BulletDodgeGameProps {
   sessionId: string;
@@ -35,19 +36,12 @@ interface Spark {
   color: string;
 }
 
-function makePrng(seed: number): () => number {
-  let s = seed % 2147483647;
-  if (s <= 0) s += 2147483646;
-  return () => {
-    s = (s * 16807) % 2147483647;
-    return (s - 1) / 2147483646;
-  };
-}
-
 /**
  * 狭路弹幕突围（借鉴《Undertale》战斗框 + 4399《坚持 20 秒》）：
  * 60fps Canvas 发光战术框，方向键 / WASD 或鼠标/触屏拖拽控制光核闪避来袭弹幕与红光。
  */
+const DEFAULT_HAZARD_LABELS = ["最后期限", "流言暗箭", "追光锁定", "高压质询"];
+
 export function BulletDodgeGame({
   sessionId,
   challenge,
@@ -57,9 +51,10 @@ export function BulletDodgeGame({
   const durationMs = Number(challenge.duration_ms ?? 15000);
   const maxHits = Number(challenge.max_hits ?? 2);
   const seed = Number(challenge.seed ?? 421001);
-  const hazardLabels = Array.isArray(challenge.hazard_labels)
-    ? (challenge.hazard_labels as string[])
-    : ["最后期限", "流言暗箭", "追光锁定", "高压质询"];
+  const hazardLabels = useMemo(
+    () => (Array.isArray(challenge.hazard_labels) ? (challenge.hazard_labels as string[]) : DEFAULT_HAZARD_LABELS),
+    [challenge.hazard_labels],
+  );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [phase, setPhase] = useState<"playing" | "done">("playing");
@@ -73,15 +68,20 @@ export function BulletDodgeGame({
   const keysRef = useRef<Set<string>>(new Set());
   const pointerTargetRef = useRef<{ x: number; y: number } | null>(null);
   const submittedRef = useRef(false);
+  const onSubmitRef = useRef(onSubmit);
+
+  useEffect(() => {
+    onSubmitRef.current = onSubmit;
+  }, [onSubmit]);
 
   const finishGame = useCallback(
     (payload: { survived_ms: number; hits: number; grazes: number; shards: number; trajectory: number[][] }) => {
       if (submittedRef.current) return;
       submittedRef.current = true;
       setPhase("done");
-      onSubmit(payload);
+      onSubmitRef.current(payload);
     },
-    [onSubmit],
+    [],
   );
 
   useEffect(() => {

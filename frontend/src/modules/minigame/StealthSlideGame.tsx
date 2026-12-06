@@ -62,6 +62,10 @@ function simulateSlide(
  * 暗影冰面潜行（借鉴《冰面滑行》×《潜行大师》）：
  * 7×7 暗夜走廊一滑到底，先拿青色门禁卡，再滑进翡翠撤离门。
  */
+const DEFAULT_START: [number, number] = [6, 0];
+const DEFAULT_KEY_POS: [number, number] = [1, 5];
+const DEFAULT_EXIT_POS: [number, number] = [0, 2];
+
 export function StealthSlideGame({
   sessionId,
   challenge,
@@ -71,11 +75,26 @@ export function StealthSlideGame({
   const size = Number(challenge.size ?? 7);
   const maxSteps = Number(challenge.max_steps ?? 12);
   const parSteps = Number(challenge.par_steps ?? 7);
-  const start = (Array.isArray(challenge.start) ? challenge.start : [6, 0]) as [number, number];
-  const keyPos = (Array.isArray(challenge.key_pos) ? challenge.key_pos : [1, 5]) as [number, number];
-  const exitPos = (Array.isArray(challenge.exit_pos) ? challenge.exit_pos : [0, 2]) as [number, number];
-  const walls = (Array.isArray(challenge.walls) ? challenge.walls : []) as Array<[number, number]>;
-  const sensors = (Array.isArray(challenge.sensors) ? challenge.sensors : []) as Array<[number, number]>;
+  const start = useMemo(
+    () => (Array.isArray(challenge.start) ? challenge.start : DEFAULT_START) as [number, number],
+    [challenge.start],
+  );
+  const keyPos = useMemo(
+    () => (Array.isArray(challenge.key_pos) ? challenge.key_pos : DEFAULT_KEY_POS) as [number, number],
+    [challenge.key_pos],
+  );
+  const exitPos = useMemo(
+    () => (Array.isArray(challenge.exit_pos) ? challenge.exit_pos : DEFAULT_EXIT_POS) as [number, number],
+    [challenge.exit_pos],
+  );
+  const walls = useMemo(
+    () => (Array.isArray(challenge.walls) ? challenge.walls : []) as Array<[number, number]>,
+    [challenge.walls],
+  );
+  const sensors = useMemo(
+    () => (Array.isArray(challenge.sensors) ? challenge.sensors : []) as Array<[number, number]>,
+    [challenge.sensors],
+  );
 
   const wallSet = useMemo(() => new Set(walls.map(([r, c]) => `${r},${c}`)), [walls]);
   const initialHasKey = start[0] === keyPos[0] && start[1] === keyPos[1];

@@ -17,17 +17,16 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from app.core.config import BACKEND_DIR, CORPUS_DIR, DB_DIR, REPO_ROOT, get_settings
+from app.core.config import CORPUS_DIR, DB_DIR, REPO_ROOT, get_settings
 from app.modules.guide.prompts import select_genre
 from app.modules.retrieval.repository import MaterialStore
-from app.infrastructure.zhihu_client import _candidate_cli_paths, _version_key, resolve_zhihu_cli
+from app.infrastructure.zhihu_client import resolve_zhihu_cli
 
 logger = logging.getLogger("app.search")
 from app.modules.story.models import (

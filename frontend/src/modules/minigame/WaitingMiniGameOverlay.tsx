@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { v2Api } from "../../shared/api";
 import type { MiniGameCatalogItem, MiniGameRecord, MiniGameSession } from "../../shared/types";
 import { MiniGameHost } from "./MiniGameHost";
@@ -39,7 +39,7 @@ function cleanGameTitle(title: string): string {
  * - 实时感知后台 AI 生成状态：生成中显示紧凑单行进度条，生成完成时不强行打断游玩，
  *   而是给出「第一幕已就绪」提示，用户退出小游戏后直接进入第一幕。
  */
-export function WaitingMiniGameOverlay({
+export const WaitingMiniGameOverlay = memo(function WaitingMiniGameOverlay({
   open,
   initialMode = "picker",
   storyStatus,
@@ -242,6 +242,27 @@ export function WaitingMiniGameOverlay({
     onClose();
   }, [onClose, onEnterStoryNow, storyStatus.ready]);
 
+  const handleSubmitRef = useRef(handleSubmit);
+  useEffect(() => {
+    handleSubmitRef.current = handleSubmit;
+  }, [handleSubmit]);
+  const stableOnSubmit = useCallback((ans: Record<string, unknown>) => {
+    void handleSubmitRef.current(ans);
+  }, []);
+
+  const startGameRef = useRef(startGame);
+  useEffect(() => {
+    startGameRef.current = startGame;
+  }, [startGame]);
+  const activeGameTypeRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeGameTypeRef.current = activeSession?.game_type ?? null;
+  }, [activeSession?.game_type]);
+  const stableOnReplay = useCallback(() => {
+    const gameType = activeGameTypeRef.current;
+    if (gameType) void startGameRef.current(gameType);
+  }, []);
+
   const handleBackToPicker = useCallback(() => {
     requestSeqRef.current += 1;
     setActiveSession(null);
@@ -420,8 +441,8 @@ export function WaitingMiniGameOverlay({
         extraResultAction={extraResultAction}
         errorAction={errorRecoveryActions}
         onBack={handleExit}
-        onReplay={() => void startGame(activeSession.game_type)}
-        onSubmit={(ans) => void handleSubmit(ans)}
+        onReplay={stableOnReplay}
+        onSubmit={stableOnSubmit}
         onContinue={handleExit}
       />
     );
@@ -568,4 +589,4 @@ export function WaitingMiniGameOverlay({
       </div>
     </div>
   );
-}
+});

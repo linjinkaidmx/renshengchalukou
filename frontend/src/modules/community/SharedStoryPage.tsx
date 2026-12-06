@@ -19,26 +19,13 @@ import { updateBgmFromNode } from "../music/bgmPlayer";
 import { ZhihuQuickAuthChip } from "../landing/ZhihuQuickAuthChip";
 import { ZhihuLoginFeedback } from "../landing/ZhihuLoginFeedback";
 import type { BranchHistoryItem, Choice, CommunityPost, SharedStoryPayload } from "../../shared/types";
+import { resolvePickedChoiceId } from "../../shared/branchUtils";
 import { resolveSceneBgUrls } from "../story/StoryPage";
 import "./SharedStoryPage.css";
 
 const STYLE_LABELS: Record<string, string> = Object.fromEntries(
   POSTER_THEMES.map((item) => [item.id, item.label]),
 );
-
-function resolvePickedChoiceId(item: BranchHistoryItem | undefined): string | null {
-  if (!item || item.next_is_custom_choice) return null;
-  const choices = item.choices ?? [];
-  if (!choices.length) return null;
-  const byId = item.next_choice_id
-    ? choices.find((c) => c.choice_id === item.next_choice_id)
-    : undefined;
-  if (byId) return byId.choice_id;
-  const byLabel = item.next_chosen_label
-    ? choices.find((c) => c.label === item.next_chosen_label)
-    : undefined;
-  return byLabel ? byLabel.choice_id : null;
-}
 
 export function SharedStoryPage() {
   const { postId = "" } = useParams();

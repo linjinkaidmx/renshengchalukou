@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { MiniGameSession } from "../../shared/types";
 import { bgmPlayer, popMinigameBgm, pushMinigameBgm } from "../music/bgmPlayer";
 import { VolumeControls } from "../music/VolumeControls";
@@ -50,6 +50,8 @@ type GameComponentProps = {
   busy?: boolean;
   onSubmit: (answer: Record<string, unknown>) => void;
 };
+
+const EMPTY_CHALLENGE: Record<string, unknown> = {};
 
 const GAME_COMPONENTS: Record<string, ComponentType<GameComponentProps>> = {
   evidence_desk: EvidenceDeskGame,
@@ -215,7 +217,14 @@ export function MiniGameHost({
   const isWaiting = variant === "waiting";
   const resolvedTitle = displayTitle?.trim() || session.title;
   const Game = GAME_COMPONENTS[session.game_type];
-  const challenge = (session.challenge_payload ?? {}) as Record<string, unknown>;
+  const challenge = (session.challenge_payload ?? EMPTY_CHALLENGE) as Record<string, unknown>;
+  const onSubmitRef = useRef(onSubmit);
+  useEffect(() => {
+    onSubmitRef.current = onSubmit;
+  }, [onSubmit]);
+  const stableOnSubmit = useCallback((answer: Record<string, unknown>) => {
+    onSubmitRef.current(answer);
+  }, []);
   const committed = session.status === "committed";
   const hasResult = committed || session.status === "passed" || session.status === "failed";
   const isPassed =
@@ -444,7 +453,7 @@ export function MiniGameHost({
                 sessionId={session.session_id}
                 challenge={challenge}
                 busy={busy}
-                onSubmit={onSubmit}
+                onSubmit={stableOnSubmit}
               />
             </div>
           ) : (
